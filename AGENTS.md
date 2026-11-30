@@ -1,5 +1,9 @@
 # General guidelines
 
+## Public repository
+
+This repo is public. Keep details that exist only in private repositories out of files, commit messages and PR text: names, branches, commit SHAs, PR numbers and implementation notes. Refer to the server by protocol version.
+
 ## NEVER kill Anvil processes globally
 
 **THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
@@ -164,7 +168,7 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
   - regenerate `AllContractsHashes.json` (CI), then the Era genesis from the CI Linux build artifacts with the server
     repo's `genesis_generator` (no workflow does this step), then the anvil chain states. On merge conflicts in derived
     files, regenerate them instead of picking either side.
-- **Server mapping.** Write down the intended protocol → VM → prebuilt mapping and check it in tests.
+- **Server mapping.** Define the intended protocol → VM → prebuilt mapping in code and check it in tests.
   - Add the deployment candidate's bootloaders as a new prebuilt folder built from its CI Linux artifacts (macOS zksolc
     output differs), with the source commit in the folder's `commit` file. Never change a folder older versions use.
   - Move the old meaning up one version by reviewing each gate of the old version by what it does (state keeper,
@@ -188,9 +192,10 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 - **Feature lines.** Owners of feature branches (e.g. `draft-v34-era-only`) merge the dev integration into their branch
   (no force-push) and regenerate derived files. The feature becomes the checkout through its own server PR, which adds
   the server support, refreshes the prebuilts and moves the pin together.
-- **Example (2026-09).** zksync-era-private #138 validated v0.33.0 at `4b4bdcaa2` (base cut from `3c96bae48`); the first
-  `era-validated` tag has not been created yet. #151 pinned `draft-v34-era-only` and therefore depended on server #108
-  (contracts #2451 "require both Boojum and Airbender proofs"), which is what the rules above avoid.
+- **Example (2026-09).** The v0.33.0 validation PR passed on a base cut from the last server commit before the
+  force-fail integration; no `era-validated` tag exists yet. A later server PR that pinned `draft-v34-era-only`
+  therefore depended on unmerged server support for contracts #2451 ("require both Boojum and Airbender proofs"),
+  which is what the rules above avoid.
 - A bootloader change needs a minor bump: patch upgrades cannot set the bootloader.
 
 ## Executing Stage and Testnet Upgrades
