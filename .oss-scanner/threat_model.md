@@ -17,7 +17,14 @@ era-contracts holds the protocol contracts of ZKsync chains (the ZK Stack):
 - `l2-contracts/`, L2 helpers. `da-contracts/`, the L1 DA validators and `EIP7702Checker`, which `Mailbox`
   uses to decide L1->L2 sender aliasing.
 
-All chains share one set of L1 bridge contracts, so the escrow of every chain sits behind the same code.
+All chains of an ecosystem share one set of L1 bridge contracts (one `L1Bridgehub` and its shared bridge), so
+the escrow of every chain in it sits behind the same code. Mainnet runs more than one ecosystem. The L1 code on
+this branch is deployed as new ecosystems that start at v33 and take chains in by regenesis; the older
+ecosystems, ZKsync Era and the chains next to it, run separately released code (the `era-v*` and `zip-*`
+tags). So on mainnet no ecosystem that runs this code holds state from before v33:
+withdrawals in the old message formats, deposits recorded with the legacy transaction hash, chains below v33,
+or batches settled on the legacy Era Gateway. A finding that needs such state is out of scope; whether to run
+an upgrade over an ecosystem that holds it is governance's call.
 L1 does not cap what each chain can withdraw (per-chain balances were removed, see `docs/bridging.md`): only
 the proofs stop a chain from withdrawing funds deposited into other chains. This is by design; do not report
 the missing cap. The one cap left on L1 is `L1NativeTokenVault.bridgedOut`, the total of each L1-native asset
@@ -53,10 +60,11 @@ Untrusted input:
 - Ecosystem governance is trusted. That covers `Governance`, the owners of `L1Bridgehub` and the chain type
   managers, and protocol upgrades. Report any path by which someone other than governance reaches these
   powers.
-- A chain admin (`ChainAdmin`, bounded by restrictions such as `PermanentRestriction`) is trusted for its own
-  chain only. A malicious chain (its admin, its operator and its L2 users acting together) must not be able
-  to take funds escrowed for other chains, mint unbacked tokens that other chains or L1 honour, forge
-  messages attributed to another chain, or escape the restrictions the ecosystem places on chain admins.
+- A chain admin is trusted for its own chain only. A malicious chain (its admin, its operator and its L2 users
+  acting together) must not be able to take funds escrowed for other chains, mint unbacked tokens that other
+  chains or L1 honour, forge messages attributed to another chain, or escape the restrictions the ecosystem
+  places on chain admins. On mainnet, chain admins are `ChainAdminOwnable` contracts (or the chain's own admin
+  contract); no chain uses `ChainAdmin` or `PermanentRestriction`, so a finding that needs either is Low.
 - Operators and validators (`ValidatorTimelock`) may delay or refuse to process batches. They must not be
   able to get a batch executed without a valid proof, execute a batch that differs from what was committed,
   skip, reorder or forge priority transactions, or bypass the execution delay.
@@ -72,10 +80,11 @@ Untrusted input:
   them is a bug in what the chain proves. So are the on-chain verifiers (`EraVerifierPlonk`,
   `EraVerifierFflonk`, `EraDualVerifier`) and the public input that `Executor` computes and passes to them.
   Any gap between what is committed and what is proven is critical.
-- ZKsync OS chains share the L1 contracts and the escrow, but their proofs attest to ZKsync OS, which lives in
-  another repository: assume such a proof attests to ZKsync OS having run as written. Their L1 side
+- ZKsync OS chains share their ecosystem's L1 contracts and escrow, but their proofs attest to ZKsync OS, which
+  lives in another repository: assume such a proof attests to ZKsync OS having run as written. Their L1 side
   (`ZKsyncOSChainTypeManager`, `ZKsyncOSVerifier`, `ZKsyncOSVerifierPlonk`, `DefaultUpgradeZKsyncOS`,
-  `BlobsL1DAValidatorZKsyncOS`) is in scope, since a bug there reaches every chain's escrow.
+  `BlobsL1DAValidatorZKsyncOS`) is in scope, since a bug there reaches the escrow of every chain in the
+  ecosystem.
 - Inside EraVM, system contracts are privileged: functions restricted to the bootloader, to system calls or
   to other system contracts must not be reachable by an ordinary L2 account.
 - Service transactions (`Mailbox.requestL2ServiceTransaction`) are privileged L1->L2 transactions: free, with a
@@ -96,12 +105,13 @@ setter: lifting the ban takes new chain asset handler implementations (`docs/cha
 must work while every chain settles on L1 and the flag is `false`. Any path that migrates a chain while the
 flag is `false` is Critical.
 
-Some chains settled on the legacy Era Gateway (`L1MessageRoot.ERA_GATEWAY_CHAIN_ID`) before migrations were
-disabled; `L1ChainAssetHandler.setHistoricalMigrationInterval` records those batch ranges. L1 still finalizes
-withdrawals from those batches with proofs that go through the Gateway, and that path is in scope.
+Some chains of the Era ecosystem settled on the legacy Era Gateway (`L1MessageRoot.ERA_GATEWAY_CHAIN_ID`) before
+migrations were disabled. That ecosystem does not run this branch's L1 code, and no ecosystem that does has
+such batches (see above), so `L1ChainAssetHandler.setHistoricalMigrationInterval` and proofs through the legacy
+Gateway are out of scope.
 
-Out of scope, apart from those historical batches: what happens once a chain settles on or migrates to a
-Gateway, and the code that only serves Gateway:
+Out of scope: what happens once a chain settles on or migrates to a Gateway, and the code that only serves
+Gateway:
 `l1-contracts/contracts/state-transition/chain-deps/gateway-ctm-deployer/`, `GatewayTransactionFilterer`,
 `CalldataDAGateway` and `RelayedSLDAValidator`.
 
@@ -116,8 +126,7 @@ that settle on L1. That includes:
   `forwardedBridgeConfirmTransferResult` calls it makes into the chain type manager and the `Migrator` facet;
 - `Migrator.pauseDepositsBeforeInitiatingMigration` and `Migrator.unpauseDeposits`;
 - the settlement-layer hop that `MessageHashing` still accepts in L2->L1 message proofs, and
-  `L1ChainAssetHandler.isValidSettlementLayer` as `L1MessageRoot` calls it, including the historical intervals
-  above;
+  `L1ChainAssetHandler.isValidSettlementLayer` as `L1MessageRoot` calls it;
 - any other branch for a settlement layer other than L1 that an L1 or L2 user can enter.
 
 ## Priority Mode
@@ -133,7 +142,10 @@ No chain intends to opt in. Review the code anyway for harm an opted-in chain, o
 can do to the ecosystem: other chains' escrow, the shared contracts, messages attributed to other chains.
 Findings that only break Priority Mode's guarantees to the chain's own users (censorship resistance, liveness)
 are at most Medium. That includes the chain admin escaping the limits that opting in places on it
-(`NotCompatibleWithPriorityMode`), despite the High rating for escaping an enforced restriction.
+(`NotCompatibleWithPriorityMode`), despite the High rating for escaping an enforced restriction. The fee speed
+limit (at most 30% a day) compares the old and new price at one reference L1 gas price,
+`PRICE_REFERENCE_L1_GAS` (1 gwei); a change that stays within it at 1 gwei but not at other L1 gas prices is
+known.
 
 ## EVM emulator
 
@@ -226,13 +238,14 @@ privileges):
   reaches L1), and the
   precompiles, especially signature verification (`Ecrecover`, `P256Verify`) and the elliptic-curve ones.
 - `da-contracts/contracts/`: the L1 DA validators and `EIP7702Checker`.
-- `l1-contracts/contracts/governance/` and `upgrades/`: `ChainAdmin` and its restrictions, `Governance`,
-  `ServerNotifier`, the upgrade contracts (a non-governance actor triggering an upgrade, or an upgrade
-  corrupting state), including the permissionless `PriorityOpLowerBound` that gates the upgrade of ZKsync OS
-  chains; `l1-contracts/contracts/l2-upgrades/` (`L2ComplexUpgrader` and the L2 genesis and upgrade contracts).
+- `l1-contracts/contracts/governance/` and `upgrades/`: `Governance`, `ChainAdminOwnable` (the admin contract
+  chains use), `ServerNotifier`, the upgrade contracts (a non-governance actor triggering an upgrade, or an
+  upgrade corrupting state), including the permissionless `PriorityOpLowerBound` that gates the upgrade of
+  ZKsync OS chains; `l1-contracts/contracts/l2-upgrades/` (`L2ComplexUpgrader` and the L2 genesis and upgrade
+  contracts).
 
-Lower priority: `l2-contracts/contracts/ConsensusRegistry.sol`, `da-contracts/contracts/da-layers/` and
-`gas-bound-caller/`.
+Lower priority: `l2-contracts/contracts/ConsensusRegistry.sol`, `da-contracts/contracts/da-layers/`,
+`gas-bound-caller/`, and `ChainAdmin` with its restrictions (`PermanentRestriction`), which no chain uses.
 
 In scope without a section here yet, rated by the severity rules below: the rest of
 `l1-contracts/contracts/interop/` and `l1-contracts/contracts/atomic-interop/`, `L2AssetTracker`,
@@ -294,6 +307,24 @@ listed under Gateway.
 - Medium: EVM emulator or precompile behaviour that differs from Ethereum with limited impact; griefing with
   bounded impact that recovers without governance; a single user's or asset's flow stuck but recoverable.
 - Low: events, getters and view functions; issues that need trusted governance to misconfigure something.
+
+## Known behaviour
+
+Known and accepted; do not report:
+
+- An L1->L2 transaction credits the value above its gas cost to the sender (`from`) and refunds only unused gas
+  to the refund recipient. For a deposit through a second bridge the sender is that bridge's alias, which keeps
+  the surplus until governance moves it.
+- Gas that a transaction burns after execution (for example in a paymaster's `postTransaction`) can leave the
+  operator unpaid for that transaction's pubdata. The sender still pays its whole gas limit.
+- Calls that only revert or burn the caller's own gas: a precompile call from an EVM contract that burns all the
+  ergs it forwards (an `ecPairing` input whose length is not a multiple of 192, or a call with value to a
+  precompile that the caller cannot fund), and a call to an address without code whose calldata starts with an
+  `IAccount` selector but is too short to decode.
+- Compressed bytecode, which only the operator submits, that breaks the documented compression format (for
+  example with an empty dictionary) but still decodes to the bytecode it publishes.
+- Publishing a bytecode in `BytecodesSupplier` ahead of a prepared batch so that the batch call reverts:
+  publishing is permissionless, and the deployer prepares the batch again.
 
 ## How we would like reports and patches
 
