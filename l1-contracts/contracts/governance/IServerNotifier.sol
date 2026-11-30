@@ -3,6 +3,7 @@ pragma solidity ^0.8.0;
 
 import {IChainTypeManager} from "../state-transition/IChainTypeManager.sol";
 import {IUpgradePreconditionChecker} from "../upgrades/IUpgradePreconditionChecker.sol";
+import {ChainConfigUpdate} from "../state-transition/chain-interfaces/IChainConfig.sol";
 
 /// @title IServerNotifier
 /// @notice Events and external API for ServerNotifier.
@@ -27,6 +28,16 @@ interface IServerNotifier {
     /// @param protocolVersion The old protocol version the checker guards scheduling from.
     /// @param checker The registered checker; zero when deregistered.
     event UpgradePreconditionCheckerSet(uint256 indexed protocolVersion, address checker);
+
+    /// @notice Emitted when a chain admin schedules a configuration update.
+    /// @param chainId The ID of the chain the update is for.
+    /// @param update The target values of the configuration the update covers.
+    /// @param timestamp UNIX timestamp from which the update can be applied.
+    event ChainConfigUpdateScheduled(uint256 indexed chainId, ChainConfigUpdate update, uint256 timestamp);
+
+    /// @notice Emitted when a chain admin cancels the scheduled configuration update.
+    /// @param chainId The ID of the chain the update was for.
+    event ChainConfigUpdateCancelled(uint256 indexed chainId);
 
     /// @notice Returns the upgrade timestamp for a specific chain ID and protocol version.
     /// @param _chainId The ID of the chain to query.
@@ -55,4 +66,35 @@ interface IServerNotifier {
     /// @param _oldProtocolVersion The protocol version chains upgrade *from*.
     /// @param _checker The checker to consult in `setUpgradeTimestamp`; zero to deregister.
     function setUpgradePreconditionChecker(uint256 _oldProtocolVersion, IUpgradePreconditionChecker _checker) external;
+
+    /// @notice Returns the configuration update scheduled for a chain.
+    /// @param _chainId The ID of the chain to query.
+    /// @return update The target values of the configuration the update covers.
+    /// @return timestamp The timestamp from which `update` can be applied; `0` if no update is scheduled.
+    function scheduledChainConfigUpdate(
+        uint256 _chainId
+    ) external view returns (ChainConfigUpdate memory update, uint256 timestamp);
+
+    /// @notice Schedules a configuration update of a chain, replacing any update that is not yet due. Only the chain
+    /// admin. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// @param _chainId The ID of the chain the update is for.
+    /// @param _update The target values of the configuration the update covers.
+    /// @param _timestamp The timestamp from which the update can be applied.
+    function scheduleChainConfigUpdate(
+        uint256 _chainId,
+        ChainConfigUpdate calldata _update,
+        uint256 _timestamp
+    ) external;
+
+    /// @notice Cancels the configuration update scheduled for a chain. Only the chain admin.
+    /// @dev Cancelling an update that is due strands the blocks a node already produced under it.
+    /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// @param _chainId The ID of the chain the update is for.
+    function cancelChainConfigUpdate(uint256 _chainId) external;
+
+    /// @notice Removes and returns the configuration update scheduled for a chain once it is due. Only the chain
+    /// itself, which applies the update.
+    /// @param _chainId The ID of the chain the update is for.
+    /// @return update The target values of the configuration the update covers.
+    function consumeChainConfigUpdate(uint256 _chainId) external returns (ChainConfigUpdate memory update);
 }

@@ -121,10 +121,9 @@ contract ExecutorTest is UtilsCallMockerTest {
     }
 
     function getChainConfigSelectors() private view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](3);
+        bytes4[] memory selectors = new bytes4[](2);
         uint256 i = 0;
-        selectors[i++] = chainConfig.scheduleChainConfigUpdate.selector;
-        selectors[i++] = chainConfig.cancelChainConfigUpdate.selector;
+        selectors[i++] = chainConfig.validateChainConfigUpdate.selector;
         selectors[i++] = chainConfig.applyChainConfigUpdate.selector;
         return selectors;
     }
@@ -149,12 +148,11 @@ contract ExecutorTest is UtilsCallMockerTest {
     }
 
     function getGettersSelectors() public view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](40);
+        bytes4[] memory selectors = new bytes4[](39);
         uint256 i = 0;
         selectors[i++] = getters.getVerifier.selector;
         selectors[i++] = getters.getZKsyncOSChainConfigHash.selector;
         selectors[i++] = getters.getPubdataContent.selector;
-        selectors[i++] = getters.getPendingChainConfigUpdate.selector;
         selectors[i++] = getters.getDAValidatorPair.selector;
         selectors[i++] = getters.getZKsyncOSMaxTxGasLimit.selector;
         selectors[i++] = getters.getProtocolVersion.selector;

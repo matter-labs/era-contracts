@@ -3,23 +3,17 @@
 pragma solidity 0.8.28;
 
 import {ZKChainBase} from "./ZKChainBase.sol";
-import {IChainConfig} from "../../chain-interfaces/IChainConfig.sol";
+import {ChainConfigUpdate, IChainConfig} from "../../chain-interfaces/IChainConfig.sol";
 import {ISelfDescribingFacet} from "../../chain-interfaces/ISelfDescribingFacet.sol";
-import {ChainConfigUpdate} from "../ZKChainStorage.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
 import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
-import {
-    ChainConfigUpdateAlreadyDue,
-    NoPendingChainConfigUpdate,
-    Unauthorized,
-    UpgradeTimestampNotReached,
-    ZeroUpgradeTimestamp
-} from "../../../common/L1ContractErrors.sol";
+import {IServerNotifier} from "../../../governance/IServerNotifier.sol";
+import {Unauthorized} from "../../../common/L1ContractErrors.sol";
 
 // While formally the following import is not used, it is needed to inherit documentation from it
 import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
 
-/// @title ChainConfig Contract schedules and applies the chain's configuration updates.
+/// @title ChainConfig Contract applies the chain's configuration updates scheduled on the ServerNotifier.
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
@@ -50,47 +44,16 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IChainConfig
-    function scheduleChainConfigUpdate(
-        ChainConfigUpdate calldata _update,
-        uint256 _timestamp
-    ) external onlyAdmin onlySettlementLayer {
-        if (_timestamp == 0) {
-            revert ZeroUpgradeTimestamp();
-        }
-        uint256 pendingTimestamp = s.pendingChainConfigUpdateTimestamp;
-        // A node may already run the due update, so replacing it takes an explicit `cancelChainConfigUpdate`.
-        if (pendingTimestamp != 0 && block.timestamp >= pendingTimestamp) {
-            revert ChainConfigUpdateAlreadyDue(pendingTimestamp);
-        }
+    function validateChainConfigUpdate(ChainConfigUpdate calldata _update) external view {
         _validateChainConfigUpdate(_update);
-
-        s.pendingChainConfigUpdate = _update;
-        s.pendingChainConfigUpdateTimestamp = _timestamp;
-        emit ChainConfigUpdateScheduled(_update, _timestamp);
-    }
-
-    /// @inheritdoc IChainConfig
-    function cancelChainConfigUpdate() external onlyAdmin {
-        if (s.pendingChainConfigUpdateTimestamp == 0) {
-            revert NoPendingChainConfigUpdate();
-        }
-        delete s.pendingChainConfigUpdate;
-        delete s.pendingChainConfigUpdateTimestamp;
-        emit ChainConfigUpdateCancelled();
     }
 
     /// @inheritdoc IChainConfig
     function applyChainConfigUpdate(
         address // _chainAddress (unused in this specific implementation)
     ) external onlyAdminOrChainTypeManagerOrValidatorTimelock onlySettlementLayer {
-        uint256 timestamp = s.pendingChainConfigUpdateTimestamp;
-        if (timestamp == 0) {
-            revert NoPendingChainConfigUpdate();
-        }
-        if (block.timestamp < timestamp) {
-            revert UpgradeTimestampNotReached(timestamp, block.timestamp);
-        }
-        ChainConfigUpdate memory update = s.pendingChainConfigUpdate;
+        ChainConfigUpdate memory update = IServerNotifier(IChainTypeManager(s.chainTypeManager).serverNotifierAddress())
+            .consumeChainConfigUpdate(s.chainId);
         // The chain's state may have changed since the update was scheduled.
         _validateChainConfigUpdate(update);
 
@@ -104,8 +67,6 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
             _enforceNoUnverifiedBatchesForChainConfigUpdate();
         }
 
-        delete s.pendingChainConfigUpdate;
-        delete s.pendingChainConfigUpdateTimestamp;
         emit ChainConfigUpdateApplied(update);
     }
 
@@ -134,13 +95,11 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     ///      (see `Utils.getAllSelectors`), in ascending selector order. Guarded against drift by
     ///      FacetSelfDescription.t.sol and `yarn l1 facet-selectors --check`.
     function selectors() public pure returns (bytes4[] memory result) {
-        uint32[3] memory list = [
+        uint32[2] memory list = [
+            // validateChainConfigUpdate((address,uint8,uint8,uint64,bool,bool))
+            uint32(0x430e53d1),
             // applyChainConfigUpdate(address)
-            uint32(0x55540fab),
-            // scheduleChainConfigUpdate((address,uint8,uint8,uint64,bool,bool),uint256)
-            uint32(0x615b40be),
-            // cancelChainConfigUpdate()
-            uint32(0xc659d785)
+            uint32(0x55540fab)
         ];
         uint256 count = list.length;
         result = new bytes4[](count);

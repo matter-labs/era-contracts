@@ -556,7 +556,7 @@ async function readLiveUpgradeInputs(
     { name: "ExecutorFacet", selector: "0xa085344d" }, // executeBatchesSharedBridge(...)
     { name: "MigratorFacet", selector: "0x64b554ad" }, // forwardedBridgeBurn(...)
     { name: "CommitterFacet", selector: "0x0db9eb87" }, // commitBatchesSharedBridge(...)
-    { name: "ChainConfigFacet", selector: "0xc659d785" }, // cancelChainConfigUpdate()
+    { name: "ChainConfigFacet", selector: "0x55540fab" }, // applyChainConfigUpdate(address)
   ];
   const otherFacets: { name: string; address: string }[] = [];
   for (const probe of facetProbes) {

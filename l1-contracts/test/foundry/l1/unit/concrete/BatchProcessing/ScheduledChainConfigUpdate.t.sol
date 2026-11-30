@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+
 import {ChainConfigTest} from "./_ChainConfig_Shared.t.sol";
 import {Utils, TEST_ROLLUP_DA_MANAGER_OWNER} from "../Utils/Utils.sol";
 import {
@@ -9,10 +11,11 @@ import {
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT
 } from "contracts/common/Config.sol";
-import {ChainConfigUpdate} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
+import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
+import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
-import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
+import {ChainConfigUpdate, IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
@@ -31,10 +34,41 @@ import {
     ZeroUpgradeTimestamp
 } from "contracts/common/L1ContractErrors.sol";
 
-/// @notice Scheduled chain configuration updates: the admin schedules, a validator applies through the
-/// ValidatorTimelock's `UPGRADER_ROLE`. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+/// @notice Scheduled chain configuration updates: the admin schedules on the ServerNotifier, a validator applies
+/// through the ValidatorTimelock's `UPGRADER_ROLE`. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
 contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     uint256 internal constant DELAY = 1 hours;
+
+    ServerNotifier internal serverNotifier;
+    address internal serverNotifierProxyAdmin;
+    uint256 internal chainId;
+
+    function setUp() public override {
+        super.setUp();
+        chainId = getters.getChainId();
+        serverNotifierProxyAdmin = makeAddr("serverNotifierProxyAdmin");
+        address serverNotifierOwner = makeAddr("serverNotifierOwner");
+        serverNotifier = ServerNotifier(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new ServerNotifier()),
+                    serverNotifierProxyAdmin,
+                    abi.encodeCall(ServerNotifier.initialize, (serverNotifierOwner))
+                )
+            )
+        );
+        address chainTypeManager = getters.getChainTypeManager();
+        vm.prank(serverNotifierOwner);
+        serverNotifier.setChainTypeManager(IChainTypeManager(chainTypeManager));
+        // The CTM stub has no server notifier; it points at the real one above.
+        vm.mockCall(
+            chainTypeManager,
+            abi.encodeWithSelector(IChainTypeManager.serverNotifierAddress.selector),
+            abi.encode(address(serverNotifier))
+        );
+        assertEq(IChainTypeManager(chainTypeManager).getChainAdmin(chainId), getters.getAdmin());
+        assertEq(IChainTypeManager(chainTypeManager).getZKChain(chainId), address(chainConfig));
+    }
 
     /*//////////////////////////////////////////////////////////////
                                 SCHEDULE
@@ -52,11 +86,12 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function testFuzz_nonAdminCannotSchedule(address _caller) public {
         vm.assume(_caller != getters.getAdmin());
+        vm.assume(_caller != serverNotifierProxyAdmin);
         ChainConfigUpdate memory update = _changingUpdate();
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
 
         _assertNoPending();
     }
@@ -67,7 +102,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         for (uint256 i = 0; i < validators.length; ++i) {
             vm.prank(validators[i]);
             vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, validators[i]));
-            chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+            serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
         }
 
         _assertNoPending();
@@ -78,16 +113,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZeroUpgradeTimestamp.selector);
-        chainConfig.scheduleChainConfigUpdate(update, 0);
-    }
-
-    function test_RevertWhen_scheduleNotOnSettlementLayer() public {
-        ChainConfigUpdate memory update = _changingUpdate();
-        utilsFacet.util_setSettlementLayer(makeAddr("settlementLayer"));
-
-        vm.prank(getters.getAdmin());
-        vm.expectRevert(NotSettlementLayer.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, 0);
     }
 
     function test_scheduleReplacesAnUpdateNotYetDue() public {
@@ -111,12 +137,12 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(timestamp);
         vm.prank(getters.getAdmin());
         vm.expectRevert(abi.encodeWithSelector(ChainConfigUpdateAlreadyDue.selector, timestamp));
-        chainConfig.scheduleChainConfigUpdate(replacement, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, replacement, block.timestamp + DELAY);
         _assertPending(update, timestamp);
 
         // Replacing a due update takes an explicit cancel.
         vm.prank(getters.getAdmin());
-        chainConfig.cancelChainConfigUpdate();
+        serverNotifier.cancelChainConfigUpdate(chainId);
         _schedule(replacement, block.timestamp + DELAY);
         _assertPending(replacement, block.timestamp + DELAY);
     }
@@ -128,7 +154,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZKsyncOSMaxTxGasLimitTooLow.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function testFuzz_RevertWhen_scheduleMaxTxGasLimitTooHigh(uint64 _maxTxGasLimit) public {
@@ -138,7 +164,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZKsyncOSMaxTxGasLimitTooHigh.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_RevertWhen_scheduleZeroL1DAValidator() public {
@@ -147,7 +173,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(L1DAValidatorAddressIsZero.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_RevertWhen_scheduleNoDACommitmentScheme() public {
@@ -156,7 +182,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(abi.encodeWithSelector(InvalidL2DACommitmentScheme.selector, L2DACommitmentScheme.NONE));
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_RevertWhen_scheduleFilteringWithPriorityModeAllowed() public {
@@ -167,7 +193,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(NotCompatibleWithPriorityMode.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_RevertWhen_schedulePubdataChangeForPermanentRollup() public {
@@ -177,7 +203,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(PubdataContentLockedForPermanentRollup.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_RevertWhen_scheduleDisallowedDAPairForPermanentRollup() public {
@@ -187,7 +213,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(InvalidDAForPermanentRollup.selector);
-        chainConfig.scheduleChainConfigUpdate(update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
     function test_scheduleAllowedDAPairForPermanentRollup() public {
@@ -236,10 +262,10 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         bytes32 configHash = _currentChainConfigHash();
         _schedule(_changingUpdate(), block.timestamp + DELAY);
 
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateCancelled();
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateCancelled(chainId);
         vm.prank(getters.getAdmin());
-        chainConfig.cancelChainConfigUpdate();
+        serverNotifier.cancelChainConfigUpdate(chainId);
 
         _assertNoPending();
         assertEq(_currentChainConfigHash(), configHash);
@@ -251,7 +277,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(getters.getAdmin());
-        chainConfig.cancelChainConfigUpdate();
+        serverNotifier.cancelChainConfigUpdate(chainId);
         _assertNoPending();
 
         vm.prank(validator);
@@ -262,16 +288,17 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     function test_RevertWhen_cancelWithNoPendingUpdate() public {
         vm.prank(getters.getAdmin());
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
-        chainConfig.cancelChainConfigUpdate();
+        serverNotifier.cancelChainConfigUpdate(chainId);
     }
 
     function testFuzz_nonAdminCannotCancel(address _caller) public {
         vm.assume(_caller != getters.getAdmin());
+        vm.assume(_caller != serverNotifierProxyAdmin);
         _schedule(_changingUpdate(), block.timestamp + DELAY);
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        chainConfig.cancelChainConfigUpdate();
+        serverNotifier.cancelChainConfigUpdate(chainId);
 
         _assertPending(_changingUpdate(), block.timestamp + DELAY);
     }
@@ -435,6 +462,48 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(validator);
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
         validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+    }
+
+    /// @dev Only the chain takes its update off the ServerNotifier, so nobody else can drop a scheduled update.
+    function testFuzz_RevertWhen_consumeByNotTheChain(address _caller) public {
+        vm.assume(_caller != address(chainConfig));
+        vm.assume(_caller != serverNotifierProxyAdmin);
+        ChainConfigUpdate memory update = _changingUpdate();
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(_caller);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
+        serverNotifier.consumeChainConfigUpdate(chainId);
+
+        _assertPending(update, block.timestamp);
+    }
+
+    /// @dev The CTM stub maps every chain ID to this chain. Here the next ID maps to another chain, so the
+    /// notifier must validate on, and accept the consume from, the chain of the ID it is given.
+    function test_notifierUsesTheChainOfTheGivenChainId() public {
+        uint256 otherChainId = chainId + 1;
+        address otherChain = makeAddr("otherChain");
+        vm.mockCall(
+            getters.getChainTypeManager(),
+            abi.encodeCall(IChainTypeManager.getZKChain, (otherChainId)),
+            abi.encode(otherChain)
+        );
+        ChainConfigUpdate memory update = _changingUpdate();
+
+        vm.expectCall(address(chainConfig), abi.encodeCall(IChainConfig.validateChainConfigUpdate, (update)));
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(otherChain);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, otherChain));
+        serverNotifier.consumeChainConfigUpdate(chainId);
+
+        vm.prank(address(chainConfig));
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(chainConfig)));
+        serverNotifier.consumeChainConfigUpdate(otherChainId);
+
+        _assertPending(update, block.timestamp);
     }
 
     function testFuzz_RevertWhen_applyBeforeTheTimestamp(uint256 _delay, uint256 _elapsed) public {
@@ -604,10 +673,10 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function _schedule(ChainConfigUpdate memory _update, uint256 _timestamp) internal {
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateScheduled(_update, _timestamp);
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateScheduled(chainId, _update, _timestamp);
         vm.prank(getters.getAdmin());
-        chainConfig.scheduleChainConfigUpdate(_update, _timestamp);
+        serverNotifier.scheduleChainConfigUpdate(chainId, _update, _timestamp);
     }
 
     function _applyThroughTimelock() internal {
@@ -658,7 +727,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function _assertPending(ChainConfigUpdate memory _update, uint256 _timestamp) internal view {
-        (ChainConfigUpdate memory pending, uint256 timestamp) = getters.getPendingChainConfigUpdate();
+        (ChainConfigUpdate memory pending, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
         assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(_update)));
         assertEq(timestamp, _timestamp);
     }
