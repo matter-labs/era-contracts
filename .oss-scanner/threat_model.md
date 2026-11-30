@@ -81,9 +81,17 @@ Untrusted input:
 - The rest of the chains' L1 side (`ZKsyncOSChainTypeManager`, `DefaultUpgradeZKsyncOS`,
   `BlobsL1DAValidatorZKsyncOS`) is in scope too, since a bug there reaches the escrow of every chain in the
   ecosystem.
-- On L2, the system contracts restrict some functions to the bootloader's address (`SystemContext`), to
-  `L2ComplexUpgrader`, to the service transaction sender or to each other (`BaseTokenHolder.give` to
-  `L2InteropHandler`). An ordinary L2 account must not reach them.
+- On L2, privilege is by caller address. ZKsync OS calls from `L2_BOOTLOADER_ADDRESS`, the bootloader's formal
+  address: only it may import interop roots (`L2InteropRootStorage`), set the interop fee
+  (`InteropCenter.setInteropFee`) and set the settlement layer (`SystemContext`). Upgrade transactions come from
+  `L2_FORCE_DEPLOYER_ADDR` into `L2ComplexUpgrader`, which alone may call `initL2`, `updateL2` and
+  `ZKOSContractDeployer.setBytecodeDetailsEVM`. The contracts also restrict functions to each other
+  (`BaseTokenHolder.give` to `L2InteropHandler`). An ordinary L2 account must not reach any of these.
+- The system hooks of ZKsync OS (`docs/system/system-hooks.md`) take calls only from the contracts in front of
+  them: `L1MessengerZKOS` (L2->L1 messages), `ZKOSContractDeployer` (the bytecode at an address),
+  `L2BaseTokenZKOS` (minting base token) and `L2InteropCommitmentTree` (commitment-tree leaves). ZKsync OS also
+  reads the events of `SystemContext` and `L2InteropRootStorage`. The hooks are out of scope with ZKsync OS, but
+  who can make these contracts call a hook or emit such an event, and with what data, is in scope.
 - Service transactions (`Mailbox.requestL2ServiceTransaction`) are privileged L1->L2 transactions: free, with a
   72M gas limit, and sent from `SERVICE_TRANSACTION_SENDER`, which `L2Bridgehub` and `L2ChainAssetHandler`
   trust on L2. Only the senders that `onlyServiceTransaction` lists may send one: the chain's own diamond
@@ -263,8 +271,9 @@ Known and accepted; do not report:
 - An L1->L2 transaction credits the value above its gas cost to the sender (`from`) and refunds only unused gas
   to the refund recipient. For a deposit through a second bridge the sender is that bridge's alias, which keeps
   the surplus until governance moves it.
-- Publishing a bytecode in `BytecodesSupplier` ahead of a prepared batch so that the batch call reverts:
-  publishing is permissionless, and the deployer prepares the batch again.
+- Publishing a bytecode in `BytecodesSupplier` ahead of a prepared `publishEVMBytecodes` call (the path ZKsync
+  OS upgrades use) so that the call reverts: publishing is permissionless, and the deployer prepares the call
+  again.
 
 ## How we would like reports and patches
 
