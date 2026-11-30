@@ -450,6 +450,16 @@ yarn prettier:fix
 
 Whenever an agent makes changes in a PR, it **MUST** update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent **MUST** follow that same style and tone when updating it.
 
+## Linear Review Queue
+
+PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's issues that carry the `era-contracts PR` label. When the task an agent works on is a PR in this repo, the agent **MUST** make sure the PR is in that queue:
+
+- If the task already has a Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
+- If it has none, create one in the Protocol (EVM) team with that label.
+- Link the PR on the ticket.
+
+An agent without Linear access **MUST** say so in its report instead of skipping this silently.
+
 ## Git Best Practices
 
 ### Pushing and Creating PRs
