@@ -36,6 +36,24 @@ pub fn is_assertion(data: &[u8]) -> bool {
     data == ITxOriginAsserter::assertTxOriginCall::SELECTOR.as_slice()
 }
 
+/// Whether a Safe Transaction Builder bundle (`*.safe.json`) ends with `assertTxOrigin()` on
+/// `asserter`.
+pub fn safe_json_ends_with_assertion(safe_json: &serde_json::Value, asserter: Address) -> bool {
+    let Some(last) = safe_json["transactions"]
+        .as_array()
+        .and_then(|txs| txs.last())
+    else {
+        return false;
+    };
+    let to = last["to"]
+        .as_str()
+        .and_then(|to| to.parse::<Address>().ok());
+    let data = last["data"]
+        .as_str()
+        .and_then(|data| data.parse::<Bytes>().ok());
+    to == Some(asserter) && data.is_some_and(|data| is_assertion(&data))
+}
+
 /// Append `assertTxOrigin()` on `asserter` to every bundle, sent by the bundle's own sender.
 pub fn append_assertion(bundles: &mut [SafeBundle], asserter: Address, step: &str) {
     let to = asserter.to_checksum(None);
@@ -137,6 +155,43 @@ mod tests {
         assert!(is_assertion(&assertion_calldata()));
         assert!(!is_assertion(&[0xea, 0xfb, 0x2e, 0xf3, 0x00]));
         assert!(!is_assertion(&[]));
+    }
+
+    #[test]
+    fn a_safe_json_must_end_with_the_assertion_on_the_asserter() {
+        let safe_json = |txs: &[(String, &str)]| {
+            json!({"transactions": txs
+                .iter()
+                .map(|(to, data)| json!({"to": to, "data": data, "value": "0"}))
+                .collect::<Vec<_>>()})
+        };
+        let asserter = format!("{ASSERTER:#x}");
+        let other = format!("{:#x}", Address::repeat_byte(0xbb));
+
+        assert!(safe_json_ends_with_assertion(
+            &safe_json(&[(other.clone(), "0x1234"), (asserter.clone(), "0xeafb2ef3")]),
+            ASSERTER
+        ));
+        // The checksummed address the bundles carry.
+        assert!(safe_json_ends_with_assertion(
+            &safe_json(&[(ASSERTER.to_checksum(None), "0xEAFB2EF3")]),
+            ASSERTER
+        ));
+        // Not last, on another contract, another call, or no transactions at all.
+        assert!(!safe_json_ends_with_assertion(
+            &safe_json(&[(asserter.clone(), "0xeafb2ef3"), (other.clone(), "0x1234")]),
+            ASSERTER
+        ));
+        assert!(!safe_json_ends_with_assertion(
+            &safe_json(&[(other, "0xeafb2ef3")]),
+            ASSERTER
+        ));
+        assert!(!safe_json_ends_with_assertion(
+            &safe_json(&[(asserter, "0xeafb2ef300")]),
+            ASSERTER
+        ));
+        assert!(!safe_json_ends_with_assertion(&safe_json(&[]), ASSERTER));
+        assert!(!safe_json_ends_with_assertion(&json!({}), ASSERTER));
     }
 
     #[test]

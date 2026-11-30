@@ -278,17 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           UPGRADE="$(jq -r '.upgrade // empty' "$DEPLOY_BUNDLE_DIR/bundle-metadata.json")"
-          if ! printf '%s' "$UPGRADE" | grep -qE '^[A-Za-z0-9._-]+$' || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
-            echo "::error::bundle names an invalid upgrade '$UPGRADE'"; exit 1
-          fi
-          DESCRIPTOR="l1-contracts/upgrade-envs/$UPGRADE/upgrade.toml"
-          if [ ! -f "$DESCRIPTOR" ]; then
-            echo "::error::this checkout has no $DESCRIPTOR for the bundle's upgrade"; exit 1
-          fi
-          KIND="$(sed -nE 's/^[[:space:]]*prepare[[:space:]]*=[[:space:]]*"([a-z-]+)".*/\1/p' "$DESCRIPTOR" | head -1)"
-          if [ "$KIND" = "prepare-all" ] && grep -qE '^[[:space:]]*verifier_only[[:space:]]*=[[:space:]]*true' "$DESCRIPTOR"; then
-            KIND=verifier-only
-          fi
+          KIND="$(./protocol-ops/target/release/protocol_ops dev upgrade-kind --upgrade "$UPGRADE")"
           echo "Bundle upgrade: $UPGRADE (prepare = $KIND)"
           {
             echo "UPGRADE=$UPGRADE"

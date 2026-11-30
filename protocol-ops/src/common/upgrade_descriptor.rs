@@ -171,6 +171,15 @@ impl UpgradeDescriptor {
         Self::parse(&raw).with_context(|| format!("parse {}", path.display()))
     }
 
+    /// The kind the workflows branch on: `prepare-all`, `verifier-only` or `forge-script`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::PrepareAll => "prepare-all",
+            Self::VerifierOnly => "verifier-only",
+            Self::ForgeScript(_) => "forge-script",
+        }
+    }
+
     fn parse(raw: &str) -> anyhow::Result<Self> {
         let descriptor = match toml::from_str(raw)? {
             RawDescriptor::PrepareAll {
@@ -294,6 +303,18 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
             UpgradeDescriptor::parse("prepare = \"prepare-all\"\nverifier_only = false\n").unwrap(),
             UpgradeDescriptor::PrepareAll
         );
+    }
+
+    #[test]
+    fn names_each_kind() {
+        let kind = |raw: &str| UpgradeDescriptor::parse(raw).unwrap().kind();
+        assert_eq!(kind("prepare = \"prepare-all\"\n"), "prepare-all");
+        // A comment or another spacing does not change the kind.
+        assert_eq!(
+            kind("prepare = \"prepare-all\"\nverifier_only   =  true  # the ZKsync OS verifier\n"),
+            "verifier-only"
+        );
+        assert_eq!(kind(FORGE_SCRIPT), "forge-script");
     }
 
     #[test]
