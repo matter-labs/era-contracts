@@ -30,8 +30,21 @@ struct ChainUpgradeOutput {
     access_control_restriction: Address,
     /// What the upgrade changes about the chain's DA setup, if anything.
     da_move: DaMove,
-    /// Whether the bundle enables L1 transaction filtering after the cut.
-    enable_l1_tx_filtering: bool,
+    /// What the bundle does about L1 transaction filtering after the cut.
+    l1_tx_filtering: L1TxFiltering,
+}
+
+/// What a chain upgrade does about ZKsync OS L1 transaction filtering.
+///
+/// Whether a chain's operator may filter priority transactions is that chain's decision, so
+/// `chain upgrade` has no default for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum L1TxFiltering {
+    /// Enable filtering in the same transaction as the cut.
+    Enable,
+    /// Leave the chain's setting as it is: disabled unless the chain enabled it earlier.
+    Unchanged,
 }
 
 /// The DA half of a chain upgrade: what the same `ChainAdmin.multicall` sets after the cut. The
@@ -69,10 +82,11 @@ struct DaPair {
 /// `--enable-zisk`: it starts with ZiSK enabled, and a chain on a multi-proof
 /// verifier would otherwise need a ZiSK proof for its first v34 batch.
 ///
-/// With `--enable-l1-tx-filtering` the same multicall also enables L1
-/// transaction filtering. The chain's node must produce the new version's
-/// blocks with the same value (`general.chain_config_upgrades` in its config),
-/// or it holds that version's batches.
+/// `--l1-tx-filtering` is always given: `enable` makes the same multicall also
+/// enable L1 transaction filtering, `unchanged` leaves the chain's setting alone.
+/// With `enable`, the chain's node must produce the new version's blocks with
+/// the same value (`general.chain_config_upgrades` in its config), or it holds
+/// that version's batches.
 ///
 /// Pass `--chain-id` to target a single chain. Omit it to loop over every
 /// chain registered on the bridgehub (not with `--da-mode`, which describes one
@@ -124,10 +138,11 @@ pub struct ChainUpgradeArgs {
     #[clap(long, default_value_t = false)]
     pub enable_zisk: bool,
 
-    /// Enable L1 transaction filtering in the same transaction as the cut. The upgrade must land
-    /// on a version that has the setter (v34 or later), or the bundle is refused.
-    #[clap(long, default_value_t = false)]
-    pub enable_l1_tx_filtering: bool,
+    /// What to do about L1 transaction filtering; there is no default. `enable` needs an upgrade
+    /// that lands on a version with the setter (v34 or later), or the bundle is refused. With
+    /// several chains (no `--chain-id`) the choice applies to each of them.
+    #[clap(long, value_enum)]
+    pub l1_tx_filtering: L1TxFiltering,
 
     #[clap(flatten)]
     #[serde(flatten)]
@@ -245,7 +260,16 @@ async fn run_one(
             .map(|c| c.to_string())
             .unwrap_or_else(|| "unchanged".to_string())
     ));
-    if args.enable_l1_tx_filtering {
+    let enable_l1_tx_filtering = args.l1_tx_filtering == L1TxFiltering::Enable;
+    logger::info(format!(
+        "L1 tx filtering after the upgrade: {}",
+        if enable_l1_tx_filtering {
+            "enabled"
+        } else {
+            "unchanged"
+        }
+    ));
+    if enable_l1_tx_filtering {
         logger::warn(
             "The bundle enables L1 tx filtering: the chain's node must list              `l1_tx_filtering_enabled: true` for the new version under              `general.chain_config_upgrades` before the upgrade timestamp",
         );
@@ -275,7 +299,7 @@ async fn run_one(
                 shouldSetDaValidatorPair: da_move.pair.is_some(),
                 shouldSetPubdataContent: da_move.pubdata_content.is_some(),
                 enableZisk: args.enable_zisk,
-                enableL1TxFiltering: args.enable_l1_tx_filtering,
+                enableL1TxFiltering: enable_l1_tx_filtering,
             },
         })
         .with_gas_limit(crate::common::forge::DEFAULT_SCRIPT_GAS_LIMIT)
@@ -297,7 +321,7 @@ async fn run_one(
                 .then_some(sender.address),
             access_control_restriction,
             da_move,
-            enable_l1_tx_filtering: args.enable_l1_tx_filtering,
+            l1_tx_filtering: args.l1_tx_filtering,
         },
     )
     .await?;
@@ -418,4 +442,48 @@ async fn guard_unrecommended_validium_state(
          `--acknowledge-unrecommended-noda` to prepare it anyway"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BRIDGEHUB: &str = "0x00000000000000000000000000000000000000b1";
+
+    fn parse(extra: &[&str]) -> Result<ChainUpgradeArgs, clap::Error> {
+        let mut argv = vec!["upgrade", "--bridgehub", BRIDGEHUB, "--chain-id", "270"];
+        argv.extend_from_slice(extra);
+        ChainUpgradeArgs::try_parse_from(argv)
+    }
+
+    /// Filtering is each chain's decision, so the command has no default for it.
+    #[test]
+    fn l1_tx_filtering_must_be_given() {
+        let error = parse(&[]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+        assert!(error.to_string().contains("--l1-tx-filtering"), "{error}");
+    }
+
+    #[test]
+    fn l1_tx_filtering_is_enable_or_unchanged() {
+        assert_eq!(
+            parse(&["--l1-tx-filtering", "enable"])
+                .unwrap()
+                .l1_tx_filtering,
+            L1TxFiltering::Enable
+        );
+        assert_eq!(
+            parse(&["--l1-tx-filtering", "unchanged"])
+                .unwrap()
+                .l1_tx_filtering,
+            L1TxFiltering::Unchanged
+        );
+        // `choose` is what the workflow's dropdown starts on.
+        for bad in ["choose", "true", "false", "disable", ""] {
+            assert!(parse(&["--l1-tx-filtering", bad]).is_err(), "{bad:?}");
+        }
+    }
 }
