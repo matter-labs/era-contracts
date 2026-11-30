@@ -1,5 +1,5 @@
 # v0.33.2 verifier-only upgrade of the ZKsync OS stage ecosystem — input for
-# deploy-scripts/upgrade/verifier-only/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
+# deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
 #
 # This is the atomic-interop stage ecosystem deployed from release/v0.33.0-atomic-interop on
 # 2026-08-27, NOT the older stage ecosystem `upgrade-envs/v0.33.0-atomic-interop/stage.toml`

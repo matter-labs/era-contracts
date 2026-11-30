@@ -19,7 +19,7 @@ generate / deploy pipeline. `stage3` is not `stage`: `permanent-values/stage.tom
 
 ## What the upgrade does
 
-The script, `deploy-scripts/upgrade/verifier-only/ZKsyncOSVerifierOnlyUpgrade.s.sol`, extends
+The script, `deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol`, extends
 `DefaultCTMUpgrade` and keeps its flow: configuration from `configs/genesis/zksync-os/latest.json`, address
 discovery from the CTM, `deployVerifiers`, the `UpgradeStageValidator` / `GovernanceUpgradeTimer` pair, the
 stage 0/1/2 scaffold, the test calls and the standard output. Stage 1 differs: it registers the new version
