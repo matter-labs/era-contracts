@@ -1,0 +1,46 @@
+name: "Commit and push generated outputs"
+description: >
+  Commits one directory as zksync[bot] and pushes it to a branch, rebasing onto the branch and
+  retrying when another run pushed first. Shared by the workflows that commit generated upgrade
+  outputs. The checkout must hold a token that can push to the branch.
+
+inputs:
+  path:
+    description: "Directory to commit (`git add -A`)."
+    required: true
+  message:
+    description: "Commit subject."
+    required: true
+  body:
+    description: "Commit body."
+    required: false
+    default: ""
+  branch:
+    description: "Branch to push to."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Commit and push
+      shell: bash
+      env:
+        COMMIT_PATH: ${{ inputs.path }}
+        MESSAGE: ${{ inputs.message }}
+        BODY: ${{ inputs.body }}
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        set -euo pipefail
+        git config user.name "zksync[bot]"
+        git config user.email "zksync[bot]@users.noreply.github.com"
+        git add -A -- "$COMMIT_PATH"
+        if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+        git --no-pager diff --cached --stat
+        message=(-m "$MESSAGE")
+        [ -z "$BODY" ] || message+=(-m "$BODY")
+        git commit "${message[@]}"
+        for attempt in 1 2 3 4 5; do
+          git push origin "HEAD:$BRANCH" && exit 0
+          git pull --rebase origin "$BRANCH"
+        done
+        echo "::error::could not push to $BRANCH"; exit 1

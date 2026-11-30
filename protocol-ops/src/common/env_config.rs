@@ -28,6 +28,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use crate::common::paths::resolve_l1_contracts_path;
+use crate::types::L1Network;
 
 /// The release's upgrade: the directory under `upgrade-envs/` that `upgrade-prepare-all`,
 /// PUVT and the generate / replay pipeline (`ecosystem rehearse-upgrade`, `replay-bundle`)
@@ -405,6 +406,17 @@ impl EnvConfig {
         self.permanent.l1_chain_id
     }
 
+    /// The L1 this env settles on, from its `l1_chain_id`.
+    pub fn l1_network(&self) -> anyhow::Result<L1Network> {
+        let chain_id = self.l1_chain_id().with_context(|| {
+            format!(
+                "{} has no l1_chain_id",
+                self.permanent_values_path.display()
+            )
+        })?;
+        L1Network::from_chain_id(chain_id)
+    }
+
     pub fn ownable_proxies(&self) -> &[OwnableProxyEntry] {
         &self.permanent.ownable_proxies
     }
@@ -636,6 +648,18 @@ mod tests {
     /// The generate / replay pipeline's default upgrade and the directory every release
     /// command reads its inputs from and writes its outputs to must name the same upgrade,
     /// or `rehearse-upgrade` would pack one release's inputs under another's output dir.
+    /// Every committed env names the L1 it settles on, which picks the workflows' L1 RPC.
+    #[test]
+    fn every_env_names_its_l1() {
+        let network = |env: &str| EnvConfig::load(env).unwrap().l1_network().unwrap();
+        for env in ["mainnet", "zksync-os-mainnet", "adi"] {
+            assert_eq!(network(env), L1Network::Mainnet, "{env}");
+        }
+        for env in ["stage", "stage3", "testnet", "testnet3"] {
+            assert_eq!(network(env), L1Network::Sepolia, "{env}");
+        }
+    }
+
     #[test]
     fn default_upgrade_is_the_release_env_dir() {
         assert_eq!(UPGRADE_ENV_DIR, format!("upgrade-envs/{DEFAULT_UPGRADE}"));

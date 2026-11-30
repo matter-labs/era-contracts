@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use alloy::eips::BlockId;
 use alloy::hex;
 use alloy::primitives::{Address, U256};
 use alloy::sol_types::SolCall;
@@ -10,15 +11,22 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::call_description::{tagged, Describer, Names};
+use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::governance_calls::decode_calls;
 use crate::common::logger;
+use crate::types::L1Network;
 
 alloy::sol! {
     struct ChainAdminCall {
         address target;
         uint256 value;
         bytes data;
+    }
+
+    #[sol(rpc)]
+    interface ICtmOwner {
+        function owner() external view returns (address);
     }
 
     interface ChainAdminAbi {
@@ -39,15 +47,25 @@ pub struct GovernanceTomlToSimulatorArgs {
     #[clap(long)]
     pub governance_toml: Option<PathBuf>,
 
-    /// Transaction-simulator network name. Defaults to `mainnet` for
-    /// `--env mainnet`, otherwise `sepolia`.
+    /// Transaction-simulator network name. Defaults to `mainnet` for an
+    /// `--env` on L1 mainnet, otherwise `sepolia`.
     #[clap(long)]
     pub network: Option<String>,
 
-    /// Sender to put into every transaction. Defaults to the env's
+    /// Sender to put into every transaction. Defaults to the `owner()` of the
+    /// TOML's `state_transition.chain_type_manager_proxy` when `--l1-rpc-url`
+    /// is set (the governance that sends the stages), otherwise to the env's
     /// `owner_address` from `upgrade-envs/v0.33.0-atomic-interop/<env>.toml`.
     #[clap(long)]
     pub from: Option<Address>,
+
+    /// L1 RPC URL to read the default `--from` from.
+    #[clap(long)]
+    pub l1_rpc_url: Option<String>,
+
+    /// Block to read the default `--from` at (default: latest).
+    #[clap(long, requires = "l1_rpc_url")]
+    pub block: Option<u64>,
 
     /// Optional output JSON path. When omitted, JSON is printed to stdout.
     #[clap(long)]
@@ -84,7 +102,8 @@ pub struct GovernanceTomlToSimulatorArgs {
 
     /// Acknowledge a checked tag that this artifact deliberately does not carry.
     ///
-    /// Emits an empty-calldata `alreadyExecuted` placeholder tagged `<tag>`, which the
+    /// Unless a transaction already carries the tag, emits an empty-calldata
+    /// `alreadyExecuted` placeholder tagged `<tag>`, which the
     /// transaction-simulator records without sending, so its provenance check finds the tag and
     /// the reviewer sees that the work exists elsewhere — for v33 that is the per-chain upgrade,
     /// which `protocol_ops chain upgrade` produces as its own bundle because it needs
@@ -318,20 +337,10 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
     let network = args.network.unwrap_or_else(|| {
         env_cfg
             .as_ref()
-            .filter(|cfg| cfg.is_mainnet())
+            .filter(|cfg| matches!(cfg.l1_network(), Ok(L1Network::Mainnet)))
             .map(|_| "mainnet".to_string())
             .unwrap_or_else(|| "sepolia".to_string())
     });
-
-    let from = match args.from {
-        Some(addr) => addr,
-        None => env_cfg
-            .as_ref()
-            .and_then(|cfg| cfg.owner_address())
-            .ok_or_else(|| {
-                anyhow::anyhow!("--from is required unless --env resolves an owner_address")
-            })?,
-    };
 
     // Resolve manifest path: explicit `--include-manifest` wins; otherwise
     // auto-discover. Normally prefer the committed `<env-out>/sim-inputs/manifest.json`
@@ -359,6 +368,18 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             .with_context(|| format!("failed to read {}", governance_toml.display()))?,
     )
     .with_context(|| format!("failed to parse {}", governance_toml.display()))?;
+    let from = match (args.from, &args.l1_rpc_url) {
+        (Some(addr), _) => addr,
+        (None, Some(l1_rpc_url)) => ctm_owner(&ecosystem, l1_rpc_url, args.block).await?,
+        (None, None) => env_cfg
+            .as_ref()
+            .and_then(|cfg| cfg.owner_address())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--from is required unless --l1-rpc-url is set or --env resolves an owner_address"
+                )
+            })?,
+    };
     let mut names = env_cfg.as_ref().map(Names::from_env).unwrap_or_default();
     names.add_ecosystem_toml(&ecosystem);
     let mut describer = Describer::new(
@@ -431,6 +452,10 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
     // well-formed without naming a contract it does not touch.
     for tag in &args.acks {
         let tag = tag.trim_start_matches("ack_");
+        if transactions.iter().any(|tx| tx.tag == tag) {
+            logger::info(format!("{tag} is in the artifact: no placeholder"));
+            continue;
+        }
         logger::info(format!("Acknowledging absent tag {tag}"));
         transactions.push(SimulatorTransaction {
             description: format!(
@@ -566,6 +591,28 @@ fn write_sim_inputs(
         out_dir.display()
     ));
     Ok(())
+}
+
+/// `owner()` of the governance TOML's `state_transition.chain_type_manager_proxy`: the governance
+/// that sends the stages, a ProtocolUpgradeHandler or a legacy Governance.
+async fn ctm_owner(
+    ecosystem: &toml::Table,
+    l1_rpc_url: &str,
+    block: Option<u64>,
+) -> anyhow::Result<Address> {
+    let ctm: Address = ecosystem
+        .get("state_transition")
+        .and_then(|section| section.get("chain_type_manager_proxy"))
+        .and_then(|value| value.as_str())
+        .context("the governance TOML has no state_transition.chain_type_manager_proxy")?
+        .parse()
+        .context("state_transition.chain_type_manager_proxy is not an address")?;
+    ICtmOwner::new(ctm, get_provider(l1_rpc_url)?)
+        .owner()
+        .block(block.map_or(BlockId::latest(), BlockId::number))
+        .call()
+        .await
+        .with_context(|| format!("CTM {ctm:#x} owner()"))
 }
 
 /// Args for `ecosystem manifest-to-simulator`.

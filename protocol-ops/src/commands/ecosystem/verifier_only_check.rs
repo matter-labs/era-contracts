@@ -677,7 +677,7 @@ async fn generate_missing_chain_bundles(
 }
 
 /// The numeric subdirectories of `chain_bundles`, sorted.
-fn committed_chain_ids(chain_bundles: &Path) -> anyhow::Result<Vec<u64>> {
+pub(crate) fn committed_chain_ids(chain_bundles: &Path) -> anyhow::Result<Vec<u64>> {
     if !chain_bundles.is_dir() {
         return Ok(Vec::new());
     }
@@ -855,7 +855,7 @@ async fn send(
     Ok(())
 }
 
-fn read_toml(path: &Path) -> anyhow::Result<toml::Table> {
+pub(crate) fn read_toml(path: &Path) -> anyhow::Result<toml::Table> {
     let raw = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))
 }
@@ -884,7 +884,7 @@ fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {
         .with_context(|| format!("{path} is not an address"))
 }
 
-fn uint(table: &toml::Table, path: &str) -> anyhow::Result<U256> {
+pub(crate) fn uint(table: &toml::Table, path: &str) -> anyhow::Result<U256> {
     match lookup(table, path)? {
         toml::Value::Integer(n) => Ok(U256::from(
             u64::try_from(*n).with_context(|| format!("{path} is negative"))?,

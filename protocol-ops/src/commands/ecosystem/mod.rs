@@ -26,6 +26,7 @@ use crate::{
 
 pub mod broadcast;
 pub mod bundle;
+pub mod chain_upgrade_scenarios;
 pub mod init;
 pub mod new_gateway_prepare;
 pub mod simulator;
@@ -97,6 +98,10 @@ pub enum EcosystemCommands {
     /// Mark the transactions of a transaction-simulator scenario that already ran on L1.
     #[command(name = "sync-already-executed")]
     SyncAlreadyExecuted(sync_executed::SyncAlreadyExecutedArgs),
+
+    /// Write a transaction-simulator scenario for every chain's upgrade bundles in a directory.
+    #[command(name = "chain-upgrade-scenarios")]
+    ChainUpgradeScenarios(chain_upgrade_scenarios::ChainUpgradeScenariosArgs),
 }
 
 pub async fn run(args: EcosystemCommands) -> anyhow::Result<()> {
@@ -116,5 +121,6 @@ pub async fn run(args: EcosystemCommands) -> anyhow::Result<()> {
         EcosystemCommands::ListCtms(args) => upgrade::run_list_ctms(args).await,
         EcosystemCommands::GovernanceTomlToSimulator(args) => simulator::run(args).await,
         EcosystemCommands::SyncAlreadyExecuted(args) => sync_executed::run(args).await,
+        EcosystemCommands::ChainUpgradeScenarios(args) => chain_upgrade_scenarios::run(args).await,
     }
 }
