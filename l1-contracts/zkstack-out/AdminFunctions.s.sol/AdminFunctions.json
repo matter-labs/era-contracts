@@ -969,6 +969,11 @@
             "name": "enableZisk",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "enableL1TxFiltering",
+            "type": "bool",
+            "internalType": "bool"
           }
         ]
       }

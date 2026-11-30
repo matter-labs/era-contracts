@@ -528,6 +528,8 @@ export async function runChainUpgradesAndRelayL2(params: {
       String(chain.chainId),
       "--l1-rpc-url",
       l1Chain.rpcUrl,
+      "--l1-tx-filtering",
+      "unchanged",
       "--out",
       chainOutDir,
     ]);
@@ -642,6 +644,8 @@ export async function runChainUpgradesPerCtm(params: {
           String(chain.chainId),
           "--l1-rpc-url",
           l1Chain.rpcUrl,
+          "--l1-tx-filtering",
+          "unchanged",
           "--out",
           chainOutDir,
         ]);

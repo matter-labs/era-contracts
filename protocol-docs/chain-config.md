@@ -97,6 +97,10 @@ historical bytes are not part of the current-contract artifact regeneration.
 Filtering is disabled by default, including for chains deployed before the storage
 field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering`; the current
 value is exposed by `isZKsyncOSL1TxFilteringEnabled`.
+`AdminFunctions.setZKsyncOSL1TxFiltering` prepares or sends the corresponding admin call.
+`protocol_ops chain upgrade` takes the choice as a required `--l1-tx-filtering`: `enable` adds the
+call to the upgrade's `ChainAdmin.multicall`, after the diamond cut, and `unchanged` leaves the
+chain's setting alone.
 
 When enabled, the operator's transaction validator applies its begin/finish hooks
 to priority transactions. A rejected transaction must still be processed and
