@@ -1,5 +1,5 @@
 # v0.33.2 verifier-only upgrade of the ZKsync OS testnet ecosystem — input for
-# deploy-scripts/upgrade/verifier-only/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
+# deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
 #
 # The public ZKsync OS testnet on Sepolia (`upgrade-envs/permanent-values/testnet.toml`). Its CTMs and the
 # ChainAssetHandler are owned by the ProtocolUpgradeHandler 0x803e5E7a…, so governance runs through the

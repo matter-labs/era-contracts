@@ -1,5 +1,5 @@
 # v0.33.2 verifier-only upgrade of the ZKsync OS mainnet ecosystem — input for
-# deploy-scripts/upgrade/verifier-only/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
+# deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
 #
 # The ZKsync OS ecosystem on Ethereum mainnet (`upgrade-envs/permanent-values/zksync-os-mainnet.toml`). The CTM
 # and the ChainAssetHandler are owned by a `Governance` contract (0x3d678383…, minDelay 0), itself owned by the

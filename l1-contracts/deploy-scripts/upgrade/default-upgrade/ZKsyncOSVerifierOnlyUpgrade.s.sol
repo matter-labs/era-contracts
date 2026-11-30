@@ -24,9 +24,9 @@ import {StateTransitionDeployedAddresses} from "../../utils/Types.sol";
 import {Utils} from "../../utils/Utils.sol";
 import {GetDiamondCutData} from "../../utils/GetDiamondCutData.sol";
 import {CTMContract, DeployCTML1OrGateway} from "../../ctm/DeployCTML1OrGateway.sol";
-import {DefaultCTMUpgrade} from "../default-upgrade/DefaultCTMUpgrade.s.sol";
-import {UpgradeHelperLib} from "../default-upgrade/UpgradeHelperLib.sol";
-import {UpgradeUtils} from "../default-upgrade/UpgradeUtils.sol";
+import {DefaultCTMUpgrade} from "./DefaultCTMUpgrade.s.sol";
+import {UpgradeHelperLib} from "./UpgradeHelperLib.sol";
+import {UpgradeUtils} from "./UpgradeUtils.sol";
 
 /// @dev `Governance.minDelay()` is not part of {IGovernance}.
 interface IGovernanceMinDelay {

@@ -56,7 +56,7 @@ enum RawDescriptor {
 
 /// The prepare script of a verifier-only upgrade, relative to `l1-contracts/`.
 pub const VERIFIER_ONLY_SCRIPT: &str =
-    "deploy-scripts/upgrade/verifier-only/ZKsyncOSVerifierOnlyUpgrade.s.sol:ZKsyncOSVerifierOnlyUpgrade";
+    "deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol:ZKsyncOSVerifierOnlyUpgrade";
 
 /// `upgrade-envs/<upgrade>/<env>.toml`, the verifier-only prepare's input.
 pub fn verifier_only_input(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> {
