@@ -26,6 +26,7 @@ const KNOWN_FUNCTIONS: &[&str] = &[
     "upgradeChainFromVersion(address,uint256,((address,uint8,bool,bytes4[])[],address,bytes))",
     "upgradeChainFromVersion(uint256,((address,uint8,bool,bytes4[])[],address,bytes))",
     "setProofSystemStatus(uint8,bool)",
+    "setZKsyncOSL1TxFiltering(bool)",
     // ChainTypeManager
     "setNewVersionUpgrade(((address,uint8,bool,bytes4[])[],address,bytes),uint256,uint256,uint256,address)",
     "setChainCreationParams((address,bytes32,uint64,bytes32,((address,uint8,bool,bytes4[])[],address,bytes),bytes))",
@@ -162,6 +163,13 @@ pub(super) fn annotation(data: &[u8]) -> Option<String> {
             let enabled = matches!(args.get(1), Some(DynSolValue::Bool(true)));
             Some(format!(
                 "{system} {}",
+                if enabled { "enabled" } else { "disabled" }
+            ))
+        }
+        "setZKsyncOSL1TxFiltering" => {
+            let enabled = matches!(args.first(), Some(DynSolValue::Bool(true)));
+            Some(format!(
+                "L1 tx filtering {}",
                 if enabled { "enabled" } else { "disabled" }
             ))
         }

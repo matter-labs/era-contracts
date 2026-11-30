@@ -22,6 +22,7 @@ alloy::sol! {
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
     function setProofSystemStatus(uint8 _proofSystem, bool _enabled);
+    function setZKsyncOSL1TxFiltering(bool _enabled);
 }
 
 /// The v0.33.0 stage upgrade: the committed emergency proposal and its runbook.
@@ -717,6 +718,24 @@ fn proof_system_switches_name_the_system_and_the_state() {
     assert_eq!(
         decode::annotation(&enable_other).as_deref(),
         Some("proof system 1 enabled")
+    );
+}
+
+#[test]
+fn l1_tx_filtering_switch_names_the_state() {
+    let enable = setZKsyncOSL1TxFilteringCall { _enabled: true }.abi_encode();
+    assert_eq!(
+        decode::call_display(&enable),
+        "`setZKsyncOSL1TxFiltering(bool)`"
+    );
+    assert_eq!(
+        decode::annotation(&enable).as_deref(),
+        Some("L1 tx filtering enabled")
+    );
+    let disable = setZKsyncOSL1TxFilteringCall { _enabled: false }.abi_encode();
+    assert_eq!(
+        decode::annotation(&disable).as_deref(),
+        Some("L1 tx filtering disabled")
     );
 }
 

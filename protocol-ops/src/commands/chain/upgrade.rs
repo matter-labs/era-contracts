@@ -30,6 +30,8 @@ struct ChainUpgradeOutput {
     access_control_restriction: Address,
     /// What the upgrade changes about the chain's DA setup, if anything.
     da_move: DaMove,
+    /// Whether the bundle enables L1 transaction filtering after the cut.
+    enable_l1_tx_filtering: bool,
 }
 
 /// The DA half of a chain upgrade: what the same `ChainAdmin.multicall` sets after the cut. The
@@ -66,6 +68,11 @@ struct DaPair {
 /// A chain entering v34 also gets ZiSK disabled in the same multicall, unless
 /// `--enable-zisk`: it starts with ZiSK enabled, and a chain on a multi-proof
 /// verifier would otherwise need a ZiSK proof for its first v34 batch.
+///
+/// With `--enable-l1-tx-filtering` the same multicall also enables L1
+/// transaction filtering. The chain's node must produce the new version's
+/// blocks with the same value (`general.chain_config_upgrades` in its config),
+/// or it holds that version's batches.
 ///
 /// Pass `--chain-id` to target a single chain. Omit it to loop over every
 /// chain registered on the bridgehub (not with `--da-mode`, which describes one
@@ -116,6 +123,11 @@ pub struct ChainUpgradeArgs {
     /// ZiSK in the same transaction as the cut. Upgrades that start at v34 or later never touch it.
     #[clap(long, default_value_t = false)]
     pub enable_zisk: bool,
+
+    /// Enable L1 transaction filtering in the same transaction as the cut. The upgrade must land
+    /// on a version that has the setter (v34 or later), or the bundle is refused.
+    #[clap(long, default_value_t = false)]
+    pub enable_l1_tx_filtering: bool,
 
     #[clap(flatten)]
     #[serde(flatten)]
@@ -233,6 +245,11 @@ async fn run_one(
             .map(|c| c.to_string())
             .unwrap_or_else(|| "unchanged".to_string())
     ));
+    if args.enable_l1_tx_filtering {
+        logger::warn(
+            "The bundle enables L1 tx filtering: the chain's node must list              `l1_tx_filtering_enabled: true` for the new version under              `general.chain_config_upgrades` before the upgrade timestamp",
+        );
+    }
 
     // `--broadcast` against the anvil fork (applied inside the helper). In this
     // mode the target RPC is the anvil fork, so "broadcast" produces no
@@ -258,6 +275,7 @@ async fn run_one(
                 shouldSetDaValidatorPair: da_move.pair.is_some(),
                 shouldSetPubdataContent: da_move.pubdata_content.is_some(),
                 enableZisk: args.enable_zisk,
+                enableL1TxFiltering: args.enable_l1_tx_filtering,
             },
         })
         .with_gas_limit(crate::common::forge::DEFAULT_SCRIPT_GAS_LIMIT)
@@ -279,6 +297,7 @@ async fn run_one(
                 .then_some(sender.address),
             access_control_restriction,
             da_move,
+            enable_l1_tx_filtering: args.enable_l1_tx_filtering,
         },
     )
     .await?;

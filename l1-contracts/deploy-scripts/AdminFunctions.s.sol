@@ -720,6 +720,13 @@ contract AdminFunctions is Script, IAdminFunctions {
         if (shouldDisableZisk) {
             ++callCount;
         }
+        if (_params.enableL1TxFiltering) {
+            require(
+                _hasSelectorAfterCut(chain, diamondCut, IAdmin.setZKsyncOSL1TxFiltering.selector),
+                "AdminFunctions: the upgrade does not install the L1 tx filtering setter"
+            );
+            ++callCount;
+        }
         Call[] memory calls = new Call[](callCount);
         uint256 next;
         calls[next++] = Call({target: _chainAddress, value: 0, data: upgradeCall});
@@ -754,6 +761,16 @@ contract AdminFunctions is Script, IAdminFunctions {
                 data: abi.encodeCall(IAdmin.setProofSystemStatus, (ProofSystem.Zisk, false))
             });
         }
+        // After the cut, which installs the setter; in the same transaction, so every batch of the new
+        // version commits under the config the node produced its blocks with.
+        if (_params.enableL1TxFiltering) {
+            console.log("AdminFunctions: enabling L1 tx filtering");
+            calls[next++] = Call({
+                target: _chainAddress,
+                value: 0,
+                data: abi.encodeCall(IAdmin.setZKsyncOSL1TxFiltering, (true))
+            });
+        }
 
         Utils.adminExecuteCalls(_params.adminAddr, _params.accessControlRestriction, calls);
 
@@ -776,6 +793,30 @@ contract AdminFunctions is Script, IAdminFunctions {
         if (_enableZisk || _chain.facetAddress(setter) != address(0)) {
             return false;
         }
+        return _cutAddsSelector(_diamondCut, setter);
+    }
+
+    /// @notice Whether the chain exposes `_selector` once the cut is applied: the cut adds it, or the
+    ///         chain already has it.
+    /// @dev Keyed on the cut for the same reason as {_shouldDisableZisk}.
+    /// @param _chain The chain being upgraded.
+    /// @param _diamondCut The cut the upgrade applies.
+    /// @param _selector The selector to look for.
+    function _hasSelectorAfterCut(
+        IZKChain _chain,
+        Diamond.DiamondCutData memory _diamondCut,
+        bytes4 _selector
+    ) internal view returns (bool) {
+        return _cutAddsSelector(_diamondCut, _selector) || _chain.facetAddress(_selector) != address(0);
+    }
+
+    /// @notice Whether the cut adds `_selector`.
+    /// @param _diamondCut The cut the upgrade applies.
+    /// @param _selector The selector to look for.
+    function _cutAddsSelector(
+        Diamond.DiamondCutData memory _diamondCut,
+        bytes4 _selector
+    ) internal pure returns (bool) {
         uint256 facetCutsLength = _diamondCut.facetCuts.length;
         for (uint256 i = 0; i < facetCutsLength; ++i) {
             Diamond.FacetCut memory facetCut = _diamondCut.facetCuts[i];
@@ -784,7 +825,7 @@ contract AdminFunctions is Script, IAdminFunctions {
             }
             uint256 selectorsLength = facetCut.selectors.length;
             for (uint256 j = 0; j < selectorsLength; ++j) {
-                if (facetCut.selectors[j] == setter) {
+                if (facetCut.selectors[j] == _selector) {
                     return true;
                 }
             }

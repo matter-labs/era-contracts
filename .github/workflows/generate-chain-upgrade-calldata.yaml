@@ -25,6 +25,11 @@ on:
         required: false
         type: string
         default: "0x0000000000000000000000000000000000000000"
+      enable_l1_tx_filtering:
+        description: "Enable L1 tx filtering in the upgrade transaction (v34+). The chain's node must be configured with the same value for the new version"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,12 +49,17 @@ jobs:
       - name: Run chain upgrade
         run: |
           mkdir -p "$WORK_DIR"
+          extra_args=()
+          if [ "${{ inputs.enable_l1_tx_filtering }}" = "true" ]; then
+            extra_args+=(--enable-l1-tx-filtering)
+          fi
           bash protocol-ops.sh --tag "${{ inputs.protocol_ops_tag }}" \
             chain upgrade \
             --l1-rpc-url                 "${{ inputs.l1_rpc_url }}" \
             --env                        "${{ inputs.environment }}" \
             --chain-id                   "${{ inputs.chain_id }}" \
             --access-control-restriction "${{ inputs.access_control_restriction }}" \
+            "${extra_args[@]}" \
             --out /contracts/work/safe
       - uses: actions/upload-artifact@v4
         with:
