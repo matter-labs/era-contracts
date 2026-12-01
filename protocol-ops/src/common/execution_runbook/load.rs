@@ -374,7 +374,9 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
             "bundle file {:?} must be a file name next to the manifest",
             bundle.file
         );
+        // A symlink's own history is not its target's: link the file that is read.
         let path = manifest_dir.join(&bundle.file);
+        let path = fs::canonicalize(&path).with_context(|| format!("read {}", path.display()))?;
         let file: SafeBatchFile = serde_json::from_str(
             &fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
         )

@@ -535,45 +535,68 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
     if tags.is_empty() {
         return None;
     }
-    // Each CTM ends at the last version the txs set for it.
-    let mut checks: Vec<(Address, &str)> = Vec::new();
+    // Each CTM ends at the last version the txs set for it, the only one `cast` can confirm.
+    let mut checks: Vec<&ReleaseTag> = Vec::new();
     for tag in &tags {
-        match checks.iter_mut().find(|(ctm, _)| *ctm == tag.ctm) {
-            Some(check) => check.1 = &tag.version,
-            None => checks.push((tag.ctm, &tag.version)),
+        match checks.iter_mut().find(|check| check.ctm == tag.ctm) {
+            Some(check) => *check = tag,
+            None => checks.push(tag),
         }
     }
     let mut names: Vec<&str> = Vec::new();
+    for check in &checks {
+        if !names.contains(&check.name.as_str()) {
+            names.push(&check.name);
+        }
+    }
+    let mut skipped: Vec<&str> = Vec::new();
     for tag in &tags {
-        if !names.contains(&tag.name.as_str()) {
-            names.push(&tag.name);
+        if !names.contains(&tag.name.as_str()) && !skipped.contains(&tag.name.as_str()) {
+            skipped.push(&tag.name);
         }
     }
     let listed: Vec<String> = names.iter().map(code).collect();
-    let expected: Vec<String> = checks.iter().map(|(_, version)| code(version)).collect();
+    let expected: Vec<String> = checks.iter().map(|check| code(&check.version)).collect();
     let paths: Vec<String> = tx_list_paths(runbook).into_iter().map(shell_word).collect();
     let paths = paths.join(" ");
     let mut show: Vec<String> = checks
         .iter()
-        .map(|(ctm, _)| {
+        .map(|check| {
             format!(
                 "cast call {} 'getSemverProtocolVersion()(uint32,uint32,uint32)' \
                  --rpc-url \"$L1_RPC_URL\" | paste -sd. -",
-                ctm.to_checksum(None)
+                check.ctm.to_checksum(None)
             )
         })
         .collect();
     show.push("git fetch origin --tags".to_string());
-    show.push(format!("git log -1 --format='%h %s' -- {paths}"));
+    // File names are not glob patterns.
+    show.push(format!(
+        "git --literal-pathspecs log -1 --format='%h %s' -- {paths}"
+    ));
     let commands: Vec<String> = names
         .iter()
         .map(|tag| {
             format!(
-                "git tag -a {tag} -m {tag} \"$(git log -1 --format=%H -- {paths})\" && \
+                "git tag -a {tag} -m {tag} \
+                 \"$(git --literal-pathspecs log -1 --format=%H -- {paths})\" && \
                  git push origin refs/tags/{tag}"
             )
         })
         .collect();
+    let skipped = match skipped.as_slice() {
+        [] => String::new(),
+        [version] => format!(
+            " {} is not tagged here: the txs set a later version on the same CTM, so `cast` \
+             cannot show that it ran.",
+            code(version)
+        ),
+        _ => format!(
+            " {} are not tagged here: the txs set a later version on the same CTM, so `cast` \
+             cannot show that they ran.",
+            skipped.iter().map(code).collect::<Vec<_>>().join(" and ")
+        ),
+    };
     let (ctms, must_print) = match expected.as_slice() {
         [version] => (
             "the CTM reports its new version",
@@ -595,8 +618,8 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
         "## After the last tx: tag the release\n\n\
          Once tx {} is mined and {ctms}, and with the go-ahead from the release owner, tag {} on \
          the commit that produced these txs, as `docs/release-tags.md` requires. A mined tx is \
-         not enough: a call that a non-atomic multicall runs can fail without reverting the tx. \
-         Run this from this directory, on the up-to-date branch this runbook was merged to, with \
+         not enough: a call that a non-atomic multicall runs can fail without reverting the tx.\
+         {skipped} Run this from this directory, on the up-to-date branch this runbook was merged to, with \
          `L1_RPC_URL` set to an RPC of {}. {must_print}, else do not tag; `git log` shows the \
          commit that last changed [{}]({}){files}:\n\n```bash\n{}\n```\n\n\
          If that commit only brought the list in from another branch (a merge of that branch), \

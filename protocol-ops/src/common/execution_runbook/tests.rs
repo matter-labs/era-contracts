@@ -703,11 +703,11 @@ fn version_upgrades_end_with_the_release_tag_step() {
          ```bash\ncast call 0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b \
          'getSemverProtocolVersion()(uint32,uint32,uint32)' --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
          git fetch origin --tags\n\
-         git log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
+         git --literal-pathspecs log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
     ));
     assert!(markdown.ends_with(
         "```bash\ngit tag -a era-v0.33.0 -m era-v0.33.0 \
-         \"$(git log -1 --format=%H -- ./emergency-upgrade-board.json)\" && \
+         \"$(git --literal-pathspecs log -1 --format=%H -- ./emergency-upgrade-board.json)\" && \
          git push origin refs/tags/era-v0.33.0\n```\n"
     ));
     assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
@@ -851,7 +851,7 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
     let markdown = render(&load(&path, &out, &options).unwrap());
     assert!(markdown.contains(
         "Once tx 1 is mined and each CTM reports its new version, and with the go-ahead from the \
-         release owner, tag `v0.34.1` and `v0.34.2` on the commit"
+         release owner, tag `v0.34.2` and `v0.34.1` on the commit"
     ));
     assert!(markdown.contains(
         "A mined tx is not enough: a call that a non-atomic multicall runs can fail without \
@@ -868,6 +868,73 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
     )));
     assert!(markdown.find("cast call").unwrap() < markdown.find("git tag -a").unwrap());
     assert_eq!(markdown.matches("git tag -a v0.34.1 ").count(), 1);
+}
+
+/// `cast` shows only the version a CTM ends at: one set before it may have failed in a
+/// non-atomic multicall while a later call skipped past it, so it gets no tag command.
+#[test]
+fn versions_a_ctm_moves_past_are_not_tagged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transaction-simulator.json");
+    let out = dir.path().join(RUNBOOK_FILE);
+    // `v0.34.<old>` to `v0.34.<new>` on the fixture CTM.
+    let patch = |old: u64, new: u64| {
+        createNewVerifierOnlyUpgradeCall {
+            _oldProtocolVersion: U256::from(146_028_888_064u64 + old),
+            _oldProtocolVersionDeadline: U256::MAX,
+            _newProtocolVersion: U256::from(146_028_888_064u64 + new),
+            _verifier: OWNER_A,
+        }
+        .abi_encode()
+    };
+    let multicall = multicallCall {
+        _calls: vec![Call {
+            target: CTM,
+            value: U256::ZERO,
+            data: patch(0, 1).into(),
+        }],
+        _requireSuccess: false,
+    }
+    .abi_encode();
+    let tx = |to: Address, data: &[u8]| {
+        serde_json::json!({ "description": "upgrade", "network": "sepolia",
+            "from": format!("{OWNER_A:#x}"), "to": format!("{to:#x}"), "data": hex_of(data), "value": "0" })
+    };
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, true)].into(),
+        ..Default::default()
+    };
+
+    write(
+        &path,
+        &serde_json::json!([tx(CHAIN_ADMIN, &multicall), tx(CTM, &patch(0, 2))]).to_string(),
+    );
+    let markdown = render(&load(&path, &out, &options).unwrap());
+    assert!(markdown.contains("tag `v0.34.2` on the commit"));
+    assert!(markdown.contains(
+        "without reverting the tx. `v0.34.1` is not tagged here: the txs set a later version on \
+         the same CTM, so `cast` cannot show that it ran. Run this from this directory"
+    ));
+    assert!(markdown.contains("`cast` must print `0.34.2`, else do not tag;"));
+    assert!(markdown.contains("git tag -a v0.34.2 "));
+    assert!(!markdown.contains("git tag -a v0.34.1 "));
+
+    write(
+        &path,
+        &serde_json::json!([
+            tx(CHAIN_ADMIN, &multicall),
+            tx(CTM, &patch(0, 2)),
+            tx(CTM, &patch(2, 3)),
+        ])
+        .to_string(),
+    );
+    let markdown = render(&load(&path, &out, &options).unwrap());
+    assert!(markdown.contains("tag `v0.34.3` on the commit"));
+    assert!(markdown.contains(
+        "`v0.34.1` and `v0.34.2` are not tagged here: the txs set a later version on the same \
+         CTM, so `cast` cannot show that they ran."
+    ));
+    assert_eq!(markdown.matches("git tag -a ").count(), 1);
 }
 
 /// A Safe bundle's calldata is in its Safe Transaction Builder files, so those are in the
@@ -900,9 +967,12 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
         "[`sim-inputs/manifest.json`](./sim-inputs/manifest.json) or a Safe Transaction Builder \
          file it lists:"
     ));
-    assert!(markdown.contains(&format!("git log -1 --format='%h %s' -- {paths}\n")));
     assert!(markdown.contains(&format!(
-        "git tag -a era-v0.34.1 -m era-v0.34.1 \"$(git log -1 --format=%H -- {paths})\" && \
+        "git --literal-pathspecs log -1 --format='%h %s' -- {paths}\n"
+    )));
+    assert!(markdown.contains(&format!(
+        "git tag -a era-v0.34.1 -m era-v0.34.1 \
+         \"$(git --literal-pathspecs log -1 --format=%H -- {paths})\" && \
          git push origin refs/tags/era-v0.34.1\n"
     )));
 }
@@ -934,9 +1004,11 @@ fn tag_commands_quote_the_file_names() {
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let pathspec = markdown
         .lines()
-        .find_map(|line| line.strip_prefix("git log -1 --format='%h %s' -- "))
+        .find_map(|line| line.strip_prefix("git --literal-pathspecs log -1 --format='%h %s' -- "))
         .unwrap();
-    assert!(markdown.contains(&format!("\"$(git log -1 --format=%H -- {pathspec})\" && ")));
+    assert!(markdown.contains(&format!(
+        "\"$(git --literal-pathspecs log -1 --format=%H -- {pathspec})\" && "
+    )));
     let words = std::process::Command::new("sh")
         .arg("-c")
         .arg(format!("printf '%s\\n' {pathspec}"))
@@ -948,6 +1020,87 @@ fn tag_commands_quote_the_file_names() {
         format!("./sim-inputs/manifest.json\n./sim-inputs/{name}\n")
     );
     assert!(!dir.path().join("INJECTED").exists());
+}
+
+/// The commands find the commit that last changed the bytes the runbook read: a bundle file name
+/// is not a pattern (`01_[a]` must not match a later `01_a`), and a symlinked bundle file is
+/// looked up as the file it points to.
+#[cfg(unix)]
+#[test]
+fn tag_commands_find_the_last_change_to_the_files_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    let run = |program: &str, args: &[&str]| {
+        let output = std::process::Command::new(program)
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{program} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let commit = |message: &str| {
+        run("git", &["add", "-A"]);
+        run(
+            "git",
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    let calldata = |byte: u8| safe_file(&[(GOVERNANCE, U256::ZERO, vec![byte])]);
+    write(
+        &bundles.join("01_[a].safe.json"),
+        &safe_file(&[(CTM, U256::ZERO, verifier_only_upgrade())]),
+    );
+    write(&bundles.join("02_target.safe.json"), &calldata(1));
+    std::os::unix::fs::symlink("02_target.safe.json", bundles.join("02_alias.safe.json")).unwrap();
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": "01_[a].safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
+                { "index": 2, "file": "02_alias.safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
+            ],
+        })
+        .to_string(),
+    );
+    run("git", &["init", "-q"]);
+    commit("bundles");
+    write(&bundles.join("02_target.safe.json"), &calldata(2));
+    commit("calldata behind the symlink");
+    let expected = run("git", &["rev-parse", "HEAD"]);
+    write(&bundles.join("01_a.safe.json"), "{}");
+    commit("a file the pattern 01_[a] matches");
+
+    let out = default_runbook_path(&bundles).unwrap();
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, true)].into(),
+        ..Default::default()
+    };
+    let markdown = render(&load(&bundles, &out, &options).unwrap());
+    let show = markdown
+        .lines()
+        .find(|line| line.starts_with("git --literal-pathspecs log -1 --format='%h %s' -- "))
+        .unwrap();
+    assert!(run("sh", &["-c", show]).ends_with(" calldata behind the symlink\n"));
+    let lookup = markdown
+        .lines()
+        .find_map(|line| line.split("\"$(").nth(1)?.split(")\" && ").next())
+        .unwrap();
+    assert_eq!(run("sh", &["-c", lookup]), expected);
 }
 
 #[test]
