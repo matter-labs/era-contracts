@@ -159,7 +159,7 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
         source_link,
         source_digests: loaded.source_digests,
         source_in_same_dir: input.parent() == Some(runbook_dir.as_path()),
-        source_checkout_path: checkout_path(&input)?,
+        source_checkout_path: checkout_path(&input),
         chain_id,
         env,
         source: loaded.source,
@@ -618,23 +618,17 @@ fn infer_upgrade_and_env(path: &Path) -> (Option<String>, Option<String>) {
         .unwrap_or((None, None))
 }
 
-/// A `./`- or `../`-prefixed POSIX path from `from_dir` to `target` (both canonical).
 /// `path` relative to the root of the git checkout around it.
-fn checkout_path(path: &Path) -> anyhow::Result<Option<String>> {
-    let Some(root) = path
+fn checkout_path(path: &Path) -> Option<String> {
+    let root = path
         .ancestors()
         .skip(1)
-        .find(|dir| dir.join(".git").exists())
-    else {
-        return Ok(None);
-    };
-    Ok(Some(
-        relative_link(root, path)?
-            .trim_start_matches("./")
-            .to_string(),
-    ))
+        .find(|dir| dir.join(".git").exists())?;
+    let link = relative_link(root, path).ok()?;
+    Some(link.trim_start_matches("./").to_string())
 }
 
+/// A `./`- or `../`-prefixed POSIX path from `from_dir` to `target` (both canonical).
 pub(super) fn relative_link(from_dir: &Path, target: &Path) -> anyhow::Result<String> {
     let from: Vec<Component> = from_dir.components().collect();
     let to: Vec<Component> = target.components().collect();

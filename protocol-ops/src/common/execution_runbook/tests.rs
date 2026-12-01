@@ -733,14 +733,22 @@ fn version_upgrades_end_with_the_release_tag_step() {
         "```bash\ncast call 0x73Bee414c6e006525F3CcEedf6d8004C0370502e \
          'getSemverProtocolVersion()(uint32,uint32,uint32)' --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
          git fetch origin --tags\n\
-         git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ./emergency-upgrade-board.json\n```"
+         git --no-replace-objects --literal-pathspecs log --no-show-signature -1 --format='%H %s' -- ./emergency-upgrade-board.json\n```"
+    ));
+    assert!(markdown.contains("Run the block in a full clone, in Bash with `shasum` available."));
+    // A signed commit's `gpg:` lines would otherwise precede the SHA when `log.showSignature` is set.
+    assert!(markdown.contains(
+        "test \"$(git --literal-pathspecs log --no-show-signature -1 --format=%H \"$release_commit\" \
+         -- ./emergency-upgrade-board.json)\" = \"$release_commit\" ||"
     ));
     assert!(markdown.contains("git tag -a v0.33.0 -m v0.33.0 \"$release_commit\""));
-    assert!(markdown.contains(
-        "  exit \"$tag_status\"\n)\n```\n\nIf `git tag` stops with `already exists`, run \
-         `git ls-remote origin refs/tags/<tag>`."
+    assert!(markdown.ends_with(
+        "  exit \"$tag_status\"\n)\n```\n\nIf `git tag` stops with `already exists`, \
+         `git rev-parse <tag>^{commit}` must print the reviewed SHA, else stop and tell the \
+         release owner. Then, when `git ls-remote origin refs/tags/<tag>` lists the tag, the \
+         release is already tagged: there is nothing to do. When it prints nothing, an earlier \
+         push failed: run `git push origin refs/tags/<tag>`.\n"
     ));
-    assert!(markdown.ends_with("then run `git push origin refs/tags/<tag>`.\n"));
     assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
 }
 
@@ -964,12 +972,13 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
     let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let paths = "./01_a.safe.json ./manifest.json";
-    assert!(markdown.contains(
-        "In your era-contracts checkout, start in the directory containing \
-         [`sim-inputs/manifest.json`](./sim-inputs/manifest.json)."
-    ));
+    // Outside a checkout the text is the link; a checkout above the temp dir prefixes its path.
+    assert!(
+        markdown.contains("In your era-contracts checkout, start in the directory containing [")
+    );
+    assert!(markdown.contains("sim-inputs/manifest.json`](./sim-inputs/manifest.json)."));
     assert!(markdown.contains(&format!(
-        "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- {paths}\n"
+        "git --no-replace-objects --literal-pathspecs log --no-show-signature -1 --format='%H %s' -- {paths}\n"
     )));
     assert!(markdown.contains(&format!(
         "git --literal-pathspecs ls-files --error-unmatch -- {paths} >/dev/null"
@@ -1004,7 +1013,7 @@ fn tag_commands_quote_the_file_names() {
         .lines()
         .find_map(|line| {
             line.strip_prefix(
-                "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ",
+                "git --no-replace-objects --literal-pathspecs log --no-show-signature -1 --format='%H %s' -- ",
             )
         })
         .unwrap();
@@ -1103,7 +1112,7 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         .lines()
         .find(|line| {
             line.starts_with(
-                "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ",
+                "git --no-replace-objects --literal-pathspecs log --no-show-signature -1 --format='%H %s' -- ",
             )
         })
         .unwrap();
@@ -1148,13 +1157,26 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
     );
     assert_eq!(
         refused(&with_commit(&later_commit), "later commit, same inputs"),
-        "Paste the commit that last changed the runbook inputs, not a later one\n"
+        "Paste the commit that last changed the runbook inputs: the one the preview shows\n"
     );
     assert!(
         !execute(&with_commit(&old_commit)).status.success(),
         "different bytes at reviewed SHA"
     );
-    run("git", &["replace", old_commit.trim(), expected.trim()]);
+    // Parentless, like the commit it replaces, so the history check passes and only
+    // `GIT_NO_REPLACE_OBJECTS` keeps the replacement's bytes out.
+    let replacement = run(
+        "git",
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            "-m",
+            "replacement",
+            &format!("{}^{{tree}}", expected.trim()),
+        ],
+    );
+    run("git", &["replace", old_commit.trim(), replacement.trim()]);
     assert!(
         !execute(&with_commit(&old_commit)).status.success(),
         "local replacement of the reviewed commit"
@@ -1212,6 +1234,39 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
             ]
         ),
         expected
+    );
+    assert!(refused(&tag, "later environment").contains("already exists"));
+    assert_ne!(
+        run("git", &["ls-remote", "origin", "refs/tags/v0.34.1"]),
+        ""
+    );
+
+    // A shallow clone's boundary looks like the commit that created every input.
+    write(&checkout.join("contract.sol"), "// leaves the inputs alone");
+    commit("unrelated change");
+    let unrelated = run("git", &["rev-parse", "HEAD"]);
+    let shallow = dir.path().join("shallow");
+    let source = format!("file://{}", checkout.display());
+    run(
+        "git",
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &source,
+            shallow.to_str().unwrap(),
+        ],
+    );
+    let result = std::process::Command::new("bash")
+        .args(["-c", &with_commit(&unrelated)])
+        .current_dir(shallow.join("sim-inputs"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "shallow clone");
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap(),
+        "Fetch the full history first: git fetch --unshallow\n"
     );
 }
 

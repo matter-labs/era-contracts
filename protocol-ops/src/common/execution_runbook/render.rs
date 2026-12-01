@@ -570,7 +570,7 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
     show.push("git fetch origin --tags".to_string());
     // File names are not glob patterns.
     show.push(format!(
-        "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- {paths}"
+        "git --no-replace-objects --literal-pathspecs log --no-show-signature -1 --format='%H %s' -- {paths}"
     ));
     // Use canonical Git objects and the bytes read at render time to check the reviewed SHA.
     let mut commands = vec![format!(
@@ -578,10 +578,12 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
 (
   set -euo pipefail
   export GIT_NO_REPLACE_OBJECTS=1
+  test "$(git rev-parse --is-shallow-repository)" = false ||
+    {{ echo 'Fetch the full history first: git fetch --unshallow' >&2; exit 1; }}
   test "$(git rev-parse --verify --end-of-options "$release_commit^{{commit}}")" = "$release_commit" ||
     {{ echo 'Paste the full SHA of the reviewed commit' >&2; exit 1; }}
-  test "$(git --literal-pathspecs log -1 --format=%H "$release_commit" -- {paths})" = "$release_commit" ||
-    {{ echo 'Paste the commit that last changed the runbook inputs, not a later one' >&2; exit 1; }}
+  test "$(git --literal-pathspecs log --no-show-signature -1 --format=%H "$release_commit" -- {paths})" = "$release_commit" ||
+    {{ echo 'Paste the commit that last changed the runbook inputs: the one the preview shows' >&2; exit 1; }}
   git --literal-pathspecs ls-files --error-unmatch -- {paths} >/dev/null
   git --literal-pathspecs diff --quiet HEAD -- {paths} ||
     {{ echo 'Commit or discard the changes to the runbook inputs first' >&2; exit 1; }}
@@ -651,13 +653,13 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
          that last changed the source file{files}:\n\n```bash\n{}\n```\n\n\
          If that commit only brought the list in from another branch (a merge of that branch), \
          review the producing commit on that branch. Paste the full SHA of the commit you \
-         reviewed below. Run the block in Bash with `shasum` available. It requires the tracked \
+         reviewed below. Run the block in a full clone, in Bash with `shasum` available. It requires the tracked \
          inputs and the reviewed commit to match the files used to render this runbook. A pushed \
          tag is never moved.\n\n```bash\n{}\n```\n\n\
-         If `git tag` stops with `already exists`, run `git ls-remote origin refs/tags/<tag>`. \
-         When it lists the tag, a later environment is running this release: there is nothing to \
-         do. When it prints nothing, an earlier push failed: check that \
-         `git rev-parse <tag>^{{commit}}` prints the reviewed SHA, then run \
+         If `git tag` stops with `already exists`, `git rev-parse <tag>^{{commit}}` must print the \
+         reviewed SHA, else stop and tell the release owner. Then, when \
+         `git ls-remote origin refs/tags/<tag>` lists the tag, the release is already tagged: there \
+         is nothing to do. When it prints nothing, an earlier push failed: run \
          `git push origin refs/tags/<tag>`.",
         runbook.txs.len(),
         listed.join(" and "),
