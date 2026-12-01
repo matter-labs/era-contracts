@@ -727,19 +727,16 @@ fn version_upgrades_end_with_the_release_tag_step() {
          that produced these txs"
     ));
     assert!(markdown.contains(
-        "with `L1_RPC_URL` set to an RPC of Sepolia. `cast` must print `0.33.0`, else do not tag; \
-         `git log` shows the commit that last changed \
-         [`emergency-upgrade-board.json`](./emergency-upgrade-board.json):\n\n\
-         ```bash\ncast call 0x73Bee414c6e006525F3CcEedf6d8004C0370502e \
+        "Set `L1_RPC_URL` to an RPC of Sepolia. `cast` must print `0.33.0`, else do not tag."
+    ));
+    assert!(markdown.contains(
+        "```bash\ncast call 0x73Bee414c6e006525F3CcEedf6d8004C0370502e \
          'getSemverProtocolVersion()(uint32,uint32,uint32)' --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
          git fetch origin --tags\n\
-         git --literal-pathspecs log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
+         git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ./emergency-upgrade-board.json\n```"
     ));
-    assert!(markdown.ends_with(
-        "```bash\ngit tag -a v0.33.0 -m v0.33.0 \
-         \"$(git --literal-pathspecs log -1 --format=%H -- ./emergency-upgrade-board.json)\" && \
-         git push origin refs/tags/v0.33.0\n```\n"
-    ));
+    assert!(markdown.contains("git tag -a v0.33.0 -m v0.33.0 \"$release_commit\""));
+    assert!(markdown.ends_with(")\n```\n"));
     assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
 }
 
@@ -857,7 +854,7 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
          `NewProtocolVersion` event from that CTM."
     ));
     assert!(markdown
-        .contains("The `cast` lines must print `0.34.2` and `0.34.1`, in order, else do not tag;"));
+        .contains("The `cast` lines must print `0.34.2` and `0.34.1`, in order, else do not tag."));
     let signature = "'getSemverProtocolVersion()(uint32,uint32,uint32)'";
     assert!(markdown.contains(&format!(
         "```bash\n\
@@ -915,9 +912,9 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
     assert!(markdown.contains(
         "`v0.34.1` is not tagged here: the txs set a later version on \
          the same CTM, so `cast` cannot show that it ran. Tag it by hand once its tx's receipt \
-         has the CTM's `NewProtocolVersion` event for it. Run this from this directory"
+         has the CTM's `NewProtocolVersion` event for it. In your era-contracts checkout"
     ));
-    assert!(markdown.contains("`cast` must print `0.34.2`, else do not tag;"));
+    assert!(markdown.contains("`cast` must print `0.34.2`, else do not tag."));
     assert!(markdown.contains("git tag -a v0.34.2 "));
     assert!(!markdown.contains("git tag -a v0.34.1 "));
 
@@ -962,19 +959,19 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
     let out = default_runbook_path(&bundles).unwrap();
     let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
-    let paths = "./sim-inputs/manifest.json ./sim-inputs/01_a.safe.json";
+    let paths = "./01_a.safe.json ./manifest.json";
     assert!(markdown.contains(
-        "[`sim-inputs/manifest.json`](./sim-inputs/manifest.json) or a Safe Transaction Builder \
-         file it lists:"
+        "In your era-contracts checkout, start in the directory containing \
+         [`sim-inputs/manifest.json`](./sim-inputs/manifest.json)."
     ));
     assert!(markdown.contains(&format!(
-        "git --literal-pathspecs log -1 --format='%h %s' -- {paths}\n"
+        "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- {paths}\n"
     )));
     assert!(markdown.contains(&format!(
-        "git tag -a v0.34.1 -m v0.34.1 \
-         \"$(git --literal-pathspecs log -1 --format=%H -- {paths})\" && \
-         git push origin refs/tags/v0.34.1\n"
+        "git --literal-pathspecs ls-files --error-unmatch -- {paths} >/dev/null"
     )));
+    assert!(markdown.contains("verify_source ./01_a.safe.json "));
+    assert!(markdown.contains("verify_source ./manifest.json "));
 }
 
 /// Safe-bundle file names come from the manifest: each reaches the shell as one literal word.
@@ -1001,10 +998,14 @@ fn tag_commands_quote_the_file_names() {
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let pathspec = markdown
         .lines()
-        .find_map(|line| line.strip_prefix("git --literal-pathspecs log -1 --format='%h %s' -- "))
+        .find_map(|line| {
+            line.strip_prefix(
+                "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ",
+            )
+        })
         .unwrap();
     assert!(markdown.contains(&format!(
-        "\"$(git --literal-pathspecs log -1 --format=%H -- {pathspec})\" && "
+        "git --literal-pathspecs ls-files --error-unmatch -- {pathspec} >/dev/null"
     )));
     let words = std::process::Command::new("sh")
         .arg("-c")
@@ -1014,22 +1015,22 @@ fn tag_commands_quote_the_file_names() {
         .unwrap();
     assert_eq!(
         String::from_utf8(words.stdout).unwrap(),
-        format!("./sim-inputs/manifest.json\n./sim-inputs/{name}\n")
+        format!("./{name}\n./manifest.json\n")
     );
     assert!(!dir.path().join("INJECTED").exists());
 }
 
-/// The commands find the commit that last changed the files the runbook read: a bundle file name
-/// is not a pattern (`01_[a]` must not match a later `01_a`).
+/// Run the generated commands from the source checkout even when the runbook lives elsewhere.
 #[cfg(unix)]
 #[test]
 fn tag_commands_find_the_last_change_to_the_files_read() {
     let dir = tempfile::tempdir().unwrap();
-    let bundles = dir.path().join("sim-inputs");
+    let checkout = dir.path().join("checkout");
+    let bundles = checkout.join("sim-inputs");
     let run = |program: &str, args: &[&str]| {
         let output = std::process::Command::new(program)
             .args(args)
-            .current_dir(dir.path())
+            .current_dir(&checkout)
             .output()
             .unwrap();
         assert!(
@@ -1073,26 +1074,95 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         .to_string(),
     );
     run("git", &["init", "-q"]);
+    run("git", &["config", "user.name", "test"]);
+    run("git", &["config", "user.email", "test@example.com"]);
+    run("git", &["config", "tag.gpgsign", "false"]);
+    run("git", &["init", "-q", "--bare", "../remote"]);
+    run("git", &["remote", "add", "origin", "../remote"]);
     commit("bundles");
+    let old_commit = run("git", &["rev-parse", "HEAD"]);
     write(&bundles.join("02_b.safe.json"), &calldata(2));
     commit("new calldata");
     let expected = run("git", &["rev-parse", "HEAD"]);
     write(&bundles.join("01_a.safe.json"), "{}");
     commit("a file the pattern 01_[a] matches");
 
-    let out = default_runbook_path(&bundles).unwrap();
+    let out = dir.path().join("share/EXECUTE.md");
     let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let show = markdown
         .lines()
-        .find(|line| line.starts_with("git --literal-pathspecs log -1 --format='%h %s' -- "))
+        .find(|line| {
+            line.starts_with(
+                "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ",
+            )
+        })
         .unwrap();
-    assert!(run("sh", &["-c", show]).ends_with(" new calldata\n"));
-    let lookup = markdown
-        .lines()
-        .find_map(|line| line.split("\"$(").nth(1)?.split(")\" && ").next())
-        .unwrap();
-    assert_eq!(run("sh", &["-c", lookup]), expected);
+    let script = markdown.rsplit_once("```bash\n").unwrap().1;
+    let script = script.strip_suffix("```\n").unwrap();
+    let execute = |script: &str| {
+        std::process::Command::new("bash")
+            .args(["-c", script])
+            .current_dir(&bundles)
+            .output()
+            .unwrap()
+    };
+    let preview = execute(show);
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(
+        String::from_utf8(preview.stdout).unwrap(),
+        format!("{} new calldata\n", expected.trim())
+    );
+    let with_commit =
+        |sha: &str| script.replace("<paste the full reviewed commit SHA>", sha.trim());
+
+    let tag = with_commit(&expected);
+    write(&bundles.join("02_b.safe.json"), &calldata(3));
+    assert!(!execute(&tag).status.success(), "dirty source");
+    commit("different calldata");
+    assert!(!execute(&tag).status.success(), "stale runbook");
+    write(&bundles.join("02_b.safe.json"), &calldata(2));
+    assert!(!execute(&tag).status.success(), "input differs from HEAD");
+    commit("restore calldata after preview");
+    assert!(
+        !execute(&with_commit(&expected[..12])).status.success(),
+        "abbreviated SHA"
+    );
+    assert!(
+        !execute(&with_commit(&old_commit)).status.success(),
+        "different bytes at reviewed SHA"
+    );
+    run("git", &["replace", old_commit.trim(), expected.trim()]);
+    assert!(
+        !execute(&with_commit(&old_commit)).status.success(),
+        "local replacement of the reviewed commit"
+    );
+    run("git", &["replace", "-d", old_commit.trim()]);
+
+    let glob_file = bundles.join("01_[a].safe.json");
+    let original = fs::read_to_string(&glob_file).unwrap();
+    fs::remove_file(&glob_file).unwrap();
+    commit("delete bundle");
+    write(&glob_file, &original);
+    assert!(!execute(&tag).status.success(), "untracked replacement");
+    commit("restore bundle");
+    let result = execute(&tag);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        run("git", &["rev-parse", "refs/tags/v0.34.1^{commit}"]),
+        expected
+    );
+    assert_eq!(
+        run(
+            "git",
+            &[
+                "--git-dir=../remote",
+                "rev-parse",
+                "refs/tags/v0.34.1^{commit}"
+            ]
+        ),
+        expected
+    );
 }
 
 /// `git log` on a symlink follows the link's history, not the bytes read through it.

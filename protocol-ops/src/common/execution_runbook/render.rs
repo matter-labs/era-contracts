@@ -509,18 +509,6 @@ fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
     tags
 }
 
-/// The files that hold the txs: the source, and for Safe bundles the files it lists, which carry
-/// the calldata.
-fn tx_list_paths(runbook: &Runbook) -> Vec<&str> {
-    let mut paths = vec![runbook.source_link.as_str()];
-    for file in runbook.txs.iter().filter_map(|tx| tx.safe_file.as_deref()) {
-        if !paths.contains(&file) {
-            paths.push(file);
-        }
-    }
-    paths
-}
-
 /// `text` as one shell word. Safe-bundle file names come from the manifest.
 fn shell_word(text: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
@@ -559,8 +547,16 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
     }
     let listed: Vec<String> = names.iter().map(code).collect();
     let expected: Vec<String> = checks.iter().map(|check| code(&check.version)).collect();
-    let paths: Vec<String> = tx_list_paths(runbook).into_iter().map(shell_word).collect();
-    let paths = paths.join(" ");
+    let source_files: Vec<_> = runbook
+        .source_digests
+        .iter()
+        .map(|(name, digest)| (shell_word(&format!("./{name}")), digest))
+        .collect();
+    let paths = source_files
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut show: Vec<String> = checks
         .iter()
         .map(|check| {
@@ -574,18 +570,41 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
     show.push("git fetch origin --tags".to_string());
     // File names are not glob patterns.
     show.push(format!(
-        "git --literal-pathspecs log -1 --format='%h %s' -- {paths}"
+        "git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- {paths}"
     ));
-    let commands: Vec<String> = names
+    // Use canonical Git objects and the bytes read at render time to check the reviewed SHA.
+    let mut commands = vec![format!(
+        r#"release_commit='<paste the full reviewed commit SHA>'
+(
+  set -euo pipefail
+  export GIT_NO_REPLACE_OBJECTS=1
+  test "$(git rev-parse --verify --end-of-options "$release_commit^{{commit}}")" = "$release_commit"
+  git --literal-pathspecs ls-files --error-unmatch -- {paths} >/dev/null
+  git --literal-pathspecs diff --quiet HEAD -- {paths}
+  verify_source() {{
+    test -f "$1" && test ! -L "$1" &&
+      [[ "$(git --literal-pathspecs ls-tree "$release_commit" -- "$1")" == 100???' blob '* ]] &&
+      test "$(shasum -a 256 < "$1")" = "$2  -" &&
+      test "$(git cat-file blob "$release_commit:$1" | shasum -a 256)" = "$2  -" || {{
+        printf 'Runbook input does not match the checkout and reviewed commit: %s\n' "$1" >&2
+        return 1
+      }}
+  }}"#
+    )];
+    commands.extend(
+        source_files
+            .iter()
+            .map(|(path, digest)| format!("  verify_source {path} {digest}")),
+    );
+    commands.push("  tag_status=0".to_string());
+    commands.extend(names
         .iter()
         .map(|tag| {
             format!(
-                "git tag -a {tag} -m {tag} \
-                 \"$(git --literal-pathspecs log -1 --format=%H -- {paths})\" && \
-                 git push origin refs/tags/{tag}"
+                "  git tag -a {tag} -m {tag} \"$release_commit\" &&\n    git push origin refs/tags/{tag} || tag_status=1"
             )
-        })
-        .collect();
+        }));
+    commands.extend(["  exit \"$tag_status\"".to_string(), ")".to_string()]);
     let skipped = match skipped.as_slice() {
         [] => String::new(),
         [tag] => format!(
@@ -625,19 +644,19 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
          not enough: a call that a non-atomic multicall runs can fail without reverting the tx. \
          For each tag, check the receipt of the tx that set its version for a matching \
          `NewProtocolVersion` event from that CTM.\
-         {skipped} Run this from this directory, on the up-to-date branch this runbook was merged to, with \
-         `L1_RPC_URL` set to an RPC of {}. {must_print}, else do not tag; `git log` shows the \
-         commit that last changed [{}]({}){files}:\n\n```bash\n{}\n```\n\n\
+         {skipped} In your era-contracts checkout, start in the directory containing [{}]({}). Set \
+         `L1_RPC_URL` to an RPC of {}. {must_print}, else do not tag. `git log` shows the commit \
+         that last changed the source file{files}:\n\n```bash\n{}\n```\n\n\
          If that commit only brought the list in from another branch (a merge of that branch), \
-         the list was produced there: tag the commit on that branch instead. Otherwise tag this \
-         one. On a later environment the tag already exists, `git tag` stops with `already \
-         exists` before anything is pushed, and there is nothing to do: a pushed tag is never \
-         moved.\n\n```bash\n{}\n```",
+         review the producing commit on that branch. Paste the full SHA of the commit you \
+         reviewed below. Run the block in Bash with `shasum` available. It requires the tracked \
+         inputs and the reviewed commit to match the files used to render this runbook. A pushed \
+         tag is never moved.\n\n```bash\n{}\n```",
         runbook.txs.len(),
         listed.join(" and "),
-        network_name(runbook.chain_id),
         code(runbook.source_link.trim_start_matches("./")),
         runbook.source_link,
+        network_name(runbook.chain_id),
         show.join("\n"),
         commands.join("\n")
     ))

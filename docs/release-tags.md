@@ -29,9 +29,12 @@ using the prefixes above.
 
 The runbook checks the final version of each eligible CTM with `cast call`. For each tag, check the receipt of the
 transaction that set its version for a matching `NewProtocolVersion` event from that CTM. Use that event to verify
-intermediate versions before tagging them by hand. The commands show and tag the commit that last changed the transaction list
-(for Safe bundles, the manifest or a bundle file). If that commit brought in the list from another branch, tag the commit
-that produced the calldata on that branch. On a later environment, the existing tag prevents another push.
+intermediate versions before tagging them by hand. Run the commands from the transaction list's directory in the source
+checkout. The preview shows the full SHA of the last commit that changed the list or one of its Safe bundle files. If
+that commit brought in the list from another branch, review the producing commit on that branch. Paste the reviewed
+SHA into the tag block. It checks that the inputs are tracked and unchanged and compares their SHA-256 digests with
+the files used to render the runbook and the files in the reviewed commit. On a later environment, the existing tag
+prevents another push.
 
 Push the `zip-<n>` tag when governance proposal ZIP-`n` is submitted, on the commit that produced its calldata. Every tag
 is pushed by hand, after the go-ahead from the release owner.

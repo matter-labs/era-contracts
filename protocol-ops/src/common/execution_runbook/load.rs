@@ -8,6 +8,7 @@ use alloy::primitives::{Address, Bytes, U256};
 use anyhow::Context;
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::decode::known_function;
 use super::{Runbook, RunbookTx, SourceKind};
@@ -110,7 +111,7 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
     let env = options.env.clone().or(inferred_env);
     let upgrade = options.upgrade.clone().or(inferred_upgrade);
 
-    let loaded = match detect(&json).with_context(|| input.display().to_string())? {
+    let mut loaded = match detect(&json).with_context(|| input.display().to_string())? {
         InputFormat::EmergencyBoard => load_emergency_board(json)?,
         InputFormat::SafeManifest => load_safe_manifest(json, &input, &runbook_dir)?,
         InputFormat::Simulator => load_simulator(json, &options.exclude_tags)?,
@@ -146,10 +147,17 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
     });
     let mut names = options.names.clone();
     names.extend(loaded.names);
+    let source_link = relative_link(&runbook_dir, &input)?;
+    let source_name = input
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("runbook source must have a UTF-8 file name")?;
+    remember_source(&mut loaded.source_digests, source_name, &raw)?;
 
     Ok(Runbook {
         title,
-        source_link: relative_link(&runbook_dir, &input)?,
+        source_link,
+        source_digests: loaded.source_digests,
         source_in_same_dir: input.parent() == Some(runbook_dir.as_path()),
         chain_id,
         env,
@@ -164,12 +172,28 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
 
 /// What a format loader extracts.
 struct Loaded {
+    source_digests: BTreeMap<String, String>,
     source: SourceKind,
     txs: Vec<RunbookTx>,
     chain_id: Option<u64>,
     names: BTreeMap<Address, String>,
     /// What the txs act on, for the heading (e.g. `chain 499`).
     subject: Option<String>,
+}
+
+fn remember_source(
+    source_digests: &mut BTreeMap<String, String>,
+    name: &str,
+    raw: &str,
+) -> anyhow::Result<()> {
+    let digest = hex::encode(Sha256::digest(raw));
+    if let Some(previous) = source_digests.insert(name.to_string(), digest.clone()) {
+        anyhow::ensure!(
+            previous == digest,
+            "{name} changed while loading the runbook"
+        );
+    }
+    Ok(())
 }
 
 fn detect(json: &Value) -> anyhow::Result<InputFormat> {
@@ -290,6 +314,7 @@ fn load_emergency_board(json: Value) -> anyhow::Result<Loaded> {
         ),
     ]);
     Ok(Loaded {
+        source_digests: BTreeMap::new(),
         source: SourceKind::EmergencyBoard {
             board,
             handler: file.protocol_upgrade_handler,
@@ -382,6 +407,7 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
         .ok_or_else(|| anyhow::anyhow!("{} has no parent", manifest.display()))?;
     let mut chain_id: Option<u64> = None;
     let mut txs = Vec::new();
+    let mut source_digests = BTreeMap::new();
     for bundle in parsed.bundles {
         anyhow::ensure!(
             Path::new(&bundle.file).file_name() == Some(bundle.file.as_ref()),
@@ -390,10 +416,10 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
         );
         let path = manifest_dir.join(&bundle.file);
         ensure_not_symlink(&path)?;
-        let file: SafeBatchFile = serde_json::from_str(
-            &fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
-        )
-        .with_context(|| format!("parse {}", path.display()))?;
+        let raw = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let file: SafeBatchFile =
+            serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
+        remember_source(&mut source_digests, &bundle.file, &raw)?;
         let bundle_chain: u64 = file
             .chain_id
             .parse()
@@ -438,6 +464,7 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
     }
     let (names, subject) = manifest_metadata(&parsed.metadata);
     Ok(Loaded {
+        source_digests,
         source: SourceKind::SafeBundles,
         txs,
         chain_id,
@@ -511,6 +538,7 @@ fn load_simulator(json: Value, exclude_tags: &[String]) -> anyhow::Result<Loaded
             .map(|(id, _, _)| *id)
     });
     Ok(Loaded {
+        source_digests: BTreeMap::new(),
         source: SourceKind::Simulator,
         txs,
         chain_id,

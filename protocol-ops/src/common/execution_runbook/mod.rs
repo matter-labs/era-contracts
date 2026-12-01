@@ -48,6 +48,8 @@ pub struct Runbook {
     pub title: String,
     /// How the page links its source: a path relative to the runbook's directory.
     pub source_link: String,
+    /// SHA-256 of the transaction files read, keyed by file name in the source directory.
+    pub source_digests: BTreeMap<String, String>,
     /// The source lies in the runbook's own directory.
     pub source_in_same_dir: bool,
     pub chain_id: u64,
