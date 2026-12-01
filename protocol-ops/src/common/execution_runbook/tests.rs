@@ -716,12 +716,11 @@ fn release_tags_follow_the_ctm_flavour_not_its_name() {
     let dir = tempfile::tempdir().unwrap();
     let path = emergency_fixture(dir.path(), |_| {});
     let out = dir.path().join(RUNBOOK_FILE);
-    let era_ctm = env_cfg
-        .ctms()
-        .iter()
-        .find(|ctm| ctm.is_zk_sync_os == Some(false))
-        .unwrap()
-        .proxy;
+    let era_ctm = address!("8b448ac7cd0f18F3d8464E2645575772a26A3b6b");
+    let zksync_os_ctm = address!("73bee414c6e006525f3CceeDf6D8004c0370502E");
+    let flavours = env_ctm_flavours(&env_cfg);
+    assert_eq!(flavours.get(&era_ctm), Some(&false));
+    assert_eq!(flavours.get(&zksync_os_ctm), Some(&true));
 
     // sim-descriptions labels overlay the env's names.
     let mut relabelled = stage_options(&env_cfg);
