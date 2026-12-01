@@ -32,21 +32,34 @@ contract CoreUpgradeEngineV36 is DefaultProxyUpgradeEngine {
     /// @notice The `ChainFeatureGate` implementation the gate's proxy runs.
     address public immutable CHAIN_FEATURE_GATE_IMPLEMENTATION;
 
+    /// @notice The gate implementation the prepare read from the live proxy; zero before v36.
+    address public immutable EXPECTED_CHAIN_FEATURE_GATE_IMPLEMENTATION;
+
     /// @param _bridgehub The Bridgehub this transition upgrades.
     /// @param _chainFeatureGateImplementation The `ChainFeatureGate` implementation, built for `_bridgehub`.
-    constructor(IL1Bridgehub _bridgehub, address _chainFeatureGateImplementation) {
+    /// @param _expectedChainFeatureGateImplementation The implementation the live gate ran during the prepare.
+    constructor(
+        IL1Bridgehub _bridgehub,
+        address _chainFeatureGateImplementation,
+        address _expectedChainFeatureGateImplementation
+    ) {
         require(address(_bridgehub) != address(0), ZeroAddress());
         require(_chainFeatureGateImplementation != address(0), ZeroAddress());
         BRIDGEHUB = _bridgehub;
         CHAIN_FEATURE_GATE_IMPLEMENTATION = _chainFeatureGateImplementation;
+        EXPECTED_CHAIN_FEATURE_GATE_IMPLEMENTATION = _expectedChainFeatureGateImplementation;
     }
 
     /// @inheritdoc DefaultProxyUpgradeEngine
-    /// @dev A transition applied again keeps the existing proxy and upgrades it only when the implementation
-    ///      differs. The binding check prevents a mistaken Bridgehub pointer from upgrading another proxy.
+    /// @dev A replay skips a gate already at its target. A patch upgrades only the gate implementation its prepare
+    ///      read from the live proxy. The `BRIDGE_HUB` check alone does not distinguish other ecosystem proxies.
     function _afterSwaps(ProxyUpgradeContext memory _context, ProxyUpgradeRow[] memory) internal override {
         address chainFeatureGate = BRIDGEHUB.chainFeatureGate();
         if (chainFeatureGate == address(0)) {
+            require(
+                EXPECTED_CHAIN_FEATURE_GATE_IMPLEMENTATION == address(0),
+                ChainFeatureGateMisconfigured(chainFeatureGate)
+            );
             // The gate has no initializer: its authorities are the Bridgehub's owner and admin.
             chainFeatureGate = address(
                 new TransparentUpgradeableProxy(CHAIN_FEATURE_GATE_IMPLEMENTATION, _context.proxyAdmin, "")
@@ -62,9 +75,14 @@ contract CoreUpgradeEngineV36 is DefaultProxyUpgradeEngine {
             ChainFeatureGate(chainFeatureGate).BRIDGE_HUB() == BRIDGEHUB,
             ChainFeatureGateMisconfigured(chainFeatureGate)
         );
-        if (currentImplementation != CHAIN_FEATURE_GATE_IMPLEMENTATION) {
-            proxyAdmin.upgrade(proxy, CHAIN_FEATURE_GATE_IMPLEMENTATION);
+        if (currentImplementation == CHAIN_FEATURE_GATE_IMPLEMENTATION) {
+            return;
         }
+        require(
+            currentImplementation == EXPECTED_CHAIN_FEATURE_GATE_IMPLEMENTATION,
+            ChainFeatureGateMisconfigured(chainFeatureGate)
+        );
+        proxyAdmin.upgrade(proxy, CHAIN_FEATURE_GATE_IMPLEMENTATION);
     }
 
     /// @inheritdoc DefaultProxyUpgradeEngine

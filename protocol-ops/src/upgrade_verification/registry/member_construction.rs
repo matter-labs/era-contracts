@@ -34,6 +34,9 @@ use crate::common::env_config::EnvConfig;
 use crate::common::forge::scripts::member_deployments::{
     MemberDeploymentRecord, MemberDeployments,
 };
+use crate::upgrade_verification::constants::{
+    BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT, EIP1967_IMPLEMENTATION_SLOT,
+};
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{
@@ -59,6 +62,9 @@ pub(super) enum ArgSource {
     /// The live ecosystem proxy of the `L1EcosystemContract` member, discovered through the
     /// reviewed Bridgehub ([`discover_slot_proxy`]).
     EcosystemProxy(&'static str),
+    /// The implementation of the gate proxy named in the reviewed Bridgehub's appended slot,
+    /// or zero when the slot is unused (the v35 departure) or names no gate.
+    LiveChainFeatureGateImplementation,
     /// The asset router's `L1_WETH_TOKEN()`.
     L1WethToken,
     /// The Bridgehub's `MAX_NUMBER_OF_ZK_CHAINS()`.
@@ -154,6 +160,10 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
             (
                 "_chainFeatureGateImplementation",
                 ReviewedContract(&["ChainFeatureGate"]),
+            ),
+            (
+                "_expectedChainFeatureGateImplementation",
+                LiveChainFeatureGateImplementation,
             ),
         ],
     ),
@@ -486,6 +496,33 @@ impl<'a> MemberReview<'a> {
                     )),
                     None => Err(format!("{member} is no ecosystem proxy")),
                 }
+            }
+            LiveChainFeatureGateImplementation => {
+                let (bridgehub, _) = self.bridgehub(provider).await?;
+                let gate_word = provider
+                    .get_storage_at(bridgehub, BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT.into())
+                    .await
+                    .map_err(|e| {
+                        format!("the Bridgehub {bridgehub}'s gate slot could not be read ({e})")
+                    })?;
+                let gate = Address::from_word(gate_word.into());
+                if gate.is_zero() {
+                    return Ok((
+                        DynSolValue::Address(Address::ZERO),
+                        format!("the Bridgehub {bridgehub} names no gate"),
+                    ));
+                }
+                let word = provider
+                    .get_storage_at(gate, EIP1967_IMPLEMENTATION_SLOT.into())
+                    .await
+                    .map_err(|e| {
+                        format!("the gate {gate}'s implementation slot could not be read ({e})")
+                    })?;
+                let implementation = Address::from_word(word.into());
+                Ok((
+                    DynSolValue::Address(implementation),
+                    format!("the gate {gate}'s live implementation"),
+                ))
             }
             L1WethToken | EcosystemOwner => {
                 let router = match Box::pin(self.establish(
@@ -954,6 +991,7 @@ fn show(value: &DynSolValue) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::keyed_l1::KeyedL1;
     use super::*;
     use crate::upgrade_verification::registry::members::{FACETS, MEMBER_ARTIFACTS, VERIFIERS};
     use crate::upgrade_verification::registry::provenance::CodeIdentity;
@@ -1112,6 +1150,39 @@ mod tests {
 
     fn address(asserter: &Asserter, value: Address) {
         asserter.push_success(&Bytes::from(value.abi_encode()));
+    }
+
+    #[tokio::test]
+    async fn the_gate_source_is_the_live_proxy_implementation() {
+        let gate = Address::repeat_byte(0x61);
+        let implementation = Address::repeat_byte(0x62);
+        let l1 = KeyedL1::default();
+        l1.storage(
+            BRIDGEHUB,
+            BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT,
+            gate.into_word(),
+        );
+        l1.storage(
+            gate,
+            EIP1967_IMPLEMENTATION_SLOT,
+            implementation.into_word(),
+        );
+        let provider = l1.provider();
+        let records = MemberDeployments::new();
+        let env = ReviewedEnv::for_test(None, Some(BRIDGEHUB));
+        let review = MemberReview::new(&records, &env, None, None);
+
+        let (actual, source) = review
+            .establish(
+                &provider,
+                LiveChainFeatureGateImplementation,
+                ArgContext::None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(actual, DynSolValue::Address(implementation));
+        assert!(source.contains("live implementation"));
     }
 
     fn chain_id(asserter: &Asserter) {

@@ -358,8 +358,13 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         _recordedMember(ctmOutput, ctmSalt, transition.chainUpgradeEngine());
 
         if (address(coreUpgrade.coreTransition()) != address(0)) {
+            (, bytes memory coreEngineArgs) = _recordedMember(
+                coreOutput,
+                coreSalt,
+                coreUpgrade.coreTransition().proxyUpgradeEngine()
+            );
             if (coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate != address(0)) {
-                _assertChainFeatureGateMembersRecorded(coreOutput, coreSalt);
+                _assertChainFeatureGateMembersRecorded(coreOutput, coreSalt, coreEngineArgs);
             }
             ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
             for (uint256 i = 0; i < rows.length; ++i) {
@@ -433,18 +438,21 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         );
     }
 
-    /// @dev The core engine is built for the live Bridgehub and the gate implementation the prepare deployed, and
-    ///      that implementation for the live Bridgehub; both are reproducible from their records.
-    function _assertChainFeatureGateMembersRecorded(string memory _coreOutput, bytes32 _coreSalt) internal view {
+    /// @dev The v36 core engine pins the live Bridgehub, the gate build and the absent v35 gate. The gate build is
+    ///      itself bound to the Bridgehub. Both members are reproducible from their records.
+    function _assertChainFeatureGateMembersRecorded(
+        string memory _coreOutput,
+        bytes32 _coreSalt,
+        bytes memory _engineArgs
+    ) internal view {
         address gateImplementation = coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate;
-        (, bytes memory engineArgs) = _recordedMember(
-            _coreOutput,
-            _coreSalt,
-            coreUpgrade.coreTransition().proxyUpgradeEngine()
+        (address engineBridgehub, address engineGateImplementation, address expectedOldGateImplementation) = abi.decode(
+            _engineArgs,
+            (address, address, address)
         );
-        (address engineBridgehub, address engineGateImplementation) = abi.decode(engineArgs, (address, address));
         assertEq(engineBridgehub, previousRelease.bridgehub, "the engine is built for the live Bridgehub");
         assertEq(engineGateImplementation, gateImplementation, "the engine deploys the gate over the prepare's build");
+        assertEq(expectedOldGateImplementation, address(0), "the v35 ecosystem had no gate implementation");
         (, bytes memory gateArgs) = _recordedMember(_coreOutput, _coreSalt, gateImplementation);
         assertEq(abi.decode(gateArgs, (address)), previousRelease.bridgehub, "the gate serves the live Bridgehub");
     }

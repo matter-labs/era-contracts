@@ -83,8 +83,9 @@ upgrade engine and holds the result in the engine's postconditions. Giving
 the gate an inventory slot takes a new `CoreUpgradeExecutor`
 (`docs/registry-driven-upgrades.md`, "Enum-indexed proxy inventories").
 
-On a v36 patch, `CoreUpgrade_v36` deploys a new implementation under the patch's salt and its engine upgrades the
-existing gate proxy.
+On a v36 patch, `CoreUpgrade_v36` deploys a new implementation under the patch's salt and records the live gate
+implementation as the engine's expected source. The engine upgrades only from that source, skips a gate already at
+its target, and reverts if a stale transition runs after a later gate move.
 
 Not everything that differs per chain is a chain feature. The interop peer whitelist is per pair of chains and set by
 the chain admin ([peer whitelist](./interop-gating.md#interop-peer-whitelist)), and a chain's own one-way commitments,

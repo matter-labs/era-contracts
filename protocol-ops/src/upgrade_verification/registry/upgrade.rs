@@ -2229,6 +2229,7 @@ mod tests {
         let args = DynSolValue::Tuple(vec![
             DynSolValue::Address(bridgehub),
             DynSolValue::Address(gate_implementation),
+            DynSolValue::Address(Address::ZERO),
         ])
         .abi_encode_params();
         let engine = canonical_create2_address(SALT, &core_engine_code(), &args);
@@ -2274,6 +2275,7 @@ mod tests {
             &[
                 ("_bridgehub", "address"),
                 ("_chainFeatureGateImplementation", "address"),
+                ("_expectedChainFeatureGateImplementation", "address"),
             ],
         );
         let asserter = Asserter::new();
@@ -2281,6 +2283,7 @@ mod tests {
         asserter.push_success(&Bytes::from(manifest.abi_encode()));
         asserter.push_success(&Bytes::from_static(CORE_ENGINE_RUNTIME));
         asserter.push_success(&Bytes::from_static(GATE_RUNTIME));
+        asserter.push_success(&Bytes::from(Address::ZERO.abi_encode()));
         let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
         let env = ReviewedEnv::for_test(None, Some(bridgehub));
         let mut result = VerificationResult::default();
