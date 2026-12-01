@@ -45,8 +45,11 @@ contract L2MessageVerification is MessageVerification {
         // Assumes all settlement layers the chain has ever settled on are trustworthy (see
         // {protocol-docs/interop.md#message-verification-l2messageverification}). The roots of a writer's source chain
         // are only as trustworthy as the writer, and vouch only for the source chain's own messages: they never stand in
-        // for a settlement layer (see {protocol-docs/interop.md#interop-root-writers}).
-        if (L2_INTEROP_ROOT_STORAGE.isWriterSource(proofData.settlementLayerChainId)) {
+        // for another chain's settlement layer (see {protocol-docs/interop.md#interop-root-writers}).
+        if (
+            proofData.settlementLayerChainId != _chainId &&
+            L2_INTEROP_ROOT_STORAGE.isWriterSource(proofData.settlementLayerChainId)
+        ) {
             revert SettlementLayerIsWriterSource(proofData.settlementLayerChainId, _chainId);
         }
         return

@@ -198,8 +198,10 @@ of the source chain that the chain's admin trusts. The writer can be any address
   settlement layer: it is exactly as trustworthy as the writer.
 - A written root vouches only for its source chain's own messages. `L2MessageVerification` lets a proof name its
   chain's settlement layer, and trusts every settlement layer's roots for any chain settling there; it refuses a
-  writer's source chain as any chain's settlement layer (`SettlementLayerIsWriterSource`). Otherwise the
-  writer, or whoever controls the source chain's roots, could prove messages of any ZK chain to this chain.
+  writer's source chain as the settlement layer of another chain (`SettlementLayerIsWriterSource`). Otherwise the
+  writer, or whoever controls the source chain's roots, could prove messages of any ZK chain to this chain. The
+  source chain may name itself: when the source is an L1 and its writer writes the L1's `MessageRoot` root, a
+  message of the L1 is proven through the L1's own chain tree first.
   `isWriterSource(chainId)` records that a writer was ever set for `chainId`, and stays true after the writer is
   removed, as its roots do.
 - `setInteropRootWriter(sourceChainId, writer)` sets or (zero) removes a writer. It accepts only a service

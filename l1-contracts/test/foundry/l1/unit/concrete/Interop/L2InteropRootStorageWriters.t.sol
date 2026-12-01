@@ -323,8 +323,8 @@ contract L2InteropRootStorageWritersTest is Test {
     bytes32 internal constant PROOF_SETTLEMENT_LAYER_ROOT =
         0xf2ed765ea90479defa99f4853559bec02617067e736f70475cc64a8e571f509a;
 
-    /// @notice A writer's roots vouch for its source chain only, never as any chain's settlement layer: the same proof
-    /// that holds against a bootloader-imported root is refused against a written one.
+    /// @notice A writer's roots vouch for its source chain only, never as the settlement layer of another chain: the
+    /// same proof that holds against a bootloader-imported root is refused against a written one.
     function test_l2MessageVerification_refusesWriterSourceAsSettlementLayer() public {
         vm.etch(L2_INTEROP_ROOT_STORAGE_ADDR, address(rootStorage).code);
         L2InteropRootStorage builtIn = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
@@ -363,26 +363,24 @@ contract L2InteropRootStorageWritersTest is Test {
         verification.proveL2LogInclusionShared(PROVEN_CHAIN_ID, PROVEN_BATCH_NUMBER, 1, log, proof);
     }
 
-    /// @notice A proof that names a writer's source chain as its own settlement layer is refused as well.
-    function test_l2MessageVerification_refusesWriterSourceAsItsOwnSettlementLayer() public {
+    /// @notice A writer's source chain may name itself as the settlement layer: an L1 source's own message is proven
+    /// through the L1's chain tree, then against the L1's written root. `_doubleProof` with its settlement layer set to
+    /// the proven chain is such a proof.
+    function test_l2MessageVerification_acceptsWriterSourceAsItsOwnSettlementLayer() public {
         vm.etch(L2_INTEROP_ROOT_STORAGE_ADDR, address(rootStorage).code);
+        L2InteropRootStorage builtIn = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
         L2MessageVerification verification = new L2MessageVerification();
         (L2Log memory log, bytes32[] memory proof) = _doubleProof();
+        proof[25] = bytes32(PROVEN_CHAIN_ID);
         _enableFeature(true);
         vm.prank(SERVICE_TRANSACTION_SENDER);
-        L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR).setInteropRootWriter(
-            PROOF_SETTLEMENT_LAYER_CHAIN_ID,
-            writer
+        builtIn.setInteropRootWriter(PROVEN_CHAIN_ID, writer);
+        vm.prank(writer);
+        builtIn.addInteropRootFromWriter(
+            _root(PROVEN_CHAIN_ID, PROOF_SETTLEMENT_LAYER_BLOCK, TIMESTAMP, PROOF_SETTLEMENT_LAYER_ROOT)
         );
 
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                SettlementLayerIsWriterSource.selector,
-                PROOF_SETTLEMENT_LAYER_CHAIN_ID,
-                PROOF_SETTLEMENT_LAYER_CHAIN_ID
-            )
-        );
-        verification.proveL2LogInclusionShared(PROOF_SETTLEMENT_LAYER_CHAIN_ID, PROVEN_BATCH_NUMBER, 1, log, proof);
+        assertTrue(verification.proveL2LogInclusionShared(PROVEN_CHAIN_ID, PROVEN_BATCH_NUMBER, 1, log, proof));
     }
 
     function _doubleProof() internal pure returns (L2Log memory log, bytes32[] memory proof) {
