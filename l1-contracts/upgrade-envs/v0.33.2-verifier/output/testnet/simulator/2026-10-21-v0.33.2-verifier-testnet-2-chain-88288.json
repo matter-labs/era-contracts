@@ -9,7 +9,8 @@
     "valueToMint": "1",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x60d17322502670ab97a1762f5088196a4ff461cb",
-    "tag": "chain_upgrade_88288_schedule"
+    "tag": "chain_upgrade_88288_schedule",
+    "alreadyExecuted": true
   },
   {
     "description": "Chain 88288, execute: chain 88288's ChainAdmin.multicall: upgrade chain 88288 from v0.33.0 with the CTM's stored cut (ZK chain.upgradeChainFromVersion)",
@@ -20,6 +21,7 @@
     "value": "0",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x60d17322502670ab97a1762f5088196a4ff461cb",
-    "tag": "chain_upgrade_88288_execute"
+    "tag": "chain_upgrade_88288_execute",
+    "alreadyExecuted": true
   }
 ]

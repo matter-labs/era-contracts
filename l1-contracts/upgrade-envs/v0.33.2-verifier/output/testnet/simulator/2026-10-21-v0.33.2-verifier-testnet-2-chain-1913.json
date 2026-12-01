@@ -9,7 +9,8 @@
     "valueToMint": "1",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x36bc396a55f386d06e43683b77707b9999c7efac",
-    "tag": "chain_upgrade_1913_schedule"
+    "tag": "chain_upgrade_1913_schedule",
+    "alreadyExecuted": true
   },
   {
     "description": "Chain 1913, execute: chain 1913's ChainAdmin.multicall: upgrade chain 1913 from v0.33.0 with the CTM's stored cut (ZK chain.upgradeChainFromVersion)",
@@ -20,6 +21,7 @@
     "value": "0",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x36bc396a55f386d06e43683b77707b9999c7efac",
-    "tag": "chain_upgrade_1913_execute"
+    "tag": "chain_upgrade_1913_execute",
+    "alreadyExecuted": true
   }
 ]

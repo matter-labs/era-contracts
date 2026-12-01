@@ -9,7 +9,8 @@
     "valueToMint": "1",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x03d8bd99d7a66d38ab66c2ec488a727a8bec55cc",
-    "tag": "chain_upgrade_579029_schedule"
+    "tag": "chain_upgrade_579029_schedule",
+    "alreadyExecuted": true
   },
   {
     "description": "Chain 579029, execute: chain 579029's ChainAdmin.multicall: upgrade chain 579029 from v0.33.0 with the CTM's stored cut (ZK chain.upgradeChainFromVersion)",
@@ -20,6 +21,7 @@
     "value": "0",
     "emulateAllBatchesExecuted": true,
     "emulateAllBatchesExecutedFor": "0x03d8bd99d7a66d38ab66c2ec488a727a8bec55cc",
-    "tag": "chain_upgrade_579029_execute"
+    "tag": "chain_upgrade_579029_execute",
+    "alreadyExecuted": true
   }
 ]
