@@ -29,7 +29,7 @@ pub struct DevExecutionRunbookArgs {
     #[clap(long)]
     pub out: Option<PathBuf>,
     /// Environment (`permanent-values/<env>.toml`): the chain id, and names for the env's
-    /// bridgehub, CTMs, legacy Governance and ChainAdmins.
+    /// bridgehub, CTMs, legacy Governance and ChainAdmins. Supplies the CTMs for release tagging.
     #[clap(long)]
     pub env: Option<String>,
     /// Upgrade name for the heading; inferred from an `upgrade-envs/<upgrade>/output/<env>/` path.
@@ -77,6 +77,10 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
         names: env_cfg
             .as_ref()
             .map(execution_runbook::env_names)
+            .unwrap_or_default(),
+        release_tag_ctms: env_cfg
+            .as_ref()
+            .map(execution_runbook::release_tag_ctms)
             .unwrap_or_default(),
         exclude_tags: args.exclude_tag.clone(),
         notes: args.notes.clone(),

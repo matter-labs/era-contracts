@@ -43,6 +43,8 @@ const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333"
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
 const CTM: Address = address!("6666666666666666666666666666666666666666");
+const STAGE_ERA_CTM: Address = address!("8b448ac7cd0f18F3d8464E2645575772a26A3b6b");
+const STAGE_OS_CTM: Address = address!("73Bee414c6e006525F3CcEedf6d8004C0370502e");
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -133,6 +135,7 @@ fn v33_stage_runbook() -> Option<Runbook> {
         env: Some("stage".to_string()),
         chain_id: env_cfg.l1_chain_id(),
         names: env_names(&env_cfg),
+        release_tag_ctms: release_tag_ctms(&env_cfg),
         notes: vec![V33_STAGE_NOTE.to_string()],
         ..Default::default()
     };
@@ -671,23 +674,52 @@ fn stage_options(env_cfg: &EnvConfig) -> LoadOptions {
         env: Some("stage".to_string()),
         chain_id: env_cfg.l1_chain_id(),
         names: env_names(env_cfg),
+        release_tag_ctms: release_tag_ctms(env_cfg),
         ..Default::default()
     }
 }
 
-/// The fixture's tx 13 sets v0.33.0 on a stage CTM: the page ends with the `v0.33.0` tag step,
-/// after the long calldata. This branch names every tag `v<x.y.z>`, also for this Era fixture.
+fn tag_options(ctms: impl IntoIterator<Item = Address>) -> LoadOptions {
+    LoadOptions {
+        release_tag_ctms: ctms.into_iter().collect(),
+        ..Default::default()
+    }
+}
+
+fn zksync_os_emergency_fixture(dir: &Path) -> PathBuf {
+    emergency_fixture(dir, |json| {
+        let data = &mut json["transactions"][12]["data"];
+        *data = data
+            .as_str()
+            .unwrap()
+            .replace(&hex::encode(STAGE_ERA_CTM), &hex::encode(STAGE_OS_CTM))
+            .into();
+    })
+}
+
+/// The branch names tags only for eligible CTMs, independently of a runbook's display labels.
 #[test]
 fn version_upgrades_end_with_the_release_tag_step() {
     let env_cfg = EnvConfig::load("stage").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let path = emergency_fixture(dir.path(), |_| {});
-    let runbook = load(
-        &path,
-        &dir.path().join(RUNBOOK_FILE),
-        &stage_options(&env_cfg),
-    )
-    .unwrap();
+    let out = dir.path().join(RUNBOOK_FILE);
+    let mut options = stage_options(&env_cfg);
+    let era = emergency_fixture(dir.path(), |_| {});
+    let markdown = render(&load(&era, &out, &options).unwrap());
+    assert!(!markdown.contains("tag the release"));
+
+    let path = zksync_os_emergency_fixture(dir.path());
+    let no_env = LoadOptions {
+        chain_id: env_cfg.l1_chain_id(),
+        ..Default::default()
+    };
+    let markdown = render(&load(&path, &out, &no_env).unwrap());
+    assert!(!markdown.contains("tag the release"));
+
+    options
+        .names
+        .insert(STAGE_OS_CTM, "custom label".to_string());
+    let runbook = load(&path, &out, &options).unwrap();
     let markdown = render(&runbook);
     assert!(markdown.contains(
         "## After the last tx: tag the release\n\nOnce tx 13 is mined and the CTM reports its new \
@@ -698,7 +730,7 @@ fn version_upgrades_end_with_the_release_tag_step() {
         "with `L1_RPC_URL` set to an RPC of Sepolia. `cast` must print `0.33.0`, else do not tag; \
          `git log` shows the commit that last changed \
          [`emergency-upgrade-board.json`](./emergency-upgrade-board.json):\n\n\
-         ```bash\ncast call 0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b \
+         ```bash\ncast call 0x73Bee414c6e006525F3CcEedf6d8004C0370502e \
          'getSemverProtocolVersion()(uint32,uint32,uint32)' --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
          git fetch origin --tags\n\
          git --literal-pathspecs log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
@@ -717,7 +749,12 @@ fn other_calls_get_no_release_tag_step() {
     let dir = tempfile::tempdir().unwrap();
     let bundles = multi_sender_fixture(dir.path());
     let out = default_runbook_path(&bundles).unwrap();
-    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    let runbook = load(
+        &bundles,
+        &out,
+        &tag_options([GOVERNANCE, CHAIN_ADMIN, DIAMOND]),
+    )
+    .unwrap();
     assert!(!render(&runbook).contains("tag the release"));
 }
 
@@ -753,7 +790,7 @@ fn scheduled_version_calls_wait_for_their_execute() {
         serde_json::json!({ "description": "governance", "network": "sepolia",
             "from": format!("{OWNER_A:#x}"), "to": format!("{GOVERNANCE:#x}"), "data": data, "value": "0" })
     };
-    let options = LoadOptions::default();
+    let options = tag_options([CTM]);
 
     write(&path, &serde_json::json!([tx(&schedule)]).to_string());
     assert!(!render(&load(&path, &out, &options).unwrap()).contains("tag the release"));
@@ -787,24 +824,26 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
         value: U256::ZERO,
         data: data.into(),
     };
-    let multicall = multicallCall {
+    let mut multicall = multicallCall {
         _calls: vec![
             call(CTM, verifier_only_upgrade()),
-            call(CTM, next_patch),
+            call(CTM, next_patch.clone()),
             call(OWNER_B, verifier_only_upgrade()),
         ],
         _requireSuccess: false,
-    }
-    .abi_encode();
-    write(
-        &path,
-        &serde_json::json!([{ "description": "chain admin", "network": "sepolia",
-            "from": format!("{OWNER_A:#x}"), "to": format!("{CHAIN_ADMIN:#x}"),
-            "data": hex_of(&multicall), "value": "0" }])
-        .to_string(),
-    );
-    let options = LoadOptions::default();
-    let markdown = render(&load(&path, &out, &options).unwrap());
+    };
+    let options = tag_options([CTM, OWNER_B]);
+    let render_multicall = |multicall: &multicallCall| {
+        write(
+            &path,
+            &serde_json::json!([{ "description": "chain admin", "network": "sepolia",
+                "from": format!("{OWNER_A:#x}"), "to": format!("{CHAIN_ADMIN:#x}"),
+                "data": hex_of(&multicall.abi_encode()), "value": "0" }])
+            .to_string(),
+        );
+        render(&load(&path, &out, &options).unwrap())
+    };
+    let markdown = render_multicall(&multicall);
     assert!(markdown.contains(
         "Once tx 1 is mined and each CTM reports its new version, and with the go-ahead from the \
          release owner, tag `v0.34.2` and `v0.34.1` on the commit"
@@ -812,6 +851,10 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
     assert!(markdown.contains(
         "A mined tx is not enough: a call that a non-atomic multicall runs can fail without \
          reverting the tx."
+    ));
+    assert!(markdown.contains(
+        "For each tag, check the receipt of the tx that set its version for a matching \
+         `NewProtocolVersion` event from that CTM."
     ));
     assert!(markdown
         .contains("The `cast` lines must print `0.34.2` and `0.34.1`, in order, else do not tag;"));
@@ -824,6 +867,11 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
     )));
     assert!(markdown.find("cast call").unwrap() < markdown.find("git tag -a").unwrap());
     assert_eq!(markdown.matches("git tag -a v0.34.1 ").count(), 1);
+
+    multicall._calls[2].data = next_patch.into();
+    let markdown = render_multicall(&multicall);
+    assert!(markdown.contains("The `cast` lines must print `0.34.2` and `0.34.2`, in order"));
+    assert_eq!(markdown.matches("git tag -a v0.34.2 ").count(), 1);
 }
 
 /// `cast` shows only the version a CTM ends at: one set before it may have failed in a
@@ -856,7 +904,7 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
         serde_json::json!({ "description": "upgrade", "network": "sepolia",
             "from": format!("{OWNER_A:#x}"), "to": format!("{to:#x}"), "data": hex_of(data), "value": "0" })
     };
-    let options = LoadOptions::default();
+    let options = tag_options([CTM]);
 
     write(
         &path,
@@ -865,7 +913,7 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
     let markdown = render(&load(&path, &out, &options).unwrap());
     assert!(markdown.contains("tag `v0.34.2` on the commit"));
     assert!(markdown.contains(
-        "without reverting the tx. `v0.34.1` is not tagged here: the txs set a later version on \
+        "`v0.34.1` is not tagged here: the txs set a later version on \
          the same CTM, so `cast` cannot show that it ran. Tag it by hand once its tx's receipt \
          has the CTM's `NewProtocolVersion` event for it. Run this from this directory"
     ));
@@ -912,7 +960,7 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
         .to_string(),
     );
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions::default();
+    let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let paths = "./sim-inputs/manifest.json ./sim-inputs/01_a.safe.json";
     assert!(markdown.contains(
@@ -949,7 +997,7 @@ fn tag_commands_quote_the_file_names() {
         .to_string(),
     );
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions::default();
+    let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let pathspec = markdown
         .lines()
@@ -1033,7 +1081,7 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
     commit("a file the pattern 01_[a] matches");
 
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions::default();
+    let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let show = markdown
         .lines()
@@ -1169,17 +1217,35 @@ fn upgrade_timestamps_name_a_version_or_a_chain() {
 fn links_are_relative_to_the_runbook() {
     let root = Path::new("/a/output/stage");
     assert_eq!(
-        relative_link(root, &root.join("emergency-upgrade-board.json")),
+        relative_link(root, &root.join("emergency-upgrade-board.json")).unwrap(),
         "./emergency-upgrade-board.json"
     );
     assert_eq!(
-        relative_link(root, &root.join("sim-inputs/manifest.json")),
+        relative_link(root, &root.join("sim-inputs/manifest.json")).unwrap(),
         "./sim-inputs/manifest.json"
     );
     assert_eq!(
-        relative_link(&root.join("chain-upgrades/499"), &root.join("x.json")),
+        relative_link(&root.join("chain-upgrades/499"), &root.join("x.json")).unwrap(),
         "../../x.json"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn runbook_paths_require_utf8_without_line_breaks() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = Path::new("/a/output/stage");
+    let invalid = root.join(OsStr::from_bytes(b"\xff.json"));
+    assert!(relative_link(root, &invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("requires a UTF-8 path"));
+    assert!(relative_link(root, &root.join("line\nbreak.json"))
+        .unwrap_err()
+        .to_string()
+        .contains("cannot contain line breaks"));
 }
 
 /// `prettier --check` on every page these tests render, when `RUNBOOK_PRETTIER` names a prettier
@@ -1198,7 +1264,7 @@ fn rendered_pages_are_prettier_stable() {
     pages.extend(v33_stage_runbook().map(|runbook| render(&runbook)));
     // The fixture with stage's env, so the page carries the release tag step.
     let env_cfg = EnvConfig::load("stage").unwrap();
-    let path = emergency_fixture(dir.path(), |_| {});
+    let path = zksync_os_emergency_fixture(dir.path());
     pages.push(render(
         &load(
             &path,

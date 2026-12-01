@@ -1,6 +1,6 @@
 //! Reading the three transaction-list formats into a [`Runbook`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -38,6 +38,8 @@ pub struct LoadOptions {
     /// Address names from outside the list (e.g. the env's permanent values). Names the list
     /// itself carries win.
     pub names: BTreeMap<Address, String>,
+    /// CTMs in the environment that this branch can tag.
+    pub release_tag_ctms: BTreeSet<Address>,
     /// Simulator lists only: drop txs whose tag starts with one of these prefixes.
     pub exclude_tags: Vec<String>,
     /// Extra bullets.
@@ -147,13 +149,14 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
 
     Ok(Runbook {
         title,
-        source_link: relative_link(&runbook_dir, &input),
+        source_link: relative_link(&runbook_dir, &input)?,
         source_in_same_dir: input.parent() == Some(runbook_dir.as_path()),
         chain_id,
         env,
         source: loaded.source,
         txs: loaded.txs,
         names,
+        release_tag_ctms: options.release_tag_ctms.clone(),
         facts: None,
         notes: options.notes.clone(),
     })
@@ -403,7 +406,7 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
             );
         }
         chain_id = Some(bundle_chain);
-        let link = relative_link(runbook_dir, &path);
+        let link = relative_link(runbook_dir, &path)?;
         let steps = if bundle.steps.is_empty() {
             String::new()
         } else {
@@ -587,20 +590,25 @@ fn infer_upgrade_and_env(path: &Path) -> (Option<String>, Option<String>) {
 }
 
 /// A `./`- or `../`-prefixed POSIX path from `from_dir` to `target` (both canonical).
-pub(super) fn relative_link(from_dir: &Path, target: &Path) -> String {
+pub(super) fn relative_link(from_dir: &Path, target: &Path) -> anyhow::Result<String> {
     let from: Vec<Component> = from_dir.components().collect();
     let to: Vec<Component> = target.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - common];
-    parts.extend(
-        to[common..]
-            .iter()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned()),
-    );
+    let mut parts = vec![".."; from.len() - common];
+    for component in &to[common..] {
+        let part = component.as_os_str().to_str().with_context(|| {
+            format!("{} requires a UTF-8 path for the runbook", target.display())
+        })?;
+        anyhow::ensure!(
+            !part.contains(['\r', '\n']),
+            "runbook paths cannot contain line breaks: {target:?}"
+        );
+        parts.push(part);
+    }
     let joined = parts.join("/");
     if joined.starts_with("..") {
-        joined
+        Ok(joined)
     } else {
-        format!("./{joined}")
+        Ok(format!("./{joined}"))
     }
 }

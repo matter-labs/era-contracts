@@ -22,14 +22,16 @@ stage, or on its first environment if it skips stage, on the commit that produce
 the code is merged: an upgrade can stall before it executes. Later environments then run the tagged commit; a change
 after that needs a new version.
 
-The generated runbook (`EXECUTE.md`) of an upgrade that sets a new CTM version ends with this step: the tag of the
-version each CTM ends at, a `cast call` that checks that the CTM reports it (a mined tx can carry a failed call, such as
-a non-atomic multicall's), and the commands that show, then tag, the commit that last changed the runbook's transaction
-list (for Safe bundles, the manifest or a bundle file). That is the commit that produced the calldata, unless it only
-brought the list in from another branch: then tag the commit on that branch. Run them on the first environment; on a
-later one, `git tag` stops because the tag exists, and nothing is pushed. A version the txs move past on the same CTM
-gets no command: tag it by hand once its tx's receipt has the CTM's `NewProtocolVersion` event for it. On `main` the step
-names `v<x.y.z>` tags: Era upgrades are built on the Era branches, which never merge `main`.
+The generated runbook (`EXECUTE.md`) ends with a tag step when its transactions set a new version on a CTM listed
+in the environment's permanent values for this release branch's flavor. On `main` the step covers ZKsync OS and
+names `v<x.y.z>` tags. When rendering by hand, supply `--env` to identify the CTMs. Tag other releases by hand
+using the prefixes above.
+
+The runbook checks the final version of each eligible CTM with `cast call`. For each tag, check the receipt of the
+transaction that set its version for a matching `NewProtocolVersion` event from that CTM. Use that event to verify
+intermediate versions before tagging them by hand. The commands show and tag the commit that last changed the transaction list
+(for Safe bundles, the manifest or a bundle file). If that commit brought in the list from another branch, tag the commit
+that produced the calldata on that branch. On a later environment, the existing tag prevents another push.
 
 Push the `zip-<n>` tag when governance proposal ZIP-`n` is submitted, on the commit that produced its calldata. Every tag
 is pushed by hand, after the go-ahead from the release owner.

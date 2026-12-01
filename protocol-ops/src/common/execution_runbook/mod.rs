@@ -38,6 +38,9 @@ pub use render::render;
 /// File name of the runbook, written next to the upgrade's outputs.
 pub const RUNBOOK_FILE: &str = "EXECUTE.md";
 
+/// Which CTM flavor this release branch builds upgrades for.
+const RELEASE_CTM_IS_ZK_SYNC_OS: bool = true;
+
 /// A rendered-to-be runbook: the transactions plus everything the page says about them.
 #[derive(Debug, Clone)]
 pub struct Runbook {
@@ -55,6 +58,8 @@ pub struct Runbook {
     /// Names the inputs give to addresses. Never guessed: an address without an entry is shown
     /// as the bare address.
     pub names: BTreeMap<Address, String>,
+    /// CTMs in this environment eligible for this branch's release tags.
+    pub release_tag_ctms: BTreeSet<Address>,
     /// What a fork check measured; `None` when no check ran.
     pub facts: Option<CheckFacts>,
     /// Extra bullets supplied by the caller, rendered verbatim.
@@ -126,6 +131,16 @@ pub fn env_names(env_cfg: &EnvConfig) -> BTreeMap<Address, String> {
         names.insert(proxy.addr, name.to_string());
     }
     names
+}
+
+/// The branch's CTMs, identified by address independently of their display labels.
+pub fn release_tag_ctms(env_cfg: &EnvConfig) -> BTreeSet<Address> {
+    env_cfg
+        .ctms()
+        .iter()
+        .filter(|ctm| ctm.is_zk_sync_os == Some(RELEASE_CTM_IS_ZK_SYNC_OS))
+        .map(|ctm| ctm.proxy)
+        .collect()
 }
 
 /// Render `runbook` and write it to `path`.

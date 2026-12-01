@@ -7,7 +7,7 @@ use alloy::primitives::{keccak256, Address, U256};
 
 use super::decode::{self, InnerCall, WrapperKind, INLINE_CALLDATA_MAX_BYTES};
 use super::load::network_name;
-use super::{Runbook, RunbookTx, SourceKind};
+use super::{Runbook, RunbookTx, SourceKind, RELEASE_CTM_IS_ZK_SYNC_OS};
 
 /// Wrapped calls listed inline in a sentence; more become a numbered list.
 const MAX_INLINE_CALLS: usize = 4;
@@ -463,9 +463,11 @@ fn addresses_line(runbook: &Runbook) -> Option<String> {
     (!listed.is_empty()).then(|| format!("Addresses: {}.", listed.join(", ")))
 }
 
-/// Upgrades built on this branch set ZKsync OS CTM versions; the Era branches, which never merge
-/// it, tag `era-v<x.y.z>` (`docs/release-tags.md`).
-const RELEASE_TAG_PREFIX: &str = "v";
+const RELEASE_TAG_PREFIX: &str = if RELEASE_CTM_IS_ZK_SYNC_OS {
+    "v"
+} else {
+    "era-v"
+};
 
 /// A CTM version the txs set, and its release tag.
 struct ReleaseTag {
@@ -486,6 +488,9 @@ fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
         let calls = std::iter::once((tx.to, tx.data.as_ref()))
             .chain(inner.iter().map(|call| (call.target, call.data.as_slice())));
         for (target, data) in calls {
+            if !runbook.release_tag_ctms.contains(&target) {
+                continue;
+            }
             let Some(version) = decode::new_ctm_version(data) else {
                 continue;
             };
@@ -617,7 +622,9 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
         "## After the last tx: tag the release\n\n\
          Once tx {} is mined and {ctms}, and with the go-ahead from the release owner, tag {} on \
          the commit that produced these txs, as `docs/release-tags.md` requires. A mined tx is \
-         not enough: a call that a non-atomic multicall runs can fail without reverting the tx.\
+         not enough: a call that a non-atomic multicall runs can fail without reverting the tx. \
+         For each tag, check the receipt of the tx that set its version for a matching \
+         `NewProtocolVersion` event from that CTM.\
          {skipped} Run this from this directory, on the up-to-date branch this runbook was merged to, with \
          `L1_RPC_URL` set to an RPC of {}. {must_print}, else do not tag; `git log` shows the \
          commit that last changed [{}]({}){files}:\n\n```bash\n{}\n```\n\n\
