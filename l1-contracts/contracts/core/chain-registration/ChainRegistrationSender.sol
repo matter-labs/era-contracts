@@ -150,6 +150,8 @@ contract ChainRegistrationSender is
     function setInteropRootWriter(uint256 _chainId, uint256 _sourceChainId, address _writer) external nonReentrant {
         address zkChain = BRIDGE_HUB.getZKChain(_chainId);
         require(zkChain != address(0), ZKChainNotRegistered());
+        // The L2 refuses the chain as its own source, so the service transaction would always fail.
+        require(_sourceChainId != _chainId, InvalidInteropRootSource(_sourceChainId));
         address chainAdmin = IGetters(zkChain).getAdmin();
         if (_writer != address(0)) {
             require(msg.sender == chainAdmin, Unauthorized(msg.sender));
@@ -198,6 +200,7 @@ contract ChainRegistrationSender is
     function releaseInteropRootSource(uint256 _sourceChainId) external {
         _requireGovernance();
         uint256 assignedTo = interopRootSourceChain[_sourceChainId];
+        require(assignedTo != 0, InteropRootSourceNotAssigned(0, _sourceChainId));
         require(!isInteropRootSourceUsed[_sourceChainId], InteropRootSourceInUse(_sourceChainId, assignedTo));
         delete interopRootSourceChain[_sourceChainId];
         emit InteropRootSourceReleased(_sourceChainId, assignedTo);

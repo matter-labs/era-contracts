@@ -23,6 +23,11 @@ contract DummyL2InteropRootStorage {
         return storedInteropRoots[chainId][batchNumber];
     }
 
+    /// @notice Mirrors `L2InteropRootStorage.isWriterSource`: the dummy has no interop root writers.
+    function isWriterSource(uint256) external pure returns (bool) {
+        return false;
+    }
+
     function addInteropRootWithTimestamp(
         uint256 chainId,
         uint256 batchNumber,

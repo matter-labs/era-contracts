@@ -208,9 +208,10 @@ and per feature id, a `bytes32` the feature's consumer defines. Only the owner o
 `setChainFeatureEnabled`; a chain that wants a feature asks for it offchain, as for enabling interop.
 
 Each change of `isChainFeatureEnabled` is also sent to the chain's own `L2Bridgehub` as a service transaction
-(`setChainFeatureEnabled`), where the chain's contracts read it with `L2Bridgehub.isChainFeatureEnabled`. A chain
-only ever reads its own features, so nothing is sent to other chains. A feature gates only what the chain itself
-does; a chain never has to know whether its peers enabled one.
+(`setChainFeatureEnabled`), where the chain's contracts read it with `L2Bridgehub.isChainFeatureEnabled`; a feature
+that gates an L1 entry point reads `isChainFeatureEnabled` on L1. A chain only ever reads its own features, so nothing
+is sent to other chains. A feature gates only what the chain itself does; a chain never has to know whether its peers
+enabled one.
 
 The service transaction would fail on a chain whose L2 doesn't have `setChainFeatureEnabled` yet, leaving the
 feature off on L2 while L1 shows it enabled. So `setChainFeatureEnabled` reverts with `ChainFeaturesNotSupported`
@@ -219,8 +220,9 @@ reports that version, the chain's L2 runs the upgrade transaction before any lat
 `setChainFeatureEnabled` again sends the value again.
 
 A feature brings its id, by convention the `keccak256` of its name, and the check that reads it with the upgrade that
-ships it, without changing `ChainRegistrationSender` or `L2Bridgehub`. Neither checks the id, so setting one that
-nothing reads has no effect. The gated features:
+ships it. The gate itself needs no change to `ChainRegistrationSender` or `L2Bridgehub`, though a feature may add its
+own entry points to them, as `INTEROP_ROOT_WRITERS_FEATURE` does (`ChainRegistrationSender.setInteropRootWriter`).
+Neither checks the id, so setting one that nothing reads has no effect. The gated features:
 
 | Feature id                                                         | Gates                                                                              |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |

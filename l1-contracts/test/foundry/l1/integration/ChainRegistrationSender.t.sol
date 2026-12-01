@@ -32,7 +32,7 @@ contract ChainRegistrationSenderTests is InteropGatingDeployer {
     using LogFinder for Vm.Log[];
 
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
-    /// @dev No production feature exists yet; the gate takes any id.
+    /// @dev A feature nothing reads; the gate takes any id.
     bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     uint256 internal chainId;

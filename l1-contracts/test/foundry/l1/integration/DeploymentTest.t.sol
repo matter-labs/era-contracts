@@ -10,6 +10,7 @@ import {L2TxMocker} from "./_SharedL2TxMocker.t.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
+import {ChainIdIsInteropRootSource} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
 import {AddressesAlreadyGenerated} from "test/foundry/L1TestsErrors.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
@@ -158,6 +159,32 @@ contract DeploymentTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, 
             assertEq(bridgehubBaseAssetIdForChain, baseTokenAssetId, "Base token asset ID should be set");
             assertEq(bhAddr, address(addresses.bridgehub), "Bridgehub address should match");
         }
+    }
+
+    /// @notice An id assigned as a source of written interop roots is never registered as a ZK chain, an already
+    /// deployed one included. See {protocol-docs/interop.md#interop-root-writers}.
+    function test_registerAlreadyDeployedZKChain_revertWhen_chainIdIsInteropRootSource() public {
+        address owner = Ownable(address(addresses.bridgehub)).owner();
+        uint256 chainId = currentZKChainId++;
+        bytes32 baseTokenAssetId = DataEncoding.encodeNTVAssetId(chainId, ETH_TOKEN_ADDRESS);
+        address chain = _deployZkChain({
+            _chainId: chainId,
+            _baseTokenAssetId: baseTokenAssetId,
+            _admin: owner,
+            _bridgehub: address(addresses.bridgehub),
+            _chainTypeManager: address(addresses.chainTypeManager)
+        });
+
+        vm.prank(addresses.chainRegistrationSender.owner());
+        addresses.chainRegistrationSender.assignInteropRootSource(chainId, zkChainIds[0]);
+
+        vm.startPrank(owner);
+        addresses.bridgehub.addTokenAssetId(baseTokenAssetId);
+        vm.expectRevert(abi.encodeWithSelector(ChainIdIsInteropRootSource.selector, chainId));
+        addresses.bridgehub.registerAlreadyDeployedZKChain(chainId, chain);
+        vm.stopPrank();
+
+        assertEq(addresses.bridgehub.getZKChain(chainId), address(0));
     }
 
     // add this to be excluded from coverage report

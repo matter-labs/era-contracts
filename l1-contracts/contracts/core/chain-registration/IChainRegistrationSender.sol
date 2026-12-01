@@ -75,8 +75,8 @@ interface IChainRegistrationSender {
     /// @param _chainId The chain the source is assigned to.
     function assignInteropRootSource(uint256 _sourceChainId, uint256 _chainId) external;
 
-    /// @notice Undoes the assignment of `_sourceChainId`, as long as its chain never set a writer for it. Callable by
-    /// the owner and by the Bridgehub admin. See {protocol-docs/interop.md#interop-root-writers}.
+    /// @notice Undoes the assignment of `_sourceChainId`, as long as it is assigned and its chain never set a writer
+    /// for it. Callable by the owner and by the Bridgehub admin. See {protocol-docs/interop.md#interop-root-writers}.
     /// @param _sourceChainId The source chain to release.
     function releaseInteropRootSource(uint256 _sourceChainId) external;
 

@@ -520,7 +520,8 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
         }
 
         // A source of written interop roots is a chain outside the ecosystem, and stays one.
-        // See {protocol-docs/interop.md#interop-root-writers}.
+        // See {protocol-docs/interop.md#interop-root-writers}. Deployments set the ChainRegistrationSender before
+        // any chain is created; only test harnesses leave it unset.
         if (
             chainRegistrationSender != address(0) &&
             IChainRegistrationSender(chainRegistrationSender).interopRootSourceChain(_chainId) != 0

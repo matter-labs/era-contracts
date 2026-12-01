@@ -90,7 +90,7 @@ lowNullifierIndex, preimage)`. `append`:
 
 Covered by the interop-root channel — see {protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}
 and {protocol-docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}. Nothing
-atomic-specific happens here; the same channel carries all interop roots.
+atomic-specific happens here; the same channel carries all settlement-layer interop roots.
 
 ### 3. Finalize — `requireFlowFinalized`
 

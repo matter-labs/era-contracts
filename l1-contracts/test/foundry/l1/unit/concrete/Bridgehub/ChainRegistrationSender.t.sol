@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {
@@ -661,6 +662,18 @@ contract ChainRegistrationSenderUnitTest is Test {
         assertEq(sender.interopRootWriter(CHAIN_ID, SOURCE_CHAIN_ID), address(0));
     }
 
+    /// @notice The L2 refuses the chain as its own source, so L1 refuses even its removal rather than send a
+    /// service transaction that always fails.
+    function test_setInteropRootWriter_revertWhen_sourceIsTheChain() public {
+        _enableInteropRootWriters();
+        address[2] memory writers = [makeAddr("writer"), address(0)];
+        for (uint256 i = 0; i < writers.length; ++i) {
+            vm.prank(chainAdmin);
+            vm.expectRevert(abi.encodeWithSelector(InvalidInteropRootSource.selector, CHAIN_ID));
+            sender.setInteropRootWriter(CHAIN_ID, CHAIN_ID, writers[i]);
+        }
+    }
+
     function test_setInteropRootWriter_revertWhen_chainNotRegistered() public {
         vm.expectRevert(ZKChainNotRegistered.selector);
         sender.setInteropRootWriter(UNREGISTERED_CHAIN_ID, SOURCE_CHAIN_ID, address(0));
@@ -734,6 +747,8 @@ contract ChainRegistrationSenderUnitTest is Test {
     /// @notice The roots of L1 and of every ZK chain, the chain itself included, reach a chain through its
     /// settlement layer; none of them is a source of written roots.
     function test_assignInteropRootSource_revertWhen_sourceIsL1OrZKChain() public {
+        // A real Bridgehub has no ZK chain under L1's id, so only the L1 check refuses it.
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (block.chainid)), abi.encode(address(0)));
         uint256[3] memory sources = [block.chainid, CHAIN_ID, PEER_CHAIN_ID];
         for (uint256 i = 0; i < sources.length; ++i) {
             vm.prank(owner);
@@ -768,6 +783,17 @@ contract ChainRegistrationSenderUnitTest is Test {
         vm.prank(chainAdmin);
         sender.setInteropRootWriter(CHAIN_ID, SOURCE_CHAIN_ID, makeAddr("writer"));
         assertTrue(sender.isInteropRootSourceUsed(SOURCE_CHAIN_ID));
+
+        // Only the first writer marks the source used.
+        vm.recordLogs();
+        vm.prank(chainAdmin);
+        sender.setInteropRootWriter(CHAIN_ID, SOURCE_CHAIN_ID, makeAddr("secondWriter"));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter == address(sender)) {
+                assertNotEq(logs[i].topics[0], IChainRegistrationSender.InteropRootSourceUsed.selector);
+            }
+        }
 
         // Assigned to another chain, whatever that chain does with its writer afterwards.
         vm.prank(chainAdmin);
@@ -824,6 +850,12 @@ contract ChainRegistrationSenderUnitTest is Test {
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(InteropRootSourceAlreadyAssigned.selector, SOURCE_CHAIN_ID, CHAIN_ID));
         sender.assignInteropRootSource(SOURCE_CHAIN_ID, PEER_CHAIN_ID);
+    }
+
+    function test_releaseInteropRootSource_revertWhen_notAssigned() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(InteropRootSourceNotAssigned.selector, 0, SOURCE_CHAIN_ID));
+        sender.releaseInteropRootSource(SOURCE_CHAIN_ID);
     }
 
     function _expectReleaseRefused(address _releaser) internal {

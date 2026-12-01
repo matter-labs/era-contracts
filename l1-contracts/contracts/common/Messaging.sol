@@ -140,8 +140,9 @@ struct BridgehubL2TransactionRequest {
 /// @param blockOrBatchNumber The block number or the batch number where the message root was created
 /// For proof based interop it is block number. For commit based interop it is batch number.
 /// @param timestamp The block timestamp at which the imported root was created on the dependency
-/// chain. Double checked against `MessageRoot.historicalRoot` during batch execution.
-/// See {protocol-docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}.
+/// chain. For a root the bootloader imports, double checked against `MessageRoot.historicalRoot` during batch
+/// execution. See {protocol-docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}.
+/// A root an interop root writer adds is not checked. See {protocol-docs/interop.md#interop-root-writers}.
 /// @param sides The imported root. The retired precommit encoding used this field for incremental-tree
 /// sides; current proof and commit encodings contain a single root.
 struct InteropRoot {

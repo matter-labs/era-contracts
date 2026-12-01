@@ -155,7 +155,8 @@ contract ZKChainBase is ReentrancyGuard {
     modifier onlyServiceTransaction() {
         IBridgehubBase bridgehub = IBridgehubBase(s.bridgehub);
         if (
-            /// For registering chains in the L2Bridgehub. This is used for interop initiation.
+            /// For the ChainRegistrationSender: interop peers and chain features in the L2Bridgehub, and
+            /// interop root writers in the L2InteropRootStorage.
             msg.sender != bridgehub.chainRegistrationSender() &&
             /// For sending the deposit-pause request to the settlement layer's L2ChainAssetHandler
             /// when a chain migrates away from it.

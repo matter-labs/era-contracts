@@ -198,7 +198,7 @@ of the source chain that the chain's admin trusts. The writer can be any address
   settlement layer: it is exactly as trustworthy as the writer.
 - A written root vouches only for its source chain's own messages. `L2MessageVerification` lets a proof name its
   chain's settlement layer, and trusts every settlement layer's roots for any chain settling there; it refuses a
-  writer's source chain as the settlement layer of another chain (`SettlementLayerIsWriterSource`). Otherwise the
+  writer's source chain as any chain's settlement layer (`SettlementLayerIsWriterSource`). Otherwise the
   writer, or whoever controls the source chain's roots, could prove messages of any ZK chain to this chain.
   `isWriterSource(chainId)` records that a writer was ever set for `chainId`, and stays true after the writer is
   removed, as its roots do.
@@ -216,16 +216,22 @@ of the source chain that the chain's admin trusts. The writer can be any address
     set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). Asset ids are derived from the
     origin chain's id ({protocol-docs/bridging.md#asset-ids-asset-handlers-deployment-trackers}), so a second chain
     with its own writer for the same source id could mint, with a root of its own, the bridged tokens the first
-    chain backs with real deposits. A chain admin does not pick its own sources, since first-come claims would let a
-    chain take the id of another chain's source;
+    chain backs with real deposits. No protocol path in this release mints from a written root (atomic interop
+    reads only settlement-layer roots); the rule holds from the first writer because written roots and
+    `isWriterSource` are permanent, so it could not be added later for a source two chains already write. A chain
+    admin does not pick its own sources, since first-come claims would let a chain take the id of another chain's
+    source;
   - only a chain outside the ecosystem is assigned: not L1 and not a registered ZK chain
     (`InvalidInteropRootSource`), as their roots reach the chain through its settlement layer, and the bootloader
-    and a writer never share a key space. The L2 rejects the chain itself as well. In turn the Bridgehub registers
-    no chain under an assigned id (`ChainIdIsInteropRootSource`), so a source never becomes a ZK chain;
+    and a writer never share a key space. The chain itself is rejected as well, on L1 and on the L2. In turn the
+    Bridgehub registers no chain under an assigned id (`ChainIdIsInteropRootSource`), so a source never becomes a
+    ZK chain;
   - the first writer the chain sets for a source makes the assignment permanent (`isInteropRootSourceUsed`):
     whatever the chain minted from the source's roots stays on it, so the source can't move to another chain.
     Before that, the owner or the Bridgehub admin can undo a mistaken assignment (`releaseInteropRootSource`,
-    `InteropRootSourceInUse` once used).
+    `InteropRootSourceInUse` once used). While `INTEROP_ROOT_WRITERS_FEATURE` is enabled for the chain, its admin
+    can set a writer ahead of a pending release and so make the assignment permanent: assign a source while the
+    feature is off for the chain and enable it afterwards, and disable it before releasing.
 - The writer mapping and `isWriterSource` are appended to `L2InteropRootStorage`'s storage (slots 2 and 3, after
   `storedInteropRoots` and `latestInteropRootTimestamp`), so the built-in upgrades in place; both start empty.
 
