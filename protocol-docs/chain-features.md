@@ -34,10 +34,10 @@ The gate has no owner of its own: its authorities are the Bridgehub's owner and 
 
 - **Interop.** The gate checks the caller and calls `L1MessageRoot.enableInterop`, which only the gate can call.
   The message root runs the remaining checks and keeps the flag, and the L1 contracts keep reading it there
-  (`isInteropEnabled`). See {protocol-docs/interop-gating.md#enabling-interop}.
+  (`isInteropEnabled`). See [Enabling interop](./interop-gating.md#enabling-interop).
 - **Second proof system waiver.** Interop requires a chain to have permanently required its second proof system,
   unless the chain has this waiver when interop is enabled. Once interop is enabled the waiver can no longer be
-  changed (`InteropAlreadyEnabled`), so it records how the chain was enabled.
+  changed (`InteropAlreadyEnabled`). For chains enabled through the gate, it records whether those checks were waived.
 
 ## Features sent to L2
 
@@ -65,6 +65,8 @@ the same leg that upgrades the Bridgehub and the `L1MessageRoot`. From that leg 
 gate's call. A chain enabled before the upgrade stays enabled with nothing migrated, since the message root still
 stores the flag.
 
+The waiver is unset for chains enabled before v36, including those whose second-proof checks were skipped.
+
 ## Adding a feature
 
 A feature comes with the upgrade that ships the code reading it:
@@ -77,10 +79,13 @@ A feature with checks or state of its own, as interop has, gets its own branch i
 
 The rules are code, so a new feature takes a new implementation of the gate. The gate is not a member of the upgrade
 inventory, so no inventory row swaps it: the release that adds a feature upgrades the gate's proxy from its core
-upgrade engine, the way `CoreUpgradeEngineV36` deploys it, and holds the result in the engine's postconditions. Giving
+upgrade engine and holds the result in the engine's postconditions. Giving
 the gate an inventory slot takes a new `CoreUpgradeExecutor`
 (`docs/registry-driven-upgrades.md`, "Enum-indexed proxy inventories").
 
+On a v36 patch, `CoreUpgrade_v36` deploys a new implementation under the patch's salt and its engine upgrades the
+existing gate proxy.
+
 Not everything that differs per chain is a chain feature. The interop peer whitelist is per pair of chains and set by
-the chain admin ({protocol-docs/interop-gating.md#interop-peer-whitelist}), and a chain's own one-way commitments,
+the chain admin ([peer whitelist](./interop-gating.md#interop-peer-whitelist)), and a chain's own one-way commitments,
 such as becoming a permanent rollup or requiring its second proof system, need no approval from the ecosystem.

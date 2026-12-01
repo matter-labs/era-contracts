@@ -17,6 +17,8 @@ import {DefaultCoreUpgrade} from "../default-upgrade/DefaultCoreUpgrade.s.sol";
 ///         implementation, and the transition's engine, `CoreUpgradeEngineV36`, deploys its proxy and points the
 ///         Bridgehub at it after the swaps. The gate is not an inventory member: every v35 `CoreUpgradeExecutor`
 ///         has the inventory length compiled in, so the inventory cannot grow on this edge.
+///         A v36 patch reruns this prepare with a new salt; the engine upgrades the existing gate proxy to the
+///         patch's newly deployed implementation.
 // solhint-disable-next-line contract-name-capwords
 contract CoreUpgrade_v36 is DefaultCoreUpgrade {
     /// @inheritdoc DefaultCoreUpgrade
@@ -33,8 +35,8 @@ contract CoreUpgrade_v36 is DefaultCoreUpgrade {
     }
 
     /// @inheritdoc DefaultCoreUpgrade
-    /// @dev Also deploys the `ChainFeatureGate` implementation the engine builds the gate's proxy over. The
-    ///      deployment is deterministic, so a prepare run again finds it.
+    /// @dev Also deploys the `ChainFeatureGate` implementation the engine builds or upgrades the gate's proxy
+    ///      over. A prepare rerun under the same salt finds the same implementation.
     function deployNewEcosystemContractsL1() public virtual override {
         super.deployNewEcosystemContractsL1();
         coreAddresses.bridgehub.implementations.chainFeatureGate = deploySimpleContract("ChainFeatureGate");

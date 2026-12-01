@@ -93,7 +93,7 @@ pub(crate) const PROXY_UPGRADE_ENGINES: &[&str] =
 /// The engine that applies the rows and nothing else.
 pub(crate) const DEFAULT_PROXY_UPGRADE_ENGINE: &str = "DefaultProxyUpgradeEngine";
 /// The engine of the v36 core transition: after the rows it deploys the `ChainFeatureGate` proxy
-/// over the implementation it was built with and points the Bridgehub at it.
+/// and points the Bridgehub at it, or upgrades the existing proxy on a v36 patch.
 const CORE_UPGRADE_ENGINE_V36: &str = "CoreUpgradeEngineV36";
 /// The admitted engines whose hooks reach ecosystem contracts through the core executor's
 /// authority. A CTM-domain transition pinning one would revert when applied.

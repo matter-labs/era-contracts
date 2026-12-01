@@ -358,7 +358,9 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         _recordedMember(ctmOutput, ctmSalt, transition.chainUpgradeEngine());
 
         if (address(coreUpgrade.coreTransition()) != address(0)) {
-            _assertChainFeatureGateMembersRecorded(coreOutput, coreSalt);
+            if (coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate != address(0)) {
+                _assertChainFeatureGateMembersRecorded(coreOutput, coreSalt);
+            }
             ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
             for (uint256 i = 0; i < rows.length; ++i) {
                 _recordedMember(coreOutput, coreSalt, rows[i].implNew);
@@ -543,26 +545,27 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
             }
         }
 
-        // v36 introduces the ChainFeatureGate, which the previous release does not have: the core leg's engine
-        // deployed its proxy under the ecosystem ProxyAdmin, over the implementation the prepare deployed, and
-        // pointed the Bridgehub at it.
-        address chainFeatureGate = IL1Bridgehub(previousRelease.bridgehub).chainFeatureGate();
-        assertTrue(chainFeatureGate != address(0), "the Bridgehub names no ChainFeatureGate");
-        assertEq(
-            DeployScriptUtils.getImplementation(chainFeatureGate),
-            coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate,
-            "the gate runs the implementation the prepare deployed"
-        );
-        assertEq(
-            address(ChainFeatureGate(chainFeatureGate).BRIDGE_HUB()),
-            previousRelease.bridgehub,
-            "the gate serves the Bridgehub"
-        );
-        assertEq(
-            DeployScriptUtils.getProxyAdminAddress(chainFeatureGate),
-            DeployScriptUtils.getProxyAdminAddress(previousRelease.bridgehub),
-            "the gate is a proxy of the ecosystem ProxyAdmin"
-        );
+        // The release that deploys a gate implementation installs it on the ecosystem's gate proxy.
+        address gateImplementation = coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate;
+        if (gateImplementation != address(0)) {
+            address chainFeatureGate = IL1Bridgehub(previousRelease.bridgehub).chainFeatureGate();
+            assertTrue(chainFeatureGate != address(0), "the Bridgehub names no ChainFeatureGate");
+            assertEq(
+                DeployScriptUtils.getImplementation(chainFeatureGate),
+                gateImplementation,
+                "the gate runs the implementation the prepare deployed"
+            );
+            assertEq(
+                address(ChainFeatureGate(chainFeatureGate).BRIDGE_HUB()),
+                previousRelease.bridgehub,
+                "the gate serves the Bridgehub"
+            );
+            assertEq(
+                DeployScriptUtils.getProxyAdminAddress(chainFeatureGate),
+                DeployScriptUtils.getProxyAdminAddress(previousRelease.bridgehub),
+                "the gate is a proxy of the ecosystem ProxyAdmin"
+            );
+        }
 
         // Every CTM-domain implementation the CTM leg replaces is installed.
         ProxyUpgradeRow[] memory ctmRows = _ctmInfrastructureRows();

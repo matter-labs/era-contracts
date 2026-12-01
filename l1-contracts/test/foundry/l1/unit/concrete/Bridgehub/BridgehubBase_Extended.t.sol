@@ -10,9 +10,11 @@ import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {
     CTMNotRegistered,
     CTMAlreadyRegistered,
+    ChainIdCantBeCurrentChain,
     ZeroAddress,
     ChainIdNotRegistered,
     AssetIdAlreadyRegistered,
+    EmptyAssetId,
     Unauthorized,
     NoCTMForAssetId
 } from "contracts/common/L1ContractErrors.sol";
@@ -77,6 +79,25 @@ contract BridgehubBaseExtendedTest is Test {
         uint256 nonExistentChainId = 999;
         address chain = bridgehub.getZKChain(nonExistentChainId);
         assertEq(chain, address(0));
+    }
+
+    /// @notice Invalid registrations cannot make a chain available to ecosystem features.
+    function test_createNewChain_rejectsInvalidRegistrationParameters() public {
+        uint256 chainId = block.chainid + 1;
+
+        vm.startPrank(owner);
+        vm.expectRevert(ChainIdCantBeCurrentChain.selector);
+        bridgehub.createNewChain(block.chainid, address(0), bytes32(0), address(0));
+
+        vm.expectRevert(ZeroAddress.selector);
+        bridgehub.createNewChain(chainId, address(0), bytes32(0), address(0));
+
+        vm.expectRevert(EmptyAssetId.selector);
+        bridgehub.createNewChain(chainId, makeAddr("chainTypeManager"), bytes32(0), address(0));
+        vm.stopPrank();
+
+        assertEq(bridgehub.getZKChain(block.chainid), address(0));
+        assertEq(bridgehub.getZKChain(chainId), address(0));
     }
 
     // Test ctmAssetIdFromChainId reverts when chain not registered

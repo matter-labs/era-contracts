@@ -74,7 +74,8 @@ compiled L2 built-ins as factory dependencies.
 
 It then wires them: the asset router and nullifier learn the vault and the interop handler, the
 vault registers ETH, and `L1Bridgehub.setAddresses` records the asset router, CTM deployment
-tracker, message root, chain asset handler and chain registration sender. Finally it starts the
+tracker, message root, chain asset handler and chain registration sender.
+`L1Bridgehub.setChainFeatureGate` records the feature gate. Finally it starts the
 ownership hand-off: the Bridgehub, asset router, nullifier, native token vault, interop handler,
 CTM deployment tracker, chain asset handler and chain registration sender are transferred
 (two-step) to `Governance`, and `ChainAdminOwnable` is set as the Bridgehub's pending admin. It
@@ -202,7 +203,8 @@ Creating a chain does not make it reachable for interop, and no deployment comma
 chains of a production ecosystem may talk to each other is a decision, not a side effect of creating
 one. A chain joins interop through the steps in
 [Order per chain](./interop-gating.md#order-per-chain): its admin permanently requires the second proof system,
-governance enables interop for it on `L1MessageRoot`, and its admin allows each peer on
+governance enables interop for it through the `ChainFeatureGate`
+([Chain features](./chain-features.md)), and its admin allows each peer on
 `ChainRegistrationSender`. The checks the sender applies are described in
 [Interop registration](./chain-lifecycle.md#interop-registration-chainregistrationsender).
 

@@ -145,7 +145,7 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ("DefaultUpgrade", &[]),
     ("DefaultProxyUpgradeEngine", &[]),
     // The gate implementation's own `_bridgehub` is not re-derived here: the engine, built over the
-    // reviewed Bridgehub, reverts the leg unless the gate it deploys answers that Bridgehub from
+    // reviewed Bridgehub, reverts the leg unless the gate it installs answers that Bridgehub from
     // `BRIDGE_HUB()` (`CoreUpgradeEngineV36._checkPostconditions`).
     (
         "CoreUpgradeEngineV36",

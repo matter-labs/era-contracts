@@ -298,6 +298,7 @@ refuses a transition with no rows unless its engine is a reviewed one with hooks
 engine is v36's `CoreUpgradeEngineV36`: it deploys the `ChainFeatureGate` proxy under the ecosystem
 `ProxyAdmin` and calls `L1Bridgehub.setChainFeatureGate`, and its postconditions hold the gate to that
 `ProxyAdmin`, the reviewed implementation and the Bridgehub.
+On a v36 patch, that engine upgrades the existing gate proxy if the prepare deployed a new implementation.
 
 ### Supporting libraries
 

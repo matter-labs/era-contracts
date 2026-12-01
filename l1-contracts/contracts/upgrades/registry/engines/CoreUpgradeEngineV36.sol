@@ -20,7 +20,8 @@ import {ZeroAddress} from "../../../common/L1ContractErrors.sol";
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The engine of the v36 core transition. v36 introduces the `ChainFeatureGate`, which no earlier
 ///         ecosystem has: after the swaps, the engine deploys the gate's proxy under the executor's `ProxyAdmin`
-///         and points the Bridgehub at it. The Bridgehub only has the setter once it runs its v36 implementation.
+///         and points the Bridgehub at it. A later v36 patch upgrades that proxy to its newly deployed gate
+///         implementation. The Bridgehub only has the setter once it runs its v36 implementation.
 /// @dev Why an engine and not an inventory row: {docs/registry-driven-upgrades.md#enum-indexed-proxy-inventories}.
 /// @dev No state variables, only immutables: this code runs in the executor's storage (see
 ///      {DefaultProxyUpgradeEngine}).
@@ -41,23 +42,35 @@ contract CoreUpgradeEngineV36 is DefaultProxyUpgradeEngine {
     }
 
     /// @inheritdoc DefaultProxyUpgradeEngine
-    /// @dev A transition applied again finds a gate and deploys nothing; {_checkPostconditions} then holds that
-    ///      gate to the same conditions as a new one.
+    /// @dev A transition applied again keeps the existing proxy and upgrades it only when the implementation
+    ///      differs. The binding check prevents a mistaken Bridgehub pointer from upgrading another proxy.
     function _afterSwaps(ProxyUpgradeContext memory _context, ProxyUpgradeRow[] memory) internal override {
-        if (BRIDGEHUB.chainFeatureGate() != address(0)) {
+        address chainFeatureGate = BRIDGEHUB.chainFeatureGate();
+        if (chainFeatureGate == address(0)) {
+            // The gate has no initializer: its authorities are the Bridgehub's owner and admin.
+            chainFeatureGate = address(
+                new TransparentUpgradeableProxy(CHAIN_FEATURE_GATE_IMPLEMENTATION, _context.proxyAdmin, "")
+            );
+            BRIDGEHUB.setChainFeatureGate(chainFeatureGate);
             return;
         }
-        // The gate has no initializer: its authorities are the Bridgehub's owner and admin.
-        address chainFeatureGate = address(
-            new TransparentUpgradeableProxy(CHAIN_FEATURE_GATE_IMPLEMENTATION, _context.proxyAdmin, "")
+
+        ProxyAdmin proxyAdmin = ProxyAdmin(_context.proxyAdmin);
+        ITransparentUpgradeableProxy proxy = ITransparentUpgradeableProxy(chainFeatureGate);
+        address currentImplementation = proxyAdmin.getProxyImplementation(proxy);
+        require(
+            ChainFeatureGate(chainFeatureGate).BRIDGE_HUB() == BRIDGEHUB,
+            ChainFeatureGateMisconfigured(chainFeatureGate)
         );
-        BRIDGEHUB.setChainFeatureGate(chainFeatureGate);
+        if (currentImplementation != CHAIN_FEATURE_GATE_IMPLEMENTATION) {
+            proxyAdmin.upgrade(proxy, CHAIN_FEATURE_GATE_IMPLEMENTATION);
+        }
     }
 
     /// @inheritdoc DefaultProxyUpgradeEngine
     /// @dev The gate the Bridgehub names must be a proxy the executor's `ProxyAdmin` administers, run this
-    ///      engine's implementation and serve this Bridgehub. `getProxyAdmin` and `getProxyImplementation` revert
-    ///      for anything the `ProxyAdmin` does not administer.
+    ///      engine's implementation and serve this Bridgehub. `getProxyImplementation` reverts for a proxy
+    ///      this `ProxyAdmin` does not administer.
     function _checkPostconditions(
         ProxyUpgradeContext memory _context,
         ProxyUpgradeRow[] memory
@@ -66,9 +79,7 @@ contract CoreUpgradeEngineV36 is DefaultProxyUpgradeEngine {
         ProxyAdmin proxyAdmin = ProxyAdmin(_context.proxyAdmin);
         ITransparentUpgradeableProxy proxy = ITransparentUpgradeableProxy(chainFeatureGate);
         require(
-            chainFeatureGate != address(0) &&
-                proxyAdmin.getProxyAdmin(proxy) == address(proxyAdmin) &&
-                proxyAdmin.getProxyImplementation(proxy) == CHAIN_FEATURE_GATE_IMPLEMENTATION &&
+            proxyAdmin.getProxyImplementation(proxy) == CHAIN_FEATURE_GATE_IMPLEMENTATION &&
                 ChainFeatureGate(chainFeatureGate).BRIDGE_HUB() == BRIDGEHUB,
             ChainFeatureGateMisconfigured(chainFeatureGate)
         );

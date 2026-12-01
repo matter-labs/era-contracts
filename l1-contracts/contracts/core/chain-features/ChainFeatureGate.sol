@@ -71,8 +71,8 @@ contract ChainFeatureGate is IChainFeatureGate {
             );
         } else {
             if (_feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
-                // The waiver is only read when interop is enabled. Freezing it from then on keeps it a record
-                // of how the chain was enabled.
+                // The waiver is only read when interop is enabled. Freezing it then records whether a chain
+                // enabled through the gate skipped the second-proof checks.
                 require(!_messageRoot().isInteropEnabled(_chainId), InteropAlreadyEnabled(_chainId));
             }
             storedFeatures[_chainId][_feature] = _enabled;

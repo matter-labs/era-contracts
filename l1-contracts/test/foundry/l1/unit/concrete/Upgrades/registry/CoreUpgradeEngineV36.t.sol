@@ -101,12 +101,31 @@ contract CoreUpgradeEngineV36Test is Test {
         assertEq(bridgehub.chainFeatureGate(), gate, "no second gate");
     }
 
-    /// @notice A Bridgehub that already names a gate the engine would not have deployed fails the leg: one that
-    ///         runs another implementation, one under another `ProxyAdmin`, and one that is no proxy at all.
+    /// @notice A later v36 patch deploys a new gate implementation under a new salt. Its core leg upgrades the
+    ///         existing gate proxy, leaving its address unchanged.
+    function test_patchUpgradesTheExistingChainFeatureGate() public {
+        (IProxyUpgradeTransition firstTransition, address firstBridgehubImpl) = _transition(gateImpl);
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(firstTransition);
+
+        address gate = bridgehub.chainFeatureGate();
+        bridgehubImpl = L1Bridgehub(firstBridgehubImpl);
+        address nextGateImpl = address(new ChainFeatureGate(IL1Bridgehub(address(bridgehub))));
+        (IProxyUpgradeTransition patchTransition, ) = _transition(nextGateImpl);
+
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(patchTransition);
+
+        assertEq(bridgehub.chainFeatureGate(), gate, "the patch keeps the gate proxy");
+        assertEq(proxyAdmin.getProxyImplementation(ITransparentUpgradeableProxy(gate)), nextGateImpl);
+    }
+
+    /// @notice A Bridgehub that already names a gate for another Bridgehub fails the leg before that gate can
+    ///         be upgraded. A proxy under another `ProxyAdmin` and a non-proxy also fail.
     function test_revertWhen_bridgehubNamesAnotherGate() public {
         (IProxyUpgradeTransition transition, ) = _transition(gateImpl);
 
-        address otherImplementation = address(new ChainFeatureGate(IL1Bridgehub(address(bridgehub))));
+        address otherImplementation = address(new ChainFeatureGate(IL1Bridgehub(makeAddr("otherBridgehub"))));
         address gate = address(new TransparentUpgradeableProxy(otherImplementation, address(proxyAdmin), ""));
         _expectLegReverts(transition, gate, abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, gate));
 

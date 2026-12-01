@@ -178,8 +178,8 @@ contract ChainFeatureGateUnitTest is Test {
         gate.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
     }
 
-    /// @notice Once interop is enabled the waiver is frozen, in both directions, so it records how the chain was
-    /// enabled.
+    /// @notice Once interop is enabled the waiver is frozen, in both directions. For a chain enabled through the
+    /// gate, it records whether the second-proof checks were skipped.
     function test_waiver_revertWhen_interopEnabled() public {
         vm.prank(governance);
         gate.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
