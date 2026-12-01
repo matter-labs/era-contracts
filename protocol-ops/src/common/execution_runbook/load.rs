@@ -79,9 +79,23 @@ fn resolve_input(input: &Path) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
+/// The tag step's `git log` names the files read: a symlink's history is not its target's.
+fn ensure_not_symlink(path: &Path) -> anyhow::Result<()> {
+    let metadata =
+        fs::symlink_metadata(path).with_context(|| format!("read {}", path.display()))?;
+    anyhow::ensure!(
+        !metadata.is_symlink(),
+        "{} is a symlink: name the file it points to",
+        path.display()
+    );
+    Ok(())
+}
+
 /// Read the transaction list at `input` for a runbook written to `runbook_path`.
 pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow::Result<Runbook> {
-    let input = fs::canonicalize(resolve_input(input)?)?;
+    let input = resolve_input(input)?;
+    ensure_not_symlink(&input)?;
+    let input = fs::canonicalize(input)?;
     let runbook_dir = runbook_path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -374,9 +388,8 @@ fn load_safe_manifest(json: Value, manifest: &Path, runbook_dir: &Path) -> anyho
             "bundle file {:?} must be a file name next to the manifest",
             bundle.file
         );
-        // A symlink's own history is not its target's: link the file that is read.
         let path = manifest_dir.join(&bundle.file);
-        let path = fs::canonicalize(&path).with_context(|| format!("read {}", path.display()))?;
+        ensure_not_symlink(&path)?;
         let file: SafeBatchFile = serde_json::from_str(
             &fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
         )

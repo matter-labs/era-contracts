@@ -586,14 +586,16 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
         .collect();
     let skipped = match skipped.as_slice() {
         [] => String::new(),
-        [version] => format!(
+        [tag] => format!(
             " {} is not tagged here: the txs set a later version on the same CTM, so `cast` \
-             cannot show that it ran.",
-            code(version)
+             cannot show that it ran. Tag it by hand once its tx's receipt has the CTM's \
+             `NewProtocolVersion` event for it.",
+            code(tag)
         ),
         _ => format!(
             " {} are not tagged here: the txs set a later version on the same CTM, so `cast` \
-             cannot show that they ran.",
+             cannot show that they ran. Tag one by hand once its tx's receipt has the CTM's \
+             `NewProtocolVersion` event for it.",
             skipped.iter().map(code).collect::<Vec<_>>().join(" and ")
         ),
     };

@@ -27,7 +27,8 @@ version each CTM ends at, a `cast call` that checks that the CTM reports it (a m
 a non-atomic multicall's), and the commands that show, then tag, the commit that last changed the runbook's transaction
 list (for Safe bundles, the manifest or a bundle file). That is the commit that produced the calldata, unless it only
 brought the list in from another branch: then tag the commit on that branch. Run them on the first environment; on a
-later one, `git tag` stops because the tag exists, and nothing is pushed.
+later one, `git tag` stops because the tag exists, and nothing is pushed. A version the txs move past on the same CTM
+gets no command: tag it by hand once its tx's receipt has the CTM's `NewProtocolVersion` event for it.
 
 Push the `zip-<n>` tag when governance proposal ZIP-`n` is submitted, on the commit that produced its calldata. Every tag
 is pushed by hand, after the go-ahead from the release owner.

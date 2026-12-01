@@ -913,7 +913,8 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
     assert!(markdown.contains("tag `v0.34.2` on the commit"));
     assert!(markdown.contains(
         "without reverting the tx. `v0.34.1` is not tagged here: the txs set a later version on \
-         the same CTM, so `cast` cannot show that it ran. Run this from this directory"
+         the same CTM, so `cast` cannot show that it ran. Tag it by hand once its tx's receipt \
+         has the CTM's `NewProtocolVersion` event for it. Run this from this directory"
     ));
     assert!(markdown.contains("`cast` must print `0.34.2`, else do not tag;"));
     assert!(markdown.contains("git tag -a v0.34.2 "));
@@ -932,7 +933,8 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
     assert!(markdown.contains("tag `v0.34.3` on the commit"));
     assert!(markdown.contains(
         "`v0.34.1` and `v0.34.2` are not tagged here: the txs set a later version on the same \
-         CTM, so `cast` cannot show that they ran."
+         CTM, so `cast` cannot show that they ran. Tag one by hand once its tx's receipt has the \
+         CTM's `NewProtocolVersion` event for it."
     ));
     assert_eq!(markdown.matches("git tag -a ").count(), 1);
 }
@@ -1022,9 +1024,8 @@ fn tag_commands_quote_the_file_names() {
     assert!(!dir.path().join("INJECTED").exists());
 }
 
-/// The commands find the commit that last changed the bytes the runbook read: a bundle file name
-/// is not a pattern (`01_[a]` must not match a later `01_a`), and a symlinked bundle file is
-/// looked up as the file it points to.
+/// The commands find the commit that last changed the files the runbook read: a bundle file name
+/// is not a pattern (`01_[a]` must not match a later `01_a`).
 #[cfg(unix)]
 #[test]
 fn tag_commands_find_the_last_change_to_the_files_read() {
@@ -1065,22 +1066,21 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         &bundles.join("01_[a].safe.json"),
         &safe_file(&[(CTM, U256::ZERO, verifier_only_upgrade())]),
     );
-    write(&bundles.join("02_target.safe.json"), &calldata(1));
-    std::os::unix::fs::symlink("02_target.safe.json", bundles.join("02_alias.safe.json")).unwrap();
+    write(&bundles.join("02_b.safe.json"), &calldata(1));
     write(
         &bundles.join("manifest.json"),
         &serde_json::json!({
             "bundles": [
                 { "index": 1, "file": "01_[a].safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
-                { "index": 2, "file": "02_alias.safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
+                { "index": 2, "file": "02_b.safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
             ],
         })
         .to_string(),
     );
     run("git", &["init", "-q"]);
     commit("bundles");
-    write(&bundles.join("02_target.safe.json"), &calldata(2));
-    commit("calldata behind the symlink");
+    write(&bundles.join("02_b.safe.json"), &calldata(2));
+    commit("new calldata");
     let expected = run("git", &["rev-parse", "HEAD"]);
     write(&bundles.join("01_a.safe.json"), "{}");
     commit("a file the pattern 01_[a] matches");
@@ -1095,12 +1095,36 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         .lines()
         .find(|line| line.starts_with("git --literal-pathspecs log -1 --format='%h %s' -- "))
         .unwrap();
-    assert!(run("sh", &["-c", show]).ends_with(" calldata behind the symlink\n"));
+    assert!(run("sh", &["-c", show]).ends_with(" new calldata\n"));
     let lookup = markdown
         .lines()
         .find_map(|line| line.split("\"$(").nth(1)?.split(")\" && ").next())
         .unwrap();
     assert_eq!(run("sh", &["-c", lookup]), expected);
+}
+
+/// `git log` on a symlink follows the link's history, not the bytes read through it.
+#[cfg(unix)]
+#[test]
+fn symlinked_transaction_lists_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = multi_sender_fixture(dir.path());
+    fs::rename(bundles.join("01_a.safe.json"), bundles.join("target.json")).unwrap();
+    std::os::unix::fs::symlink("target.json", bundles.join("01_a.safe.json")).unwrap();
+    let error = load_error(&bundles.join("manifest.json"), &LoadOptions::default());
+    assert!(
+        error.ends_with("01_a.safe.json is a symlink: name the file it points to"),
+        "{error}"
+    );
+
+    let path = emergency_fixture(dir.path(), |_| {});
+    let link = dir.path().join("board.json");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let error = load_error(&link, &LoadOptions::default());
+    assert!(
+        error.ends_with("board.json is a symlink: name the file it points to"),
+        "{error}"
+    );
 }
 
 #[test]
