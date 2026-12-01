@@ -31,8 +31,9 @@ interface IChainConfig is IZKChainBase, IChainConfigApplier {
     /// @notice The scheduled configuration update was applied.
     event ChainConfigUpdateApplied(ChainConfigUpdate update);
 
-    /// @notice Reverts if a field `_update` changes fails its setter's checks. The ServerNotifier calls it when the
-    /// update is scheduled. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// @notice Reverts if a field `_update` changes fails its setter's checks, or in active Priority Mode. The
+    /// ServerNotifier calls it when the update is scheduled. See
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _update The target values of the configuration the update covers.
     function validateChainConfigUpdate(ChainConfigUpdate calldata _update) external view;
 

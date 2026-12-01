@@ -44,14 +44,14 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IChainConfig
-    function validateChainConfigUpdate(ChainConfigUpdate calldata _update) external view {
+    function validateChainConfigUpdate(ChainConfigUpdate calldata _update) external view notPriorityMode {
         _validateChainConfigUpdate(_update);
     }
 
     /// @inheritdoc IChainConfig
     function applyChainConfigUpdate(
         address // _chainAddress (unused in this specific implementation)
-    ) external onlyAdminOrChainTypeManagerOrValidatorTimelock onlySettlementLayer {
+    ) external onlyAdminOrChainTypeManagerOrValidatorTimelock onlySettlementLayer notPriorityMode {
         ChainConfigUpdate memory update = IServerNotifier(IChainTypeManager(s.chainTypeManager).serverNotifierAddress())
             .consumeChainConfigUpdate(s.chainId);
         // The chain's state may have changed since the update was scheduled.

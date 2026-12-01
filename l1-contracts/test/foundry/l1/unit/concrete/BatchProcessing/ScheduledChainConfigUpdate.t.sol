@@ -25,6 +25,7 @@ import {
     InvalidL2DACommitmentScheme,
     NoPendingChainConfigUpdate,
     NotCompatibleWithPriorityMode,
+    OnlyNormalMode,
     PubdataContentLockedForPermanentRollup,
     Unauthorized,
     UpgradeTimestampNotReached,
@@ -252,6 +253,18 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertPending(_changingUpdate(), block.timestamp + DELAY);
         assertEq(getters.getTotalBatchesCommitted(), 1);
         assertEq(getters.getTotalBatchesVerified(), 0);
+    }
+
+    /// @dev See {protocol-docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
+    function test_RevertWhen_scheduleInPriorityMode() public {
+        utilsFacet.util_setPriorityModeActivated(true);
+        ChainConfigUpdate memory update = _changingUpdate();
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(OnlyNormalMode.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+
+        _assertNoPending();
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -633,6 +646,27 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(validator);
         vm.expectRevert(NotSettlementLayer.selector);
         validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+    }
+
+    /// @dev An update scheduled before Priority Mode was activated waits on the notifier until it is deactivated.
+    function test_RevertWhen_applyInPriorityMode() public {
+        ChainConfigUpdate memory oldConfig = _currentConfig();
+        ChainConfigUpdate memory update = _changingUpdate();
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+        utilsFacet.util_setPriorityModeActivated(true);
+
+        vm.prank(validator);
+        vm.expectRevert(OnlyNormalMode.selector);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+
+        _assertConfig(oldConfig);
+        _assertPending(update, block.timestamp);
+
+        utilsFacet.util_setPriorityModeActivated(false);
+        _applyThroughTimelock();
+        _assertConfig(update);
+        _assertNoPending();
     }
 
     /*//////////////////////////////////////////////////////////////

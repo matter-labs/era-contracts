@@ -33,6 +33,17 @@ contract PriorityModeAdminTest is AdminTest {
         adminFacet.permanentlyAllowPriorityMode();
     }
 
+    function test_revertWhen_permanentlyAllowPriorityMode_notAdmin() public {
+        _fakePriorityTx();
+        address nonAdmin = makeAddr("nonAdmin");
+
+        vm.prank(nonAdmin);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, nonAdmin));
+        adminFacet.permanentlyAllowPriorityMode();
+
+        assertFalse(utilsFacet.util_getPriorityModeCanBeActivated());
+    }
+
     /// @notice Regression test: a free service transaction can be the pending priority operation, so a
     /// chain whose multiplier was never set could opt in. Its L1 -> L2 requests revert, and after the
     /// opt-in the price-change bound would keep the multiplier from ever being set.

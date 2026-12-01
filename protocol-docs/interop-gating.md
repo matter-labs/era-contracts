@@ -37,7 +37,9 @@ see {protocol-docs/multi-proof-verification.md}) and reverts with `NotMultiProof
 one-way (`SecondProofSystemAlreadyRequired`) and is read with `isSecondProofSystemRequired()`. Once it is set:
 
 - **ZiSK-off is governance's.** `setProofSystemStatus(ProofSystem.Zisk, false)` is reserved for the Bridgehub owner,
-  for emergencies such as a ZiSK bug. Turning ZiSK back on stays with the chain admin.
+  for emergencies such as a ZiSK bug. Turning ZiSK back on stays with the chain admin, except in active Priority Mode,
+  where the Bridgehub owner makes every proof-system change
+  ([Chain configuration in Priority Mode](system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode)).
 - **Upgrades keep the second proof system.** An upgrade that installs a verifier (`BaseZkSyncUpgrade._setVerifier`,
   used by every upgrade whose target release ships a new verifier, a same-minor verifier patch included) reverts with
   `NotMultiProofMode` unless the new verifier reports multi-proof mode with no proof system disabled. The `AdminFacet` checks the chain's verifier the same way

@@ -162,21 +162,21 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external onlyAdmin onlySettlementLayer {
+    function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external onlyAdmin onlySettlementLayer notPriorityMode {
         _validateZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         _setZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSL1TxFiltering(bool _enabled) external onlyAdmin onlySettlementLayer {
+    function setZKsyncOSL1TxFiltering(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
         _validateZKsyncOSL1TxFiltering(_enabled);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         _setZKsyncOSL1TxFiltering(_enabled);
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSLargeContractsEnabled(bool _enabled) external onlyAdmin onlySettlementLayer {
+    function setZKsyncOSLargeContractsEnabled(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         _setZKsyncOSLargeContractsEnabled(_enabled);
     }
@@ -348,13 +348,16 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setDAValidatorPair(address _l1DAValidator, L2DACommitmentScheme _l2DACommitmentScheme) external onlyAdmin {
+    function setDAValidatorPair(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) external onlyAdmin notPriorityMode {
         _validateDAValidatorPair(ROLLUP_DA_MANAGER, _l1DAValidator, _l2DACommitmentScheme);
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
     }
 
     /// @inheritdoc IAdmin
-    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdmin {
+    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdmin notPriorityMode {
         _validatePubdataContentChange();
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         _setPubdataContent(_pubdataContent);
@@ -362,7 +365,11 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
 
     /// @inheritdoc IAdmin
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external {
-        address authorized = !_enabled && s.secondProofSystemRequired ? IOwnable(s.bridgehub).owner() : s.admin;
+        // In Priority Mode the proof mode is part of what a permissionless settler proves against, so only
+        // governance may change it there. See {protocol-docs/system/contracts/chain_management/stage1.md}.
+        address authorized = s.priorityModeInfo.activated || (!_enabled && s.secondProofSystemRequired)
+            ? IOwnable(s.bridgehub).owner()
+            : s.admin;
         if (msg.sender != authorized) {
             revert Unauthorized(msg.sender);
         }

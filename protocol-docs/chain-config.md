@@ -92,7 +92,7 @@ being used for chains that have not opted in.
 L1 transaction filtering cannot coexist with permanently allowed Priority Mode.
 The admin must disable filtering before calling `permanentlyAllowPriorityMode`,
 and cannot enable it once `canBeActivated` is set, even before Priority Mode is
-activated. Setting filtering to disabled remains permitted.
+activated. Disabling filtering remains permitted outside active Priority Mode.
 
 Priority Mode activation depends on the oldest unprocessed priority request
 expiring. Filtered transactions still advance the priority queue when their
@@ -124,6 +124,8 @@ subsequent deployments; already deployed large contracts remain callable.
 The filtering, large-contracts, and maximum-transaction-gas setters require the
 chain admin on the active settlement layer. Validators and the chain type manager
 do not have direct permission to call them unless they are also the chain admin.
+In active Priority Mode they revert with `OnlyNormalMode`
+([Chain configuration in Priority Mode](system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode)).
 The admin can also schedule a change of these values, the pubdata content and the
 DA validator pair for a validator to apply ([below](#scheduled-configuration-updates)).
 
@@ -182,7 +184,9 @@ permanent rollup after a pubdata change was scheduled). A field the update keeps
 permanent rollup whose DA pair the `RollupDAManager` has since disallowed can still change its other
 fields. When the update changes the configuration hash, applying it requires all committed batches to
 be verified, as the setters do ([Configuration updates](#configuration-updates)). A change of the DA
-pair alone does not, as with `setDAValidatorPair`.
+pair alone does not, as with `setDAValidatorPair`. Neither scheduling nor applying works in active Priority Mode,
+where they revert with `OnlyNormalMode` as the setters do, so an update that falls due then waits until Priority
+Mode ends or the admin cancels it.
 
 The admin may replace a scheduled update with another `scheduleChainConfigUpdate` until it is due.
 After that the node may already run it, so replacing it takes an explicit `cancelChainConfigUpdate`,
