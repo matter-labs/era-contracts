@@ -189,7 +189,7 @@ contract CoreUpgradeEngineV36Test is Test {
         address gate = address(new TransparentUpgradeableProxy(otherImplementation, address(proxyAdmin), ""));
         _expectLegReverts(transition, gate, abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, gate));
 
-        // This contract reports the same BRIDGE_HUB, so only the source implementation pin rejects it.
+        // Built before the pointer moved, so its source pin rejects this proxy; the BRIDGE_HUB check alone would not.
         address senderImpl = address(new ChainRegistrationSender(IBridgehubBase(address(bridgehub))));
         gate = address(new TransparentUpgradeableProxy(senderImpl, address(proxyAdmin), ""));
         _expectLegReverts(transition, gate, abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, gate));
@@ -198,6 +198,36 @@ contract CoreUpgradeEngineV36Test is Test {
         _expectLegReverts(transition, gate, "");
 
         _expectLegReverts(transition, makeAddr("notAProxy"), "");
+    }
+
+    /// @notice A gate the Bridgehub named before the prepare fails the leg if it serves another Bridgehub, even
+    ///         though the prepare pinned its implementation as the source.
+    function test_revertWhen_pinnedGateServesAnotherBridgehub() public {
+        address otherImplementation = address(new ChainFeatureGate(IL1Bridgehub(makeAddr("otherBridgehub"))));
+        address gate = address(new TransparentUpgradeableProxy(otherImplementation, address(proxyAdmin), ""));
+        vm.prank(governance);
+        bridgehub.setChainFeatureGate(gate);
+
+        (IProxyUpgradeTransition transition, ) = _transition(gateImpl);
+        _expectLegReverts(transition, gate, abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, gate));
+    }
+
+    /// @notice A patch pinned to the live gate fails the leg if the Bridgehub's gate was cleared after the prepare,
+    ///         rather than deploying a second gate without the first one's per-chain features.
+    function test_revertWhen_gateClearedAfterPrepare() public {
+        (IProxyUpgradeTransition firstTransition, ) = _transition(gateImpl);
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(firstTransition);
+
+        IProxyUpgradeTransition patchTransition = _gateOnlyTransition(
+            address(new ChainFeatureGate(IL1Bridgehub(address(bridgehub)))),
+            gateImpl
+        );
+        _expectLegReverts(
+            patchTransition,
+            address(0),
+            abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, address(0))
+        );
     }
 
     /// @notice An implementation built for another Bridgehub fails the leg, and nothing is left behind.
