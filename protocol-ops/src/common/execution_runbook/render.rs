@@ -7,7 +7,7 @@ use alloy::primitives::{keccak256, Address, U256};
 
 use super::decode::{self, InnerCall, WrapperKind, INLINE_CALLDATA_MAX_BYTES};
 use super::load::network_name;
-use super::{Runbook, RunbookTx, SourceKind, ERA_CTM_NAME, ZKSYNC_OS_CTM_NAME};
+use super::{Runbook, RunbookTx, SourceKind};
 
 /// Wrapped calls listed inline in a sentence; more become a numbered list.
 const MAX_INLINE_CALLS: usize = 4;
@@ -463,12 +463,14 @@ fn addresses_line(runbook: &Runbook) -> Option<String> {
     (!listed.is_empty()).then(|| format!("Addresses: {}.", listed.join(", ")))
 }
 
-/// The release tag of each CTM version the txs set, in order of appearance. A CTM the inputs do
-/// not name by flavour gets none; `docs/release-tags.md` names tags by flavour.
+/// The release tag of each CTM version the txs set, in order of appearance. Scheduled calls do
+/// not run yet, and a CTM whose flavour the inputs do not give gets none: `docs/release-tags.md`
+/// names tags by flavour.
 fn release_tags(runbook: &Runbook) -> Vec<String> {
     let mut tags = Vec::new();
     for tx in &runbook.txs {
         let inner = decode::wrapped(&tx.data)
+            .filter(|wrapped| wrapped.kind != WrapperKind::Schedule)
             .map(|wrapped| wrapped.calls)
             .unwrap_or_default();
         let calls = std::iter::once((tx.to, tx.data.as_ref()))
@@ -477,10 +479,10 @@ fn release_tags(runbook: &Runbook) -> Vec<String> {
             let Some(version) = decode::new_ctm_version(data) else {
                 continue;
             };
-            let prefix = match runbook.names.get(&target).map(String::as_str) {
-                Some(ERA_CTM_NAME) => "era-",
-                Some(ZKSYNC_OS_CTM_NAME) => "",
-                _ => continue,
+            let prefix = match runbook.ctm_is_zk_sync_os.get(&target) {
+                Some(false) => "era-",
+                Some(true) => "",
+                None => continue,
             };
             let version = decode::protocol_version(version);
             // A packed version that does not unpack is shown as a bare number: no tag name.
@@ -496,6 +498,18 @@ fn release_tags(runbook: &Runbook) -> Vec<String> {
     tags
 }
 
+/// The files that hold the txs: the source, and for Safe bundles the files it lists, which carry
+/// the calldata.
+fn tx_list_paths(runbook: &Runbook) -> Vec<&str> {
+    let mut paths = vec![runbook.source_link.as_str()];
+    for file in runbook.txs.iter().filter_map(|tx| tx.safe_file.as_deref()) {
+        if !paths.contains(&file) {
+            paths.push(file);
+        }
+    }
+    paths
+}
+
 /// The last step: tag the commit that produced the executed calldata (`docs/release-tags.md`).
 fn release_tag_block(runbook: &Runbook) -> Option<String> {
     let tags = release_tags(runbook);
@@ -503,23 +517,32 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
         return None;
     }
     let listed: Vec<String> = tags.iter().map(code).collect();
-    let mut commands = vec!["git fetch origin --tags".to_string()];
-    for tag in &tags {
-        commands.push(format!(
-            "git tag -a {tag} -m {tag} \"$(git log -1 --format=%H -- {})\"",
-            runbook.source_link
-        ));
-    }
-    for tag in &tags {
-        commands.push(format!("git push origin refs/tags/{tag}"));
-    }
+    let paths = tx_list_paths(runbook).join(" ");
+    let show = format!("git fetch origin --tags\ngit log -1 --format='%h %s' -- {paths}");
+    let commands: Vec<String> = tags
+        .iter()
+        .map(|tag| {
+            format!(
+                "git tag -a {tag} -m {tag} \"$(git log -1 --format=%H -- {paths})\" && \
+                 git push origin refs/tags/{tag}"
+            )
+        })
+        .collect();
+    let files = match runbook.source {
+        SourceKind::SafeBundles => " or a Safe Transaction Builder file it lists",
+        _ => "",
+    };
     Some(format!(
         "## After the last tx: tag the release\n\n\
          Once tx {} is mined, and with the go-ahead from the release owner, tag {} on the commit \
-         that last changed [{}]({}), as `docs/release-tags.md` requires. Run this from this \
-         directory, on the up-to-date branch this runbook was merged to. On a later environment \
-         the tag already exists, `git tag` stops with `already exists`, and there is nothing to \
-         do: a pushed tag is never moved.\n\n```bash\n{}\n```",
+         that produced these txs, as `docs/release-tags.md` requires. Run this from this \
+         directory, on the up-to-date branch this runbook was merged to. First show the commit \
+         that last changed [{}]({}){files}:\n\n```bash\n{show}\n```\n\n\
+         If that commit only brought the list in from another branch (a merge of that branch), \
+         the list was produced there: tag the commit on that branch instead. Otherwise tag this \
+         one. On a later environment the tag already exists, `git tag` stops with `already \
+         exists` before anything is pushed, and there is nothing to do: a pushed tag is never \
+         moved.\n\n```bash\n{}\n```",
         runbook.txs.len(),
         listed.join(" and "),
         code(runbook.source_link.trim_start_matches("./")),
@@ -606,12 +629,12 @@ pub fn render(runbook: &Runbook) -> String {
     }
 
     blocks.extend(addresses_line(runbook));
-    blocks.extend(release_tag_block(runbook));
     for (i, tx) in runbook.txs.iter().enumerate() {
         if is_long(tx) {
             blocks.push(details_block(i + 1, tx));
         }
     }
+    blocks.extend(release_tag_block(runbook));
     blocks.join("\n\n") + "\n"
 }
 

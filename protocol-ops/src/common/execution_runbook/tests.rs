@@ -22,6 +22,7 @@ alloy::sol! {
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
     function createNewPatchUpgrade(uint256 _oldProtocolVersion, uint256 _oldProtocolVersionDeadline, uint256 _newProtocolVersion, address _verifier, address _upgradeContract);
+    function createNewVerifierOnlyUpgrade(uint256 _oldProtocolVersion, uint256 _oldProtocolVersionDeadline, uint256 _newProtocolVersion, address _verifier);
 }
 
 /// The v0.33.0 stage upgrade: the committed emergency proposal and its runbook.
@@ -41,6 +42,7 @@ const OWNER_B: Address = address!("2222222222222222222222222222222222222222");
 const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333");
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
+const CTM: Address = address!("6666666666666666666666666666666666666666");
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -131,6 +133,7 @@ fn v33_stage_runbook() -> Option<Runbook> {
         env: Some("stage".to_string()),
         chain_id: env_cfg.l1_chain_id(),
         names: env_names(&env_cfg),
+        ctm_is_zk_sync_os: env_ctm_flavours(&env_cfg),
         notes: vec![V33_STAGE_NOTE.to_string()],
         ..Default::default()
     };
@@ -623,6 +626,10 @@ fn known_functions_have_the_selectors_the_contracts_use() {
             "0x81a8e48e",
             "`createNewPatchUpgrade(uint256,uint256,uint256,address,address)`",
         ),
+        (
+            "0xca4ea357",
+            "`createNewVerifierOnlyUpgrade(uint256,uint256,uint256,address)`",
+        ),
         ("0x9b016b8b", "`setChainCreationParams(...)`"),
         ("0xac700e63", "`pauseMigration()`"),
         ("0xf7c7eb92", "`unpauseMigration()`"),
@@ -649,66 +656,194 @@ fn known_functions_have_the_selectors_the_contracts_use() {
 
 // ─── the release tag step ─────────────────────────────────────────────────────────
 
-/// The fixture's tx 13 sets v0.33.0 on stage's Era CTM; with the stage env's names the page
-/// ends with the `era-v0.33.0` tag step.
-#[test]
-fn version_upgrades_end_with_the_release_tag_step() {
-    let Ok(env_cfg) = EnvConfig::load("stage") else {
-        return; // no checkout around the test binary
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let path = emergency_fixture(dir.path(), |_| {});
-    let options = LoadOptions {
-        env: Some("stage".to_string()),
-        chain_id: env_cfg.l1_chain_id(),
-        names: env_names(&env_cfg),
-        ..Default::default()
-    };
-    let markdown = render(&load(&path, &dir.path().join(RUNBOOK_FILE), &options).unwrap());
-    assert!(markdown.contains(
-        "## After the last tx: tag the release\n\nOnce tx 13 is mined, and with the go-ahead from \
-         the release owner, tag `era-v0.33.0` on the commit that last changed \
-         [`emergency-upgrade-board.json`](./emergency-upgrade-board.json)"
-    ));
-    assert!(markdown.contains(
-        "```bash\ngit fetch origin --tags\n\
-         git tag -a era-v0.33.0 -m era-v0.33.0 \"$(git log -1 --format=%H -- ./emergency-upgrade-board.json)\"\n\
-         git push origin refs/tags/era-v0.33.0\n```"
-    ));
-    // The step comes after the tables, before the long calldata.
-    assert!(markdown.find("tag the release").unwrap() < markdown.find("<details>").unwrap());
+/// `v0.34.0` to `v0.34.1` on the fixture CTM, verifier only.
+fn verifier_only_upgrade() -> Vec<u8> {
+    createNewVerifierOnlyUpgradeCall {
+        _oldProtocolVersion: U256::from(146_028_888_064u64),
+        _oldProtocolVersionDeadline: U256::MAX,
+        _newProtocolVersion: U256::from(146_028_888_065u64),
+        _verifier: OWNER_A,
+    }
+    .abi_encode()
 }
 
-/// Without a flavour for the CTM there is no tag name, and so no step.
+fn stage_options(env_cfg: &EnvConfig) -> LoadOptions {
+    LoadOptions {
+        env: Some("stage".to_string()),
+        chain_id: env_cfg.l1_chain_id(),
+        names: env_names(env_cfg),
+        ctm_is_zk_sync_os: env_ctm_flavours(env_cfg),
+        ..Default::default()
+    }
+}
+
+/// The fixture's tx 13 sets v0.33.0 on stage's Era CTM: the page ends with the `era-v0.33.0`
+/// tag step, after the long calldata.
 #[test]
-fn unnamed_ctms_get_no_release_tag_step() {
+fn version_upgrades_end_with_the_release_tag_step() {
+    let env_cfg = EnvConfig::load("stage").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = emergency_fixture(dir.path(), |_| {});
-    let sepolia_without_names = LoadOptions {
-        chain_id: Some(11_155_111),
-        ..Default::default()
-    };
     let runbook = load(
         &path,
         &dir.path().join(RUNBOOK_FILE),
-        &sepolia_without_names,
+        &stage_options(&env_cfg),
     )
     .unwrap();
-    assert!(!render(&runbook).contains("tag the release"));
+    let markdown = render(&runbook);
+    assert!(markdown.contains(
+        "## After the last tx: tag the release\n\nOnce tx 13 is mined, and with the go-ahead from \
+         the release owner, tag `era-v0.33.0` on the commit that produced these txs"
+    ));
+    assert!(markdown.contains(
+        "First show the commit that last changed \
+         [`emergency-upgrade-board.json`](./emergency-upgrade-board.json):\n\n\
+         ```bash\ngit fetch origin --tags\n\
+         git log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
+    ));
+    assert!(markdown.ends_with(
+        "```bash\ngit tag -a era-v0.33.0 -m era-v0.33.0 \
+         \"$(git log -1 --format=%H -- ./emergency-upgrade-board.json)\" && \
+         git push origin refs/tags/era-v0.33.0\n```\n"
+    ));
+    assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
 }
 
-/// Calls that do not set a CTM version (Safe approvals, ownership) get no step.
+/// The tag is named by the CTM's flavour from the env, whatever the page calls the CTM.
+#[test]
+fn release_tags_follow_the_ctm_flavour_not_its_name() {
+    let env_cfg = EnvConfig::load("stage").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = emergency_fixture(dir.path(), |_| {});
+    let out = dir.path().join(RUNBOOK_FILE);
+    let era_ctm = env_cfg
+        .ctms()
+        .iter()
+        .find(|ctm| ctm.is_zk_sync_os == Some(false))
+        .unwrap()
+        .proxy;
+
+    // sim-descriptions labels overlay the env's names.
+    let mut relabelled = stage_options(&env_cfg);
+    relabelled.names.insert(era_ctm, "zkos_ctm".to_string());
+    let markdown = render(&load(&path, &out, &relabelled).unwrap());
+    assert!(markdown.contains("tag `era-v0.33.0` on the commit"));
+
+    let without_flavours = LoadOptions {
+        ctm_is_zk_sync_os: BTreeMap::new(),
+        ..stage_options(&env_cfg)
+    };
+    let markdown = render(&load(&path, &out, &without_flavours).unwrap());
+    assert!(markdown.contains("Era CTM"));
+    assert!(!markdown.contains("tag the release"));
+}
+
+/// Calls that do not set a CTM version (Safe approvals, ownership, chain upgrades) get no step,
+/// even with a flavour for every target.
 #[test]
 fn other_calls_get_no_release_tag_step() {
     let dir = tempfile::tempdir().unwrap();
     let bundles = multi_sender_fixture(dir.path());
     let out = default_runbook_path(&bundles).unwrap();
-    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [GOVERNANCE, CHAIN_ADMIN, DIAMOND]
+            .into_iter()
+            .map(|target| (target, false))
+            .collect(),
+        ..Default::default()
+    };
+    let runbook = load(&bundles, &out, &options).unwrap();
     assert!(!render(&runbook).contains("tag the release"));
 }
 
+/// A legacy Governance `scheduleTransparent` sets nothing yet; the `execute` after it does.
 #[test]
-fn new_ctm_versions_decode_from_both_version_calls() {
+fn scheduled_version_calls_wait_for_their_execute() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transaction-simulator.json");
+    let out = dir.path().join(RUNBOOK_FILE);
+    let operation = Operation {
+        calls: vec![Call {
+            target: CTM,
+            value: U256::ZERO,
+            data: verifier_only_upgrade().into(),
+        }],
+        predecessor: FixedBytes::ZERO,
+        salt: FixedBytes::ZERO,
+    };
+    let schedule = hex_of(
+        &scheduleTransparentCall {
+            _operation: operation.clone(),
+            _delay: U256::ZERO,
+        }
+        .abi_encode(),
+    );
+    let execute = hex_of(
+        &executeCall {
+            _operation: operation,
+        }
+        .abi_encode(),
+    );
+    let tx = |data: &str| {
+        serde_json::json!({ "description": "governance", "network": "sepolia",
+            "from": format!("{OWNER_A:#x}"), "to": format!("{GOVERNANCE:#x}"), "data": data, "value": "0" })
+    };
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, true)].into(),
+        ..Default::default()
+    };
+
+    write(&path, &serde_json::json!([tx(&schedule)]).to_string());
+    assert!(!render(&load(&path, &out, &options).unwrap()).contains("tag the release"));
+
+    write(
+        &path,
+        &serde_json::json!([tx(&schedule), tx(&execute)]).to_string(),
+    );
+    let markdown = render(&load(&path, &out, &options).unwrap());
+    assert!(markdown.contains("Once tx 2 is mined"));
+    assert!(markdown.contains("git tag -a v0.34.1 -m v0.34.1 "));
+}
+
+/// A Safe bundle's calldata is in its Safe Transaction Builder files, so those are in the
+/// commands' pathspec, next to the manifest.
+#[test]
+fn safe_bundle_tag_steps_look_at_the_bundle_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    write(
+        &bundles.join("01_a.safe.json"),
+        &safe_file(&[(CTM, U256::ZERO, verifier_only_upgrade())]),
+    );
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": "01_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
+            ],
+        })
+        .to_string(),
+    );
+    let out = default_runbook_path(&bundles).unwrap();
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, false)].into(),
+        ..Default::default()
+    };
+    let markdown = render(&load(&bundles, &out, &options).unwrap());
+    let paths = "./sim-inputs/manifest.json ./sim-inputs/01_a.safe.json";
+    assert!(markdown.contains(
+        "[`sim-inputs/manifest.json`](./sim-inputs/manifest.json) or a Safe Transaction Builder \
+         file it lists:"
+    ));
+    assert!(markdown.contains(&format!("git log -1 --format='%h %s' -- {paths}\n")));
+    assert!(markdown.contains(&format!(
+        "git tag -a era-v0.34.1 -m era-v0.34.1 \"$(git log -1 --format=%H -- {paths})\" && \
+         git push origin refs/tags/era-v0.34.1\n"
+    )));
+}
+
+#[test]
+fn new_ctm_versions_decode_from_every_version_call() {
     let patch = createNewPatchUpgradeCall {
         _oldProtocolVersion: U256::from(146_028_888_064u64),
         _oldProtocolVersionDeadline: U256::MAX,
@@ -717,12 +852,14 @@ fn new_ctm_versions_decode_from_both_version_calls() {
         _upgradeContract: OWNER_B,
     }
     .abi_encode();
-    assert_eq!(
-        decode::new_ctm_version(&patch)
-            .map(protocol_version)
-            .as_deref(),
-        Some("v0.34.1")
-    );
+    for call in [patch, verifier_only_upgrade()] {
+        assert_eq!(
+            decode::new_ctm_version(&call)
+                .map(protocol_version)
+                .as_deref(),
+            Some("v0.34.1")
+        );
+    }
     let fixture: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(repo_path(EMERGENCY_BOARD_FIXTURE)).unwrap())
             .unwrap();
@@ -830,19 +967,17 @@ fn rendered_pages_are_prettier_stable() {
         &load(&bundles, &out, &LoadOptions::default()).unwrap(),
     )];
     pages.extend(v33_stage_runbook().map(|runbook| render(&runbook)));
-    if let Ok(env_cfg) = EnvConfig::load("stage") {
-        // The fixture with stage's names, so the page carries the release tag step.
-        let path = emergency_fixture(dir.path(), |_| {});
-        let options = LoadOptions {
-            env: Some("stage".to_string()),
-            chain_id: env_cfg.l1_chain_id(),
-            names: env_names(&env_cfg),
-            ..Default::default()
-        };
-        pages.push(render(
-            &load(&path, &dir.path().join(RUNBOOK_FILE), &options).unwrap(),
-        ));
-    }
+    // The fixture with stage's env, so the page carries the release tag step.
+    let env_cfg = EnvConfig::load("stage").unwrap();
+    let path = emergency_fixture(dir.path(), |_| {});
+    pages.push(render(
+        &load(
+            &path,
+            &dir.path().join(RUNBOOK_FILE),
+            &stage_options(&env_cfg),
+        )
+        .unwrap(),
+    ));
     let mut files = Vec::new();
     for (i, page) in pages.iter().enumerate() {
         let path = dir.path().join(format!("page-{i}.md"));
