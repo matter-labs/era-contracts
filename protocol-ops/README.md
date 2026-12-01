@@ -111,8 +111,7 @@ cargo run --release --bin protocol_ops -- ecosystem upgrade-prepare-all \
   --deployer-address 0x343Ee72DdD8CCD80cd43D6Adbc6c463a2DE433a7 \
   --out ../l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/stage/prepare \
   --additional-args=--memory-limit=536870912 \
-  --additional-args=--offline \
-  --additional-args=--skip-simulation
+  --additional-args=--offline
 ```
 
 This writes the canonical merged calldata to `l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/stage/ecosystem.toml`. The `prepare/` subdirectory contains `manifest.json` and replayable `*.safe.json` bundles.

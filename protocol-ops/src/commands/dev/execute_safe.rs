@@ -165,9 +165,9 @@ impl ResumeJournal {
 const GAS_ESTIMATE_BUFFER_BPS: u64 = 12_500;
 /// Maximum per-tx gas limit: EIP-7825's transaction gas cap (2^24), which
 /// mainnet and Sepolia enforce since Fusaka. A tx declaring more is refused at
-/// send even when its execution would fit. It is also below reth's elastic
-/// block gas limit (~30M on a quiet chain), so a single tx never equals or
-/// exceeds the block limit (which reth rejects with `gas limit too high`).
+/// send even when its execution would fit. A tx within the cap also stays below
+/// reth's elastic block gas limit (~30M on a quiet chain), which rejects a tx
+/// that equals or exceeds it (`gas limit too high`).
 ///
 /// Since Glamsterdam (EIP-8037) the cap bounds a tx's regular gas only: state
 /// gas (e.g. code deposit) comes on top, so a tx may declare more. Sepolia mined

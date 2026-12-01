@@ -15,6 +15,7 @@ use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::governance_calls::decode_calls;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::types::L1Network;
 
 alloy::sol! {
@@ -446,18 +447,48 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
         tx.description = tagged(&tx.tag, &tx.description);
     }
 
-    // Acknowledgement placeholders, appended last: an inert `alreadyExecuted` entry carrying the
-    // checked tag itself, which the simulator records without sending. Empty calldata keeps it
-    // from ever standing for a real call; `to` is the governance sender so the entry is
-    // well-formed without naming a contract it does not touch.
-    for tag in &args.acks {
+    let placeholders = ack_placeholders(&transactions, &args.acks, &network, from);
+    transactions.extend(placeholders);
+
+    let body = serde_json::to_string_pretty(&transactions)?;
+
+    if let Some(out) = args.out {
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create output dir {}", parent.display()))?;
+        }
+        fs::write(&out, format!("{body}\n"))
+            .with_context(|| format!("failed to write {}", out.display()))?;
+    } else {
+        println!("{body}");
+    }
+
+    Ok(())
+}
+
+/// Acknowledgement placeholders, appended last: an inert `alreadyExecuted` entry for each `acks` tag
+/// that `transactions` do not carry, which the simulator records without sending. Empty calldata
+/// keeps it from ever standing for a real call; `to` is the governance sender so the entry is
+/// well-formed without naming a contract it does not touch.
+fn ack_placeholders(
+    transactions: &[SimulatorTransaction],
+    acks: &[String],
+    network: &str,
+    from: Address,
+) -> Vec<SimulatorTransaction> {
+    let mut placeholders = Vec::new();
+    for tag in acks {
         let tag = tag.trim_start_matches("ack_");
-        if transactions.iter().any(|tx| tx.tag == tag) {
+        if transactions
+            .iter()
+            .chain(&placeholders)
+            .any(|tx| tx.tag == tag)
+        {
             logger::info(format!("{tag} is in the artifact: no placeholder"));
             continue;
         }
         logger::info(format!("Acknowledging absent tag {tag}"));
-        transactions.push(SimulatorTransaction {
+        placeholders.push(SimulatorTransaction {
             description: format!(
                 "Placeholder: {tag} is absent from this artifact. The per-chain upgrades are the \
                  separate per-chain scenarios (tags chain_upgrade_<chainId>_schedule and \
@@ -476,21 +507,7 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             already_executed: Some(true),
         });
     }
-
-    let body = serde_json::to_string_pretty(&transactions)?;
-
-    if let Some(out) = args.out {
-        if let Some(parent) = out.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create output dir {}", parent.display()))?;
-        }
-        fs::write(&out, format!("{body}\n"))
-            .with_context(|| format!("failed to write {}", out.display()))?;
-    } else {
-        println!("{body}");
-    }
-
-    Ok(())
+    placeholders
 }
 
 /// Write a curated, machine-independent **sim-inputs** set into `out_dir`:
@@ -652,6 +669,11 @@ pub struct ManifestToSimulatorArgs {
     #[clap(long)]
     pub emulate_all_batches_executed_for: Option<Address>,
 
+    /// L1 RPC URL of `--network`. Needed when a bundle ends with `assertTxOrigin()`: it names
+    /// who sends that call (`tx_origin::authorized_origin`).
+    #[clap(long)]
+    pub l1_rpc_url: Option<String>,
+
     /// Output JSON path. Printed to stdout when omitted.
     #[clap(long)]
     pub out: Option<PathBuf>,
@@ -700,7 +722,7 @@ fn safe_bundle_value_to_eth_decimal(raw: Option<&str>) -> anyhow::Result<String>
 /// upgrade has no artifact — it is generated per chain by `chain upgrade`, whose output is a Safe
 /// bundle — so this converts that bundle directly. The result is not covered by the era-contracts
 /// provenance check (there is no TOML to re-derive it from); the ecosystem scenario acknowledges
-/// the gap with an `ack_` marker and the reviewer checks this file on its own terms.
+/// the gap with an `--ack` placeholder and the reviewer checks this file on its own terms.
 pub async fn run_manifest_to_simulator(args: ManifestToSimulatorArgs) -> anyhow::Result<()> {
     let mut names = Names::default();
     for manifest in &args.manifest {
@@ -751,6 +773,16 @@ pub async fn run_manifest_to_simulator(args: ManifestToSimulatorArgs) -> anyhow:
         }
         transactions.append(&mut batch);
     }
+    let mut origins = BTreeMap::new();
+    for asserter in transactions.iter().filter_map(assertion_target) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = origins.entry(asserter) {
+            let rpc_url = args.l1_rpc_url.as_deref().with_context(|| {
+                format!("a bundle ends with assertTxOrigin() on {asserter:#x}: pass --l1-rpc-url")
+            })?;
+            entry.insert(tx_origin::authorized_origin(rpc_url, asserter).await?);
+        }
+    }
+    send_assertions_from(&mut transactions, &origins);
     for tx in &mut transactions {
         tx.description = tagged(&tx.tag, &tx.description);
         if let Some(diamond) = args.emulate_all_batches_executed_for {
@@ -775,6 +807,31 @@ pub async fn run_manifest_to_simulator(args: ManifestToSimulatorArgs) -> anyhow:
         None => println!("{body}"),
     }
     Ok(())
+}
+
+/// The asserter `tx` calls when it is `assertTxOrigin()`.
+fn assertion_target(tx: &SimulatorTransaction) -> Option<Address> {
+    let data = hex::decode(tx.data.trim_start_matches("0x")).ok()?;
+    if !tx_origin::is_assertion(&data) {
+        return None;
+    }
+    tx.to.parse().ok()
+}
+
+/// Send each `assertTxOrigin()` from `origins[asserter]` instead of its bundle's sender, from
+/// which it reverts. The origin's first transaction mints it gas money.
+fn send_assertions_from(
+    transactions: &mut [SimulatorTransaction],
+    origins: &BTreeMap<Address, Address>,
+) {
+    let mut funded = std::collections::HashSet::new();
+    for tx in transactions {
+        let Some(origin) = assertion_target(tx).and_then(|asserter| origins.get(&asserter)) else {
+            continue;
+        };
+        tx.from = format!("{origin:#x}");
+        tx.value_to_mint = funded.insert(*origin).then(|| "1".to_string());
+    }
 }
 
 /// The phase a per-chain bundle plays in the rollout, keyed by its manifest step:
@@ -1203,6 +1260,7 @@ mod chain_phase_tests {
             tag: "chain_upgrade_42111".to_string(),
             camp_a_signers: vec![],
             emulate_all_batches_executed_for: None,
+            l1_rpc_url: None,
             out: Some(out.clone()),
         };
         tokio::runtime::Runtime::new()
@@ -1220,6 +1278,126 @@ mod chain_phase_tests {
                 "chain_upgrade_42111_execute"
             ]
         );
+    }
+
+    #[test]
+    fn an_ack_adds_a_placeholder_only_for_a_tag_the_artifact_lacks() {
+        let from = Address::repeat_byte(0x11);
+        let carried = ack_placeholders(
+            &[],
+            &["ack_test_upgrade_chain_zkos".to_string()],
+            "sepolia",
+            from,
+        );
+        let acks = [
+            "test_upgrade_chain_zkos".to_string(),
+            "ack_test_create_chain_zkos".to_string(),
+            "test_create_chain_zkos".to_string(),
+        ];
+
+        let placeholders = ack_placeholders(&carried, &acks, "sepolia", from);
+        assert_eq!(placeholders.len(), 1);
+        let placeholder = &placeholders[0];
+        assert_eq!(placeholder.tag, "test_create_chain_zkos");
+        assert_eq!(placeholder.already_executed, Some(true));
+        assert_eq!(placeholder.data, "0x");
+        assert_eq!(placeholder.to, format!("{from:#x}"));
+        // The artifact carries the first one, here as an earlier placeholder.
+        assert_eq!(carried[0].tag, "test_upgrade_chain_zkos");
+    }
+
+    fn simulator_tx(from: Address, to: Address, data: &str) -> SimulatorTransaction {
+        SimulatorTransaction {
+            description: String::new(),
+            network: "mainnet".to_string(),
+            from: format!("{from:#x}"),
+            to: format!("{to:#x}"),
+            data: data.to_string(),
+            value: "0".to_string(),
+            value_to_mint: None,
+            time_increase: None,
+            emulate_all_batches_executed: None,
+            emulate_all_batches_executed_for: None,
+            tag: "chain_upgrade_5790_execute".to_string(),
+            already_executed: None,
+        }
+    }
+
+    #[test]
+    fn an_assertion_is_sent_from_its_asserters_authorized_origin() {
+        let (owner, admin, asserter, origin) = (
+            Address::repeat_byte(0x01),
+            Address::repeat_byte(0x02),
+            Address::repeat_byte(0x03),
+            Address::repeat_byte(0x04),
+        );
+        let mut transactions = vec![
+            simulator_tx(owner, admin, "0x1234"),
+            simulator_tx(owner, asserter, "0xeafb2ef3"),
+            simulator_tx(owner, admin, "0x5678"),
+            simulator_tx(owner, asserter, "0xEAFB2EF3"),
+            // Another call on the asserter, and the selector on another contract.
+            simulator_tx(owner, asserter, "0xeafb2ef300"),
+            simulator_tx(owner, admin, "0xeafb2ef3"),
+        ];
+        assert_eq!(
+            transactions
+                .iter()
+                .filter_map(assertion_target)
+                .collect::<Vec<_>>(),
+            [asserter, asserter, admin]
+        );
+
+        send_assertions_from(&mut transactions, &BTreeMap::from([(asserter, origin)]));
+        let senders: Vec<&str> = transactions.iter().map(|tx| tx.from.as_str()).collect();
+        let (owner, origin) = (format!("{owner:#x}"), format!("{origin:#x}"));
+        assert_eq!(senders, [&owner, &origin, &owner, &origin, &owner, &owner]);
+        // Funded once, on its first transaction.
+        assert_eq!(transactions[1].value_to_mint.as_deref(), Some("1"));
+        assert_eq!(transactions[3].value_to_mint, None);
+    }
+
+    /// A chain scenario whose bundle ends with `assertTxOrigin()` needs the L1 to name its sender.
+    #[test]
+    fn a_bundle_ending_with_the_assertion_needs_the_l1_rpc() {
+        let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/testnet/chain-upgrades/42111",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for entry in fs::read_dir(&committed).unwrap() {
+            let path = entry.unwrap().path();
+            fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+        }
+        let cut = dir
+            .path()
+            .join("02_chain.upgrade_0x397aa1340b514cb3ef8f474db72b7e62c9159c63.safe.json");
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cut).unwrap()).unwrap();
+        let asserter = Address::repeat_byte(0xaa);
+        bundle["transactions"].as_array_mut().unwrap().push(
+            serde_json::json!({"to": format!("{asserter:#x}"), "data": "0xeafb2ef3", "value": "0"}),
+        );
+        fs::write(&cut, bundle.to_string()).unwrap();
+
+        let error = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(run_manifest_to_simulator(ManifestToSimulatorArgs {
+                manifest: vec![dir.path().join("manifest.json")],
+                network: "sepolia".to_string(),
+                tag: "chain_upgrade_42111".to_string(),
+                camp_a_signers: vec![],
+                emulate_all_batches_executed_for: None,
+                l1_rpc_url: None,
+                out: Some(dir.path().join("scenario.json")),
+            }))
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!(
+                "assertTxOrigin() on {asserter:#x}: pass --l1-rpc-url"
+            )),
+            "{error:#}"
+        );
+        assert!(!dir.path().join("scenario.json").exists());
     }
 
     #[test]

@@ -596,6 +596,17 @@ mod tests {
                 .unwrap(),
             "start the governance upgrade timer (GovernanceUpgradeTimer.startTimer)"
         );
+
+        alloy::sol! { function setAddresses(); }
+        let mut names = Names::default();
+        names.insert(address(7), "L1ChainAssetHandler".to_string());
+        let mut describer = Describer::new(names, None);
+        assert_eq!(
+            describer
+                .describe_call(address(7), &setAddressesCall {}.abi_encode())
+                .unwrap(),
+            "L1ChainAssetHandler.setAddresses()"
+        );
     }
 
     #[test]
@@ -631,6 +642,29 @@ mod tests {
         );
     }
 
+    /// The v0.31 stage and testnet upgrades also replaced the ProtocolUpgradeHandler's councils.
+    #[test]
+    fn every_v0_31_governance_call_can_be_described() {
+        for env in ["stage", "testnet"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../l1-contracts/upgrade-envs/v0.31.0-interopB/output/{env}/ecosystem.toml"
+            ));
+            let toml: toml::Table =
+                toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let mut describer = Describer::new(Names::default(), Some(GovernanceKind::Puh));
+            for stage in 0..3 {
+                let calls = toml["governance_calls"][format!("stage{stage}_calls").as_str()]
+                    .as_str()
+                    .unwrap();
+                for call in crate::common::governance_calls::decode_calls(calls).unwrap() {
+                    describer
+                        .describe_call(call.target, &call.data)
+                        .unwrap_or_else(|error| panic!("{env} stage {stage}: {error:#}"));
+                }
+            }
+        }
+    }
+
     /// Every call of the committed v0.33.2 testnet artifact can be described, and the deployed
     /// contracts are named after their keys.
     #[test]
@@ -652,5 +686,36 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(names.get(admin), Some("chain 4221's ChainAdmin"));
+
+        let mut describer = Describer::new(names, Some(GovernanceKind::Puh));
+        let mut descriptions = Vec::new();
+        for stage in 0..3 {
+            let calls = toml["governance_calls"][format!("stage{stage}_calls").as_str()]
+                .as_str()
+                .unwrap();
+            for call in crate::common::governance_calls::decode_calls(calls).unwrap() {
+                descriptions.push(describer.describe_call(call.target, &call.data).unwrap());
+            }
+        }
+        assert_eq!(
+            descriptions,
+            [
+                "pause chain migrations, which the CTM requires to take a new version \
+                 (ChainAssetHandler.pauseMigration)",
+                "start the governance upgrade timer (GovernanceUpgradeTimer.startTimer)",
+                "pause chain migrations again: ProtocolUpgradeHandler.executeEmergencyUpgrade \
+                 unpauses them before a proposal's calls (ChainAssetHandler.pauseMigration)",
+                "check the governance upgrade timer's deadline has passed \
+                 (GovernanceUpgradeTimer.checkDeadline)",
+                "check chain migrations are paused (UpgradeStageValidator.checkMigrationsPaused)",
+                "register v0.33.2 as an upgrade of v0.33.0 with the new Verifier \
+                 (ChainTypeManager.createNewVerifierOnlyUpgrade)",
+                "check the new protocol version is registered on the CTM \
+                 (UpgradeStageValidator.checkProtocolUpgradePresence)",
+                "unpause chain migrations (ChainAssetHandler.unpauseMigration)",
+                "check chain migrations are unpaused \
+                 (UpgradeStageValidator.checkMigrationsUnpaused)",
+            ]
+        );
     }
 }

@@ -11,6 +11,7 @@ use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::env_config::default_protocol_ops_out_dir;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::common::SharedRunArgs;
 
 #[derive(Serialize)]
@@ -212,12 +213,10 @@ async fn ensure_priority_op_bound_ready(
 
 pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
     let (bridgehub, chain_id) = args.topology.resolve()?;
-    let tx_origin_asserter = args
-        .topology
-        .ecosystem
-        .env_config()?
-        .and_then(|cfg| cfg.tx_origin_asserter())
-        .filter(|_| !args.skip_tx_origin_assertion);
+    let tx_origin_asserter = tx_origin::batch_asserter(
+        args.topology.ecosystem.env_config()?.as_ref(),
+        args.skip_tx_origin_assertion,
+    );
     let mut runner = ForgeRunner::new(&args.shared)?;
     let upgrade_timestamp = args
         .upgrade_timestamp

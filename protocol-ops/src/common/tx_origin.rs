@@ -10,6 +10,7 @@ use alloy::sol_types::SolCall;
 use anyhow::Context;
 use serde_json::json;
 
+use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
 use crate::common::forge::SafeBundle;
 
@@ -52,6 +53,13 @@ pub fn safe_json_ends_with_assertion(safe_json: &serde_json::Value, asserter: Ad
         .as_str()
         .and_then(|data| data.parse::<Bytes>().ok());
     to == Some(asserter) && data.is_some_and(|data| is_assertion(&data))
+}
+
+/// The asserter a chain batch ends with: the env's, unless `skip` (`--skip-tx-origin-assertion`).
+pub fn batch_asserter(env_cfg: Option<&EnvConfig>, skip: bool) -> Option<Address> {
+    env_cfg
+        .and_then(EnvConfig::tx_origin_asserter)
+        .filter(|_| !skip)
 }
 
 /// Append `assertTxOrigin()` on `asserter` to every bundle, sent by the bundle's own sender.
@@ -134,6 +142,18 @@ mod tests {
         for env in ["stage", "stage3", "testnet", "testnet3", "mainnet", "adi"] {
             assert_eq!(asserter(env), None, "{env}");
         }
+    }
+
+    #[test]
+    fn skipping_the_assertion_drops_the_asserter() {
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let cfg = EnvConfig::load("zksync-os-mainnet").unwrap();
+        assert!(cfg.tx_origin_asserter().is_some());
+        assert_eq!(batch_asserter(Some(&cfg), false), cfg.tx_origin_asserter());
+        assert_eq!(batch_asserter(Some(&cfg), true), None);
+        assert_eq!(batch_asserter(None, false), None);
     }
 
     #[test]

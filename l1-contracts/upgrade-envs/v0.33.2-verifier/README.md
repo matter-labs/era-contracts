@@ -9,10 +9,11 @@ It never took v0.33.1 (#2497), and `createNewVerifierOnlyUpgrade` allows skippin
 | v0.33.0 (live before the upgrade) | `0x29651d5f044e1671ff820f85018ed87b26f57402222eb31dd453206e2379bc9c` |
 | v0.33.2 (`zksync-os/latest.json`) | `0xec24ed291193c0f86d53b242e45490f05e2328817d9decb8cc4188b582682bfa` |
 
-| env       | ecosystem                                                | governance                                       | details                                              |
-| --------- | -------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| `stage3`  | atomic-interop stage ("stage3"), bridgehub `0xb9415d43…` | `Governance` `0xFF657F25…` (EOA owner)           | [output/stage3/README.md](output/stage3/README.md)   |
-| `testnet` | public ZKsync OS testnet, bridgehub `0xc4FD2580…`        | ProtocolUpgradeHandler `0x803e5E7a…` (emergency) | [output/testnet/README.md](output/testnet/README.md) |
+| env                 | ecosystem                                                | governance                                       | details                                                                    |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
+| `stage3`            | atomic-interop stage ("stage3"), bridgehub `0xb9415d43…` | `Governance` `0xFF657F25…` (EOA owner)           | [output/stage3/README.md](output/stage3/README.md)                         |
+| `testnet`           | public ZKsync OS testnet, bridgehub `0xc4FD2580…`        | ProtocolUpgradeHandler `0x803e5E7a…` (emergency) | [output/testnet/README.md](output/testnet/README.md)                       |
+| `zksync-os-mainnet` | ZKsync OS mainnet, bridgehub `0xEe293Fd0…`               | `Governance` `0x3d678383…` (Safe owner)          | [output/zksync-os-mainnet/EXECUTE.md](output/zksync-os-mainnet/EXECUTE.md) |
 
 The env name is the basename of `../permanent-values/<env>.toml` and `<env>.toml` here, as everywhere in the
 generate / deploy pipeline. `stage3` is not `stage`: `permanent-values/stage.toml` is the older stage ecosystem.
@@ -117,8 +118,9 @@ gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environme
 
 The deploy run broadcasts the deploy bundle from `DEPLOYER_PRIVATE_KEY_SEPOLIA`, which must be that
 `deployer_address`, checks the deployments on Sepolia and verifies the contracts on Etherscan. The CREATE2
-addresses do not depend on the deployer. Once the contracts are live, generate with `fork_block` before their
-deployment: the prepare deploys nothing at the tip, and the pipeline refuses an empty deploy bundle.
+addresses do not depend on the deployer. Once the contracts are live, a run at the tip deploys nothing: its deploy
+bundle is empty and the deploy run has nothing to send. Set `fork_block` before their deployment to regenerate the
+bundle that deployed them.
 
 Locally, the same commands, with foundry-zksync v0.1.5 (the CI pin) first on PATH and upstream anvil >= 1.8.3
 after it. Sepolia has run Glamsterdam since 2026-10-06, and an older anvil forks it under rules that

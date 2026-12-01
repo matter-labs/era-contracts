@@ -70,7 +70,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #                                         deployer calls + provenance
 #
 # With `commit_outputs`, a third job commits that env dir to the dispatched branch
-# once both jobs pass (the MatterLabs Bots App; branches of this repository only). For a
+# once both jobs pass and if the branch has not moved since the dispatch (the MatterLabs Bots
+# App; unprotected branches of this repository only). For a
 # verifier-only upgrade the rehearsal also generates the bundles of the input's chains
 # that have none yet, and this workflow their scenarios; generate-chain-upgrade-calldata.yaml
 # makes or remakes them for chosen chains and can commit them the same way.
@@ -293,7 +294,7 @@ on:
         default: "v0.33.0-atomic-interop"
         type: string
       environment:
-        description: "Environment = basename of the config pair upgrade-envs/permanent-values/<env>.toml + upgrade-envs/<upgrade>/<env>.toml. Today: stage, testnet, mainnet, adi, testnet3. The L1 to fork is chosen from that env's l1_chain_id (1 → mainnet, 11155111 → Sepolia)."
+        description: "Environment = basename of the config pair upgrade-envs/permanent-values/<env>.toml + upgrade-envs/<upgrade>/<env>.toml. Today: stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3. The L1 to fork is chosen from that env's l1_chain_id (1 → mainnet, 11155111 → Sepolia)."
         required: true
         type: string
       l1_rpc_url:
@@ -322,7 +323,7 @@ on:
         default: ""
         type: string
       commit_outputs:
-        description: "Commit the generated files (output/<env>/ minus the deploy bundle and fork scratch: ecosystem.toml, EXECUTE.md, the governance transactions, Etherscan commands, simulator scenario) to the dispatched branch, once both jobs pass. Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and a branch of this repository."
+        description: "Commit the generated files (output/<env>/ minus the deploy bundle and fork scratch: ecosystem.toml, EXECUTE.md, the governance transactions, Etherscan commands, simulator scenario) to the dispatched branch, once both jobs pass. Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
         required: false
         default: false
         type: boolean
@@ -338,6 +339,18 @@ jobs:
       UPGRADE: ${{ inputs.upgrade }}
 
     steps:
+      # Outputs go to working branches, never to main or a release line: refused before the run
+      # spends its time on them.
+      - name: Refuse to commit to a protected branch
+        if: ${{ inputs.commit_outputs && github.ref_type == 'branch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          protected="$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .protected)"
+          [ "$protected" = false ] \
+            || { echo "::error::commit_outputs commits only to unprotected branches; $GITHUB_REF_NAME is protected"; exit 1; }
+
       - name: Checkout the repository
         uses: actions/checkout@v4
         with:
@@ -441,7 +454,7 @@ jobs:
           # The env is just a config-pair basename; fail early and legibly if the
           # pair isn't committed, before spending a fork on it.
           # The upgrade is a directory name under upgrade-envs/; never a path.
-          if ! printf '%s' "$UPGRADE" | grep -qE '^[A-Za-z0-9._-]+$' || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
+          if [[ ! "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
             echo "::error::invalid upgrade '$UPGRADE': expected a directory name under upgrade-envs/"; exit 1
           fi
           PV="l1-contracts/upgrade-envs/permanent-values/${ENVIRONMENT}.toml"
@@ -759,7 +772,7 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Opt-in (`commit_outputs`): commit the env dir the regen uploaded to the dispatched
-  # branch, once the bundle hand-off was proven too. Pushes with a MatterLabs Bots App token,
+  # branch, once the bundle hand-off was proven too. Commits with a MatterLabs Bots App token,
   # so the branch must live in this repository.
   # ─────────────────────────────────────────────────────────────────────────────
   commit-outputs:
@@ -771,22 +784,11 @@ jobs:
       group: upgrade-outputs-${{ github.ref_name }}
       cancel-in-progress: false
     steps:
-      # The MatterLabs Bots GitHub App, scoped to this repository: the org's way to push from CI
-      # (RELEASE_TOKEN, the bot user's token, is being retired).
-      - name: Generate GitHub App token
-        id: app_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          client-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
-          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-
-      - name: Checkout the dispatched branch
+      # The commit the outputs were generated from: the commit step fails if the branch has moved.
+      - name: Checkout the dispatched commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
-          token: ${{ steps.app_token.outputs.token }}
+          persist-credentials: false
 
       # The run replaced the dated ecosystem scenario; drop the old one so the download does
       # not leave both. Everything else in the artifact overwrites its committed copy.
@@ -802,9 +804,22 @@ jobs:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
           path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
 
+      # The MatterLabs Bots GitHub App, scoped to this repository's contents: the org's way to push
+      # from CI (RELEASE_TOKEN, the bot user's token, is being retired).
+      - name: Generate GitHub App token
+        id: app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
+          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Commit and push
         uses: ./.github/actions/commit-and-push
         with:
+          token: ${{ steps.app_token.outputs.token }}
           # Only the env dir; its gitignore keeps any scratch out.
           path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
           message: "chore(upgrade): regenerate ${{ inputs.upgrade }} ${{ inputs.environment }} outputs"

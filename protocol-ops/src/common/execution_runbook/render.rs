@@ -8,6 +8,7 @@ use alloy::primitives::{keccak256, Address, U256};
 use super::load::network_name;
 use super::{Runbook, RunbookTx, SourceKind};
 use crate::common::calldata::{self as decode, InnerCall, WrapperKind, INLINE_CALLDATA_MAX_BYTES};
+use crate::common::tx_origin;
 
 /// Wrapped calls listed inline in a sentence; more become a numbered list.
 const MAX_INLINE_CALLS: usize = 4;
@@ -302,6 +303,29 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
     bullets
 }
 
+/// Who may send the `assertTxOrigin()` txs, if there are any: the call checks `tx.origin`, not
+/// the sender the page names.
+fn tx_origin_bullet(runbook: &Runbook) -> Option<String> {
+    let numbers: Vec<String> = runbook
+        .txs
+        .iter()
+        .enumerate()
+        .filter(|(_, tx)| tx_origin::is_assertion(&tx.data))
+        .map(|(i, _)| (i + 1).to_string())
+        .collect();
+    let (last, rest) = numbers.split_last()?;
+    let txs = if rest.is_empty() {
+        format!("tx {last}")
+    } else {
+        format!("txs {} and {last}", rest.join(", "))
+    };
+    Some(format!(
+        "- **`assertTxOrigin()` ({txs}):** reverts unless `tx.origin`, the account that sends the \
+         tx or executes the Safe transaction holding it, is the TxOriginAsserter's authority or, \
+         when that is a Safe, one of its owners."
+    ))
+}
+
 fn facts_bullet(runbook: &Runbook) -> Option<String> {
     let facts = runbook.facts.as_ref()?;
     let first_tx = |sender: Address| {
@@ -530,6 +554,7 @@ pub fn render(runbook: &Runbook) -> String {
         bullets.push(order_bullet(runbook));
     }
     bullets.extend(what_bullets(runbook));
+    bullets.extend(tx_origin_bullet(runbook));
     for (i, tx) in runbook.txs.iter().enumerate() {
         if let Some(seconds) = tx.time_increase {
             bullets.push(format!(

@@ -9,6 +9,7 @@ use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::env_config::default_protocol_ops_out_dir;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::common::SharedRunArgs;
 use crate::types::{DAValidatorType, L2DACommitmentScheme, PubdataContent};
 
@@ -163,10 +164,8 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
         ids
     };
 
-    let tx_origin_asserter = env_cfg
-        .as_ref()
-        .and_then(|cfg| cfg.tx_origin_asserter())
-        .filter(|_| !args.skip_tx_origin_assertion);
+    let tx_origin_asserter =
+        tx_origin::batch_asserter(env_cfg.as_ref(), args.skip_tx_origin_assertion);
 
     for cid in chain_ids {
         // When looping, scope each chain's bundle under `<--out>/<cid>/` so
