@@ -358,8 +358,8 @@ pub struct GovernanceTomlToSimulatorArgs {
     #[clap(long)]
     pub governance_toml: Option<PathBuf>,
 
-    /// Transaction-simulator network name. Defaults to `mainnet` for
-    /// `--env mainnet`, otherwise `sepolia`.
+    /// Transaction-simulator network name. Defaults to `mainnet` for an env
+    /// on L1 mainnet (`l1_chain_id = 1`), otherwise `sepolia`.
     #[clap(long)]
     pub network: Option<String>,
 
@@ -495,6 +495,17 @@ const GOVERNANCE_SENDER_FUND_ETH: &str = "10";
 /// Simulator tag of the governance bundle's transactions.
 const GOVERNANCE_TAG: &str = "governance";
 
+/// Ethereum mainnet's chain id: an env on it simulates on the `mainnet` network.
+const ETHEREUM_MAINNET_CHAIN_ID: u64 = 1;
+
+/// The network `--network` defaults to: `mainnet` for an env on L1 mainnet, otherwise `sepolia`.
+fn default_network(env_cfg: Option<&crate::common::env_config::EnvConfig>) -> String {
+    env_cfg
+        .filter(|cfg| cfg.l1_chain_id() == Some(ETHEREUM_MAINNET_CHAIN_ID))
+        .map(|_| "mainnet".to_string())
+        .unwrap_or_else(|| "sepolia".to_string())
+}
+
 /// Subset of `prepare/manifest.json` needed to walk every Safe bundle.
 #[derive(Debug, Deserialize)]
 struct PrepareManifest {
@@ -538,13 +549,9 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
         }
     };
 
-    let network = args.network.unwrap_or_else(|| {
-        env_cfg
-            .as_ref()
-            .filter(|cfg| cfg.env == "mainnet")
-            .map(|_| "mainnet".to_string())
-            .unwrap_or_else(|| "sepolia".to_string())
-    });
+    let network = args
+        .network
+        .unwrap_or_else(|| default_network(env_cfg.as_ref()));
 
     let from = match args.from {
         Some(addr) => addr,
@@ -1253,8 +1260,24 @@ fn append_test_upgrade_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::env_config::EnvConfig;
     use crate::common::governance_calls::{encode_calls, GovernanceCall};
     use alloy::primitives::U256;
+
+    /// The default follows the env's L1, not its name: `zksync-os-mainnet` is on L1 mainnet too.
+    #[test]
+    fn the_default_network_follows_the_envs_l1() {
+        for (env, network) in [
+            ("mainnet", "mainnet"),
+            ("zksync-os-mainnet", "mainnet"),
+            ("stage", "sepolia"),
+            ("testnet", "sepolia"),
+        ] {
+            let cfg = EnvConfig::load(env).expect("load env config");
+            assert_eq!(default_network(Some(&cfg)), network, "{env}");
+        }
+        assert_eq!(default_network(None), "sepolia");
+    }
 
     /// The one bundle becomes one transaction per call, all tagged `governance` and sent by the
     /// governance sender, with the sender funded once — on the first call — for the bundle's

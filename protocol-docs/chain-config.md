@@ -92,7 +92,7 @@ being used for chains that have not opted in.
 L1 transaction filtering cannot coexist with permanently allowed Priority Mode.
 The admin must disable filtering before calling `permanentlyAllowPriorityMode`,
 and cannot enable it once `canBeActivated` is set, even before Priority Mode is
-activated. Setting filtering to disabled remains permitted.
+activated. Disabling filtering remains permitted outside active Priority Mode.
 
 Priority Mode activation depends on the oldest unprocessed priority request
 expiring. Filtered transactions still advance the priority queue when their
@@ -124,6 +124,8 @@ subsequent deployments; already deployed large contracts remain callable.
 The filtering, large-contracts, and maximum-transaction-gas setters require the
 chain admin on the active settlement layer. Validators and the chain type manager
 do not have direct permission to call them unless they are also the chain admin.
+In active Priority Mode they revert with `OnlyNormalMode`
+([Chain configuration in Priority Mode](system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode)).
 
 All committed batches must be verified before a runtime configuration update.
 This existing admin guard is retained even though proof verification now uses the stored

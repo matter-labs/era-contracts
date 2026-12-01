@@ -107,8 +107,8 @@ needs no workflow edit: commit the config pair, add its anvil port to
 verifier takes its reviewer inputs from the env config (the upgrade input's `owner_address` and
 CREATE2 salts, the permanent values' `bridgehub_proxy_addr`, the reviewed Bridgehub, and
 `zk_token_asset_id`), so the env must declare them. Committed today: `stage`, `testnet`,
-`mainnet`. The check must pass for both the generate job and the independent bundle-handoff
-verification job.
+`mainnet`, `zksync-os-mainnet`. The check must pass for both the generate job and the independent
+bundle-handoff verification job.
 
 `adi` (single-chain ZKsync OS on L1 mainnet, owned by a legacy `Governance.sol` with a real
 security council and a three-day `minDelay()`) has a v31 config pair
