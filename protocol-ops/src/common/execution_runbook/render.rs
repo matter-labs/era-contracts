@@ -463,11 +463,20 @@ fn addresses_line(runbook: &Runbook) -> Option<String> {
     (!listed.is_empty()).then(|| format!("Addresses: {}.", listed.join(", ")))
 }
 
+/// A release tag the txs call for.
+struct ReleaseTag {
+    name: String,
+    /// The CTM whose version it names.
+    ctm: Address,
+    /// `x.y.z`.
+    version: String,
+}
+
 /// The release tag of each CTM version the txs set, in order of appearance. Scheduled calls do
 /// not run yet, and a CTM whose flavour the inputs do not give gets none: `docs/release-tags.md`
 /// names tags by flavour.
-fn release_tags(runbook: &Runbook) -> Vec<String> {
-    let mut tags = Vec::new();
+fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
+    let mut tags: Vec<ReleaseTag> = Vec::new();
     for tx in &runbook.txs {
         let inner = decode::wrapped(&tx.data)
             .filter(|wrapped| wrapped.kind != WrapperKind::Schedule)
@@ -486,12 +495,16 @@ fn release_tags(runbook: &Runbook) -> Vec<String> {
             };
             let version = decode::protocol_version(version);
             // A packed version that does not unpack is shown as a bare number: no tag name.
-            if !version.starts_with('v') {
+            let Some(version) = version.strip_prefix('v') else {
                 continue;
-            }
-            let tag = format!("{prefix}{version}");
-            if !tags.contains(&tag) {
-                tags.push(tag);
+            };
+            let name = format!("{prefix}v{version}");
+            if !tags.iter().any(|tag| tag.name == name) {
+                tags.push(ReleaseTag {
+                    name,
+                    ctm: target,
+                    version: version.to_string(),
+                });
             }
         }
     }
@@ -510,34 +523,81 @@ fn tx_list_paths(runbook: &Runbook) -> Vec<&str> {
     paths
 }
 
+/// `text` as one shell word. Safe-bundle file names come from the manifest.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
 /// The last step: tag the commit that produced the executed calldata (`docs/release-tags.md`).
 fn release_tag_block(runbook: &Runbook) -> Option<String> {
     let tags = release_tags(runbook);
     if tags.is_empty() {
         return None;
     }
-    let listed: Vec<String> = tags.iter().map(code).collect();
-    let paths = tx_list_paths(runbook).join(" ");
-    let show = format!("git fetch origin --tags\ngit log -1 --format='%h %s' -- {paths}");
+    // Each CTM ends at the last version the txs set for it.
+    let mut checks: Vec<(Address, &str)> = Vec::new();
+    for tag in &tags {
+        match checks.iter_mut().find(|(ctm, _)| *ctm == tag.ctm) {
+            Some(check) => check.1 = &tag.version,
+            None => checks.push((tag.ctm, &tag.version)),
+        }
+    }
+    let listed: Vec<String> = tags.iter().map(|tag| code(&tag.name)).collect();
+    let expected: Vec<String> = checks.iter().map(|(_, version)| code(version)).collect();
+    let paths: Vec<String> = tx_list_paths(runbook).into_iter().map(shell_word).collect();
+    let paths = paths.join(" ");
+    let mut show: Vec<String> = checks
+        .iter()
+        .map(|(ctm, _)| {
+            format!(
+                "cast call {} 'getSemverProtocolVersion()(uint32,uint32,uint32)' \
+                 --rpc-url \"$L1_RPC_URL\" | paste -sd. -",
+                ctm.to_checksum(None)
+            )
+        })
+        .collect();
+    show.push("git fetch origin --tags".to_string());
+    show.push(format!("git log -1 --format='%h %s' -- {paths}"));
     let commands: Vec<String> = tags
         .iter()
         .map(|tag| {
+            let tag = &tag.name;
             format!(
                 "git tag -a {tag} -m {tag} \"$(git log -1 --format=%H -- {paths})\" && \
                  git push origin refs/tags/{tag}"
             )
         })
         .collect();
+    let (ctms, must_print) = match expected.as_slice() {
+        [version] => (
+            "the CTM reports its new version",
+            format!("`cast` must print {version}"),
+        ),
+        _ => (
+            "each CTM reports its new version",
+            format!(
+                "The `cast` lines must print {}, in order",
+                expected.join(" and ")
+            ),
+        ),
+    };
     let files = match runbook.source {
         SourceKind::SafeBundles => " or a Safe Transaction Builder file it lists",
         _ => "",
     };
     Some(format!(
         "## After the last tx: tag the release\n\n\
-         Once tx {} is mined, and with the go-ahead from the release owner, tag {} on the commit \
-         that produced these txs, as `docs/release-tags.md` requires. Run this from this \
-         directory, on the up-to-date branch this runbook was merged to. First show the commit \
-         that last changed [{}]({}){files}:\n\n```bash\n{show}\n```\n\n\
+         Once tx {} is mined and {ctms}, and with the go-ahead from the release owner, tag {} on \
+         the commit that produced these txs, as `docs/release-tags.md` requires. A mined tx is \
+         not enough: a call that a non-atomic multicall runs can fail without reverting the tx. \
+         Run this from this directory, on the up-to-date branch this runbook was merged to, with \
+         `L1_RPC_URL` set to an RPC of {}. {must_print}, else do not tag; `git log` shows the \
+         commit that last changed [{}]({}){files}:\n\n```bash\n{}\n```\n\n\
          If that commit only brought the list in from another branch (a merge of that branch), \
          the list was produced there: tag the commit on that branch instead. Otherwise tag this \
          one. On a later environment the tag already exists, `git tag` stops with `already \
@@ -545,8 +605,10 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
          moved.\n\n```bash\n{}\n```",
         runbook.txs.len(),
         listed.join(" and "),
+        network_name(runbook.chain_id),
         code(runbook.source_link.trim_start_matches("./")),
         runbook.source_link,
+        show.join("\n"),
         commands.join("\n")
     ))
 }

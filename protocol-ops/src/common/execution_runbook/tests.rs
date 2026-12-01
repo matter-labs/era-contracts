@@ -692,13 +692,17 @@ fn version_upgrades_end_with_the_release_tag_step() {
     .unwrap();
     let markdown = render(&runbook);
     assert!(markdown.contains(
-        "## After the last tx: tag the release\n\nOnce tx 13 is mined, and with the go-ahead from \
-         the release owner, tag `era-v0.33.0` on the commit that produced these txs"
+        "## After the last tx: tag the release\n\nOnce tx 13 is mined and the CTM reports its new \
+         version, and with the go-ahead from the release owner, tag `era-v0.33.0` on the commit \
+         that produced these txs"
     ));
     assert!(markdown.contains(
-        "First show the commit that last changed \
+        "with `L1_RPC_URL` set to an RPC of Sepolia. `cast` must print `0.33.0`, else do not tag; \
+         `git log` shows the commit that last changed \
          [`emergency-upgrade-board.json`](./emergency-upgrade-board.json):\n\n\
-         ```bash\ngit fetch origin --tags\n\
+         ```bash\ncast call 0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b \
+         'getSemverProtocolVersion()(uint32,uint32,uint32)' --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
+         git fetch origin --tags\n\
          git log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
     ));
     assert!(markdown.ends_with(
@@ -800,8 +804,68 @@ fn scheduled_version_calls_wait_for_their_execute() {
         &serde_json::json!([tx(&schedule), tx(&execute)]).to_string(),
     );
     let markdown = render(&load(&path, &out, &options).unwrap());
-    assert!(markdown.contains("Once tx 2 is mined"));
+    assert!(markdown.contains("Once tx 2 is mined and the CTM reports its new version"));
     assert!(markdown.contains("git tag -a v0.34.1 -m v0.34.1 "));
+}
+
+/// A mined ChainAdmin `multicall(calls, false)` need not have run its CTM calls, so the step
+/// checks each CTM's version on chain before tagging: the last version the txs set for it.
+#[test]
+fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transaction-simulator.json");
+    let out = dir.path().join(RUNBOOK_FILE);
+    let next_patch = createNewVerifierOnlyUpgradeCall {
+        _oldProtocolVersion: U256::from(146_028_888_065u64),
+        _oldProtocolVersionDeadline: U256::MAX,
+        _newProtocolVersion: U256::from(146_028_888_066u64),
+        _verifier: OWNER_A,
+    }
+    .abi_encode();
+    let call = |target: Address, data: Vec<u8>| Call {
+        target,
+        value: U256::ZERO,
+        data: data.into(),
+    };
+    let multicall = multicallCall {
+        _calls: vec![
+            call(CTM, verifier_only_upgrade()),
+            call(CTM, next_patch),
+            call(OWNER_B, verifier_only_upgrade()),
+        ],
+        _requireSuccess: false,
+    }
+    .abi_encode();
+    write(
+        &path,
+        &serde_json::json!([{ "description": "chain admin", "network": "sepolia",
+            "from": format!("{OWNER_A:#x}"), "to": format!("{CHAIN_ADMIN:#x}"),
+            "data": hex_of(&multicall), "value": "0" }])
+        .to_string(),
+    );
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, true), (OWNER_B, false)].into(),
+        ..Default::default()
+    };
+    let markdown = render(&load(&path, &out, &options).unwrap());
+    assert!(markdown.contains(
+        "Once tx 1 is mined and each CTM reports its new version, and with the go-ahead from the \
+         release owner, tag `v0.34.1` and `v0.34.2` and `era-v0.34.1` on the commit"
+    ));
+    assert!(markdown.contains(
+        "A mined tx is not enough: a call that a non-atomic multicall runs can fail without \
+         reverting the tx."
+    ));
+    assert!(markdown
+        .contains("The `cast` lines must print `0.34.2` and `0.34.1`, in order, else do not tag;"));
+    let signature = "'getSemverProtocolVersion()(uint32,uint32,uint32)'";
+    assert!(markdown.contains(&format!(
+        "```bash\n\
+         cast call {CTM} {signature} --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
+         cast call {OWNER_B} {signature} --rpc-url \"$L1_RPC_URL\" | paste -sd. -\n\
+         git fetch origin --tags\n"
+    )));
+    assert!(markdown.find("cast call").unwrap() < markdown.find("git tag -a").unwrap());
 }
 
 /// A Safe bundle's calldata is in its Safe Transaction Builder files, so those are in the
@@ -839,6 +903,49 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
         "git tag -a era-v0.34.1 -m era-v0.34.1 \"$(git log -1 --format=%H -- {paths})\" && \
          git push origin refs/tags/era-v0.34.1\n"
     )));
+}
+
+/// Safe-bundle file names come from the manifest: each reaches the shell as one literal word.
+#[test]
+fn tag_commands_quote_the_file_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    let name = "01_$(touch INJECTED) it's.safe.json";
+    write(
+        &bundles.join(name),
+        &safe_file(&[(CTM, U256::ZERO, verifier_only_upgrade())]),
+    );
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": name, "target": format!("{OWNER_A:#x}"), "steps": [] },
+            ],
+        })
+        .to_string(),
+    );
+    let out = default_runbook_path(&bundles).unwrap();
+    let options = LoadOptions {
+        ctm_is_zk_sync_os: [(CTM, false)].into(),
+        ..Default::default()
+    };
+    let markdown = render(&load(&bundles, &out, &options).unwrap());
+    let pathspec = markdown
+        .lines()
+        .find_map(|line| line.strip_prefix("git log -1 --format='%h %s' -- "))
+        .unwrap();
+    assert!(markdown.contains(&format!("\"$(git log -1 --format=%H -- {pathspec})\" && ")));
+    let words = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("printf '%s\\n' {pathspec}"))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(words.stdout).unwrap(),
+        format!("./sim-inputs/manifest.json\n./sim-inputs/{name}\n")
+    );
+    assert!(!dir.path().join("INJECTED").exists());
 }
 
 #[test]
