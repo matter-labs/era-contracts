@@ -690,7 +690,7 @@ const WEI_PER_ETH: u64 = 1_000_000_000_000_000_000;
 /// `U256` of wei. Passing either through unconverted multiplies it by 1e18, so a one-wei call
 /// would simulate as a one-ETH call. Every call this tool emits today is value-0, where the bug
 /// is invisible; this makes it correct for the ones that are not.
-fn wei_to_eth_decimal(wei: U256) -> String {
+pub(crate) fn wei_to_eth_decimal(wei: U256) -> String {
     let divisor = U256::from(WEI_PER_ETH);
     let whole = wei / divisor;
     let frac = wei % divisor;
