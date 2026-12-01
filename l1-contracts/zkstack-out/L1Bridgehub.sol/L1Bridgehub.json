@@ -192,6 +192,19 @@
   },
   {
     "type": "function",
+    "name": "chainFeatureGate",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "chainRegistrationSender",
     "inputs": [],
     "outputs": [
@@ -874,6 +887,19 @@
       },
       {
         "name": "_assetAddress",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setChainFeatureGate",
+    "inputs": [
+      {
+        "name": "_chainFeatureGate",
         "type": "address",
         "internalType": "address"
       }

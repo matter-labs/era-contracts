@@ -43,6 +43,11 @@
                     "name": "chainRegistrationSender",
                     "type": "address",
                     "internalType": "address"
+                  },
+                  {
+                    "name": "chainFeatureGate",
+                    "type": "address",
+                    "internalType": "address"
                   }
                 ]
               },
@@ -73,6 +78,11 @@
                   },
                   {
                     "name": "chainRegistrationSender",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "chainFeatureGate",
                     "type": "address",
                     "internalType": "address"
                   }
