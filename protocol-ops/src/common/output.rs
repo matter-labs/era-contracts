@@ -24,7 +24,7 @@
 //! Multiple invocations writing into the same `--out` dir append to both
 //! arrays — `manifest.json` is read-modify-write.
 //!
-//! Chain commands (`chain.*`) also write `<dir>/EXECUTE.md`, the copy-into-MetaMask
+//! Chain commands (`chain.*`) also write `<dir>/EXECUTE.md`, the send-by-hand
 //! runbook of every bundle in the manifest (see `common::execution_runbook`): their
 //! bundles are sent by hand by a ChainAdmin owner.
 //!

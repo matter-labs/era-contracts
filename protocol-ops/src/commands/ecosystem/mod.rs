@@ -95,7 +95,8 @@ pub enum EcosystemCommands {
     #[command(name = "governance-toml-to-simulator")]
     GovernanceTomlToSimulator(GovernanceTomlToSimulatorArgs),
 
-    /// Mark the transactions of a transaction-simulator scenario that already ran on L1.
+    /// Mark the transactions of a transaction-simulator scenario that already ran on L1, moving
+    /// their top-ups to what is left to send.
     #[command(name = "sync-already-executed")]
     SyncAlreadyExecuted(sync_executed::SyncAlreadyExecutedArgs),
 

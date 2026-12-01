@@ -221,12 +221,12 @@ struct GovernanceCalls {
 pub(crate) struct SimulatorTransaction {
     description: String,
     network: String,
-    from: String,
+    pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) data: String,
     value: String,
     #[serde(rename = "valueToMint", skip_serializing_if = "Option::is_none")]
-    value_to_mint: Option<String>,
+    pub(crate) value_to_mint: Option<String>,
     /// Seconds the local fork should advance via `evm_increaseTime` before
     /// this tx fires. Used for timer-protected gates like
     /// `GovernanceUpgradeTimer.checkDeadline()` — without it the local sim

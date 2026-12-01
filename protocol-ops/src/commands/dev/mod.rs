@@ -23,7 +23,7 @@ pub enum DevCommands {
     ExecuteSafe(DevExecuteSafeArgs),
     /// Convert a Safe-bundle manifest.json into transaction-simulator JSON
     ManifestToSimulator(DevManifestToSimulatorArgs),
-    /// Render EXECUTE.md, the copy-into-MetaMask runbook, from an upgrade's transaction list
+    /// Render EXECUTE.md, the send-by-hand runbook, from an upgrade's transaction list
     ExecutionRunbook(DevExecutionRunbookArgs),
     /// Print how an upgrade is prepared: `prepare-all`, `verifier-only` or `forge-script`
     UpgradeKind(DevUpgradeKindArgs),
