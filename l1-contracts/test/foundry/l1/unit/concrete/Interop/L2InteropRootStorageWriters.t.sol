@@ -383,6 +383,30 @@ contract L2InteropRootStorageWritersTest is Test {
         assertTrue(verification.proveL2LogInclusionShared(PROVEN_CHAIN_ID, PROVEN_BATCH_NUMBER, 1, log, proof));
     }
 
+    /// @notice A final-node proof of the writer's source chain ends at the written root, as at an imported one.
+    function test_l2MessageVerification_finalProofNodeEndsAtWrittenRoot() public {
+        vm.etch(L2_INTEROP_ROOT_STORAGE_ADDR, address(rootStorage).code);
+        L2InteropRootStorage builtIn = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
+        L2MessageVerification verification = new L2MessageVerification();
+        // A final node with an empty log-leaf path: the leaf is the root it proves against.
+        bytes32 leaf = keccak256("leaf");
+        bytes32[] memory proof = new bytes32[](1);
+        proof[0] = bytes32(0x0100000100000000000000000000000000000000000000000000000000000000);
+        assertFalse(verification.proveL2LeafInclusionShared(SOURCE_CHAIN_ID, BLOCK_NUMBER, 0, leaf, proof));
+
+        _enableFeature(true);
+        vm.prank(SERVICE_TRANSACTION_SENDER);
+        builtIn.setInteropRootWriter(SOURCE_CHAIN_ID, writer);
+        vm.prank(writer);
+        builtIn.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, leaf));
+
+        assertTrue(verification.proveL2LeafInclusionShared(SOURCE_CHAIN_ID, BLOCK_NUMBER, 0, leaf, proof));
+        assertFalse(
+            verification.proveL2LeafInclusionShared(SETTLEMENT_LAYER_CHAIN_ID, BLOCK_NUMBER, 0, leaf, proof),
+            "another chain's key"
+        );
+    }
+
     function _doubleProof() internal pure returns (L2Log memory log, bytes32[] memory proof) {
         log = L2Log({
             l2ShardId: 0,

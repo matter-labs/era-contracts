@@ -12,7 +12,7 @@ import {SettlementLayerIsWriterSource} from "./InteropErrors.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Proves L2->L1 message inclusion on an L2, anchoring the shared recursive proof logic to
-/// the imported interop roots. See {protocol-docs/interop.md#message-verification-l2messageverification}.
+/// the roots in `L2InteropRootStorage`. See {protocol-docs/interop.md#message-verification-l2messageverification}.
 contract L2MessageVerification is MessageVerification {
     /// @dev Overrides the shared recursion with the L2 terminal step; recursion depth is limited to
     /// one hop.

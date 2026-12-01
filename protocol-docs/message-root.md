@@ -128,7 +128,7 @@ L2 log leaf
   -> batchLeafHash(+batchNumber, +l1Timestamp)
   -> (batch-leaf siblings)        chain tree root
   -> chainIdLeafHash(+chainId)
-  -> (shared-tree siblings)       multichain root == historicalRoot / imported interopRoots entry
+  -> (shared-tree siblings)       multichain root == historicalRoot / interopRoots entry
 ```
 
 ![Message root structure and inclusion proof path](./img/message_root_structure.png)
