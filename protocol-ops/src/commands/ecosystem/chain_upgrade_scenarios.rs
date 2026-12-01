@@ -106,8 +106,9 @@ impl ScenarioSource for OnL1<'_> {
     }
 }
 
-/// The command, scenarios dated `date`. A chain's scenarios of earlier dates are removed only once
-/// the one replacing them is written and marked, so a failed run leaves them in place.
+/// The command, scenarios dated `date`. A chain's new scenario is written and marked under another
+/// name first and only then replaces its earlier ones, of the same date too, so a failed run leaves
+/// them in place.
 async fn write_scenarios(
     source: &impl ScenarioSource,
     args: &ChainUpgradeScenariosArgs,
@@ -143,14 +144,18 @@ async fn write_scenarios(
             Earlier::Replaced(replaced) => replaced,
         };
 
-        source
-            .write(chain_id, &manifest, &scenario)
-            .await
-            .with_context(|| format!("chain {chain_id}"))?;
-        source
-            .mark_executed(&scenario)
-            .await
-            .with_context(|| format!("chain {chain_id}"))?;
+        let partial = scenario.with_extension("tmp");
+        let written = async {
+            source.write(chain_id, &manifest, &partial).await?;
+            source.mark_executed(&partial).await
+        }
+        .await;
+        if let Err(err) = written {
+            let _ = fs::remove_file(&partial);
+            return Err(err.context(format!("chain {chain_id}")));
+        }
+        fs::rename(&partial, &scenario)
+            .with_context(|| format!("rename {} to {}", partial.display(), scenario.display()))?;
         for old in replaced {
             fs::remove_file(&old).with_context(|| format!("remove {}", old.display()))?;
         }
@@ -168,7 +173,7 @@ fn scenario_suffix(name: &str, env: &str, chain_id: u64) -> String {
 enum Earlier {
     /// `--missing-only` keeps them.
     Kept(Vec<PathBuf>),
-    /// Removed once the new scenario is written; one of the same name is overwritten instead.
+    /// Removed once the new scenario is in place; one of the same name is overwritten instead.
     Replaced(Vec<PathBuf>),
 }
 
@@ -205,36 +210,36 @@ fn scenarios_ending_with(dir: &Path, suffix: &str) -> anyhow::Result<Vec<PathBuf
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
     use super::*;
 
     const UPGRADE: &str = "v0.33.2-verifier";
 
-    /// Writes `[]` and records what it marks (or fails either, with `fail_writes` / `fail_marks`),
-    /// instead of using L1.
+    /// Writes `written` and appends `, marked` when it marks (or fails either, with `fail_writes` /
+    /// `fail_marks`), instead of using L1.
     #[derive(Default)]
     struct Offline {
         fail_writes: bool,
         fail_marks: bool,
-        marked: RefCell<Vec<PathBuf>>,
     }
 
     impl ScenarioSource for Offline {
         async fn write(&self, _: u64, _: &Path, out: &Path) -> anyhow::Result<()> {
             anyhow::ensure!(!self.fail_writes, "replay failed");
-            fs::write(out, "[]")?;
+            fs::write(out, "written")?;
             Ok(())
         }
 
         async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()> {
             anyhow::ensure!(!self.fail_marks, "L1 unreachable");
-            self.marked.borrow_mut().push(scenario.to_path_buf());
+            let written = fs::read_to_string(scenario)?;
+            fs::write(scenario, format!("{written}, marked"))?;
             Ok(())
         }
     }
 
-    /// Chain 1913's bundles, and its scenario of 2026-11-20 holding `old`.
+    const EARLIER: &str = "2026-11-20";
+
+    /// Chain 1913's bundles, and its scenario of [`EARLIER`] holding `old`.
     fn chain_with_a_scenario(
         dir: &Path,
         missing_only: bool,
@@ -245,7 +250,7 @@ mod tests {
         let simulator_dir = dir.join("simulator");
         fs::create_dir_all(&simulator_dir).unwrap();
         let old = simulator_dir.join(format!(
-            "2026-11-20{}",
+            "{EARLIER}{}",
             scenario_suffix(UPGRADE, "testnet", 1913)
         ));
         fs::write(&old, "old").unwrap();
@@ -264,49 +269,49 @@ mod tests {
     async fn missing_only_marks_the_kept_scenario() {
         let dir = tempfile::tempdir().unwrap();
         let (args, old) = chain_with_a_scenario(dir.path(), true);
-        let l1 = Offline::default();
 
-        write_scenarios(&l1, &args, UPGRADE, "2026-12-01")
+        write_scenarios(&Offline::default(), &args, UPGRADE, "2026-12-01")
             .await
             .unwrap();
 
-        assert_eq!(*l1.marked.borrow(), vec![old.clone()]);
-        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old, marked");
         assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
     }
 
+    /// Regenerated on a later day, and again on the same day.
     #[tokio::test]
     async fn a_scenario_is_replaced_only_once_its_successor_is_written_and_marked() {
-        let dir = tempfile::tempdir().unwrap();
-        let (args, old) = chain_with_a_scenario(dir.path(), false);
-        let new = args.simulator_dir.join(format!(
-            "2026-12-01{}",
-            scenario_suffix(UPGRADE, "testnet", 1913)
-        ));
+        for date in ["2026-12-01", EARLIER] {
+            let dir = tempfile::tempdir().unwrap();
+            let (args, old) = chain_with_a_scenario(dir.path(), false);
+            let new = args.simulator_dir.join(format!(
+                "{date}{}",
+                scenario_suffix(UPGRADE, "testnet", 1913)
+            ));
 
-        for failing in [
-            Offline {
-                fail_writes: true,
-                ..Default::default()
-            },
-            Offline {
-                fail_marks: true,
-                ..Default::default()
-            },
-        ] {
-            assert!(write_scenarios(&failing, &args, UPGRADE, "2026-12-01")
+            for failing in [
+                Offline {
+                    fail_writes: true,
+                    ..Default::default()
+                },
+                Offline {
+                    fail_marks: true,
+                    ..Default::default()
+                },
+            ] {
+                assert!(write_scenarios(&failing, &args, UPGRADE, date)
+                    .await
+                    .is_err());
+                assert_eq!(fs::read_to_string(&old).unwrap(), "old", "{date}");
+                assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
+            }
+
+            write_scenarios(&Offline::default(), &args, UPGRADE, date)
                 .await
-                .is_err());
-            assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+                .unwrap();
+            assert_eq!(fs::read_to_string(&new).unwrap(), "written, marked");
+            assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
         }
-
-        let l1 = Offline::default();
-        write_scenarios(&l1, &args, UPGRADE, "2026-12-01")
-            .await
-            .unwrap();
-        assert!(!old.exists());
-        assert_eq!(fs::read_to_string(&new).unwrap(), "[]");
-        assert_eq!(*l1.marked.borrow(), vec![new]);
     }
 
     #[test]
