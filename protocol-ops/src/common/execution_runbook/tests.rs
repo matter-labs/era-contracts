@@ -133,7 +133,6 @@ fn v33_stage_runbook() -> Option<Runbook> {
         env: Some("stage".to_string()),
         chain_id: env_cfg.l1_chain_id(),
         names: env_names(&env_cfg),
-        ctm_is_zk_sync_os: env_ctm_flavours(&env_cfg),
         notes: vec![V33_STAGE_NOTE.to_string()],
         ..Default::default()
     };
@@ -672,13 +671,12 @@ fn stage_options(env_cfg: &EnvConfig) -> LoadOptions {
         env: Some("stage".to_string()),
         chain_id: env_cfg.l1_chain_id(),
         names: env_names(env_cfg),
-        ctm_is_zk_sync_os: env_ctm_flavours(env_cfg),
         ..Default::default()
     }
 }
 
-/// The fixture's tx 13 sets v0.33.0 on stage's Era CTM: the page ends with the `era-v0.33.0`
-/// tag step, after the long calldata.
+/// The fixture's tx 13 sets v0.33.0 on a stage CTM: the page ends with the `v0.33.0` tag step,
+/// after the long calldata. This branch names every tag `v<x.y.z>`, also for this Era fixture.
 #[test]
 fn version_upgrades_end_with_the_release_tag_step() {
     let env_cfg = EnvConfig::load("stage").unwrap();
@@ -693,7 +691,7 @@ fn version_upgrades_end_with_the_release_tag_step() {
     let markdown = render(&runbook);
     assert!(markdown.contains(
         "## After the last tx: tag the release\n\nOnce tx 13 is mined and the CTM reports its new \
-         version, and with the go-ahead from the release owner, tag `era-v0.33.0` on the commit \
+         version, and with the go-ahead from the release owner, tag `v0.33.0` on the commit \
          that produced these txs"
     ));
     assert!(markdown.contains(
@@ -706,56 +704,20 @@ fn version_upgrades_end_with_the_release_tag_step() {
          git --literal-pathspecs log -1 --format='%h %s' -- ./emergency-upgrade-board.json\n```"
     ));
     assert!(markdown.ends_with(
-        "```bash\ngit tag -a era-v0.33.0 -m era-v0.33.0 \
+        "```bash\ngit tag -a v0.33.0 -m v0.33.0 \
          \"$(git --literal-pathspecs log -1 --format=%H -- ./emergency-upgrade-board.json)\" && \
-         git push origin refs/tags/era-v0.33.0\n```\n"
+         git push origin refs/tags/v0.33.0\n```\n"
     ));
     assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
 }
 
-/// The tag is named by the CTM's flavour from the env, whatever the page calls the CTM.
-#[test]
-fn release_tags_follow_the_ctm_flavour_not_its_name() {
-    let env_cfg = EnvConfig::load("stage").unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let path = emergency_fixture(dir.path(), |_| {});
-    let out = dir.path().join(RUNBOOK_FILE);
-    let era_ctm = address!("8b448ac7cd0f18F3d8464E2645575772a26A3b6b");
-    let zksync_os_ctm = address!("73bee414c6e006525f3CceeDf6D8004c0370502E");
-    let flavours = env_ctm_flavours(&env_cfg);
-    assert_eq!(flavours.get(&era_ctm), Some(&false));
-    assert_eq!(flavours.get(&zksync_os_ctm), Some(&true));
-
-    // sim-descriptions labels overlay the env's names.
-    let mut relabelled = stage_options(&env_cfg);
-    relabelled.names.insert(era_ctm, "zkos_ctm".to_string());
-    let markdown = render(&load(&path, &out, &relabelled).unwrap());
-    assert!(markdown.contains("tag `era-v0.33.0` on the commit"));
-
-    let without_flavours = LoadOptions {
-        ctm_is_zk_sync_os: BTreeMap::new(),
-        ..stage_options(&env_cfg)
-    };
-    let markdown = render(&load(&path, &out, &without_flavours).unwrap());
-    assert!(markdown.contains("Era CTM"));
-    assert!(!markdown.contains("tag the release"));
-}
-
-/// Calls that do not set a CTM version (Safe approvals, ownership, chain upgrades) get no step,
-/// even with a flavour for every target.
+/// Calls that do not set a CTM version (Safe approvals, ownership, chain upgrades) get no step.
 #[test]
 fn other_calls_get_no_release_tag_step() {
     let dir = tempfile::tempdir().unwrap();
     let bundles = multi_sender_fixture(dir.path());
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [GOVERNANCE, CHAIN_ADMIN, DIAMOND]
-            .into_iter()
-            .map(|target| (target, false))
-            .collect(),
-        ..Default::default()
-    };
-    let runbook = load(&bundles, &out, &options).unwrap();
+    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
     assert!(!render(&runbook).contains("tag the release"));
 }
 
@@ -791,10 +753,7 @@ fn scheduled_version_calls_wait_for_their_execute() {
         serde_json::json!({ "description": "governance", "network": "sepolia",
             "from": format!("{OWNER_A:#x}"), "to": format!("{GOVERNANCE:#x}"), "data": data, "value": "0" })
     };
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, true)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
 
     write(&path, &serde_json::json!([tx(&schedule)]).to_string());
     assert!(!render(&load(&path, &out, &options).unwrap()).contains("tag the release"));
@@ -844,10 +803,7 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
             "data": hex_of(&multicall), "value": "0" }])
         .to_string(),
     );
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, true), (OWNER_B, true)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
     let markdown = render(&load(&path, &out, &options).unwrap());
     assert!(markdown.contains(
         "Once tx 1 is mined and each CTM reports its new version, and with the go-ahead from the \
@@ -900,10 +856,7 @@ fn versions_a_ctm_moves_past_are_not_tagged() {
         serde_json::json!({ "description": "upgrade", "network": "sepolia",
             "from": format!("{OWNER_A:#x}"), "to": format!("{to:#x}"), "data": hex_of(data), "value": "0" })
     };
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, true)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
 
     write(
         &path,
@@ -959,10 +912,7 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
         .to_string(),
     );
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, false)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let paths = "./sim-inputs/manifest.json ./sim-inputs/01_a.safe.json";
     assert!(markdown.contains(
@@ -973,9 +923,9 @@ fn safe_bundle_tag_steps_look_at_the_bundle_files() {
         "git --literal-pathspecs log -1 --format='%h %s' -- {paths}\n"
     )));
     assert!(markdown.contains(&format!(
-        "git tag -a era-v0.34.1 -m era-v0.34.1 \
+        "git tag -a v0.34.1 -m v0.34.1 \
          \"$(git --literal-pathspecs log -1 --format=%H -- {paths})\" && \
-         git push origin refs/tags/era-v0.34.1\n"
+         git push origin refs/tags/v0.34.1\n"
     )));
 }
 
@@ -999,10 +949,7 @@ fn tag_commands_quote_the_file_names() {
         .to_string(),
     );
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, false)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let pathspec = markdown
         .lines()
@@ -1086,10 +1033,7 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
     commit("a file the pattern 01_[a] matches");
 
     let out = default_runbook_path(&bundles).unwrap();
-    let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, true)].into(),
-        ..Default::default()
-    };
+    let options = LoadOptions::default();
     let markdown = render(&load(&bundles, &out, &options).unwrap());
     let show = markdown
         .lines()

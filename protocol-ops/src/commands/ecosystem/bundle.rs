@@ -989,7 +989,6 @@ async fn write_execution_runbook(
         upgrade: Some(upgrade_name.to_string()),
         env: Some(env_cfg.env.clone()),
         names: execution_runbook::env_names(env_cfg),
-        ctm_is_zk_sync_os: execution_runbook::env_ctm_flavours(env_cfg),
         ..Default::default()
     };
     let mut runbook = execution_runbook::load(&source, &path, &options)?;

@@ -38,8 +38,6 @@ pub struct LoadOptions {
     /// Address names from outside the list (e.g. the env's permanent values). Names the list
     /// itself carries win.
     pub names: BTreeMap<Address, String>,
-    /// CTM flavours from the env's permanent values ([`super::env_ctm_flavours`]).
-    pub ctm_is_zk_sync_os: BTreeMap<Address, bool>,
     /// Simulator lists only: drop txs whose tag starts with one of these prefixes.
     pub exclude_tags: Vec<String>,
     /// Extra bullets.
@@ -156,7 +154,6 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
         source: loaded.source,
         txs: loaded.txs,
         names,
-        ctm_is_zk_sync_os: options.ctm_is_zk_sync_os.clone(),
         facts: None,
         notes: options.notes.clone(),
     })

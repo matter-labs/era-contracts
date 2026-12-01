@@ -1116,9 +1116,6 @@ fn write_sim_inputs_runbook(
         chain_id: env_cfg.and_then(|cfg| cfg.l1_chain_id()),
         env: env_cfg.map(|cfg| cfg.env.clone()),
         names,
-        ctm_is_zk_sync_os: env_cfg
-            .map(execution_runbook::env_ctm_flavours)
-            .unwrap_or_default(),
         ..Default::default()
     };
     let mut runbook = execution_runbook::load(sim_inputs_dir, &path, &options)?;

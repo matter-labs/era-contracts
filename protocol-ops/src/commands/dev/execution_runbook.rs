@@ -78,10 +78,6 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
             .as_ref()
             .map(execution_runbook::env_names)
             .unwrap_or_default(),
-        ctm_is_zk_sync_os: env_cfg
-            .as_ref()
-            .map(execution_runbook::env_ctm_flavours)
-            .unwrap_or_default(),
         exclude_tags: args.exclude_tag.clone(),
         notes: args.notes.clone(),
     };

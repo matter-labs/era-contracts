@@ -463,6 +463,10 @@ fn addresses_line(runbook: &Runbook) -> Option<String> {
     (!listed.is_empty()).then(|| format!("Addresses: {}.", listed.join(", ")))
 }
 
+/// Upgrades built on this branch set ZKsync OS CTM versions; the Era branches, which never merge
+/// it, tag `era-v<x.y.z>` (`docs/release-tags.md`).
+const RELEASE_TAG_PREFIX: &str = "v";
+
 /// A CTM version the txs set, and its release tag.
 struct ReleaseTag {
     name: String,
@@ -471,9 +475,7 @@ struct ReleaseTag {
     version: String,
 }
 
-/// Each CTM version the txs set, in order of appearance. Scheduled calls do not run yet, and a
-/// CTM whose flavour the inputs do not give gets none: `docs/release-tags.md` names tags by
-/// flavour.
+/// Each CTM version the txs set, in order of appearance. Scheduled calls do not run yet.
 fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
     let mut tags: Vec<ReleaseTag> = Vec::new();
     for tx in &runbook.txs {
@@ -487,18 +489,13 @@ fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
             let Some(version) = decode::new_ctm_version(data) else {
                 continue;
             };
-            let prefix = match runbook.ctm_is_zk_sync_os.get(&target) {
-                Some(false) => "era-",
-                Some(true) => "",
-                None => continue,
-            };
             let version = decode::protocol_version(version);
             // A packed version that does not unpack is shown as a bare number: no tag name.
             let Some(version) = version.strip_prefix('v') else {
                 continue;
             };
             tags.push(ReleaseTag {
-                name: format!("{prefix}v{version}"),
+                name: format!("{RELEASE_TAG_PREFIX}{version}"),
                 ctm: target,
                 version: version.to_string(),
             });

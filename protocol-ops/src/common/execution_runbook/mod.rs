@@ -55,9 +55,6 @@ pub struct Runbook {
     /// Names the inputs give to addresses. Never guessed: an address without an entry is shown
     /// as the bare address.
     pub names: BTreeMap<Address, String>,
-    /// Each CTM whose flavour the inputs give: `true` for ZKsync OS, `false` for Era. The release
-    /// tag the page ends with is named by flavour.
-    pub ctm_is_zk_sync_os: BTreeMap<Address, bool>,
     /// What a fork check measured; `None` when no check ran.
     pub facts: Option<CheckFacts>,
     /// Extra bullets supplied by the caller, rendered verbatim.
@@ -129,15 +126,6 @@ pub fn env_names(env_cfg: &EnvConfig) -> BTreeMap<Address, String> {
         names.insert(proxy.addr, name.to_string());
     }
     names
-}
-
-/// The flavour the env's permanent values give each CTM: `true` for ZKsync OS, `false` for Era.
-pub fn env_ctm_flavours(env_cfg: &EnvConfig) -> BTreeMap<Address, bool> {
-    env_cfg
-        .ctms()
-        .iter()
-        .filter_map(|ctm| Some((ctm.proxy, ctm.is_zk_sync_os?)))
-        .collect()
 }
 
 /// Render `runbook` and write it to `path`.
