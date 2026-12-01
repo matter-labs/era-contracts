@@ -26,6 +26,9 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
         "ProtocolUpgradeHandler",
         "execute(((address,uint256,bytes)[],address,bytes32))",
     ),
+    ("ProtocolUpgradeHandler", "updateSecurityCouncil(address)"),
+    ("ProtocolUpgradeHandler", "updateGuardians(address)"),
+    ("ProtocolUpgradeHandler", "updateEmergencyUpgradeBoard(address)"),
     // Legacy Governance: Operation = (Call[] calls, bytes32 predecessor, bytes32 salt)
     (
         "Governance",

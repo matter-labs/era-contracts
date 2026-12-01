@@ -645,12 +645,9 @@ mod tests {
         assert_eq!(ng.ctm_representative_chain_id, 2702);
     }
 
-    /// The generate / replay pipeline's default upgrade and the directory every release
-    /// command reads its inputs from and writes its outputs to must name the same upgrade,
-    /// or `rehearse-upgrade` would pack one release's inputs under another's output dir.
-    /// Every committed env names the L1 it settles on, which picks the workflows' L1 RPC.
+    /// Every env the workflows dispatch names the L1 it settles on, which picks their L1 RPC.
     #[test]
-    fn every_env_names_its_l1() {
+    fn every_dispatchable_env_names_its_l1() {
         let network = |env: &str| EnvConfig::load(env).unwrap().l1_network().unwrap();
         for env in ["mainnet", "zksync-os-mainnet", "adi"] {
             assert_eq!(network(env), L1Network::Mainnet, "{env}");
@@ -660,6 +657,21 @@ mod tests {
         }
     }
 
+    /// Both mainnet ecosystems get the real verifiers and the delayed `ProtocolUpgradeHandler`.
+    #[test]
+    fn only_the_mainnet_ecosystems_are_mainnet() {
+        let is_mainnet = |env: &str| EnvConfig::load(env).unwrap().is_mainnet();
+        for env in ["mainnet", "zksync-os-mainnet"] {
+            assert!(is_mainnet(env), "{env}");
+        }
+        for env in ["adi", "stage", "stage3", "testnet", "testnet3"] {
+            assert!(!is_mainnet(env), "{env}");
+        }
+    }
+
+    /// The generate / replay pipeline's default upgrade and the directory every release
+    /// command reads its inputs from and writes its outputs to must name the same upgrade,
+    /// or `rehearse-upgrade` would pack one release's inputs under another's output dir.
     #[test]
     fn default_upgrade_is_the_release_env_dir() {
         assert_eq!(UPGRADE_ENV_DIR, format!("upgrade-envs/{DEFAULT_UPGRADE}"));

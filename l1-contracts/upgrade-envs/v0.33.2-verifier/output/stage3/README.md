@@ -72,6 +72,9 @@ already verified.
 | per-chain cut bundles vs `[chain_upgrades.<id>].chain_admin_calldata`                | byte-identical, all six                                                                                                                                                                                                                                                                       |
 | transaction-simulator `yarn simulate --ci` on all seven scenarios, one fork          | `✅ All simulations succeed!` for each: the ecosystem file, then all six chains taking the timestamp and the cut                                                                                                                                                                              |
 
+`rehearse.sh` was this directory's rehearsal script when these checks ran; f4777d583 replaced it with
+`upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
+
 The simulator's era-contracts copy-paste check hardcodes stage's owner as the old ProtocolUpgradeHandler
 `0x8f086275…`, so registering these files in `era-contracts-provenance.json` also needs this ecosystem's
 Governance there. The transaction-simulator's copies (merged in its #374) are named `…-stage-…`, after the env's

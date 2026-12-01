@@ -69,6 +69,9 @@ directly; the other three were matched by Etherscan to identical bytecode it had
 | per-chain bundles                                                                      | every cut byte-identical to `[chain_upgrades.<id>].chain_admin_calldata`; every timestamp bundle exactly `multicall([ServerNotifier.setUpgradeTimestamp(id, 1)])`                                                                                                                                                                                                                         |
 | transaction-simulator `yarn simulate --ci` on all eight scenarios, one fork            | `✅ All simulations succeed!` for each: the ecosystem file, then all seven chains taking the timestamp and the cut                                                                                                                                                                                                                                                                        |
 
+`rehearse.sh` and `generate.sh` were this directory's scripts when these checks ran; f4777d583 replaced them with
+`upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
+
 The scenarios' governance calls are sent by the ProtocolUpgradeHandler, which is the testnet owner the
 simulator's era-contracts copy-paste check expects, so they can be registered in `era-contracts-provenance.json`
 once this artifact is on a matter-labs/era-contracts branch.

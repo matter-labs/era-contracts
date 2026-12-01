@@ -103,7 +103,7 @@ Replaying Safe bundles submits txs sequentially: estimate gas, sign locally, sen
 These all live in `contracts/AGENTS.md` but apply equally to protocol-ops:
 
 - **No `try-catch` / `staticcall` in upgrade scripts.** If a function reverts the script must fail loudly; silent fallback to defaults masks initialization bugs.
-- **No `anvil_setStorageAt`.** Use real flows; storage overrides hide bugs and break across version layout changes.
+- **No `anvil_setStorageAt`.** Use real flows; storage overrides hide bugs and break across version layout changes. The one exception is `anvil::emulate_all_batches_executed`: `chain upgrade` uses it on its own fork so a chain with batches in flight gets past `NotAllBatchesExecuted`, since executing them for real needs proofs a fork cannot produce. It checks each slot against the diamond's getter before writing, and only the bundles it records leave the fork.
 - **Inline ABIs are forbidden in TypeScript.** Import from the centralized `contracts.ts` (or, in Rust, from `abi_contracts.rs`).
 
 ## Review checklist

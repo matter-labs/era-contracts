@@ -31,6 +31,7 @@ use clap::Parser;
 use crate::commands::chain::set_upgrade_timestamp;
 use crate::commands::chain::upgrade as chain_upgrade;
 use crate::common::anvil::set_balance;
+use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
 use crate::common::governance_calls::{decode_calls, GovernanceCall};
 use crate::common::logger;
@@ -38,6 +39,10 @@ use crate::common::tx_origin;
 
 /// A chain's bundle set: `manifest.json` beside its `.safe.json` files.
 const MANIFEST_FILE: &str = "manifest.json";
+
+/// The manifest steps of a chain's two bundles, which name their files.
+const SCHEDULE_STEP: &str = "chain.set-upgrade-timestamp";
+const CUT_STEP: &str = "chain.upgrade";
 
 /// `setUpgradeTimestamp`'s value in generated bundles: 1, so the chain takes the cut without waiting
 /// (0 is the unset sentinel).
@@ -366,7 +371,8 @@ pub async fn check_fork(
     // ── 3. the per-chain bundles: the input's chains without committed ones get them generated
     //       here, now that the CTM holds the cut, then every chain's bundles are exercised
     generate_missing_chain_bundles(rpc_url, env, upgrade_input, chain_bundles, &mut report).await?;
-    check_chain_bundles(rpc_url, &expected, chain_bundles, &mut report).await?;
+    let asserter = EnvConfig::load(env)?.tx_origin_asserter();
+    check_chain_bundles(rpc_url, &expected, asserter, chain_bundles, &mut report).await?;
 
     // ── 4. a chain created after the upgrade
     let caller = address(
@@ -489,12 +495,14 @@ async fn check_deployments(
     Ok(())
 }
 
-/// Per chain with bundles under `chain_bundles/<chain id>/`: `01_*` (`setUpgradeTimestamp`) then
-/// `02_*` (the cut), both through the chain's ChainAdmin from its owner. A chain with committed but
-/// unexecuted batches must refuse the cut (`NotAllBatchesExecuted`); every other chain must upgrade.
+/// Per chain with bundles under `chain_bundles/<chain id>/`: its `chain.set-upgrade-timestamp`
+/// bundle then its `chain.upgrade` one, both through the chain's ChainAdmin from its owner
+/// ([`chain_bundle_txs`] for their `assertTxOrigin()`). A chain with committed but unexecuted
+/// batches must refuse the cut (`NotAllBatchesExecuted`); every other chain must upgrade.
 async fn check_chain_bundles(
     rpc_url: &str,
     expected: &Expected,
+    asserter: Option<Address>,
     chain_bundles: &Path,
     report: &mut Report,
 ) -> anyhow::Result<()> {
@@ -520,9 +528,13 @@ async fn check_chain_bundles(
             continue;
         };
         let dir = chain_bundles.join(chain_id.to_string());
-        let (timestamp_to, timestamp_data, timestamp_asserter) = bundle_tx(&dir, "01_")?;
-        let (cut_to, cut_data, cut_asserter) = bundle_tx(&dir, "02_")?;
-        for asserter in [timestamp_asserter, cut_asserter].into_iter().flatten() {
+        let Some(
+            [(timestamp_to, timestamp_data, timestamp_asserter), (cut_to, cut_data, cut_asserter)],
+        ) = chain_bundle_txs(&dir, chain_id, asserter, report)
+        else {
+            continue;
+        };
+        if let Some(asserter) = timestamp_asserter.or(cut_asserter) {
             if let Err(error) = send_assertion(rpc_url, asserter).await {
                 report.fail(format!(
                     "chain {chain_id} assertTxOrigin() on {asserter:#x} from an authorized origin: {error:#}"
@@ -596,6 +608,43 @@ async fn check_chain_bundles(
         }
     }
     Ok(())
+}
+
+/// The `chain.set-upgrade-timestamp` and `chain.upgrade` bundles in `dir` ([`bundle_tx`]). Both or
+/// neither end with `assertTxOrigin()`, and on `asserter`, the env's: the same owner sends both. A
+/// pair without it passes: a chain whose own multisig executes is generated with
+/// `--skip-tx-origin-assertion`, and so were bundles from before the step; `dev
+/// check-tx-origin-assertion` gates generation instead. `None` when one cannot be read, which
+/// `report` then holds.
+fn chain_bundle_txs(
+    dir: &Path,
+    chain_id: u64,
+    asserter: Option<Address>,
+    report: &mut Report,
+) -> Option<[(Address, Bytes, Option<Address>); 2]> {
+    let bundles = match (bundle_tx(dir, SCHEDULE_STEP), bundle_tx(dir, CUT_STEP)) {
+        (Ok(schedule), Ok(cut)) => [schedule, cut],
+        (Err(error), _) | (_, Err(error)) => {
+            report.fail(format!("chain {chain_id}: {error:#}"));
+            return None;
+        }
+    };
+    for (step, (_, _, bundle_asserter)) in [SCHEDULE_STEP, CUT_STEP].iter().zip(&bundles) {
+        if bundle_asserter.is_some() {
+            report.check(
+                &format!("chain {chain_id} {step} bundle's assertTxOrigin() asserter"),
+                *bundle_asserter,
+                asserter,
+            );
+        }
+    }
+    let [(_, _, schedule_asserter), (_, _, cut_asserter)] = &bundles;
+    if schedule_asserter.is_some() != cut_asserter.is_some() {
+        report.fail(format!(
+            "chain {chain_id}: only one of its bundles ends with assertTxOrigin()"
+        ));
+    }
+    Some(bundles)
 }
 
 /// Generate the set-upgrade-timestamp and upgrade bundles of every chain of the input's
@@ -709,18 +758,27 @@ async fn send_assertion(rpc_url: &str, asserter: Address) -> anyhow::Result<()> 
     .await
 }
 
-/// The transaction of the `<prefix>*.safe.json` bundle in `dir`, and the `TxOriginAsserter` whose
-/// `assertTxOrigin()` follows it when the bundle ends with one.
-fn bundle_tx(dir: &Path, prefix: &str) -> anyhow::Result<(Address, Bytes, Option<Address>)> {
-    let path: PathBuf = fs::read_dir(dir)
+/// The transaction of the one bundle in `dir` whose first step is `step` (named
+/// `<index>_<step>_<sender>.safe.json`), and the `TxOriginAsserter` whose `assertTxOrigin()` follows
+/// it when the bundle ends with one.
+fn bundle_tx(dir: &Path, step: &str) -> anyhow::Result<(Address, Bytes, Option<Address>)> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
         .with_context(|| format!("read {}", dir.display()))?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .find(|path| {
+        .filter(|path| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".safe.json"))
+                .and_then(|n| n.split_once('_'))
+                .is_some_and(|(_, rest)| {
+                    rest.starts_with(&format!("{step}_")) && rest.ends_with(".safe.json")
+                })
         })
-        .with_context(|| format!("no {prefix}*.safe.json in {}", dir.display()))?;
+        .collect();
+    let path = match paths.len() {
+        1 => paths.remove(0),
+        0 => anyhow::bail!("no {step} bundle in {}", dir.display()),
+        _ => anyhow::bail!("several {step} bundles in {}", dir.display()),
+    };
     let bundle: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
     )
@@ -878,7 +936,7 @@ fn string<'a>(table: &'a toml::Table, path: &str) -> anyhow::Result<&'a str> {
         .with_context(|| format!("{path} is not a string"))
 }
 
-fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {
+pub(crate) fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {
     string(table, path)?
         .parse()
         .with_context(|| format!("{path} is not an address"))
@@ -983,6 +1041,13 @@ mod tests {
             serde_json::json!({"transactions": [{"data": emergency(&all[..2])}]}),
         );
         assert!(check_execution_matches(&bad, &ecosystem).is_err());
+        let altered = [call(1, b"x"), call(2, b"b"), call(3, b"c")];
+        let bad = write_json(
+            dir.path(),
+            "board-altered.json",
+            serde_json::json!({"transactions": [{"data": emergency(&altered)}]}),
+        );
+        assert!(check_execution_matches(&bad, &ecosystem).is_err());
 
         // A Governance env: schedule + execute per stage.
         let execute = |calls: &[GovernanceCall]| {
@@ -1032,10 +1097,111 @@ mod tests {
             "02_chain.upgrade_0x1.safe.json",
             serde_json::json!({"transactions": [{"to": format!("{target:#x}"), "data": "0xbeef"}]}),
         );
-        let (to, data, asserter) = bundle_tx(&dir.path().join("2727"), "02_").unwrap();
+        let (to, data, asserter) = bundle_tx(&dir.path().join("2727"), CUT_STEP).unwrap();
         assert_eq!((to, data.to_vec()), (target, vec![0xbe, 0xef]));
         assert_eq!(asserter, None);
-        assert!(bundle_tx(&dir.path().join("2727"), "01_").is_err());
+        assert!(bundle_tx(&dir.path().join("2727"), SCHEDULE_STEP).is_err());
+    }
+
+    /// A bundle is found by its step, not its index: without `upgrade_timestamp` the chain workflow
+    /// writes the cut as `01_`.
+    #[test]
+    fn a_chain_bundle_is_found_by_its_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let tx = |byte: u8| {
+            serde_json::json!({"transactions": [
+                {"to": format!("{:#x}", Address::with_last_byte(7)), "data": format!("0x{byte:02x}")}
+            ]})
+        };
+        write_json(dir.path(), "01_chain.upgrade_0x1.safe.json", tx(1));
+        write_json(dir.path(), "manifest.json", serde_json::json!({}));
+        // A step whose name extends this one is another step.
+        write_json(dir.path(), "04_chain.upgrade-other_0x1.safe.json", tx(4));
+
+        assert_eq!(bundle_tx(dir.path(), CUT_STEP).unwrap().1.to_vec(), [1]);
+        let error = bundle_tx(dir.path(), SCHEDULE_STEP).unwrap_err();
+        assert!(format!("{error}").starts_with("no chain.set-upgrade-timestamp bundle in"));
+
+        write_json(
+            dir.path(),
+            "02_chain.set-upgrade-timestamp_0x1.safe.json",
+            tx(2),
+        );
+        assert_eq!(
+            bundle_tx(dir.path(), SCHEDULE_STEP).unwrap().1.to_vec(),
+            [2]
+        );
+        assert_eq!(bundle_tx(dir.path(), CUT_STEP).unwrap().1.to_vec(), [1]);
+
+        // A second run into the same directory appends to it: which cut is meant is unclear.
+        write_json(dir.path(), "03_chain.upgrade_0x1.safe.json", tx(3));
+        let error = bundle_tx(dir.path(), CUT_STEP).unwrap_err();
+        assert!(format!("{error}").starts_with("several chain.upgrade bundles in"));
+    }
+
+    #[test]
+    fn a_chain_bundles_assertion_must_be_on_the_envs_asserter() {
+        let dir = tempfile::tempdir().unwrap();
+        let admin_tx = serde_json::json!({"to": format!("{:#x}", Address::with_last_byte(7)), "data": "0xbeef"});
+        let asserter = Address::with_last_byte(9);
+        let other = Address::with_last_byte(8);
+        let assertion =
+            |on: Address| serde_json::json!({"to": format!("{on:#x}"), "data": "0xeafb2ef3"});
+        let write = |schedule: Option<Address>, cut: Option<Address>| {
+            for (name, on) in [
+                ("01_chain.set-upgrade-timestamp_0x1.safe.json", schedule),
+                ("02_chain.upgrade_0x1.safe.json", cut),
+            ] {
+                let mut transactions = vec![admin_tx.clone()];
+                transactions.extend(on.map(assertion));
+                write_json(
+                    dir.path(),
+                    name,
+                    serde_json::json!({ "transactions": transactions }),
+                );
+            }
+        };
+        let failures = |asserter: Option<Address>| {
+            let mut report = Report::default();
+            assert!(chain_bundle_txs(dir.path(), 5790, asserter, &mut report).is_some());
+            report.failures
+        };
+
+        // Neither bundle carries it (`--skip-tx-origin-assertion`, or from before the step).
+        write(None, None);
+        assert!(failures(Some(asserter)).is_empty());
+        assert!(failures(None).is_empty());
+
+        write(Some(asserter), Some(asserter));
+        assert!(failures(Some(asserter)).is_empty());
+        // Another asserter, or none in the env: both bundles name one they should not.
+        for env_asserter in [Some(other), None] {
+            let wrong = failures(env_asserter);
+            assert_eq!(wrong.len(), 2);
+            assert!(wrong[0].starts_with("chain 5790 chain.set-upgrade-timestamp bundle's"));
+            assert!(wrong[1].starts_with("chain 5790 chain.upgrade bundle's"));
+        }
+
+        write(Some(other), Some(asserter));
+        let schedule = failures(Some(asserter));
+        assert_eq!(schedule.len(), 1);
+        assert!(schedule[0].starts_with("chain 5790 chain.set-upgrade-timestamp bundle's"));
+
+        // The same owner sends both, so one without the call is a generation mistake.
+        write(None, Some(asserter));
+        let mixed = failures(Some(asserter));
+        assert_eq!(mixed.len(), 1);
+        assert!(mixed[0].starts_with("chain 5790: only one of its bundles"));
+
+        // A missing bundle fails the chain instead of the whole rehearsal.
+        fs::remove_file(
+            dir.path()
+                .join("01_chain.set-upgrade-timestamp_0x1.safe.json"),
+        )
+        .unwrap();
+        let mut report = Report::default();
+        assert!(chain_bundle_txs(dir.path(), 5790, Some(asserter), &mut report).is_none());
+        assert_eq!(report.failures.len(), 1);
     }
 
     #[test]
@@ -1050,7 +1216,7 @@ mod tests {
             "02_chain.upgrade_0x1.safe.json",
             serde_json::json!({"transactions": [admin_tx, assertion]}),
         );
-        let (to, data, read_asserter) = bundle_tx(dir.path(), "02_").unwrap();
+        let (to, data, read_asserter) = bundle_tx(dir.path(), CUT_STEP).unwrap();
         assert_eq!((to, data.to_vec()), (target, vec![0xbe, 0xef]));
         assert_eq!(read_asserter, Some(asserter));
 
@@ -1060,12 +1226,12 @@ mod tests {
             "01_chain.set-upgrade-timestamp_0x1.safe.json",
             serde_json::json!({"transactions": [admin_tx, admin_tx]}),
         );
-        assert!(bundle_tx(dir.path(), "01_").is_err());
+        assert!(bundle_tx(dir.path(), SCHEDULE_STEP).is_err());
         write_json(
             dir.path(),
-            "03_chain.upgrade_0x1.safe.json",
+            "02_chain.upgrade_0x1.safe.json",
             serde_json::json!({"transactions": [admin_tx, assertion, assertion]}),
         );
-        assert!(bundle_tx(dir.path(), "03_").is_err());
+        assert!(bundle_tx(dir.path(), CUT_STEP).is_err());
     }
 }

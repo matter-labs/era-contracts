@@ -1570,13 +1570,27 @@ mod tests {
         if crate::common::paths::resolve_l1_contracts_path().is_err() {
             return; // no checkout around the test binary
         }
-        for env in ["stage", "testnet", "mainnet", "adi", "testnet3"] {
+        for env in [
+            "stage",
+            "testnet",
+            "mainnet",
+            "adi",
+            "testnet3",
+            "stage3",
+            "zksync-os-mainnet",
+        ] {
             let cfg = EnvConfig::load(env).unwrap_or_else(|e| panic!("{env}: {e:#}"));
             assert_ne!(cfg.bridgehub(), Address::ZERO, "{env}: bridgehub is unset");
             assert!(
                 !cfg.ctms().is_empty(),
                 "{env}: no [[ctm_contracts.ctms]] entries"
             );
+            assert!(anvil_port(env).is_ok(), "{env}: no anvil port assigned");
+        }
+        // Read by a `prepare-all` release only; stage3 and zksync-os-mainnet have run
+        // verifier-only upgrades so far.
+        for env in ["stage", "testnet", "mainnet", "adi", "testnet3"] {
+            let cfg = EnvConfig::load(env).unwrap();
             assert!(
                 cfg.zk_token_asset_id().is_some(),
                 "{env}: zk_token_asset_id is unset"
@@ -1585,7 +1599,6 @@ mod tests {
                 cfg.testnet_verifier().is_some(),
                 "{env}: testnet_verifier is unset"
             );
-            assert!(anvil_port(env).is_ok(), "{env}: no anvil port assigned");
         }
     }
 

@@ -236,7 +236,9 @@ How the calls are executed depends on the governance:
   Security Council and Guardians, or through the emergency upgrade board;
   `emergencyUpgradeAllStages` of `l1-contracts/deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol`
   emits the three stages as one emergency proposal, when there is no timer between them and every
-  emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not).
+  emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). `emergencyUpgradeEachStage`
+  emits them as three proposals, one per stage, so each can be executed on its own; a verifier-only
+  upgrade uses it (`verifier_only_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and

@@ -40,6 +40,7 @@ const OWNER_B: Address = address!("2222222222222222222222222222222222222222");
 const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333");
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
+const ASSERTER: Address = address!("6666666666666666666666666666666666666666");
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -462,6 +463,53 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
     // Labels from the manifest steps; an unknown selector shows its four bytes.
     assert!(markdown.contains("| fixture.a: bundle 1 tx 1 |"));
     assert!(markdown.contains("`0xdeadbeef` (unknown function)"));
+    assert!(!markdown.contains("assertTxOrigin()"));
+}
+
+#[test]
+fn assertions_say_who_may_send_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    let assertion = crate::common::tx_origin::assertion_calldata().to_vec();
+    for file in ["01_a.safe.json", "02_a.safe.json"] {
+        write(
+            &bundles.join(file),
+            &safe_file(&[
+                (CHAIN_ADMIN, U256::ZERO, vec![0xde, 0xad, 0xbe, 0xef]),
+                (ASSERTER, U256::ZERO, assertion.clone()),
+            ]),
+        );
+    }
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": "01_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": ["fixture.a"] },
+                { "index": 2, "file": "02_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": ["fixture.b"] },
+            ],
+            "metadata": [
+                { "command": "chain.upgrade", "input": {}, "output": {
+                    "tx_origin_asserter": format!("{ASSERTER:#x}"),
+                    "chain_id": 499,
+                } },
+            ],
+        })
+        .to_string(),
+    );
+    let out = default_runbook_path(&bundles).unwrap();
+    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    let markdown = render(&runbook);
+    assert_round_trips(&runbook, &markdown);
+
+    assert!(markdown.contains(
+        "- **`assertTxOrigin()` (txs 2 and 4):** reverts unless `tx.origin`, the account that sends \
+         the tx or executes the Safe transaction holding it, is the TxOriginAsserter's authority \
+         or, when that is a Safe, one of its owners."
+    ));
+    assert!(markdown.contains(&format!(
+        "`{}` (TxOriginAsserter)",
+        ASSERTER.to_checksum(None)
+    )));
 }
 
 #[test]

@@ -551,6 +551,7 @@ mod tests {
             Some((4221, EXECUTE_PHASE))
         );
         assert_eq!(chain_tag("chain_upgrade_4221"), None);
+        assert_eq!(chain_tag("chain_upgrade_4221_cancel"), None);
         assert_eq!(chain_tag("stage1"), None);
     }
 
@@ -608,10 +609,29 @@ mod tests {
         .unwrap()
         .into();
         let records = governance_records(&execution).unwrap();
-        assert_eq!(records.len(), 3);
-        assert!(records
+        let ids: Vec<B256> = records
             .iter()
-            .all(|(_, record)| matches!(record, GovernanceRecord::Handler { .. })));
+            .map(|(_, record)| match record {
+                GovernanceRecord::Handler { id, .. } => *id,
+                GovernanceRecord::Governance { .. } => panic!("not an emergency proposal"),
+            })
+            .collect();
+        // The ids the handler emitted in `EmergencyUpgradeExecuted`. The board, as the executor,
+        // is part of each.
+        assert_eq!(
+            ids,
+            [
+                alloy::primitives::b256!(
+                    "629ce488bbbce9eff054658340712502016304e2fce1fc83bc2eae234df624a7"
+                ),
+                alloy::primitives::b256!(
+                    "fefa8d54a84fc1ae0f290e5bdec6830ed265ab4770c4d1d0c069b283936c1189"
+                ),
+                alloy::primitives::b256!(
+                    "71b94f072340e0310eff9be0fc507bfbd2bca42942319f37139006960259f69e"
+                ),
+            ]
+        );
 
         let scenario = fs::read_dir(out.join("simulator"))
             .unwrap()

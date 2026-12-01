@@ -3,7 +3,7 @@
 #
 # The ZKsync OS ecosystem on Ethereum mainnet (`upgrade-envs/permanent-values/zksync-os-mainnet.toml`). The CTM
 # and the ChainAssetHandler are owned by a `Governance` contract (0x3d678383…, minDelay 0), itself owned by the
-# 4-of-7 Safe 0x4e494334….
+# 6-of-8 Safe 0xDF19897e….
 #
 # The target version (0.33.2) and its VK hash come from configs/genesis/zksync-os/latest.json;
 # the script refuses to run if the deployed verifier's VK differs from it.
