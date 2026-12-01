@@ -54,7 +54,7 @@ interface IChainRegistrationSender {
     /// to `_chainId` ({assignInteropRootSource}), and setting one makes the assignment permanent.
     /// See {protocol-docs/interop.md#interop-root-writers}.
     /// @param _chainId The chain that stores the roots.
-    /// @param _sourceChainId The chain whose roots the writer adds.
+    /// @param _sourceChainId The chain whose roots the writer adds, other than `_chainId`.
     /// @param _writer The writer, any address (an operator key or a contract such as a light client), or zero to
     /// remove it.
     function setInteropRootWriter(uint256 _chainId, uint256 _sourceChainId, address _writer) external;

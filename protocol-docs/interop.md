@@ -230,8 +230,9 @@ of the source chain that the chain's admin trusts. The writer can be any address
     whatever the chain minted from the source's roots stays on it, so the source can't move to another chain.
     Before that, the owner or the Bridgehub admin can undo a mistaken assignment (`releaseInteropRootSource`,
     `InteropRootSourceInUse` once used). While `INTEROP_ROOT_WRITERS_FEATURE` is enabled for the chain, its admin
-    can set a writer ahead of a pending release and so make the assignment permanent: assign a source while the
-    feature is off for the chain and enable it afterwards, and disable it before releasing.
+    can set a writer ahead of a pending release, or of disabling the feature, and so make the assignment permanent.
+    A release is therefore safe only between assigning the source and enabling the feature: assign a source while the
+    feature is off for the chain, check the assignment, then enable it.
 - The writer mapping and `isWriterSource` are appended to `L2InteropRootStorage`'s storage (slots 2 and 3, after
   `storedInteropRoots` and `latestInteropRootTimestamp`), so the built-in upgrades in place; both start empty.
 
