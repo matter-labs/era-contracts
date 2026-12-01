@@ -258,10 +258,10 @@
   {
     "contractName": "l1-contracts/CoreUpgradeEngineV36",
     "evmBytecodePath": "/l1-contracts/out/CoreUpgradeEngineV36.sol/CoreUpgradeEngineV36.json",
-    "evmBytecodeHash": "0xbaf3b94a6ef4e8c982df9e5f32150a48f0f06d66e0b165babe1767f907d4e44a",
-    "evmDeployedBytecodeHash": "0x6bff27d14c45f2e789e0f8d52853883b3171134ab37d218510a923116822c8e5",
-    "evmDeployedBytecodeBlakeHash": "0x8d83bfd1353b4526fce1c466e9518e39b3cbd82186e25aca31f520e4fc14ffe5",
-    "evmDeployedBytecodeLength": 9366
+    "evmBytecodeHash": "0x07645ef19f2d1a4396fb72f778b0046def0d8f842853aa49df0638da619bbf7d",
+    "evmDeployedBytecodeHash": "0x131fe4ea98039ecf55dbaa24e66a4497a3421fbf783c5983b7d0bcbdd78555f1",
+    "evmDeployedBytecodeBlakeHash": "0xa16f4f0c7ba7c940c966dae4313c442db5d92d303fed7c407c3525f3f3ee3144",
+    "evmDeployedBytecodeLength": 9812
   },
   {
     "contractName": "l1-contracts/CoreUpgradeExecutor",
