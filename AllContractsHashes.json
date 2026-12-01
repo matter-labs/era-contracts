@@ -794,10 +794,10 @@
   {
     "contractName": "l1-contracts/L2MessageVerification",
     "evmBytecodePath": "/l1-contracts/out/L2MessageVerification.sol/L2MessageVerification.json",
-    "evmBytecodeHash": "0xc6d6d16306e896505a7787fdb03bc34ca990c581e2b6ec4263a81caf0d825ee3",
-    "evmDeployedBytecodeHash": "0x42e31190b55dcef9f70d14da305ae6dac7e2650f23af7ed272c81909fdc3f65a",
-    "evmDeployedBytecodeBlakeHash": "0xba619d7de3d3dfbbd3abfe0798141d2ae4493135e949e65543bcba30e4606018",
-    "evmDeployedBytecodeLength": 6150
+    "evmBytecodeHash": "0x43989949d5613098ff6b38cb77e391c3c16388ed946d5b4ab40203a679dd90bf",
+    "evmDeployedBytecodeHash": "0xb71fc3e67a72d3e441e0fc73e03e0b97102750f0a4b0e9e54e69de2d73e2760a",
+    "evmDeployedBytecodeBlakeHash": "0x1ee5511308a3f151866ec73425e281e286e198749431b9de9fe464224ebbe386",
+    "evmDeployedBytecodeLength": 6162
   },
   {
     "contractName": "l1-contracts/L2NativeTokenVault",
