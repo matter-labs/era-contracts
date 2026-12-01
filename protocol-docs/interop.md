@@ -173,7 +173,7 @@ the entire send revert, including its burns.
 - `sides` currently must contain exactly one element — the root itself (`SidesLengthNotOne`). The array
   shape is reserved for possible future proof forms; pre-commit/parallel-building interop is not
   supported by this release.
-- The imported tuple is double-checked on the settlement layer during batch execution (`ExecutorFacet._verifyDependencyInteropRoots`, against `MessageRoot.historicalRoot`), so time-sensitive proofs — e.g. the atomic-interop timeout protocol — can rely on the timestamp as much as on the root itself.
+- A bootloader-imported tuple is double-checked on the settlement layer during batch execution (`ExecutorFacet._verifyDependencyInteropRoots`, against `MessageRoot.historicalRoot`), so time-sensitive proofs — e.g. the atomic-interop timeout protocol — can rely on the timestamp as much as on the root itself.
 - Zero roots and zero timestamps are rejected on import, keeping the invariant structural: a zero stored timestamp only ever means "nothing imported at this key" (the atomic timeout path relies on this). A root for a given key can be set only once (`InteropRootAlreadyExists`).
 - This logic is **not compatible with EraVM** (its bootloader does not support the timestamp-carrying import entry points); it is deployed on ZKsync OS chains only. No roots recorded under previous protocol versions exist, because interop was not activated in v31; the v31→v33 widening of the stored value from `bytes32` to a struct is storage-safe (the mapping was empty, and the struct's first member occupies the old slot).
 
@@ -243,7 +243,8 @@ of the source chain that the chain's admin trusts. The writer can be any address
 
 `L2MessageVerification` proves generic L2 -> L1 message inclusion **on an L2**. It reuses the shared
 recursive proof logic (`MessageVerification` / `MessageHashing`); the terminal step anchors the proof
-to an imported L1 aggregate root in `L2InteropRootStorage`. Recursion depth is limited to one hop.
+to a root in `L2InteropRootStorage`: the imported settlement-layer root, or a writer's root when the proven
+chain is its source. Recursion depth is limited to one hop.
 A proof may name any settlement layer whose roots the chain holds; the roots of a writer's source chain
 serve only that chain's own messages ([interop root writers](#interop-root-writers)).
 The current `L2InteropHandler` does not use this path for public bundles: all supported L2 -> L2
