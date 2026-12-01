@@ -809,7 +809,8 @@ fn scheduled_version_calls_wait_for_their_execute() {
 }
 
 /// A mined ChainAdmin `multicall(calls, false)` need not have run its CTM calls, so the step
-/// checks each CTM's version on chain before tagging: the last version the txs set for it.
+/// checks each CTM's version on chain before tagging: the last version the txs set for it, also
+/// for a second CTM whose tag the first already names.
 #[test]
 fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
     let dir = tempfile::tempdir().unwrap();
@@ -844,13 +845,13 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
         .to_string(),
     );
     let options = LoadOptions {
-        ctm_is_zk_sync_os: [(CTM, true), (OWNER_B, false)].into(),
+        ctm_is_zk_sync_os: [(CTM, true), (OWNER_B, true)].into(),
         ..Default::default()
     };
     let markdown = render(&load(&path, &out, &options).unwrap());
     assert!(markdown.contains(
         "Once tx 1 is mined and each CTM reports its new version, and with the go-ahead from the \
-         release owner, tag `v0.34.1` and `v0.34.2` and `era-v0.34.1` on the commit"
+         release owner, tag `v0.34.1` and `v0.34.2` on the commit"
     ));
     assert!(markdown.contains(
         "A mined tx is not enough: a call that a non-atomic multicall runs can fail without \
@@ -866,6 +867,7 @@ fn non_atomic_version_calls_are_checked_on_chain_before_tagging() {
          git fetch origin --tags\n"
     )));
     assert!(markdown.find("cast call").unwrap() < markdown.find("git tag -a").unwrap());
+    assert_eq!(markdown.matches("git tag -a v0.34.1 ").count(), 1);
 }
 
 /// A Safe bundle's calldata is in its Safe Transaction Builder files, so those are in the

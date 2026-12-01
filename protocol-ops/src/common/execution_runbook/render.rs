@@ -463,18 +463,17 @@ fn addresses_line(runbook: &Runbook) -> Option<String> {
     (!listed.is_empty()).then(|| format!("Addresses: {}.", listed.join(", ")))
 }
 
-/// A release tag the txs call for.
+/// A CTM version the txs set, and its release tag.
 struct ReleaseTag {
     name: String,
-    /// The CTM whose version it names.
     ctm: Address,
     /// `x.y.z`.
     version: String,
 }
 
-/// The release tag of each CTM version the txs set, in order of appearance. Scheduled calls do
-/// not run yet, and a CTM whose flavour the inputs do not give gets none: `docs/release-tags.md`
-/// names tags by flavour.
+/// Each CTM version the txs set, in order of appearance. Scheduled calls do not run yet, and a
+/// CTM whose flavour the inputs do not give gets none: `docs/release-tags.md` names tags by
+/// flavour.
 fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
     let mut tags: Vec<ReleaseTag> = Vec::new();
     for tx in &runbook.txs {
@@ -498,14 +497,11 @@ fn release_tags(runbook: &Runbook) -> Vec<ReleaseTag> {
             let Some(version) = version.strip_prefix('v') else {
                 continue;
             };
-            let name = format!("{prefix}v{version}");
-            if !tags.iter().any(|tag| tag.name == name) {
-                tags.push(ReleaseTag {
-                    name,
-                    ctm: target,
-                    version: version.to_string(),
-                });
-            }
+            tags.push(ReleaseTag {
+                name: format!("{prefix}v{version}"),
+                ctm: target,
+                version: version.to_string(),
+            });
         }
     }
     tags
@@ -547,7 +543,13 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
             None => checks.push((tag.ctm, &tag.version)),
         }
     }
-    let listed: Vec<String> = tags.iter().map(|tag| code(&tag.name)).collect();
+    let mut names: Vec<&str> = Vec::new();
+    for tag in &tags {
+        if !names.contains(&tag.name.as_str()) {
+            names.push(&tag.name);
+        }
+    }
+    let listed: Vec<String> = names.iter().map(code).collect();
     let expected: Vec<String> = checks.iter().map(|(_, version)| code(version)).collect();
     let paths: Vec<String> = tx_list_paths(runbook).into_iter().map(shell_word).collect();
     let paths = paths.join(" ");
@@ -563,10 +565,9 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
         .collect();
     show.push("git fetch origin --tags".to_string());
     show.push(format!("git log -1 --format='%h %s' -- {paths}"));
-    let commands: Vec<String> = tags
+    let commands: Vec<String> = names
         .iter()
         .map(|tag| {
-            let tag = &tag.name;
             format!(
                 "git tag -a {tag} -m {tag} \"$(git log -1 --format=%H -- {paths})\" && \
                  git push origin refs/tags/{tag}"
