@@ -201,7 +201,8 @@ of the source chain that the chain's admin trusts. The writer can be any address
   writer's source chain as the settlement layer of another chain (`SettlementLayerIsWriterSource`). Otherwise the
   writer, or whoever controls the source chain's roots, could prove messages of any ZK chain to this chain. The
   source chain may name itself: when the source is an L1 and its writer writes the L1's `MessageRoot` root, a
-  message of the L1 is proven through the L1's own chain tree first.
+  message of the L1 is proven through the L1's own chain tree first. Nothing in this release appends to that tree;
+  the one-way bundles from an L1 planned for v37 do.
   `isWriterSource(chainId)` records that a writer was ever set for `chainId`, and stays true after the writer is
   removed, as its roots do.
 - `setInteropRootWriter(sourceChainId, writer)` sets or (zero) removes a writer. It accepts only a service
