@@ -12,7 +12,8 @@
 //!   version is past the version the cut upgrades from; its schedule (`chain_upgrade_<id>_schedule`)
 //!   when the ServerNotifier holds an upgrade timestamp for that version.
 //!
-//! Every other transaction keeps its flag.
+//! Every other transaction keeps its flag. The simulator skips a marked transaction before
+//! minting its `valueToMint`, so the top-up moves to its sender's next transaction left to send.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -184,11 +185,7 @@ pub async fn run(args: SyncAlreadyExecutedArgs) -> anyhow::Result<()> {
     }
     executed.extend(chain_status(&args.l1_rpc_url, &transactions).await?);
 
-    for tx in &mut transactions {
-        if let Some(done) = executed.get(&tx.tag) {
-            tx.already_executed = done.then_some(true);
-        }
-    }
+    mark_executed(&mut transactions, &executed);
     for (tag, done) in &executed {
         logger::info(format!(
             "{tag}: {}",
@@ -204,6 +201,28 @@ pub async fn run(args: SyncAlreadyExecutedArgs) -> anyhow::Result<()> {
     fs::write(&args.scenario, format!("{body}\n"))
         .with_context(|| format!("failed to write {}", args.scenario.display()))?;
     Ok(())
+}
+
+/// Flag each transaction whose tag `executed` marks done. The simulator skips a flagged entry
+/// before minting its `valueToMint`, so a sender's top-up moves on to its first transaction left
+/// to send, when that one mints nothing of its own.
+fn mark_executed(transactions: &mut [SimulatorTransaction], executed: &BTreeMap<String, bool>) {
+    for tx in transactions.iter_mut() {
+        if let Some(done) = executed.get(&tx.tag) {
+            tx.already_executed = done.then_some(true);
+        }
+    }
+    let mut owed: BTreeMap<String, String> = BTreeMap::new();
+    for tx in transactions.iter_mut() {
+        let sender = tx.from.to_lowercase();
+        if tx.already_executed == Some(true) {
+            if let Some(mint) = &tx.value_to_mint {
+                owed.entry(sender).or_insert_with(|| mint.clone());
+            }
+        } else if let Some(mint) = owed.remove(&sender) {
+            tx.value_to_mint.get_or_insert(mint);
+        }
+    }
 }
 
 /// Whether each governance stage of the scenario has executed: by the governance record of the
@@ -539,6 +558,87 @@ fn chain_phase_tag(chain_id: u64, phase: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SAFE: &str = "0x9279A36c6c25cB64236209a1cdc018342a3Df603";
+    const ORIGIN: &str = "0x75042e3e33350835cede5f35a866b1717d462b22";
+
+    fn tx(from: &str, tag: &str, mint: Option<&str>) -> SimulatorTransaction {
+        serde_json::from_value(serde_json::json!({
+            "description": tag, "network": "mainnet", "from": from,
+            "to": "0x00000000000000000000000000000000000000bb", "data": "0x", "value": "0",
+            "valueToMint": mint, "tag": tag,
+        }))
+        .unwrap()
+    }
+
+    fn mints(transactions: &[SimulatorTransaction]) -> Vec<Option<&str>> {
+        transactions
+            .iter()
+            .map(|tx| tx.value_to_mint.as_deref())
+            .collect()
+    }
+
+    /// Chain 5790's scenario once its timestamp is set: the Safe and the asserter's origin minted
+    /// their gas money on the schedule entries, which the simulator now skips.
+    #[test]
+    fn a_skipped_top_up_moves_to_the_senders_next_pending_transaction() {
+        let mut transactions = vec![
+            tx(SAFE, "chain_upgrade_5790_schedule", Some("1")),
+            tx(ORIGIN, "chain_upgrade_5790_schedule", Some("1")),
+            tx(&SAFE.to_lowercase(), "chain_upgrade_5790_execute", None),
+            tx(ORIGIN, "chain_upgrade_5790_execute", None),
+            tx(SAFE, "test_upgrade_5790", None),
+        ];
+
+        // Nothing ran yet: every top-up stays where it is.
+        let nothing_ran = BTreeMap::from([
+            ("chain_upgrade_5790_schedule".to_string(), false),
+            ("chain_upgrade_5790_execute".to_string(), false),
+        ]);
+        mark_executed(&mut transactions, &nothing_ran);
+        assert_eq!(
+            mints(&transactions),
+            [Some("1"), Some("1"), None, None, None]
+        );
+
+        let scheduled = BTreeMap::from([
+            ("chain_upgrade_5790_schedule".to_string(), true),
+            ("chain_upgrade_5790_execute".to_string(), false),
+        ]);
+        mark_executed(&mut transactions, &scheduled);
+        let flags: Vec<Option<bool>> = transactions.iter().map(|tx| tx.already_executed).collect();
+        assert_eq!(flags, [Some(true), Some(true), None, None, None]);
+        // Only each sender's next pending transaction mints, whatever the address's case.
+        assert_eq!(
+            mints(&transactions),
+            [Some("1"), Some("1"), Some("1"), Some("1"), None]
+        );
+
+        // A second sync finds the same state and mints nothing more.
+        mark_executed(&mut transactions, &scheduled);
+        assert_eq!(
+            mints(&transactions),
+            [Some("1"), Some("1"), Some("1"), Some("1"), None]
+        );
+    }
+
+    /// A pending transaction that mints for itself keeps its own amount: stage 2's first call
+    /// tops the handler up with more than stage 0's seed.
+    #[test]
+    fn a_pending_transactions_own_top_up_is_kept() {
+        let mut transactions = vec![
+            tx(SAFE, "stage0", Some("1")),
+            tx(SAFE, "stage1", None),
+            tx(SAFE, "stage2", Some("10")),
+        ];
+        let executed = BTreeMap::from([
+            ("stage0".to_string(), true),
+            ("stage1".to_string(), true),
+            ("stage2".to_string(), false),
+        ]);
+        mark_executed(&mut transactions, &executed);
+        assert_eq!(mints(&transactions), [Some("1"), None, Some("10")]);
+    }
 
     #[test]
     fn chain_tags_parse_only_known_phases() {

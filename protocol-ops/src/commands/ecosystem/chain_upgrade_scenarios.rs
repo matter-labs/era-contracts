@@ -58,8 +58,62 @@ pub async fn run(args: ChainUpgradeScenariosArgs) -> anyhow::Result<()> {
         None => DEFAULT_NAME,
     };
     let cfg = EnvConfig::load(&args.env)?;
-    let network = cfg.l1_network()?.to_string().to_lowercase();
-    let date = chrono::Utc::now().format("%Y-%m-%d");
+    let l1 = OnL1 {
+        cfg: &cfg,
+        network: cfg.l1_network()?.to_string().to_lowercase(),
+        l1_rpc_url: &args.l1_rpc_url,
+    };
+    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    write_scenarios(&l1, &args, name, &date).await
+}
+
+/// How a chain's scenario is written and brought up to date with L1.
+trait ScenarioSource {
+    /// Write the scenario of `chain_id`'s `manifest` to `out`.
+    async fn write(&self, chain_id: u64, manifest: &Path, out: &Path) -> anyhow::Result<()>;
+    /// Mark what of `scenario` already ran on L1 (`sync-already-executed`).
+    async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()>;
+}
+
+struct OnL1<'a> {
+    cfg: &'a EnvConfig,
+    network: String,
+    l1_rpc_url: &'a str,
+}
+
+impl ScenarioSource for OnL1<'_> {
+    async fn write(&self, chain_id: u64, manifest: &Path, out: &Path) -> anyhow::Result<()> {
+        let diamond = resolve_zk_chain(self.l1_rpc_url, self.cfg.bridgehub(), chain_id).await?;
+        run_manifest_to_simulator(ManifestToSimulatorArgs {
+            manifest: vec![manifest.to_path_buf()],
+            network: self.network.clone(),
+            tag: format!("chain_upgrade_{chain_id}"),
+            camp_a_signers: Vec::new(),
+            emulate_all_batches_executed_for: Some(diamond),
+            l1_rpc_url: Some(self.l1_rpc_url.to_string()),
+            out: Some(out.to_path_buf()),
+        })
+        .await
+    }
+
+    async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()> {
+        sync_executed::run(SyncAlreadyExecutedArgs {
+            scenario: scenario.to_path_buf(),
+            execution: None,
+            l1_rpc_url: self.l1_rpc_url.to_string(),
+        })
+        .await
+    }
+}
+
+/// The command, scenarios dated `date`. A chain's scenarios of earlier dates are removed only once
+/// the one replacing them is written and marked, so a failed run leaves them in place.
+async fn write_scenarios(
+    source: &impl ScenarioSource,
+    args: &ChainUpgradeScenariosArgs,
+    name: &str,
+    date: &str,
+) -> anyhow::Result<()> {
     fs::create_dir_all(&args.simulator_dir)
         .with_context(|| format!("create {}", args.simulator_dir.display()))?;
 
@@ -79,7 +133,8 @@ pub async fn run(args: ChainUpgradeScenariosArgs) -> anyhow::Result<()> {
             Earlier::Kept(kept) => {
                 logger::info(format!("chain {chain_id}: has a scenario, kept"));
                 for scenario in kept {
-                    mark_executed(scenario, &args.l1_rpc_url)
+                    source
+                        .mark_executed(&scenario)
                         .await
                         .with_context(|| format!("chain {chain_id}"))?;
                 }
@@ -88,19 +143,12 @@ pub async fn run(args: ChainUpgradeScenariosArgs) -> anyhow::Result<()> {
             Earlier::Replaced(replaced) => replaced,
         };
 
-        let diamond = resolve_zk_chain(&args.l1_rpc_url, cfg.bridgehub(), chain_id).await?;
-        run_manifest_to_simulator(ManifestToSimulatorArgs {
-            manifest: vec![manifest],
-            network: network.clone(),
-            tag: format!("chain_upgrade_{chain_id}"),
-            camp_a_signers: Vec::new(),
-            emulate_all_batches_executed_for: Some(diamond),
-            l1_rpc_url: Some(args.l1_rpc_url.clone()),
-            out: Some(scenario.clone()),
-        })
-        .await
-        .with_context(|| format!("chain {chain_id}"))?;
-        mark_executed(scenario, &args.l1_rpc_url)
+        source
+            .write(chain_id, &manifest, &scenario)
+            .await
+            .with_context(|| format!("chain {chain_id}"))?;
+        source
+            .mark_executed(&scenario)
             .await
             .with_context(|| format!("chain {chain_id}"))?;
         for old in replaced {
@@ -140,16 +188,6 @@ fn earlier_scenarios(
     ))
 }
 
-/// Mark what of `scenario` already ran on L1 (`sync-already-executed`).
-async fn mark_executed(scenario: PathBuf, l1_rpc_url: &str) -> anyhow::Result<()> {
-    sync_executed::run(SyncAlreadyExecutedArgs {
-        scenario,
-        execution: None,
-        l1_rpc_url: l1_rpc_url.to_string(),
-    })
-    .await
-}
-
 fn scenarios_ending_with(dir: &Path, suffix: &str) -> anyhow::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
@@ -167,7 +205,109 @@ fn scenarios_ending_with(dir: &Path, suffix: &str) -> anyhow::Result<Vec<PathBuf
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
+
+    const UPGRADE: &str = "v0.33.2-verifier";
+
+    /// Writes `[]` and records what it marks (or fails either, with `fail_writes` / `fail_marks`),
+    /// instead of using L1.
+    #[derive(Default)]
+    struct Offline {
+        fail_writes: bool,
+        fail_marks: bool,
+        marked: RefCell<Vec<PathBuf>>,
+    }
+
+    impl ScenarioSource for Offline {
+        async fn write(&self, _: u64, _: &Path, out: &Path) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.fail_writes, "replay failed");
+            fs::write(out, "[]")?;
+            Ok(())
+        }
+
+        async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.fail_marks, "L1 unreachable");
+            self.marked.borrow_mut().push(scenario.to_path_buf());
+            Ok(())
+        }
+    }
+
+    /// Chain 1913's bundles, and its scenario of 2026-11-20 holding `old`.
+    fn chain_with_a_scenario(
+        dir: &Path,
+        missing_only: bool,
+    ) -> (ChainUpgradeScenariosArgs, PathBuf) {
+        let chain_upgrades = dir.join("chain-upgrades");
+        fs::create_dir_all(chain_upgrades.join("1913")).unwrap();
+        fs::write(chain_upgrades.join("1913/manifest.json"), "{}").unwrap();
+        let simulator_dir = dir.join("simulator");
+        fs::create_dir_all(&simulator_dir).unwrap();
+        let old = simulator_dir.join(format!(
+            "2026-11-20{}",
+            scenario_suffix(UPGRADE, "testnet", 1913)
+        ));
+        fs::write(&old, "old").unwrap();
+        let args = ChainUpgradeScenariosArgs {
+            env: "testnet".to_string(),
+            chain_upgrades,
+            simulator_dir,
+            l1_rpc_url: String::new(),
+            upgrade: Some(UPGRADE.to_string()),
+            missing_only,
+        };
+        (args, old)
+    }
+
+    #[tokio::test]
+    async fn missing_only_marks_the_kept_scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        let (args, old) = chain_with_a_scenario(dir.path(), true);
+        let l1 = Offline::default();
+
+        write_scenarios(&l1, &args, UPGRADE, "2026-12-01")
+            .await
+            .unwrap();
+
+        assert_eq!(*l1.marked.borrow(), vec![old.clone()]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_scenario_is_replaced_only_once_its_successor_is_written_and_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (args, old) = chain_with_a_scenario(dir.path(), false);
+        let new = args.simulator_dir.join(format!(
+            "2026-12-01{}",
+            scenario_suffix(UPGRADE, "testnet", 1913)
+        ));
+
+        for failing in [
+            Offline {
+                fail_writes: true,
+                ..Default::default()
+            },
+            Offline {
+                fail_marks: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(write_scenarios(&failing, &args, UPGRADE, "2026-12-01")
+                .await
+                .is_err());
+            assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+        }
+
+        let l1 = Offline::default();
+        write_scenarios(&l1, &args, UPGRADE, "2026-12-01")
+            .await
+            .unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(&new).unwrap(), "[]");
+        assert_eq!(*l1.marked.borrow(), vec![new]);
+    }
 
     #[test]
     fn a_chain_scenario_is_found_by_its_upgrade_env_and_chain() {

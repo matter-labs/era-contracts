@@ -502,14 +502,24 @@ fn assertions_say_who_may_send_them() {
     assert_round_trips(&runbook, &markdown);
 
     assert!(markdown.contains(
-        "- **`assertTxOrigin()` (txs 2 and 4):** reverts unless `tx.origin`, the account that sends \
-         the tx or executes the Safe transaction holding it, is the TxOriginAsserter's authority \
-         or, when that is a Safe, one of its owners."
+        "- **`assertTxOrigin()` (txs 2 and 4):** reverts unless `tx.origin`, the account that \
+         executes the Safe transaction holding it, is the TxOriginAsserter's authority or, when \
+         that is a Safe, one of its owners."
     ));
     assert!(markdown.contains(&format!(
         "`{}` (TxOriginAsserter)",
         ASSERTER.to_checksum(None)
     )));
+    // Each file runs as one Safe transaction, so each assertion runs with the calls it guards.
+    assert!(markdown.contains(
+        "- **Order:** each Safe Transaction Builder file is one Safe transaction. Import it in the \
+         Safe app and execute its txs together as one batch, never one by one: `assertTxOrigin()` \
+         guards only the calls executed with it. Execute txs 1 to 2 (`01_a.safe.json`), then txs \
+         3 to 4 (`02_a.safe.json`), waiting for each to be mined before the next."
+    ));
+    assert!(!markdown.contains("send the txs in the order listed"));
+    assert!(!markdown.contains("MetaMask"));
+    assert!(!markdown.contains("Sending from a Safe instead"));
 }
 
 #[test]

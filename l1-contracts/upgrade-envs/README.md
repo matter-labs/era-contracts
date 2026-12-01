@@ -32,7 +32,9 @@ An environment whose chain batches must be sent by a known executor names its `T
 `[permanent_contracts] tx_origin_asserter_addr`. `chain upgrade` and `chain set-upgrade-timestamp`
 then end every bundle with `assertTxOrigin()` on it, which reverts unless `tx.origin` is the
 asserter's authority or, when the authority is a Safe, one of its owners. A Safe batch can otherwise
-be sent by anyone who holds enough signatures. `--skip-tx-origin-assertion` (the chain workflows'
+be sent by anyone who holds enough signatures. The call guards only what runs in the same
+transaction, so such a bundle's `EXECUTE.md` has it executed whole, as one Safe transaction.
+`--skip-tx-origin-assertion` (the chain workflows'
 `assert_tx_origin` input, on by default) leaves the call out, for a chain whose own multisig executes
 the bundle through an executor the asserter does not authorize. Fork replays send the call from an
 address the asserter authorizes, so they check that it is deployed and accepts an executor, not who

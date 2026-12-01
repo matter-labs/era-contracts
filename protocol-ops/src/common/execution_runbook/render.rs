@@ -244,6 +244,42 @@ fn order_bullet(runbook: &Runbook) -> String {
     }
 }
 
+/// Whether the page lists Safe bundles holding `assertTxOrigin()`. Each bundle must then run as one
+/// Safe transaction: the assertion guards only the calls executed in the same transaction.
+fn atomic_bundles(runbook: &Runbook) -> bool {
+    runbook.source == SourceKind::SafeBundles
+        && runbook
+            .txs
+            .iter()
+            .any(|tx| tx_origin::is_assertion(&tx.data))
+}
+
+fn bundle_order_bullet(runbook: &Runbook) -> String {
+    // (start, end, file link) of each run of consecutive txs from one Safe Transaction Builder file.
+    let mut runs: Vec<(usize, usize, &str)> = Vec::new();
+    for (i, tx) in runbook.txs.iter().enumerate() {
+        let file = tx.safe_file.as_deref().unwrap_or_default();
+        match runs.last_mut() {
+            Some((_, end, last)) if *last == file => *end = i + 1,
+            _ => runs.push((i, i + 1, file)),
+        }
+    }
+    let steps: Vec<String> = runs
+        .iter()
+        .map(|(start, end, link)| {
+            let name = link.rsplit('/').next().unwrap_or(link);
+            format!("{} ({})", tx_range(*start, *end), code(name))
+        })
+        .collect();
+    format!(
+        "- **Order:** each Safe Transaction Builder file is one Safe transaction. Import it in the \
+         Safe app and execute its txs together as one batch, never one by one: `assertTxOrigin()` \
+         guards only the calls executed with it. Execute {}, waiting for each to be mined before \
+         the next.",
+        steps.join(", then ")
+    )
+}
+
 /// One bullet per wrapper tx: what it runs, and how it depends on an earlier schedule.
 fn what_bullets(runbook: &Runbook) -> Vec<String> {
     let mut bullets = Vec::new();
@@ -319,10 +355,14 @@ fn tx_origin_bullet(runbook: &Runbook) -> Option<String> {
     } else {
         format!("txs {} and {last}", rest.join(", "))
     };
+    let origin = if atomic_bundles(runbook) {
+        "the account that executes the Safe transaction holding it"
+    } else {
+        "the account that sends the tx or executes the Safe transaction holding it"
+    };
     Some(format!(
-        "- **`assertTxOrigin()` ({txs}):** reverts unless `tx.origin`, the account that sends the \
-         tx or executes the Safe transaction holding it, is the TxOriginAsserter's authority or, \
-         when that is a Safe, one of its owners."
+        "- **`assertTxOrigin()` ({txs}):** reverts unless `tx.origin`, {origin}, is the \
+         TxOriginAsserter's authority or, when that is a Safe, one of its owners."
     ))
 }
 
@@ -549,8 +589,11 @@ pub fn render(runbook: &Runbook) -> String {
         runbook.chain_id
     ));
 
+    let atomic = atomic_bundles(runbook);
     let mut bullets = vec![sender_bullet(runbook, &sections)];
-    if runbook.txs.len() > 1 {
+    if atomic {
+        bullets.push(bundle_order_bullet(runbook));
+    } else if runbook.txs.len() > 1 {
         bullets.push(order_bullet(runbook));
     }
     bullets.extend(what_bullets(runbook));
@@ -571,13 +614,15 @@ pub fn render(runbook: &Runbook) -> String {
             .map(|note| format!("- **Note:** {note}")),
     );
     bullets.extend(facts_bullet(runbook));
-    bullets.push(metamask_bullet(runbook));
-    if runbook.source == SourceKind::SafeBundles {
-        bullets.push(
-            "- **Sending from a Safe instead:** load the Safe Transaction Builder file named \
-             above the txs in the Safe app; it holds the same txs."
-                .to_string(),
-        );
+    if !atomic {
+        bullets.push(metamask_bullet(runbook));
+        if runbook.source == SourceKind::SafeBundles {
+            bullets.push(
+                "- **Sending from a Safe instead:** load the Safe Transaction Builder file named \
+                 above the txs in the Safe app; it holds the same txs."
+                    .to_string(),
+            );
+        }
     }
     blocks.push(bullets.join("\n"));
 
