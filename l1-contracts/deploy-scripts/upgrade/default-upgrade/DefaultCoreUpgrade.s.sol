@@ -563,6 +563,15 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
                 );
             }
         }
+        // Only the release that introduces the gate deploys its implementation. The gate's proxy is deployed by
+        // that release's engine when the upgrade is applied, and read from the Bridgehub afterwards.
+        if (coreAddresses.bridgehub.implementations.chainFeatureGate != address(0)) {
+            vm.serializeAddress(
+                "bridgehub",
+                "chain_feature_gate_implementation_addr",
+                coreAddresses.bridgehub.implementations.chainFeatureGate
+            );
+        }
         vm.serializeAddress("bridgehub", "message_root_proxy_addr", coreAddresses.bridgehub.proxies.messageRoot);
         string memory bridgehubSerialized = vm.serializeAddress(
             "bridgehub",

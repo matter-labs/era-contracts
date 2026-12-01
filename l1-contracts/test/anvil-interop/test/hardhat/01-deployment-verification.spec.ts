@@ -28,13 +28,14 @@ describe("01 - Deployment Verification", function () {
       l1Provider = createProvider(state.chains!.l1!.rpcUrl);
     });
 
-    it("has Bridgehub wired to L1AssetRouter, MessageRoot, CTMDeploymentTracker and ChainRegistrationSender", async () => {
+    it("has Bridgehub wired to L1AssetRouter, MessageRoot, CTMDeploymentTracker, ChainRegistrationSender and ChainFeatureGate", async () => {
       const l1 = state.l1Addresses!;
       const bridgehub = new Contract(l1.bridgehub, getAbi("L1Bridgehub"), l1Provider);
       expect(await bridgehub.assetRouter(), "assetRouter").to.equal(l1.l1SharedBridge);
       expect(await bridgehub.messageRoot(), "messageRoot").to.equal(l1.messageRoot);
       expect(await bridgehub.l1CtmDeployer(), "l1CtmDeployer").to.equal(l1.ctmDeploymentTracker);
       expect(await bridgehub.chainRegistrationSender(), "chainRegistrationSender").to.equal(l1.chainRegistrationSender);
+      expect(await bridgehub.chainFeatureGate(), "chainFeatureGate").to.equal(l1.chainFeatureGate);
     });
 
     it("has L1AssetRouter (SharedBridge) wired to Bridgehub, L1Nullifier and L1NativeTokenVault", async () => {

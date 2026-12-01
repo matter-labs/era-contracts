@@ -8,8 +8,8 @@ import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/tran
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
-import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
 import {ChainBalanceBackfillPending} from "contracts/bridge/L1BridgeContractErrors.sol";
@@ -21,22 +21,23 @@ import {
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
-/// @notice `L1MessageRoot.enableInterop` alone. The Bridgehub, the vault and the chain are mocked to isolate the
-/// message root's checks; the end-to-end flow with real contracts is in `EnableInterop.t.sol`.
+/// @notice `L1MessageRoot.enableInterop` alone, called as the `ChainFeatureGate`. The Bridgehub, the vault and the
+/// chain are mocked to isolate the message root's checks; the gate's own rules are in `ChainFeatureGate.t.sol`
+/// and the end-to-end flow with real contracts is in `EnableInterop.t.sol`.
 /// See {protocol-docs/interop-gating.md#enabling-interop}.
 contract L1MessageRootEnableInteropTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant GATEWAY_CHAIN_ID = 506;
 
     address internal bridgehub;
-    address internal governance;
+    address internal chainFeatureGate;
     address internal zkChain;
     address internal nativeTokenVault;
     L1MessageRoot internal messageRoot;
 
     function setUp() public {
         bridgehub = makeAddr("bridgehub");
-        governance = makeAddr("governance");
+        chainFeatureGate = makeAddr("chainFeatureGate");
         zkChain = makeAddr("zkChain");
         nativeTokenVault = makeAddr("nativeTokenVault");
 
@@ -57,7 +58,7 @@ contract L1MessageRootEnableInteropTest is Test {
         );
 
         // A registered chain that is ready for interop; each test breaks one condition.
-        vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
+        vm.mockCall(bridgehub, abi.encodeCall(IL1Bridgehub.chainFeatureGate, ()), abi.encode(chainFeatureGate));
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (CHAIN_ID)), abi.encode(zkChain));
         address assetRouter = makeAddr("assetRouter");
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.assetRouter, ()), abi.encode(assetRouter));
@@ -80,33 +81,35 @@ contract L1MessageRootEnableInteropTest is Test {
 
         vm.expectEmit(true, false, false, true, address(messageRoot));
         emit IL1MessageRoot.InteropEnabled(CHAIN_ID);
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         messageRoot.enableInterop(CHAIN_ID, true);
 
         assertTrue(messageRoot.isInteropEnabled(CHAIN_ID));
         assertFalse(messageRoot.isInteropEnabled(GATEWAY_CHAIN_ID), "other chains untouched");
     }
 
-    function test_enableInterop_revertWhen_notBridgehubOwner() public {
-        address notOwner = makeAddr("notOwner");
-        vm.prank(notOwner);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, notOwner));
+    /// @notice Only the gate enables interop. The Bridgehub owner goes through it, so that the feature's rules
+    /// and the common event apply.
+    function test_enableInterop_revertWhen_notChainFeatureGate() public {
+        address bridgehubOwner = makeAddr("bridgehubOwner");
+        vm.prank(bridgehubOwner);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, bridgehubOwner));
         messageRoot.enableInterop(CHAIN_ID, true);
     }
 
     function test_enableInterop_revertWhen_chainNotRegistered() public {
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (CHAIN_ID)), abi.encode(address(0)));
 
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         vm.expectRevert(ZKChainNotRegistered.selector);
         messageRoot.enableInterop(CHAIN_ID, true);
     }
 
     function test_enableInterop_revertWhen_alreadyEnabled() public {
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         messageRoot.enableInterop(CHAIN_ID, true);
 
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, CHAIN_ID));
         messageRoot.enableInterop(CHAIN_ID, true);
     }
@@ -118,7 +121,7 @@ contract L1MessageRootEnableInteropTest is Test {
             abi.encode(true)
         );
 
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillPending.selector, CHAIN_ID));
         messageRoot.enableInterop(CHAIN_ID, false);
 
@@ -128,7 +131,7 @@ contract L1MessageRootEnableInteropTest is Test {
     function test_enableInterop_revertWhen_secondProofSystemNotRequired() public {
         vm.mockCall(zkChain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), abi.encode(false));
 
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, CHAIN_ID));
         messageRoot.enableInterop(CHAIN_ID, true);
     }
@@ -136,7 +139,7 @@ contract L1MessageRootEnableInteropTest is Test {
     function test_enableInterop_revertWhen_notMultiProofMode() public {
         vm.mockCall(zkChain, abi.encodeCall(IGetters.getProofMode, ()), abi.encode(ZKSYNC_OS_PLONK_VERIFICATION_TYPE));
 
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         vm.expectRevert(abi.encodeWithSelector(NotMultiProofMode.selector, ZKSYNC_OS_PLONK_VERIFICATION_TYPE));
         messageRoot.enableInterop(CHAIN_ID, true);
 
@@ -152,7 +155,7 @@ contract L1MessageRootEnableInteropTest is Test {
         vm.expectCall(zkChain, abi.encodeCall(IGetters.getProofMode, ()), 0);
         vm.expectEmit(true, false, false, true, address(messageRoot));
         emit IL1MessageRoot.InteropEnabled(CHAIN_ID);
-        vm.prank(governance);
+        vm.prank(chainFeatureGate);
         messageRoot.enableInterop(CHAIN_ID, false);
 
         assertTrue(messageRoot.isInteropEnabled(CHAIN_ID));

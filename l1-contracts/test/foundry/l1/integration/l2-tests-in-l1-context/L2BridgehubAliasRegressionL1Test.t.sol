@@ -192,7 +192,7 @@ contract L2BridgehubAliasRegressionL1Test is Test, SharedL2ContractL1Deployer {
     }
 
     /// @notice The L1 `ChainRegistrationSender` pushes a chain's features to its own L2 Bridgehub
-    /// ({protocol-docs/interop-gating.md#chain-features}); the aliased sender can set them and turn them off again.
+    /// ({protocol-docs/chain-features.md#features-sent-to-l2}); the aliased sender can set them and turn them off again.
     function test_setChainFeatureEnabled_byAliasedSender() public {
         L2Bridgehub l2Bridgehub = L2Bridgehub(L2_BRIDGEHUB_ADDR);
         assertFalse(l2Bridgehub.isChainFeatureEnabled(TEST_FEATURE), "features start disabled");

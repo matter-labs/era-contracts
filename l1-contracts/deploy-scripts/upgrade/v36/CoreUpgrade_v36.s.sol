@@ -12,6 +12,11 @@ import {DefaultCoreUpgrade} from "../default-upgrade/DefaultCoreUpgrade.s.sol";
 ///         `L1ChainAssetHandler` and `L1AssetRouter` code (security hardening). The base pipeline deploys them and
 ///         pins them in a Core-domain `ProxyUpgradeTransition`, which the merged bundle applies through
 ///         `CoreUpgradeExecutor.applyL1Upgrade`. This prepare emits no governance call of its own.
+///
+///         v36 also introduces the `ChainFeatureGate`, which no v35 ecosystem has. The prepare deploys its
+///         implementation, and the transition's engine, `CoreUpgradeEngineV36`, deploys its proxy and points the
+///         Bridgehub at it after the swaps. The gate is not an inventory member: every v35 `CoreUpgradeExecutor`
+///         has the inventory length compiled in, so the inventory cannot grow on this edge.
 // solhint-disable-next-line contract-name-capwords
 contract CoreUpgrade_v36 is DefaultCoreUpgrade {
     /// @inheritdoc DefaultCoreUpgrade
@@ -25,5 +30,30 @@ contract CoreUpgrade_v36 is DefaultCoreUpgrade {
         names[5] = "L1Nullifier";
         names[6] = "L1AssetRouter";
         names[7] = "L1InteropHandler";
+    }
+
+    /// @inheritdoc DefaultCoreUpgrade
+    /// @dev Also deploys the `ChainFeatureGate` implementation the engine builds the gate's proxy over. The
+    ///      deployment is deterministic, so a prepare run again finds it.
+    function deployNewEcosystemContractsL1() public virtual override {
+        super.deployNewEcosystemContractsL1();
+        coreAddresses.bridgehub.implementations.chainFeatureGate = deploySimpleContract("ChainFeatureGate");
+    }
+
+    /// @inheritdoc DefaultCoreUpgrade
+    function deployProxyUpgradeEngine() internal virtual override returns (address) {
+        return deploySimpleContract("CoreUpgradeEngineV36");
+    }
+
+    /// @dev The engine is built for this ecosystem's Bridgehub and the gate implementation this prepare deployed.
+    function getCreationCalldata(string memory _contractName) internal view virtual override returns (bytes memory) {
+        if (compareStrings(_contractName, "CoreUpgradeEngineV36")) {
+            return
+                abi.encode(
+                    coreAddresses.bridgehub.proxies.bridgehub,
+                    coreAddresses.bridgehub.implementations.chainFeatureGate
+                );
+        }
+        return super.getCreationCalldata(_contractName);
     }
 }

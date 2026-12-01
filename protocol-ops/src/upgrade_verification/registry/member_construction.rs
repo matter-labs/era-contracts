@@ -144,6 +144,19 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ),
     ("DefaultUpgrade", &[]),
     ("DefaultProxyUpgradeEngine", &[]),
+    // The gate implementation's own `_bridgehub` is not re-derived here: the engine, built over the
+    // reviewed Bridgehub, reverts the leg unless the gate it deploys answers that Bridgehub from
+    // `BRIDGE_HUB()` (`CoreUpgradeEngineV36._checkPostconditions`).
+    (
+        "CoreUpgradeEngineV36",
+        &[
+            ("_bridgehub", Bridgehub),
+            (
+                "_chainFeatureGateImplementation",
+                ReviewedContract(&["ChainFeatureGate"]),
+            ),
+        ],
+    ),
     ("L2DefaultDelegateCalldataComposer", &[]),
     (
         "L1Bridgehub",
@@ -201,6 +214,7 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
         ],
     ),
     ("ChainRegistrationSender", &[("_bridgehub", Bridgehub)]),
+    ("ChainFeatureGate", &[("_bridgehub", Bridgehub)]),
     (
         "ChainTypeManager",
         &[

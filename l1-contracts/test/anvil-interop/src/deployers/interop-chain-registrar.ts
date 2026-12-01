@@ -1,7 +1,7 @@
 import type { providers } from "ethers";
 import { ethers } from "ethers";
 import { getAbi } from "../core/contracts";
-import { ANVIL_DEFAULT_PRIVATE_KEY, L2_BRIDGEHUB_ADDR } from "../core/const";
+import { ANVIL_DEFAULT_PRIVATE_KEY, INTEROP_FEATURE, L2_BRIDGEHUB_ADDR } from "../core/const";
 import type { CoreDeployedAddresses } from "../core/types";
 import { relayPriorityRequestsToChain, createProvider } from "../core/utils";
 
@@ -22,6 +22,11 @@ export class InteropChainRegistrar {
   async enableInterop(chainId: number, diamondProxy: string): Promise<void> {
     const zkChain = new ethers.Contract(diamondProxy, getAbi("IZKChain"), this.l1Wallet);
     const messageRoot = new ethers.Contract(this.l1Addresses.messageRoot, getAbi("L1MessageRoot"), this.l1Wallet);
+    const chainFeatureGate = new ethers.Contract(
+      this.l1Addresses.chainFeatureGate,
+      getAbi("ChainFeatureGate"),
+      this.l1Wallet
+    );
     const l1Bridgehub = new ethers.Contract(this.l1Addresses.bridgehub, getAbi("L1Bridgehub"), this.l1Wallet);
     const ntv = new ethers.Contract(this.l1Addresses.l1NativeTokenVault, getAbi("L1NativeTokenVault"), this.l1Wallet);
     // When interop is enabled, a chain holds only ETH and its base token. The chains are created on this release,
@@ -32,7 +37,7 @@ export class InteropChainRegistrar {
 
     await this.requireChainAdmin(zkChain);
     await (await zkChain.permanentlyRequireSecondProofSystem()).wait();
-    await (await messageRoot.enableInterop(chainId, true)).wait();
+    await (await chainFeatureGate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)).wait();
     for (const assetId of assetIds) {
       await (await ntv.moveChainBalanceToInteropPool(chainId, assetId)).wait();
     }

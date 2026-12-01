@@ -52,6 +52,9 @@ contract L1Bridgehub is BridgehubBase, IL1Bridgehub {
     /// This is a temporary security measure.
     uint256 public immutable MAX_NUMBER_OF_ZK_CHAINS;
 
+    /// @inheritdoc IL1Bridgehub
+    address public chainFeatureGate;
+
     /// @notice to avoid parity hack
     constructor(address _owner, uint256 _maxNumberOfZKChains) reentrancyGuardInitializer {
         L1_CHAIN_ID = block.chainid;
@@ -284,6 +287,11 @@ contract L1Bridgehub is BridgehubBase, IL1Bridgehub {
         messageRoot = _messageRoot;
         chainAssetHandler = _chainAssetHandler;
         chainRegistrationSender = _chainRegistrationSender;
+    }
+
+    /// @inheritdoc IL1Bridgehub
+    function setChainFeatureGate(address _chainFeatureGate) external onlyOwnerOrUpgrader {
+        chainFeatureGate = _chainFeatureGate;
     }
 
     /// @dev Registers an already deployed chain with the bridgehub

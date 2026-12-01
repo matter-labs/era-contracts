@@ -12,6 +12,7 @@ import {
 } from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
@@ -34,7 +35,7 @@ import {
 /// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root and the chains are mocked to
 /// isolate the sender's checks; the end-to-end flow with real contracts is in the integration test
 /// `ChainRegistrationSender.t.sol`. See {protocol-docs/interop-gating.md#interop-peer-whitelist} and
-/// {protocol-docs/interop-gating.md#chain-features}.
+/// {protocol-docs/chain-features.md}.
 contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant PEER_CHAIN_ID = 272;
@@ -42,7 +43,7 @@ contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
     bytes32 internal constant PEER_BASE_TOKEN_ASSET_ID = keccak256("peerBaseToken");
     bytes32 internal constant CHAIN_BASE_TOKEN_ASSET_ID = keccak256("chainBaseToken");
-    /// @dev No production feature exists yet; the gate takes any id.
+    /// @dev The sender forwards any id: the `ChainFeatureGate` decides which features exist.
     bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     address internal bridgehub;
@@ -51,6 +52,7 @@ contract ChainRegistrationSenderUnitTest is Test {
     address internal chain;
     address internal peer;
     address internal chainAdmin;
+    address internal chainFeatureGate;
     ChainRegistrationSender internal sender;
 
     function setUp() public {
@@ -60,6 +62,7 @@ contract ChainRegistrationSenderUnitTest is Test {
         chain = makeAddr("chain");
         peer = makeAddr("peer");
         chainAdmin = makeAddr("chainAdmin");
+        chainFeatureGate = makeAddr("chainFeatureGate");
 
         sender = ChainRegistrationSender(
             address(
@@ -74,6 +77,7 @@ contract ChainRegistrationSenderUnitTest is Test {
         // Two registered chains that settle on L1, have interop and a batch in the message root;
         // each test breaks one condition.
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.messageRoot, ()), abi.encode(messageRoot));
+        vm.mockCall(bridgehub, abi.encodeCall(IL1Bridgehub.chainFeatureGate, ()), abi.encode(chainFeatureGate));
         _mockChain(CHAIN_ID, chain, CHAIN_BASE_TOKEN_ASSET_ID);
         _mockChain(PEER_CHAIN_ID, peer, PEER_BASE_TOKEN_ASSET_ID);
         vm.mockCall(chain, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(chainAdmin));
@@ -471,57 +475,49 @@ contract ChainRegistrationSenderUnitTest is Test {
         );
     }
 
-    function _mockBridgehubAdmin(address _admin) internal {
-        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.admin, ()), abi.encode(_admin));
-    }
-
     function _mockProtocolVersion(uint256 _protocolVersion) internal {
         vm.mockCall(chain, abi.encodeCall(IGetters.getProtocolVersion, ()), abi.encode(_protocolVersion));
     }
 
-    function test_setChainFeatureEnabled_byOwnerOrBridgehubAdmin() public {
-        address ecosystemAdmin = makeAddr("ecosystemAdmin");
-        _mockBridgehubAdmin(ecosystemAdmin);
+    function test_sendChainFeature() public {
         _mockProtocolVersion(CHAIN_FEATURES_MIN_PROTOCOL_VERSION);
 
-        vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, TEST_FEATURE, true);
         _expectFeaturePush(true);
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
-        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
-        assertFalse(sender.isChainFeatureEnabled(PEER_CHAIN_ID, TEST_FEATURE));
+        vm.prank(chainFeatureGate);
+        sender.sendChainFeature(CHAIN_ID, TEST_FEATURE, true);
 
-        vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, TEST_FEATURE, false);
         _expectFeaturePush(false);
-        vm.prank(ecosystemAdmin);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, false);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
+        vm.prank(chainFeatureGate);
+        sender.sendChainFeature(CHAIN_ID, TEST_FEATURE, false);
     }
 
-    /// @notice A chain's admin can't enable a feature for its chain: the ecosystem decides which chains use it.
-    function test_setChainFeatureEnabled_revertWhen_chainAdmin() public {
-        _mockBridgehubAdmin(makeAddr("ecosystemAdmin"));
+    /// @notice Only the gate sends a feature: neither the sender's owner nor a chain's admin can write a chain's
+    /// L2 Bridgehub around it.
+    function test_sendChainFeature_revertWhen_notChainFeatureGate() public {
+        _mockProtocolVersion(CHAIN_FEATURES_MIN_PROTOCOL_VERSION);
+
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, owner));
+        vm.prank(owner);
+        sender.sendChainFeature(CHAIN_ID, TEST_FEATURE, true);
+
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainAdmin));
         vm.prank(chainAdmin);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
+        sender.sendChainFeature(CHAIN_ID, TEST_FEATURE, true);
     }
 
     /// @notice A chain whose L2 Bridgehub doesn't have the setter yet can't get a feature: the service transaction
     /// would fail on L2 while L1 shows the feature enabled.
-    function test_setChainFeatureEnabled_revertWhen_protocolVersionTooOld() public {
+    function test_sendChainFeature_revertWhen_protocolVersionTooOld() public {
         uint256 oldVersion = CHAIN_FEATURES_MIN_PROTOCOL_VERSION - 1;
         _mockProtocolVersion(oldVersion);
         vm.expectRevert(abi.encodeWithSelector(ChainFeaturesNotSupported.selector, CHAIN_ID, oldVersion));
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
+        vm.prank(chainFeatureGate);
+        sender.sendChainFeature(CHAIN_ID, TEST_FEATURE, true);
     }
 
-    function test_setChainFeatureEnabled_revertWhen_chainNotRegistered() public {
+    function test_sendChainFeature_revertWhen_chainNotRegistered() public {
         vm.expectRevert(ZKChainNotRegistered.selector);
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(UNREGISTERED_CHAIN_ID, TEST_FEATURE, true);
+        vm.prank(chainFeatureGate);
+        sender.sendChainFeature(UNREGISTERED_CHAIN_ID, TEST_FEATURE, true);
     }
 }

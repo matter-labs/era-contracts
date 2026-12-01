@@ -23,6 +23,7 @@ export interface CoreDeployedAddresses {
   ctmDeploymentTracker: string;
   l1ChainAssetHandler: string;
   chainRegistrationSender: string;
+  chainFeatureGate: string;
 }
 
 export interface BalanceSnapshot {

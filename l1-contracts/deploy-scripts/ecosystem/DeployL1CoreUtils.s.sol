@@ -67,7 +67,9 @@ contract DeployL1CoreUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "DefaultProxyUpgradeEngine")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "ChainRegistrationSender")) {
+        } else if (
+            compareStrings(contractName, "ChainRegistrationSender") || compareStrings(contractName, "ChainFeatureGate")
+        ) {
             return abi.encode(coreAddresses.bridgehub.proxies.bridgehub);
         } else if (compareStrings(contractName, "InteropCenter")) {
             return abi.encode(coreAddresses.bridgehub.proxies.bridgehub, config.l1ChainId, config.ownerAddress);
@@ -138,6 +140,9 @@ contract DeployL1CoreUtils is DeployUtils {
             return abi.encodeCall(L1MessageRoot.initialize, ());
         } else if (compareStrings(contractName, "ChainRegistrationSender")) {
             return abi.encodeCall(ChainRegistrationSender.initialize, (config.deployerAddress));
+        } else if (compareStrings(contractName, "ChainFeatureGate")) {
+            // The gate has no initializer: its authorities are the Bridgehub's owner and admin.
+            return "";
         } else if (compareStrings(contractName, "L1ChainAssetHandler")) {
             return abi.encodeCall(L1ChainAssetHandler.initialize, (config.deployerAddress));
         } else if (compareStrings(contractName, "CTMDeploymentTracker")) {

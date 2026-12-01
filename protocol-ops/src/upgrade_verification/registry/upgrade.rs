@@ -59,7 +59,7 @@ use super::lifecycle::{
 use super::member_construction::{MemberReview, ReviewedEnv};
 use super::members::{
     verify_engine_and_l2_plan, verify_proxy_upgrade_engine, verify_release_members,
-    DepartingMembers, DEFAULT_PROXY_UPGRADE_ENGINE,
+    DepartingMembers, CORE_DOMAIN_PROXY_UPGRADE_ENGINES, DEFAULT_PROXY_UPGRADE_ENGINE,
 };
 use super::package::{LegKind, UpgradePackage};
 use super::provenance::{expect_code_identity, expect_code_present, tolerate};
@@ -1248,6 +1248,14 @@ pub(super) async fn verify_proxy_upgrade_transition<P: Provider>(
         ));
         return Ok(None);
     }
+    if !engine_fits_domain(engine, manifest.domain) {
+        result.report_error(&format!(
+            "{label} at {transition} is a {}-domain object, but its engine is written for the Core \
+             domain: its hooks call ecosystem contracts that only accept the core executor, so the \
+             leg would revert",
+            Inventory::domain_name(manifest.domain)
+        ));
+    }
     // With no rows, only an engine with hooks of its own does anything.
     if participating(&manifest.proxyUpgrades) == 0
         && engine.is_none_or(|name| name == DEFAULT_PROXY_UPGRADE_ENGINE)
@@ -1595,6 +1603,13 @@ pub(super) fn cross_check(
         )),
         (None, None) => {}
     }
+}
+
+/// Whether the reviewed `engine` can run in a transition of `domain`: an engine written for the
+/// Core domain ([`CORE_DOMAIN_PROXY_UPGRADE_ENGINES`]) fits only a Core-domain transition.
+fn engine_fits_domain(engine: Option<&str>, domain: u8) -> bool {
+    domain == Inventory::Ecosystem.domain_tag()
+        || !engine.is_some_and(|name| CORE_DOMAIN_PROXY_UPGRADE_ENGINES.contains(&name))
 }
 
 #[cfg(test)]
@@ -2038,6 +2053,24 @@ mod tests {
     }
 
     // ───────────────────────── the domain-tagged inventory object ─────────────────────────
+
+    /// An engine written for the Core domain is refused in a CTM-domain transition, where its hooks
+    /// would call ecosystem contracts without the core executor's authority.
+    #[test]
+    fn a_core_domain_engine_fits_only_a_core_transition() {
+        for engine in CORE_DOMAIN_PROXY_UPGRADE_ENGINES {
+            assert!(engine_fits_domain(Some(engine), PROXY_UPGRADE_DOMAIN_CORE));
+            assert!(!engine_fits_domain(Some(engine), PROXY_UPGRADE_DOMAIN_CTM));
+        }
+        for domain in [PROXY_UPGRADE_DOMAIN_CORE, PROXY_UPGRADE_DOMAIN_CTM] {
+            assert!(engine_fits_domain(
+                Some(DEFAULT_PROXY_UPGRADE_ENGINE),
+                domain
+            ));
+            // An engine the review did not identify is reported where it is identified.
+            assert!(engine_fits_domain(None, domain));
+        }
+    }
 
     const SALT: B256 = B256::repeat_byte(0x5A);
     const TRANSITION_RUNTIME: &[u8] = b"the reviewed ProxyUpgradeTransition runtime";

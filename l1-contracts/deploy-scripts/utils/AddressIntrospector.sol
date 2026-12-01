@@ -90,14 +90,17 @@ library AddressIntrospector {
             messageRoot: messageRoot,
             ctmDeploymentTracker: ctmDeploymentTrackerProxy,
             chainAssetHandler: chainAssetHandler,
-            chainRegistrationSender: chainRegistrationSenderAddr
+            chainRegistrationSender: chainRegistrationSenderAddr,
+            // Not discovered: a Bridgehub from before v36 has no `chainFeatureGate()`.
+            chainFeatureGate: address(0)
         });
         BridgehubContracts memory implementations = BridgehubContracts({
             bridgehub: Utils.getImplementation(bridgehubProxy),
             messageRoot: Utils.getImplementation(messageRoot),
             ctmDeploymentTracker: Utils.getImplementation(ctmDeploymentTrackerProxy),
             chainAssetHandler: Utils.getImplementation(chainAssetHandler),
-            chainRegistrationSender: address(0)
+            chainRegistrationSender: address(0),
+            chainFeatureGate: address(0)
         });
         info = BridgehubAddresses({proxies: proxies, implementations: implementations});
     }
@@ -111,7 +114,8 @@ library AddressIntrospector {
             messageRoot: L2_MESSAGE_ROOT_ADDR,
             ctmDeploymentTracker: ctmDeploymentTrackerProxy,
             chainAssetHandler: L2_CHAIN_ASSET_HANDLER_ADDR,
-            chainRegistrationSender: address(0)
+            chainRegistrationSender: address(0),
+            chainFeatureGate: address(0)
         });
         BridgehubContracts memory implementations;
         info = BridgehubAddresses({proxies: proxies, implementations: implementations});

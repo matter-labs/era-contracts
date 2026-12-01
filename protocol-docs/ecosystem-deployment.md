@@ -67,7 +67,7 @@ compiled L2 built-ins as factory dependencies.
   configured owner), and the ecosystem `ProxyAdmin` that administers every transparent proxy below,
   which ends up held by the `CoreUpgradeExecutor`.
 - **Registry proxies.** `L1Bridgehub`, `L1ChainAssetHandler`, `L1MessageRoot`,
-  `CTMDeploymentTracker`, `ChainRegistrationSender`.
+  `CTMDeploymentTracker`, `ChainRegistrationSender`, `ChainFeatureGate`.
 - **Bridge proxies.** `L1Nullifier`, `L1AssetRouter`, `L1NativeTokenVault`, `L1InteropHandler`,
   plus the `BridgedStandardERC20` implementation and its `BridgedTokenBeacon` (owned by the
   configured owner) used for bridged-token deployments.

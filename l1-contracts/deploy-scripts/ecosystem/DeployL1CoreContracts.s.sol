@@ -138,6 +138,10 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             coreAddresses.bridgehub.implementations.chainRegistrationSender,
             coreAddresses.bridgehub.proxies.chainRegistrationSender
         ) = deployTuppWithContract("ChainRegistrationSender");
+        (
+            coreAddresses.bridgehub.implementations.chainFeatureGate,
+            coreAddresses.bridgehub.proxies.chainFeatureGate
+        ) = deployTuppWithContract("ChainFeatureGate");
         setBridgehubParams();
 
         updateOwners();
@@ -189,6 +193,7 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             _chainAssetHandler: coreAddresses.bridgehub.proxies.chainAssetHandler,
             _chainRegistrationSender: coreAddresses.bridgehub.proxies.chainRegistrationSender
         });
+        bridgehub.setChainFeatureGate(coreAddresses.bridgehub.proxies.chainFeatureGate);
         chainAssetHandler.setAddresses();
         vm.stopBroadcast();
         console.log("SharedBridge registered");
@@ -276,6 +281,16 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             "bridgehub",
             "chain_registration_sender_implementation_addr",
             coreAddresses.bridgehub.implementations.chainRegistrationSender
+        );
+        vm.serializeAddress(
+            "bridgehub",
+            "chain_feature_gate_proxy_addr",
+            coreAddresses.bridgehub.proxies.chainFeatureGate
+        );
+        vm.serializeAddress(
+            "bridgehub",
+            "chain_feature_gate_implementation_addr",
+            coreAddresses.bridgehub.implementations.chainFeatureGate
         );
         vm.serializeAddress(
             "bridgehub",

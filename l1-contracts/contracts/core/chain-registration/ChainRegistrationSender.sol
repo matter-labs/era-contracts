@@ -9,6 +9,7 @@ import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 import {IL1CrossChainSender} from "../../bridge/interfaces/IL1CrossChainSender.sol";
 
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../bridgehub/IBridgehubBase.sol";
+import {IL1Bridgehub} from "../bridgehub/IL1Bridgehub.sol";
 import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {IGetters} from "../../state-transition/chain-interfaces/IGetters.sol";
 import {IL1MessageRoot} from "../message-root/IL1MessageRoot.sol";
@@ -40,8 +41,9 @@ uint256 constant CHAIN_FEATURES_MIN_PROTOCOL_VERSION = 36 << SEMVER_MINOR_OFFSET
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
-/// the chain admins whitelisted, and pushes each chain's features to its own L2 Bridgehub. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/interop-gating.md#chain-features}.
+/// the chain admins whitelisted, and sends each chain's features to its own L2 Bridgehub for the
+/// `ChainFeatureGate`. See {protocol-docs/interop-gating.md#interop-peer-whitelist} and
+/// {protocol-docs/chain-features.md}.
 contract ChainRegistrationSender is
     IChainRegistrationSender,
     IL1CrossChainSender,
@@ -56,9 +58,6 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IChainRegistrationSender
     mapping(uint256 chainId => mapping(uint256 peerChainId => bool allowed)) public interopPeerAllowed;
-
-    /// @inheritdoc IChainRegistrationSender
-    mapping(uint256 chainId => mapping(bytes32 feature => bool enabled)) public isChainFeatureEnabled;
 
     /// @notice Checks that the message sender is the bridgehub.
     modifier onlyBridgehub() {
@@ -102,8 +101,8 @@ contract ChainRegistrationSender is
     }
 
     /// @inheritdoc IChainRegistrationSender
-    function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
-        require(msg.sender == owner() || msg.sender == BRIDGE_HUB.admin(), Unauthorized(msg.sender));
+    function sendChainFeature(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
+        require(msg.sender == IL1Bridgehub(address(BRIDGE_HUB)).chainFeatureGate(), Unauthorized(msg.sender));
         address zkChain = BRIDGE_HUB.getZKChain(_chainId);
         require(zkChain != address(0), ZKChainNotRegistered());
         // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that
@@ -113,9 +112,6 @@ contract ChainRegistrationSender is
             protocolVersion >= CHAIN_FEATURES_MIN_PROTOCOL_VERSION,
             ChainFeaturesNotSupported(_chainId, protocolVersion)
         );
-
-        isChainFeatureEnabled[_chainId][_feature] = _enabled;
-        emit ChainFeatureSet(_chainId, _feature, _enabled);
 
         // slither-disable-next-line unused-return
         IMailbox(zkChain).requestL2ServiceTransaction(

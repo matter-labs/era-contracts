@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+
+pragma solidity 0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
+import {
+    ITransparentUpgradeableProxy,
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+
+import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
+import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
+import {ChainFeatureGate} from "contracts/core/chain-features/ChainFeatureGate.sol";
+import {ChainFeatureGateMisconfigured} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {CoreUpgradeExecutor} from "contracts/upgrades/registry/executors/CoreUpgradeExecutor.sol";
+import {CoreUpgradeEngineV36} from "contracts/upgrades/registry/engines/CoreUpgradeEngineV36.sol";
+import {ProxyUpgradeTransition} from "contracts/upgrades/registry/objects/ProxyUpgradeTransition.sol";
+import {IProxyUpgradeTransition} from "contracts/upgrades/registry/objects/IProxyUpgradeTransition.sol";
+import {
+    ProxyUpgradeDomain,
+    ProxyUpgradeRow,
+    ProxyUpgradeTransitionManifest
+} from "contracts/upgrades/registry/RegistryTypes.sol";
+import {
+    L1_ECOSYSTEM_CONTRACT_COUNT,
+    L1EcosystemContract
+} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+import {Unauthorized, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
+
+/// @notice `CoreUpgradeEngineV36`, applied through a real `CoreUpgradeExecutor` to a real Bridgehub proxy: in the
+///         leg that swaps the Bridgehub, the engine deploys the `ChainFeatureGate` proxy and points the Bridgehub
+///         at it. The edge from a previous release's ecosystem is in `UpgradeTest_Local.t.sol`.
+contract CoreUpgradeEngineV36Test is Test {
+    address internal governance = makeAddr("governance");
+
+    ProxyAdmin internal proxyAdmin;
+    CoreUpgradeExecutor internal coreExecutor;
+    L1Bridgehub internal bridgehubImpl;
+    L1Bridgehub internal bridgehub;
+    address internal gateImpl;
+
+    function setUp() public {
+        proxyAdmin = new ProxyAdmin();
+        coreExecutor = new CoreUpgradeExecutor(governance, proxyAdmin);
+        proxyAdmin.transferOwnership(address(coreExecutor));
+
+        bridgehubImpl = new L1Bridgehub(governance, 100);
+        bridgehub = L1Bridgehub(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(bridgehubImpl),
+                    address(proxyAdmin),
+                    abi.encodeCall(L1Bridgehub.initialize, (governance))
+                )
+            )
+        );
+        gateImpl = address(new ChainFeatureGate(IL1Bridgehub(address(bridgehub))));
+    }
+
+    function test_constructor_revertWhen_zeroAddress() public {
+        vm.expectRevert(ZeroAddress.selector);
+        new CoreUpgradeEngineV36(IL1Bridgehub(address(0)), gateImpl);
+        vm.expectRevert(ZeroAddress.selector);
+        new CoreUpgradeEngineV36(IL1Bridgehub(address(bridgehub)), address(0));
+    }
+
+    /// @notice The leg swaps the Bridgehub, deploys the gate's proxy under the ecosystem `ProxyAdmin` and wires
+    ///         it, with no governance call to the Bridgehub.
+    function test_deploysAndWiresTheChainFeatureGate() public {
+        assertEq(bridgehub.chainFeatureGate(), address(0));
+        (IProxyUpgradeTransition transition, address newImpl) = _transition(gateImpl);
+
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(transition);
+
+        ITransparentUpgradeableProxy gate = ITransparentUpgradeableProxy(bridgehub.chainFeatureGate());
+        assertTrue(address(gate) != address(0), "the engine wired a gate");
+        assertEq(proxyAdmin.getProxyAdmin(gate), address(proxyAdmin), "the ecosystem ProxyAdmin administers the gate");
+        assertEq(proxyAdmin.getProxyImplementation(gate), gateImpl, "the gate runs the engine's implementation");
+        assertEq(address(ChainFeatureGate(address(gate)).BRIDGE_HUB()), address(bridgehub));
+        assertEq(
+            proxyAdmin.getProxyImplementation(ITransparentUpgradeableProxy(address(bridgehub))),
+            newImpl,
+            "the row is applied"
+        );
+        assertEq(bridgehub.owner(), governance, "governance still owns the Bridgehub");
+        assertEq(proxyAdmin.owner(), address(coreExecutor), "the executor still owns the ProxyAdmin");
+    }
+
+    /// @notice A transition applied again finds the gate and keeps it.
+    function test_appliedAgain_keepsTheChainFeatureGate() public {
+        (IProxyUpgradeTransition transition, ) = _transition(gateImpl);
+
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(transition);
+        address gate = bridgehub.chainFeatureGate();
+
+        vm.prank(governance);
+        coreExecutor.applyL1Upgrade(transition);
+        assertEq(bridgehub.chainFeatureGate(), gate, "no second gate");
+    }
+
+    /// @notice A Bridgehub that already names a gate the engine would not have deployed fails the leg: one that
+    ///         runs another implementation, one under another `ProxyAdmin`, and one that is no proxy at all.
+    function test_revertWhen_bridgehubNamesAnotherGate() public {
+        (IProxyUpgradeTransition transition, ) = _transition(gateImpl);
+
+        address otherImplementation = address(new ChainFeatureGate(IL1Bridgehub(address(bridgehub))));
+        address gate = address(new TransparentUpgradeableProxy(otherImplementation, address(proxyAdmin), ""));
+        _expectLegReverts(transition, gate, abi.encodeWithSelector(ChainFeatureGateMisconfigured.selector, gate));
+
+        gate = address(new TransparentUpgradeableProxy(gateImpl, address(new ProxyAdmin()), ""));
+        _expectLegReverts(transition, gate, "");
+
+        _expectLegReverts(transition, makeAddr("notAProxy"), "");
+    }
+
+    /// @notice An implementation built for another Bridgehub fails the leg, and nothing is left behind.
+    function test_revertWhen_implementationServesAnotherBridgehub() public {
+        address foreignImpl = address(new ChainFeatureGate(IL1Bridgehub(makeAddr("otherBridgehub"))));
+        (IProxyUpgradeTransition transition, ) = _transition(foreignImpl);
+
+        vm.prank(governance);
+        vm.expectPartialRevert(ChainFeatureGateMisconfigured.selector);
+        coreExecutor.applyL1Upgrade(transition);
+
+        assertEq(bridgehub.chainFeatureGate(), address(0), "the leg reverted as a whole");
+    }
+
+    /// @notice The engine holds no authority of its own: called directly it cannot point the Bridgehub anywhere.
+    function test_revertWhen_calledOutsideTheExecutor() public {
+        (IProxyUpgradeTransition transition, ) = _transition(gateImpl);
+        address engine = transition.proxyUpgradeEngine();
+
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, engine));
+        vm.prank(engine);
+        bridgehub.setChainFeatureGate(makeAddr("gate"));
+    }
+
+    /// @dev Governance points the Bridgehub at `_gate`, then the leg must revert, with `_revertData` when given.
+    function _expectLegReverts(
+        IProxyUpgradeTransition _coreTransition,
+        address _gate,
+        bytes memory _revertData
+    ) internal {
+        vm.prank(governance);
+        bridgehub.setChainFeatureGate(_gate);
+
+        vm.prank(governance);
+        if (_revertData.length == 0) {
+            vm.expectRevert();
+        } else {
+            vm.expectRevert(_revertData);
+        }
+        coreExecutor.applyL1Upgrade(_coreTransition);
+        assertEq(bridgehub.chainFeatureGate(), _gate, "the leg reverted as a whole");
+    }
+
+    /// @dev A core transition that swaps the Bridgehub and pins a `CoreUpgradeEngineV36` over `_gateImpl`.
+    function _transition(address _gateImpl) internal returns (IProxyUpgradeTransition transition, address newImpl) {
+        newImpl = address(new L1Bridgehub(governance, 100));
+        ProxyUpgradeRow[] memory inventory = new ProxyUpgradeRow[](L1_ECOSYSTEM_CONTRACT_COUNT);
+        inventory[uint256(L1EcosystemContract.L1Bridgehub)] = ProxyUpgradeRow({
+            proxy: address(bridgehub),
+            expectedOldImpl: address(bridgehubImpl),
+            implNew: newImpl,
+            callInitializeUpgrade: false
+        });
+        transition = new ProxyUpgradeTransition(
+            ProxyUpgradeTransitionManifest({
+                domain: ProxyUpgradeDomain.Core,
+                proxyUpgrades: inventory,
+                proxyUpgradeEngine: address(new CoreUpgradeEngineV36(IL1Bridgehub(address(bridgehub)), _gateImpl))
+            })
+        );
+    }
+
+    // add this to be excluded from coverage report
+    function test() internal virtual {}
+}

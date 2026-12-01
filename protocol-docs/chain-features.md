@@ -1,0 +1,86 @@
+# Chain features
+
+Some protocol features are opt-in per chain, so that the ecosystem knows which chains use them and can change or
+remove a feature that turns out not to be needed. `ChainFeatureGate` is the one place where the ecosystem turns a
+feature on or off for a chain, and where the result can be read. It is an L1 contract that the Bridgehub points to
+(`L1Bridgehub.chainFeatureGate()`):
+
+- `setChainFeatureEnabled(chainId, feature, enabled)` sets a feature for a registered chain and emits
+  `ChainFeatureSet`.
+- `isChainFeatureEnabled(chainId, feature)` reads it. It is `false` for a feature the gate does not know.
+
+A chain that wants a feature asks for it offchain. A chain's admin cannot set one.
+
+## Rules
+
+A feature id is a `bytes32`, the `keccak256` of the feature's name (`ChainFeatures.sol`). The gate knows a fixed
+list of features and reverts with `UnknownChainFeature` for any other id. So a mistyped id fails, and nobody can
+set the id of a future feature before its rules exist. Each feature has its own rules (`ChainFeatureRules`):
+
+| Rule             | Meaning                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `governanceOnly` | Only the Bridgehub owner can set it. Otherwise the Bridgehub admin can too.               |
+| `oneWay`         | It can never be disabled again (`ChainFeatureIsOneWay`).                                  |
+| `sentToL2`       | Each change is also sent to the chain's own L2 Bridgehub ([below](#features-sent-to-l2)). |
+
+The gate has no owner of its own: its authorities are the Bridgehub's owner and admin.
+
+## Features
+
+| Feature                    | Id                                           | Set by | One-way                            | Sent to L2 | Stored by       |
+| -------------------------- | -------------------------------------------- | ------ | ---------------------------------- | ---------- | --------------- |
+| Interop                    | `INTEROP_FEATURE`                            | owner  | yes                                | no         | `L1MessageRoot` |
+| Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner  | no; frozen once interop is enabled | no         | the gate        |
+
+- **Interop.** The gate checks the caller and calls `L1MessageRoot.enableInterop`, which only the gate can call.
+  The message root runs the remaining checks and keeps the flag, and the L1 contracts keep reading it there
+  (`isInteropEnabled`). See {protocol-docs/interop-gating.md#enabling-interop}.
+- **Second proof system waiver.** Interop requires a chain to have permanently required its second proof system,
+  unless the chain has this waiver when interop is enabled. Once interop is enabled the waiver can no longer be
+  changed (`InteropAlreadyEnabled`), so it records how the chain was enabled.
+
+## Features sent to L2
+
+A feature that the chain's own contracts read is also sent to the chain's `L2Bridgehub` as a service transaction
+(`setChainFeatureEnabled`), where they read it with `L2Bridgehub.isChainFeatureEnabled`. A chain only ever reads its
+own features, so nothing is sent to other chains. A feature gates only what the chain itself does; a chain never has
+to know whether its peers enabled one.
+
+The gate sends through `ChainRegistrationSender.sendChainFeature`, which only the gate can call. So the set of
+contracts that may send a service transaction to a chain stays the same.
+
+The service transaction would fail on a chain whose L2 doesn't have `setChainFeatureEnabled` yet, leaving the
+feature off on L2 while L1 shows it enabled. So `sendChainFeature` reverts with `ChainFeaturesNotSupported`, and the
+feature stays unset on L1, while the chain's diamond reports an older protocol version than
+`CHAIN_FEATURES_MIN_PROTOCOL_VERSION`. Once it reports that version, the chain's L2 runs the upgrade transaction
+before any later service transaction. Setting the same value again sends it again.
+
+No feature is sent to L2 yet.
+
+## Upgrading an ecosystem to v36
+
+An ecosystem from before v36 has no gate. The v36 core upgrade deploys the gate's implementation, and its engine
+(`CoreUpgradeEngineV36`) deploys the gate's proxy under the ecosystem `ProxyAdmin` and sets it on the Bridgehub, in
+the same leg that upgrades the Bridgehub and the `L1MessageRoot`. From that leg on, `enableInterop` only takes the
+gate's call. A chain enabled before the upgrade stays enabled with nothing migrated, since the message root still
+stores the flag.
+
+## Adding a feature
+
+A feature comes with the upgrade that ships the code reading it:
+
+- its id in `ChainFeatures.sol` and its rules in `ChainFeatureGate._rules`;
+- the check in the code it gates: `L2Bridgehub.isChainFeatureEnabled` on L2, `ChainFeatureGate.isChainFeatureEnabled`
+  on L1.
+
+A feature with checks or state of its own, as interop has, gets its own branch in `setChainFeatureEnabled`.
+
+The rules are code, so a new feature takes a new implementation of the gate. The gate is not a member of the upgrade
+inventory, so no inventory row swaps it: the release that adds a feature upgrades the gate's proxy from its core
+upgrade engine, the way `CoreUpgradeEngineV36` deploys it, and holds the result in the engine's postconditions. Giving
+the gate an inventory slot takes a new `CoreUpgradeExecutor`
+(`docs/registry-driven-upgrades.md`, "Enum-indexed proxy inventories").
+
+Not everything that differs per chain is a chain feature. The interop peer whitelist is per pair of chains and set by
+the chain admin ({protocol-docs/interop-gating.md#interop-peer-whitelist}), and a chain's own one-way commitments,
+such as becoming a permanent rollup or requiring its second proof system, need no approval from the ecosystem.
