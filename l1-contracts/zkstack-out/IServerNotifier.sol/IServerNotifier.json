@@ -1,6 +1,70 @@
 [
   {
     "type": "function",
+    "name": "cancelChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "consumeChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "update",
+        "type": "tuple",
+        "internalType": "struct ChainConfigUpdate",
+        "components": [
+          {
+            "name": "l1DAValidator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "l2DACommitmentScheme",
+            "type": "uint8",
+            "internalType": "enum L2DACommitmentScheme"
+          },
+          {
+            "name": "pubdataContent",
+            "type": "uint8",
+            "internalType": "enum PubdataContent"
+          },
+          {
+            "name": "maxTxGasLimit",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "l1TxFilteringEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "largeContractsEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "migrateFromGateway",
     "inputs": [
       {
@@ -43,6 +107,117 @@
     "outputs": [
       {
         "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "scheduleChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_update",
+        "type": "tuple",
+        "internalType": "struct ChainConfigUpdate",
+        "components": [
+          {
+            "name": "l1DAValidator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "l2DACommitmentScheme",
+            "type": "uint8",
+            "internalType": "enum L2DACommitmentScheme"
+          },
+          {
+            "name": "pubdataContent",
+            "type": "uint8",
+            "internalType": "enum PubdataContent"
+          },
+          {
+            "name": "maxTxGasLimit",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "l1TxFilteringEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "largeContractsEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      },
+      {
+        "name": "_timestamp",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "scheduledChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "update",
+        "type": "tuple",
+        "internalType": "struct ChainConfigUpdate",
+        "components": [
+          {
+            "name": "l1DAValidator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "l2DACommitmentScheme",
+            "type": "uint8",
+            "internalType": "enum L2DACommitmentScheme"
+          },
+          {
+            "name": "pubdataContent",
+            "type": "uint8",
+            "internalType": "enum PubdataContent"
+          },
+          {
+            "name": "maxTxGasLimit",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "l1TxFilteringEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "largeContractsEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      },
+      {
+        "name": "timestamp",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -116,6 +291,76 @@
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "event",
+    "name": "ChainConfigUpdateCancelled",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ChainConfigUpdateScheduled",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "update",
+        "type": "tuple",
+        "indexed": false,
+        "internalType": "struct ChainConfigUpdate",
+        "components": [
+          {
+            "name": "l1DAValidator",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "l2DACommitmentScheme",
+            "type": "uint8",
+            "internalType": "enum L2DACommitmentScheme"
+          },
+          {
+            "name": "pubdataContent",
+            "type": "uint8",
+            "internalType": "enum PubdataContent"
+          },
+          {
+            "name": "maxTxGasLimit",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "l1TxFilteringEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "largeContractsEnabled",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      },
+      {
+        "name": "timestamp",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",

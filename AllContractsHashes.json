@@ -34,10 +34,10 @@
   {
     "contractName": "l1-contracts/AdminFacet",
     "evmBytecodePath": "/l1-contracts/out/Admin.sol/AdminFacet.json",
-    "evmBytecodeHash": "0x0afc832bef57e0fb78085a9dd2c73c3ae006a6c85d344cc70d4ff4b49ad57614",
-    "evmDeployedBytecodeHash": "0xd5d2e670e7f6e989cea9bf19968575f1c11d2882acf072ce0a0c68ebea6b2cd9",
-    "evmDeployedBytecodeBlakeHash": "0xc4a9d26ae23b9606957fef3405e6c3f9d2a99013bc2d2f269d3cb51e36964d93",
-    "evmDeployedBytecodeLength": 23763
+    "evmBytecodeHash": "0x86bda313d676977dce8589fe1fcb7cddf496a71307d249b0eafc3ed4e19b6bb3",
+    "evmDeployedBytecodeHash": "0x12cd213c4a9cb39845a298d3306e11ccfdc8793cc4bc0adbeae984bffa3fec21",
+    "evmDeployedBytecodeBlakeHash": "0x4baf77eb9f09eabb3873d8cf0934c7796d1aaea41da10ac0ff227cae961ac13f",
+    "evmDeployedBytecodeLength": 23840
   },
   {
     "contractName": "l1-contracts/Arrays",
@@ -214,6 +214,14 @@
     "evmDeployedBytecodeHash": "0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b",
     "evmDeployedBytecodeBlakeHash": "0x08c678e79e0390bbaad19b689868a4b4d8d524bbecd4ee5ddf6cab4c484a1393",
     "evmDeployedBytecodeLength": 31
+  },
+  {
+    "contractName": "l1-contracts/ChainConfigFacet",
+    "evmBytecodePath": "/l1-contracts/out/ChainConfig.sol/ChainConfigFacet.json",
+    "evmBytecodeHash": "0xb795b2b184192bd67737108b897f77fe33a855750bb6de5417be9547000e0320",
+    "evmDeployedBytecodeHash": "0xfb7789de99251934e5ebe856f7a9df10acab8a7a9a78e434ea0602b016fec295",
+    "evmDeployedBytecodeBlakeHash": "0x56d28a2cde40e8b4b93f8e6593da18c49ed0e138117314b47e14550a69013549",
+    "evmDeployedBytecodeLength": 4746
   },
   {
     "contractName": "l1-contracts/ChainRegistrationSender",
@@ -466,7 +474,7 @@
   {
     "contractName": "l1-contracts/GatewayCTMDeployerCTM",
     "evmBytecodePath": "/l1-contracts/out/GatewayCTMDeployerCTM.sol/GatewayCTMDeployerCTM.json",
-    "evmBytecodeHash": "0xceb581b00afb38f9c82a499f7705becf8b68ff796d834fe585d1b9fb7a05a7bd",
+    "evmBytecodeHash": "0xc2ddfd64b57db63ef89769c69e529dc30602a901d18bd0c38c6619b616eaa67e",
     "evmDeployedBytecodeHash": "0xbe935edd25ee4fc60da69e42815726aeda0dec4129411f203f5167fbffe62d12",
     "evmDeployedBytecodeBlakeHash": "0x92cd3f6c2b981a34c53ba5cdc2666f4af43589010d99d74ed44d95f63cadedd2",
     "evmDeployedBytecodeLength": 647
@@ -490,7 +498,7 @@
   {
     "contractName": "l1-contracts/GatewayCTMDeployerValidatorTimelock",
     "evmBytecodePath": "/l1-contracts/out/GatewayCTMDeployerValidatorTimelock.sol/GatewayCTMDeployerValidatorTimelock.json",
-    "evmBytecodeHash": "0x85fe77331a36aa522eb9d6d990f03ffff4bcb3c63d3db22c3780beb86709fb16",
+    "evmBytecodeHash": "0xc6d428c0f7e3921ebeb59ea3e172f80f2b4dfd0019ea1c6a411e943ee626c301",
     "evmDeployedBytecodeHash": "0xa4464ecd832d35f3e1cba539eb973e5e5d54cf0eb891f90dac2a95dcb8b558df",
     "evmDeployedBytecodeBlakeHash": "0x8047a3ee9aea3dbc0ee90614a3c0c9ead3152ff9ebc8aeb974e78f1c907d3b1a",
     "evmDeployedBytecodeLength": 137
@@ -922,10 +930,10 @@
   {
     "contractName": "l1-contracts/MultisigCommitter",
     "evmBytecodePath": "/l1-contracts/out/MultisigCommitter.sol/MultisigCommitter.json",
-    "evmBytecodeHash": "0x3bd62f9b2808d6e317654aa2cd87505e2ced9647d7b5ad82ace52582b45db79e",
-    "evmDeployedBytecodeHash": "0x8c19dc1ea05bab89750a8c5a0215b7473d9093c52c37c9738e5f237e05c21b6c",
-    "evmDeployedBytecodeBlakeHash": "0xe67fd83c9a31e64d5bf0b6d9e4d1eb97d0572cbdd052b616ca87b0adb59cb0d0",
-    "evmDeployedBytecodeLength": 17641
+    "evmBytecodeHash": "0xef57cb77dd7a6436bc3c7edbc1c10f3fc826650429353ab77ad4b204f66ce382",
+    "evmDeployedBytecodeHash": "0x8b38df8ce183bd19ff141108fe121bb3cbd54d0125f8492e1a064dffd8ba5404",
+    "evmDeployedBytecodeBlakeHash": "0xb52b80df38084f4bd5e6b8898a93caf4423f9987b840ddfb72618af0c06da829",
+    "evmDeployedBytecodeLength": 17740
   },
   {
     "contractName": "l1-contracts/ObjectAnchorLib",
@@ -1074,10 +1082,10 @@
   {
     "contractName": "l1-contracts/ServerNotifier",
     "evmBytecodePath": "/l1-contracts/out/ServerNotifier.sol/ServerNotifier.json",
-    "evmBytecodeHash": "0x5409e718e9eb7d099d29e6c58c4cbc529cd8824bb522237e879833bcadf827f9",
-    "evmDeployedBytecodeHash": "0x77b22ba16361aa3ea39fd21a93389616ac4308e1c6bda8d9e7cc23437a9b77d2",
-    "evmDeployedBytecodeBlakeHash": "0x429423d7f5bccebda966f6817185f4713964a49f1d88e0c354dbcbf53d08fbf7",
-    "evmDeployedBytecodeLength": 5225
+    "evmBytecodeHash": "0x87dddf220b94b6cdcc083808599f355f2344c6f4a62f12db96124f00cf5411f1",
+    "evmDeployedBytecodeHash": "0x9638aaa920f29187546f99d6992e61ff6e9389d0de5ddc410537b95ed7af4b35",
+    "evmDeployedBytecodeBlakeHash": "0x09aec337ac9079454262274707f0fd85c94847c99dcd7db9e2e24a15a6fa7b8b",
+    "evmDeployedBytecodeLength": 8923
   },
   {
     "contractName": "l1-contracts/ShortStrings",
@@ -1322,10 +1330,10 @@
   {
     "contractName": "l1-contracts/ValidatorTimelock",
     "evmBytecodePath": "/l1-contracts/out/ValidatorTimelock.sol/ValidatorTimelock.json",
-    "evmBytecodeHash": "0x827a288d0e6cd82312f47c3bb83456473be9193e08ab02b4caa89e98d1b73abe",
-    "evmDeployedBytecodeHash": "0xe4078a8f3ed565ed2726184474f8dc66cab8ff63d6dd000e143414ab31c60066",
-    "evmDeployedBytecodeBlakeHash": "0x51fb9f4c69ed56bd4f8c61ae2c6a2b61358e00892412d9f01e8bbb2088595ec2",
-    "evmDeployedBytecodeLength": 9496
+    "evmBytecodeHash": "0xfe842ca23882c2e578d30a638863d8bdb1e3631de714368f2319e5b81fbd7fe1",
+    "evmDeployedBytecodeHash": "0x9cdc8d1c1be4c34ebc648ef009fac568f0ddc1336edd70266d60c39a8fd8b5ea",
+    "evmDeployedBytecodeBlakeHash": "0x1078431691343ea1416fdeb0a54cdf4bf211d87be38f7609549ad4b9b0fc16be",
+    "evmDeployedBytecodeLength": 9580
   },
   {
     "contractName": "l1-contracts/ValidiumL1DAValidator",
