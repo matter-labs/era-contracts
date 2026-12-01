@@ -1,0 +1,301 @@
+# Checks that the committed generated artifacts (AllContractsHashes.json, l1-contracts/selectors,
+# l1-contracts/zkstack-out, anvil-interop chain states) match the sources. Any bytecode change
+# invalidates them and the fix is a regen + commit, so they skip on draft PRs and run once the PR is
+# ready for review. They also run on pushes to long-lived branches, which catches two PRs that were
+# each fresh on their own but stale once both merged.
+# Flow: see "CI tiers" in docs/ai-review/docs/ci-green.md.
+#
+# `pre-merge-verified` is the only job to require on a base branch: GitHub counts a skipped
+# required check as satisfied, so requiring the individual checks would let a PR whose build
+# failed merge unverified.
+name: Pre-merge checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main, "draft-*", "draft/**", "release-*", "release/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pre-merge-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Exclusion-based on purpose: an unrecognized path counts as relevant, so a new directory runs
+  # the checks rather than silently bypassing them.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      contracts: ${{ steps.filter.outputs.contracts }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether the artifacts can be affected
+        id: filter
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "contracts=true" >> "$GITHUB_OUTPUT"
+            echo "Event ${{ github.event_name }}: running every check."
+            exit 0
+          fi
+
+          # HEAD is the PR's merge commit, so HEAD^1 is the base tip.
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "Changed files:"
+          echo "$changed"
+
+          relevant=$(printf '%s\n' "$changed" | grep -vE \
+            -e '^docs/' \
+            -e '^\.vscode/' \
+            -e '^\.github/(ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)' \
+            -e '\.md$' \
+            -e '^(LICENSE-MIT|_typos\.toml|\.codespellrc|\.gitignore|CODEOWNERS)$' \
+            || true)
+
+          if [ -z "$relevant" ]; then
+            echo "contracts=false" >> "$GITHUB_OUTPUT"
+            echo "No artifact-affecting paths changed: skipping the checks."
+          else
+            echo "contracts=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The key is scoped to this run so it never collides with l1-contracts-ci's build of the same commit.
+  build-artifacts:
+    needs: [changes]
+    if: needs.changes.outputs.contracts == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    uses: ./.github/workflows/build-contract-artifacts.yaml
+    with:
+      cache-key: artifacts-l1-pre-merge-${{ github.sha }}-${{ github.run_id }}
+
+  check-hashes:
+    needs: [build-artifacts]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Restore this commit's artifacts
+        uses: ./.github/actions/restore-ci-artifacts
+        with:
+          key: ${{ needs.build-artifacts.outputs.cache-key }}
+
+      - name: Check hashes
+        run: yarn calculate-hashes:check
+
+  check-selectors:
+    needs: [build-artifacts]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Restore this commit's artifacts
+        uses: ./.github/actions/restore-ci-artifacts
+        with:
+          key: ${{ needs.build-artifacts.outputs.cache-key }}
+
+      - name: Install foundry-zksync
+        uses: ./.github/actions/install-zksync-foundry
+
+      - name: Check selectors
+        run: yarn l1 selectors --check
+
+  check-zkstack-out:
+    needs: [changes]
+    if: needs.changes.outputs.contracts == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install foundry-zksync
+        uses: ./.github/actions/install-zksync-foundry
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Build and check zkstack-out
+        working-directory: l1-contracts
+        run: |
+          rm -rf zkstack-out
+          yarn build:foundry
+
+          if [ -n "$(git status --porcelain -- zkstack-out)" ]; then
+            echo "::error::l1-contracts/zkstack-out is out of date. Run 'cd l1-contracts && yarn build:foundry' and commit the changes."
+            git --no-pager status --porcelain -- zkstack-out
+            git --no-pager diff -- zkstack-out || true
+            exit 1
+          fi
+
+  # Rebuilds the anvil-interop chain states from scratch and compares them with the committed ones.
+  state-generation-check:
+    needs: [changes]
+    if: needs.changes.outputs.contracts == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      # Must match regenerate-chain-states.yaml, which writes the committed states.
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Build da-contracts artifacts
+        run: FOUNDRY_PROFILE=anvil-interop yarn da build:foundry
+
+      - name: Build l1-contracts artifacts
+        working-directory: l1-contracts
+        run: FOUNDRY_PROFILE=anvil-interop forge build
+
+      - name: Install anvil-interop dependencies
+        working-directory: l1-contracts/test/anvil-interop
+        run: yarn install
+
+      - name: Save committed chain states
+        working-directory: l1-contracts/test/anvil-interop
+        run: cp -r chain-states chain-states-committed
+
+      - name: Generate chain state
+        working-directory: l1-contracts/test/anvil-interop
+        run: yarn ts-node setup-and-dump-state.ts
+
+      - name: Verify committed state matches generated state
+        working-directory: l1-contracts/test/anvil-interop
+        run: |
+          if ! yarn ts-node compare-chain-states.ts chain-states-committed chain-states; then
+            echo "::error::Committed chain states differ from freshly generated ones. Dispatch 'Regenerate Anvil Interop Chain States' for this PR."
+            exit 1
+          fi
+
+      - name: Cleanup
+        if: always()
+        working-directory: l1-contracts/test/anvil-interop
+        run: bash cleanup.sh
+
+  # Always reports, and tells a deliberate skip (draft PR, no artifact-affecting paths) from a skip
+  # caused by a failed producer.
+  pre-merge-verified:
+    needs: [changes, build-artifacts, check-hashes, check-selectors, check-zkstack-out, state-generation-check]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      # The draft state is read live: a re-run replays the original payload, so a run from the
+      # draft period re-run after the PR was marked ready would otherwise pass with every check skipped.
+      - name: Verify every check ran or was legitimately skipped
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CONTRACTS: ${{ needs.changes.outputs.contracts }}
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build-artifacts.result }}
+          HASHES: ${{ needs.check-hashes.result }}
+          SELECTORS: ${{ needs.check-selectors.result }}
+          ZKSTACK_OUT: ${{ needs.check-zkstack-out.result }}
+          STATE_GENERATION: ${{ needs.state-generation-check.result }}
+        run: |
+          set -uo pipefail
+
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::the changed-files gate did not succeed ($CHANGES)."
+            exit 1
+          fi
+
+          draft_now=false
+          if [ -n "${PR_NUMBER:-}" ]; then
+            if ! draft_now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .draft); then
+              echo "::warning::could not read the PR's draft state; requiring real results."
+              draft_now=false
+            fi
+          fi
+
+          expected_skip=false
+          if [ "$draft_now" = "true" ] || [ "$CONTRACTS" != "true" ]; then
+            expected_skip=true
+            echo "Draft PR or no artifact-affecting changes: the checks are expected to skip."
+          fi
+
+          status=0
+          for check in BUILD HASHES SELECTORS ZKSTACK_OUT STATE_GENERATION; do
+            result="${!check}"
+            case "$result" in
+              success)
+                echo "$check: success"
+                ;;
+              skipped)
+                if [ "$expected_skip" = "true" ]; then
+                  echo "$check: skipped (expected)"
+                else
+                  echo "::error::$check was skipped on a PR that must be verified; its producer probably failed."
+                  status=1
+                fi
+                ;;
+              *)
+                echo "::error::$check reported '$result'."
+                status=1
+                ;;
+            esac
+          done
+
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Pre-merge verification incomplete. Dispatch 'Update All Generated Artifacts' for this PR if the artifacts are just stale."
+          fi
+          exit "$status"

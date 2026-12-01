@@ -3,13 +3,33 @@
 ## Relevant files
 
 - `.github/workflows/lint.yaml` — Solidity / TS lint, codespell, typos, `cargo fmt --check`, `cargo clippy -D warnings` for `protocol-ops`.
-- `.github/workflows/l1-contracts-ci.yaml` — l1-contracts build, `check-zkstack-out`, `check-hashes`, `check-selectors`, `check-legacy-bridge-sol`.
+- `.github/workflows/l1-contracts-ci.yaml` — l1-contracts build, foundry tests, `check-legacy-bridge-sol`, coverage.
+- `.github/workflows/pre-merge-checks.yaml` — `check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check` and the `pre-merge-verified` gate. Skipped while a PR is a draft (see "CI tiers" below).
+- `.github/workflows/build-contract-artifacts.yaml` — the shared `build` job; `.github/actions/restore-ci-artifacts` reads what it saved.
 - `.github/workflows/l1-contracts-foundry-ci.yaml` — foundry test build + contract-size check.
 - `.github/workflows/anvil-interop-ci.yaml` — interop integration test, v29→v31 upgrade test, v30→v31 upgrade test.
 - `.github/workflows/l2-contracts-ci.yaml`, `system-contracts-ci.yaml` — peer projects.
 - `.github/workflows/update-hashes-on-demand.yaml` — manual workflow to push hash updates back into a PR.
+- `.github/workflows/update-generated-artifacts.yaml` — one dispatch that regenerates hashes, selectors and zkstack-out, then the chain states.
 - `recompute_hashes.sh` — one-shot rebuild + recompute + write hashes.
 - `package.json`, `l1-contracts/package.json`, `system-contracts/package.json`, `l2-contracts/package.json` — top-level scripts referenced below.
+
+## CI tiers: per-commit vs pre-merge
+
+- **Per-commit** (`l1-contracts-ci`, `system-contracts-ci`, `anvil-interop-ci`, `lint`, …): builds, tests and static
+  checks. They run on every push, drafts included.
+- **Pre-merge** (`pre-merge-checks`): the checks of committed _generated_ artifacts — `AllContractsHashes.json`,
+  `l1-contracts/selectors`, `l1-contracts/zkstack-out` and the anvil-interop chain states. Any bytecode change
+  invalidates them and the only fix is to regenerate and commit, so they **skip while the PR is a draft** and run once
+  it is marked ready for review, and on every later push while it stays ready. They also skip on PRs that touch only
+  documentation, and run on every push to `main`, `draft-*`, `draft/**` and release branches. `pre-merge-verified`
+  reports the tier's verdict and is the one check to require on a base branch.
+
+So: **iterate on a draft PR, regenerate once at the end.** Red pre-merge checks on a draft are expected. When the PR is
+done, dispatch **Update All Generated Artifacts** from the PR's base branch
+(`gh workflow run update-generated-artifacts.yaml --ref <base> -f pr_number=<N>`), then mark the PR ready for review
+and merge once `pre-merge-verified` is green. The Era genesis (`configs/genesis/era/`) is not regenerated or checked by
+CI; regenerate it with the server's `genesis_generator` when a change affects it.
 
 ## TL;DR — the order to fix things
 
@@ -24,6 +44,8 @@ CI checks form a dependency chain. Fix in this order:
 ```
 
 **Why this order matters:** every step further down consumes outputs of an earlier one. Regenerating selectors / zkstack-out / hashes on top of code that still has bugs means doing all three again after each test fix. Linting comes after tests because a real fix often shifts code around, and re-running linters on the stable post-test code is cheaper than re-running them after every test iteration. Hashes go last because they're the most expensive to regenerate and the most fragile to subsequent change.
+
+Steps 3-5 are the pre-merge tier: do them **once**, at the end, via the dispatch above.
 
 Doing steps 3-5 before step 1 is the most common time-sink.
 

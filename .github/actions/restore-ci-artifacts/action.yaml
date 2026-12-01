@@ -1,0 +1,26 @@
+name: Restore CI build artifacts
+
+description: Restores the contract build that build-contract-artifacts.yaml saved under a cache key.
+
+inputs:
+  key:
+    description: Cache key the build was saved under.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore artifacts cache
+      uses: actions/cache/restore@v4
+      with:
+        fail-on-cache-miss: true
+        key: ${{ inputs.key }}
+        path: |
+          da-contracts/cache-forge
+          da-contracts/out
+          l1-contracts/cache-forge
+          l1-contracts/out
+          l1-contracts/zkout
+          l2-contracts/cache-forge
+          l2-contracts/zkout
+          system-contracts/zkout

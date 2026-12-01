@@ -1,0 +1,91 @@
+name: Build contract artifacts
+
+# Builds da, l1, l2 and system contracts with foundry-zksync and saves the output under `cache-key`.
+# Jobs read it back with .github/actions/restore-ci-artifacts.
+on:
+  workflow_call:
+    inputs:
+      cache-key:
+        type: string
+        required: true
+      upload-artifact:
+        description: Also upload the build as the run's `build-artifacts` artifact.
+        type: boolean
+        default: false
+    outputs:
+      cache-key:
+        value: ${{ jobs.build.outputs.cache-key }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      cache-key: ${{ inputs.cache-key }}
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install foundry-zksync
+        uses: ./.github/actions/install-zksync-foundry
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Build da contracts
+        working-directory: da-contracts
+        run: yarn build:foundry
+
+      - name: Build l1 contracts
+        working-directory: l1-contracts
+        run: yarn build:foundry
+
+      - name: Build l2 contracts
+        working-directory: l2-contracts
+        run: yarn build:foundry
+
+      - name: Build system contracts
+        working-directory: system-contracts
+        run: |
+          yarn install
+          yarn build:foundry
+
+      - name: Create cache
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ inputs.cache-key }}
+          path: |
+            da-contracts/cache-forge
+            da-contracts/out
+            l1-contracts/cache-forge
+            l1-contracts/out
+            l1-contracts/zkout
+            l2-contracts/cache-forge
+            l2-contracts/zkout
+            system-contracts/zkout
+
+      - name: Upload artifacts for download
+        if: inputs.upload-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifacts
+          path: |
+            da-contracts/cache-forge
+            da-contracts/out
+            l1-contracts/cache-forge
+            l1-contracts/out
+            l1-contracts/zkout
+            l2-contracts/cache-forge
+            l2-contracts/zkout
+            system-contracts/zkout
