@@ -49,6 +49,8 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IChainConfig
+    // The only state-changing external call goes to the CTM's ServerNotifier, which does not call back.
+    // slither-disable-next-line reentrancy-no-eth
     function applyChainConfigUpdate(
         address // _chainAddress (unused in this specific implementation)
     ) external onlyAdminOrChainTypeManagerOrValidatorTimelock onlySettlementLayer notPriorityMode {

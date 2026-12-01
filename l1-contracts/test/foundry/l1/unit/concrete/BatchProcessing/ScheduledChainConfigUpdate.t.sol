@@ -493,8 +493,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     /// @dev The CTM stub maps every chain ID to this chain. Here the next ID maps to another chain, so the
-    /// notifier must validate on, and accept the consume from, the chain of the ID it is given.
-    function test_notifierUsesTheChainOfTheGivenChainId() public {
+    /// notifier must accept the consume only from the chain of the ID it is given.
+    function test_consumeOnlyByTheChainOfTheGivenChainId() public {
         uint256 otherChainId = chainId + 1;
         address otherChain = makeAddr("otherChain");
         vm.mockCall(
@@ -503,8 +503,6 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
             abi.encode(otherChain)
         );
         ChainConfigUpdate memory update = _changingUpdate();
-
-        vm.expectCall(address(chainConfig), abi.encodeCall(IChainConfig.validateChainConfigUpdate, (update)));
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
@@ -517,6 +515,49 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.consumeChainConfigUpdate(otherChainId);
 
         _assertPending(update, block.timestamp);
+    }
+
+    /// @dev Schedules for an ID the CTM maps to another chain and admin, so the notifier must check the admin,
+    /// validate on the chain and store the update under the ID it is given. The other chain is a mock: only
+    /// that its `validateChainConfigUpdate` is called matters here.
+    function test_scheduleForAnotherChainId() public {
+        uint256 otherChainId = chainId + 1;
+        address otherChain = makeAddr("otherChain");
+        address otherAdmin = makeAddr("otherAdmin");
+        address admin = getters.getAdmin();
+        address chainTypeManager = getters.getChainTypeManager();
+        vm.mockCall(
+            chainTypeManager,
+            abi.encodeCall(IChainTypeManager.getZKChain, (otherChainId)),
+            abi.encode(otherChain)
+        );
+        vm.mockCall(
+            chainTypeManager,
+            abi.encodeCall(IChainTypeManager.getChainAdmin, (otherChainId)),
+            abi.encode(otherAdmin)
+        );
+        // Code at the address lets the call pass Solidity's extcodesize check and reach the mock.
+        vm.etch(otherChain, hex"00");
+        vm.mockCall(otherChain, abi.encodeWithSelector(IChainConfig.validateChainConfigUpdate.selector), "");
+        ChainConfigUpdate memory update = _changingUpdate();
+        uint256 timestamp = block.timestamp + DELAY;
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, admin));
+        serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
+
+        vm.expectCall(otherChain, abi.encodeCall(IChainConfig.validateChainConfigUpdate, (update)));
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateScheduled(otherChainId, update, timestamp);
+        vm.prank(otherAdmin);
+        serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
+
+        (ChainConfigUpdate memory pending, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(
+            otherChainId
+        );
+        assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(update)));
+        assertEq(pendingTimestamp, timestamp);
+        _assertNoPending();
     }
 
     function testFuzz_RevertWhen_applyBeforeTheTimestamp(uint256 _delay, uint256 _elapsed) public {
