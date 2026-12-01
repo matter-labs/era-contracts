@@ -13,8 +13,11 @@ docs/ai-review/
     └── ...
 
 .claude/skills/         ← reusable AI-agent workflows (Claude Code auto-discovers)
+├── ai-review/          ← /ai-review: fresh-context review of a change or PR
 ├── v31-calldata-review/SKILL.md
 └── regenerate-v31-stage-calldata/SKILL.md
+.agents/skills/
+└── ai-review           → symlink to the same skill, for Codex ($ai-review)
 ```
 
 The rules are the following:

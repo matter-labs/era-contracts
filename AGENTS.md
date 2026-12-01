@@ -1,5 +1,16 @@
 # General guidelines
 
+## Public repository
+
+This repo is public. Keep details that exist only in private repositories out of files, commit messages and PR text: names, branches, commit SHAs, PR numbers and implementation notes. Refer to the server by protocol version.
+
+## Era (EraVM) has its own release line from v34
+
+From v34 onward, Era chains and the Era CTM run different contract versions from the ZKsync OS (Atlas) releases on
+`draft/v0.<minor>.0`: the same protocol version means different contracts on the two lines. The Era line lives on
+`draft-v34-era-only` and `draft/v0.<minor>.0-era`. Don't port a change between the lines by version number; check
+the contracts on the target line.
+
 ## NEVER kill Anvil processes globally
 
 **THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
@@ -13,7 +24,10 @@ Instead, use the `cleanup.sh` script in the anvil-interop directory, which targe
 1. Avoid using magic numbers. Most constant numbers especially for system params / well known chain ids must be represented as a constant.
 2. All constants should be placed in the dedicated file (e.g. `common/Config.sol` in `l1-contracts`, `Constants.sol` in `system-contracts`, etc). if you do not know where to put the constant to, please closely analyze the corresponding project. If this file can not be found, please create one.
 3. Function parameters must be prefixed with `_` (e.g. `_value`, `_owner`). This convention applies to all functions across all contracts.
-4. All L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. However, at the moment none of these actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
+4. Always use `{ }` for `if` blocks — never inline the body (`if (cond) revert X();` is forbidden; write `if (cond) { revert X(); }`). The same applies to `for`/`while` bodies.
+5. Declare custom errors in the dedicated error file for the component, never inside contracts or interfaces.
+6. Never write doc comments (`///` natspec) for custom errors — error files contain only the `// 0x<selector>` lines maintained by the errors lint. Put any rationale at the revert site instead. When a new file with errors is added, it MUST be registered in the errors lint (`CONTRACTS_DIRECTORIES` in `l1-contracts/scripts/errors-lint.ts`) and `yarn errors-lint --fix` must be run.
+7. All L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. However, at the moment none of these actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
 
 ## ⚠️ CRITICAL SOLIDITY CODE RULES ⚠️
 
@@ -54,6 +68,16 @@ address result = _tryAddress(target, "someFunction()");
 - These patterns make debugging extremely difficult
 - They mask initialization issues and timing problems
 - The codebase should fail fast and clearly, not silently return defaults
+
+**SCOPE:**
+
+- The rule stops our own code from hiding failures of our own contracts and scripts.
+- It does not forbid protocol code that probes arbitrary third-party contracts where "unsupported"
+  is a valid, specified answer (for example a base token without `name()`/`symbol()` or one
+  returning `bytes32`, where a typed call would make the chain impossible to create or upgrade).
+- Never remove or rewrite an existing try/catch or `staticcall` in protocol contracts to satisfy
+  this rule, because that changes protocol behaviour; raise it with the PR owner.
+- A new use needs the owner's approval and a comment naming the "unsupported" answer it handles.
 
 ### NEVER Override Storage Slots in Tests
 
@@ -105,6 +129,37 @@ const contract = new Contract(addr, someAbi, provider);
 - ONLY contracts deployed on L1 should have immutables. Contracts on L2 are deployed within zksync os environment and so and so DO NOT SUPPORT CONSTRUCTORS ALL (and so no immutable can be set). It is important that the `*Base` contracts that the L2 contracts inherit from dont have immutables or constructors too.
 - If you want to add an immutable for L1, always double check whether it is possible to deterministically obtain from other contracts.
 - If there is variable that can be an immutable on L1, but we need a similar field on L2, a common pattern is to create a method in the base contract that can be inherited by both. On L2 it can be either a constant (esp if it is an L2 built-in contract address) or a storage variable that must be initialized within during the genesis. For example, look how `initL2` functions are used.
+
+## Documentation and Comments
+
+AI-generated code tends to over-explain: huge doc comments that restate the protocol, repeat themselves, and carry a high noise-to-signal ratio. The rules below exist to keep every piece of information described **exactly once**, in the right place.
+
+### Single source of truth: `docs/`
+
+- The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `docs/`.
+- Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{docs/<path>.md}` instead of restating it.
+- When adding a feature whose design/motivation is not yet in `docs/`, add it there — do not write it into contract comments instead.
+
+### Doc comments (natspec)
+
+- Contract and function doc comments consist of a `@notice` with a high-level summary plus `@param` descriptions (and `@return` where useful). That's it.
+- Anything inherited from an interface **MUST** use `/// @inheritdoc` — never copy the interface docs into the implementation.
+- `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `docs/` or in the function's own `@notice`.
+
+### Never re-describe a function at its call sites
+
+A very common AI failure mode: the behavior of a new function `X` gets described not only in `X`'s own doc comment, but again in the doc comments of every function that calls `X`, and again inline right where the call happens.
+
+- Describe what a function does **only** in its own doc comment. At call sites, rely on the reader following the call to the definition and reading the docs there.
+- A call-site comment is justified only for a genuine local gotcha (e.g., ordering constraints with surrounding code, a surprising argument choice) — not for what the callee does.
+
+### Never explain the language
+
+Do not write comments that explain how Solidity works, or that preempt a misreading of a line that reads correctly on its own. Typical offenders: "this is a memory reference, so the write is visible to the caller", "this is a no-op when the value is already set", "note that this loop is bounded". Reviewers know the language; these comments only add bulk. Comment the protocol decision or the local gotcha, not the mechanics of the statement in front of you.
+
+### SDKs, tests, scripts
+
+- Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `docs/` for protocol context instead of restating it in comments.
 
 ## Updating test_infra Git Dependencies (Bootloader Tests)
 
@@ -204,9 +259,10 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 - **Feature lines.** Owners of feature branches (e.g. `draft-v34-era-only`) merge the dev integration into their branch
   (no force-push) and regenerate derived files. The feature becomes the checkout through its own server PR, which adds
   the server support, refreshes the prebuilts and moves the pin together.
-- **Example (2026-09).** zksync-era-private #138 validated v0.33.0 at `4b4bdcaa2` (base cut from `3c96bae48`); the first
-  `era-validated` tag has not been created yet. #151 pinned `draft-v34-era-only` and therefore depended on server #108
-  (contracts #2451 "require both Boojum and Airbender proofs"), which is what the rules above avoid.
+- **Example (2026-09).** The v0.33.0 validation PR passed on a base cut from the last server commit before the
+  force-fail integration; no `era-validated` tag exists yet. A later server PR that pinned `draft-v34-era-only`
+  therefore depended on unmerged server support for contracts #2451 ("require both Boojum and Airbender proofs"),
+  which is what the rules above avoid.
 - A bootloader change needs a minor bump: patch upgrades cannot set the bootloader.
 
 ## Executing Stage and Testnet Upgrades
@@ -409,7 +465,7 @@ npx ts-node setup-and-dump-state.ts
    ```bash
    cd l1-contracts
    forge build
-   yarn copy-to-zkstack-out.ts
+   yarn copy-to-zkstack-out
    cd ..
    yarn prettier:fix  # Required to add trailing newlines to JSON files
    ```
@@ -425,9 +481,79 @@ npx ts-node setup-and-dump-state.ts
 
    Then commit the updated `selectors` file.
 
+6. **Stale compilation cache**: after large batches of file restores/deletions, forge's incremental cache can go inconsistent (e.g. a deployer's embedded `type(X).creationCode` differing from X's own artifact). Run `rm -rf cache out` (or `forge clean`) and rebuild before chasing phantom failures, and always clean-build before hash checks.
+
+## Order of Work
+
+Two rules decide when to run what. The whole-repo gates run **once**, after the source is final.
+Generated artifacts are regenerated **last of all**.
+
+### While you are working
+
+Your loop is compile plus the tests covering what you touched, and nothing else:
+
+```bash
+cd l1-contracts && forge build
+```
+
+```bash
+cd l1-contracts && forge test --match-path 'test/foundry/l1/unit/concrete/Upgrades/**' --threads 1 --ffi
+```
+
+Do **not** run `yarn lint:sol`, `yarn lint:ts`, `yarn prettier:fix`, `yarn errors-lint` or the full
+`yarn test:foundry` after each edit. They walk the whole repository, cost far more than the edit that
+triggered them, and rewrite files you never touched — which turns into merge conflicts on lines
+nobody changed when several branches or worktrees land on one base. To check your own formatting
+mid-flight, scope it to the files you changed:
+
+```bash
+npx prettier --write path/to/Changed.sol
+```
+
+```bash
+cd l1-contracts && npx solhint path/to/Changed.sol
+```
+
+### Once, when the source is final
+
+Each step once, in this order:
+
+1. Make the tree compile — contracts, deploy scripts, tests, TypeScript.
+2. `cd l1-contracts && yarn test:foundry` (and `cd system-contracts && yarn test:foundry` if you touched system contracts or the bootloader) — the whole suite, green.
+3. `cd l1-contracts && yarn errors-lint --fix` — **only if** an error declaration was added or removed.
+4. `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` from the repository root.
+5. Commit.
+6. Only then, regenerate artifacts.
+
+Tests come before formatting, never after. Formatting cannot break a test, so a green suite stays
+green; the reverse order makes you re-run the suite after every fix-up. `yarn lint:sol --fix` is
+not only formatting: solhint's fixer rewrites code. It must be a no-op on `.sol` files at step 4;
+if it changes one, review the change, then run `forge build` and the tests covering that file again
+before committing.
+
+### Subagents and parallel branches
+
+When work is split across subagents or worktrees, the agent making the edits runs steps 1 and 2 and
+scopes any formatting to its own changed files. Whoever merges runs steps 3 and 4 once, over the
+merged tree. Three agents each formatting the whole repository produces three formatting diffs to
+reconcile and no extra safety.
+
+### Regenerate artifacts LAST — after every source change is final
+
+Every generated artifact (`AllContractsHashes.json`, `zkstack-out/`, `selectors`,
+`test/anvil-interop/chain-states/`, `configs/genesis/era/`) is a function of the contract sources. A
+one-line contract edit invalidates all of them, and a full regeneration takes tens of minutes.
+Regenerating early therefore guarantees doing it again.
+
+They also depend on each other, so the order within regeneration matters: hashes
+(`update-hashes-on-demand`, CI is its only oracle), then the Era genesis, then the anvil-interop chain
+states (chain creation reads the genesis root).
+
 ## Before Pushing Changes
 
-**ALWAYS run linting and formatting before pushing to ensure CI passes:**
+Push only from a state that has been through **Order of Work** above: the full suite green, then one
+lint and format pass, then the commit. Re-running those gates per edit does not make CI more likely
+to pass; it only makes the work slower.
 
 ### Running Linting and Formatting
 
@@ -446,10 +572,12 @@ yarn prettier:fix
 
 ### Pre-Push Checklist
 
-1. **Run linting fixes**: `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix`
-2. **Run foundry tests**: `cd l1-contracts && yarn test:foundry`
-3. **Verify no uncommitted changes**: `git status`
-4. **Commit and push**: Only after all checks pass
+1. **Run foundry tests**: `cd l1-contracts && yarn test:foundry`
+2. **Run the errors lint**, only if an error declaration changed: `cd l1-contracts && yarn errors-lint --fix`
+3. **Run linting fixes**, one pass: `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` (a `.sol` change by `lint:sol --fix` means re-testing, see Order of Work)
+4. **Review what you're about to push** when it addresses review comments or changes behavior: run `/ai-review` (Codex: `$ai-review`). Fix what it confirms. After two rounds, leave anything still open to a human.
+5. **Verify no uncommitted changes**: `git status`
+6. **Commit and push**: only after all checks pass
 
 ### Common Linting Issues
 
@@ -462,11 +590,23 @@ yarn prettier:fix
 
 Whenever an agent makes changes in a PR, it **MUST** update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent **MUST** follow that same style and tone when updating it.
 
+## Linear Review Queue
+
+PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's issues that carry the `era-contracts PR` label. When the task an agent works on is a PR in this repo, the agent **MUST** make sure the PR is in that queue:
+
+- If the task already has a Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
+- If it has none, create one in the Protocol (EVM) team with that label.
+- Link the PR on the ticket.
+
+An agent without Linear access **MUST** say so in its report instead of skipping this silently.
+
 ## Git Best Practices
 
 ### Pushing and Creating PRs
 
-Agents do **not** have push access to the main repository. Always push to a **fork** and create PRs from there. Do not attempt to push directly to `matter-labs/era-contracts`.
+If the credentials you run with have push access to `matter-labs/era-contracts`, push your branch there and open the PR from it. Otherwise, push to a **fork** and open the PR from the fork.
+
+Either way, push only to your own feature branch: never push directly to `main`, `draft/*`, `draft-*` or release branches; changes to them go through a PR.
 
 ### Never Force Push
 
