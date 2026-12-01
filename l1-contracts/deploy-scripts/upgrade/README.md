@@ -1,5 +1,22 @@
 # Upgrade Scripts
 
+## Starting a new Era release
+
+The Era line has no `yarn new-release`. On the new `draft/v0.<minor>.0-era` branch, cut from the previous release's
+branch, a "start the release" PR:
+
+1. Bumps `configs/genesis/era/latest.{json,toml}` to `0.<minor>.0`. When the server gates nothing on the new minor, the
+   genesis root and commitments stay the same; otherwise regenerate them with the server's `genesis_generator` from CI
+   Linux artifacts.
+2. Moves the local upgrade fixture (`upgrade-envs/v0.31.0-interopB/foundry-upgrade.toml`) to one minor above the
+   genesis.
+3. Renames `test/anvil-interop/chain-states/<previous version>` to the new version, then dispatches
+   "Regenerate Anvil Interop Chain States" for the PR.
+
+The release's upgrade script (`v<minor>-era/`) and its `upgrade-envs/v0.<minor>.0-era/` inputs come with the
+features. The previous release keeps being prepared from its own branch: its scripts read the new version from the
+genesis.
+
 ## Preparing the scripts for a new upgrade
 
 You can use the latest `EcosystemUpgrade_v**` script as a starting point. As a rule of thumb, all contracts that were changed in the release branch should be upgraded. In case the compiler version or compilation configuration has changed, all contracts have to be upgraded, as the bytecodehashes will change for these contract. In general, deployed contracts should reflect the latest changes to contracts in the repository.
