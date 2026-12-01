@@ -32,9 +32,10 @@ transaction that set its version for a matching `NewProtocolVersion` event from 
 intermediate versions before tagging them by hand. Run the commands from the transaction list's directory in the source
 checkout. The preview shows the full SHA of the last commit that changed the list or one of its Safe bundle files. If
 that commit brought in the list from another branch, review the producing commit on that branch. Paste the reviewed
-SHA into the tag block. It checks that the inputs are tracked and unchanged and compares their SHA-256 digests with
-the files used to render the runbook and the files in the reviewed commit. On a later environment, the existing tag
-prevents another push.
+SHA into the tag block. It checks that the inputs are tracked and unchanged, that the reviewed commit is the last to
+change them in its own history, and that their SHA-256 digests match the files used to render the runbook and the files
+in the reviewed commit. On a later environment, the existing tag prevents another push; the runbook says how to tell
+that from a failed push.
 
 Push the `zip-<n>` tag when governance proposal ZIP-`n` is submitted, on the commit that produced its calldata. Every tag
 is pushed by hand, after the go-ahead from the release owner.

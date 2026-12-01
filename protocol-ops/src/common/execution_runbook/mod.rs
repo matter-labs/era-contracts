@@ -52,6 +52,8 @@ pub struct Runbook {
     pub source_digests: BTreeMap<String, String>,
     /// The source lies in the runbook's own directory.
     pub source_in_same_dir: bool,
+    /// The source's path in the git checkout it lies in, if any.
+    pub source_checkout_path: Option<String>,
     pub chain_id: u64,
     /// Environment name, when known (used as `the <env> owner`).
     pub env: Option<String>,

@@ -22,7 +22,10 @@ fn release_tag_preview_uses_the_source_checkout_with_external_output() {
     assert!(result.status.success(), "{result:?}");
 
     let runbook = fs::read_to_string(out).unwrap();
-    assert!(runbook.contains("In your era-contracts checkout, start in the directory containing"));
+    assert!(runbook.contains(
+        "In your era-contracts checkout, start in the directory containing \
+         [`l1-contracts/upgrade-envs/v0.31.0-interopB/output/mainnet/transaction-simulator.json`]("
+    ));
     let preview = runbook
         .lines()
         .find(|line| line.starts_with("git --no-replace-objects --literal-pathspecs log"))

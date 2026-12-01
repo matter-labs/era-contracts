@@ -578,13 +578,15 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
 (
   set -euo pipefail
   export GIT_NO_REPLACE_OBJECTS=1
-  test "$(git rev-parse --verify --end-of-options "$release_commit^{{commit}}")" = "$release_commit"
+  test "$(git rev-parse --verify --end-of-options "$release_commit^{{commit}}")" = "$release_commit" ||
+    {{ echo 'Paste the full SHA of the reviewed commit' >&2; exit 1; }}
+  test "$(git --literal-pathspecs log -1 --format=%H "$release_commit" -- {paths})" = "$release_commit" ||
+    {{ echo 'Paste the commit that last changed the runbook inputs, not a later one' >&2; exit 1; }}
   git --literal-pathspecs ls-files --error-unmatch -- {paths} >/dev/null
-  git --literal-pathspecs diff --quiet HEAD -- {paths}
+  git --literal-pathspecs diff --quiet HEAD -- {paths} ||
+    {{ echo 'Commit or discard the changes to the runbook inputs first' >&2; exit 1; }}
   verify_source() {{
-    test -f "$1" && test ! -L "$1" &&
-      [[ "$(git --literal-pathspecs ls-tree "$release_commit" -- "$1")" == 100???' blob '* ]] &&
-      test "$(shasum -a 256 < "$1")" = "$2  -" &&
+    test "$(shasum -a 256 < "$1")" = "$2  -" &&
       test "$(git cat-file blob "$release_commit:$1" | shasum -a 256)" = "$2  -" || {{
         printf 'Runbook input does not match the checkout and reviewed commit: %s\n' "$1" >&2
         return 1
@@ -651,10 +653,20 @@ fn release_tag_block(runbook: &Runbook) -> Option<String> {
          review the producing commit on that branch. Paste the full SHA of the commit you \
          reviewed below. Run the block in Bash with `shasum` available. It requires the tracked \
          inputs and the reviewed commit to match the files used to render this runbook. A pushed \
-         tag is never moved.\n\n```bash\n{}\n```",
+         tag is never moved.\n\n```bash\n{}\n```\n\n\
+         If `git tag` stops with `already exists`, run `git ls-remote origin refs/tags/<tag>`. \
+         When it lists the tag, a later environment is running this release: there is nothing to \
+         do. When it prints nothing, an earlier push failed: check that \
+         `git rev-parse <tag>^{{commit}}` prints the reviewed SHA, then run \
+         `git push origin refs/tags/<tag>`.",
         runbook.txs.len(),
         listed.join(" and "),
-        code(runbook.source_link.trim_start_matches("./")),
+        code(
+            runbook
+                .source_checkout_path
+                .as_deref()
+                .unwrap_or(runbook.source_link.trim_start_matches("./"))
+        ),
         runbook.source_link,
         network_name(runbook.chain_id),
         show.join("\n"),

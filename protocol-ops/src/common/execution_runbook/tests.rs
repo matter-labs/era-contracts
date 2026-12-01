@@ -736,7 +736,11 @@ fn version_upgrades_end_with_the_release_tag_step() {
          git --no-replace-objects --literal-pathspecs log -1 --format='%H %s' -- ./emergency-upgrade-board.json\n```"
     ));
     assert!(markdown.contains("git tag -a v0.33.0 -m v0.33.0 \"$release_commit\""));
-    assert!(markdown.ends_with(")\n```\n"));
+    assert!(markdown.contains(
+        "  exit \"$tag_status\"\n)\n```\n\nIf `git tag` stops with `already exists`, run \
+         `git ls-remote origin refs/tags/<tag>`."
+    ));
+    assert!(markdown.ends_with("then run `git push origin refs/tags/<tag>`.\n"));
     assert!(markdown.find("tag the release").unwrap() > markdown.rfind("</details>").unwrap());
 }
 
@@ -1086,10 +1090,15 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
     let expected = run("git", &["rev-parse", "HEAD"]);
     write(&bundles.join("01_a.safe.json"), "{}");
     commit("a file the pattern 01_[a] matches");
+    let later_commit = run("git", &["rev-parse", "HEAD"]);
 
     let out = dir.path().join("share/EXECUTE.md");
     let options = tag_options([CTM]);
     let markdown = render(&load(&bundles, &out, &options).unwrap());
+    assert!(markdown.contains(
+        "start in the directory containing \
+         [`sim-inputs/manifest.json`](../checkout/sim-inputs/manifest.json)."
+    ));
     let show = markdown
         .lines()
         .find(|line| {
@@ -1099,7 +1108,7 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         })
         .unwrap();
     let script = markdown.rsplit_once("```bash\n").unwrap().1;
-    let script = script.strip_suffix("```\n").unwrap();
+    let script = script.split_once("```\n").unwrap().0;
     let execute = |script: &str| {
         std::process::Command::new("bash")
             .args(["-c", script])
@@ -1116,17 +1125,30 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
     let with_commit =
         |sha: &str| script.replace("<paste the full reviewed commit SHA>", sha.trim());
 
+    let refused = |script: &str, message: &str| {
+        let result = execute(script);
+        assert!(!result.status.success(), "{message}");
+        String::from_utf8(result.stderr).unwrap()
+    };
+
     let tag = with_commit(&expected);
     write(&bundles.join("02_b.safe.json"), &calldata(3));
-    assert!(!execute(&tag).status.success(), "dirty source");
+    assert_eq!(
+        refused(&tag, "dirty source"),
+        "Commit or discard the changes to the runbook inputs first\n"
+    );
     commit("different calldata");
     assert!(!execute(&tag).status.success(), "stale runbook");
     write(&bundles.join("02_b.safe.json"), &calldata(2));
     assert!(!execute(&tag).status.success(), "input differs from HEAD");
     commit("restore calldata after preview");
-    assert!(
-        !execute(&with_commit(&expected[..12])).status.success(),
-        "abbreviated SHA"
+    assert_eq!(
+        refused(&with_commit(&expected[..12]), "abbreviated SHA"),
+        "Paste the full SHA of the reviewed commit\n"
+    );
+    assert_eq!(
+        refused(&with_commit(&later_commit), "later commit, same inputs"),
+        "Paste the commit that last changed the runbook inputs, not a later one\n"
     );
     assert!(
         !execute(&with_commit(&old_commit)).status.success(),
@@ -1152,6 +1174,34 @@ fn tag_commands_find_the_last_change_to_the_files_read() {
         run("git", &["rev-parse", "refs/tags/v0.34.1^{commit}"]),
         expected
     );
+    assert_eq!(
+        run(
+            "git",
+            &[
+                "--git-dir=../remote",
+                "rev-parse",
+                "refs/tags/v0.34.1^{commit}"
+            ]
+        ),
+        expected
+    );
+
+    // A failed push leaves the local tag: a rerun stops at it, and the step says how to push it.
+    run("git", &["tag", "-d", "v0.34.1"]);
+    run("git", &["--git-dir=../remote", "tag", "-d", "v0.34.1"]);
+    run("git", &["remote", "set-url", "origin", "../missing"]);
+    refused(&tag, "failed push");
+    assert_eq!(
+        run("git", &["rev-parse", "refs/tags/v0.34.1^{commit}"]),
+        expected
+    );
+    run("git", &["remote", "set-url", "origin", "../remote"]);
+    assert!(refused(&tag, "rerun").contains("already exists"));
+    assert_eq!(
+        run("git", &["ls-remote", "origin", "refs/tags/v0.34.1"]),
+        ""
+    );
+    run("git", &["push", "origin", "refs/tags/v0.34.1"]);
     assert_eq!(
         run(
             "git",
