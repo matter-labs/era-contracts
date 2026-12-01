@@ -18,6 +18,11 @@ library ProtocolVersionFeatures {
     /// @dev The CTM, its ValidatorTimelock and its ServerNotifier upgrade chains only through committed transitions.
     uint32 internal constant CTM_COMMITTED_TRANSITIONS_ONLY = 36;
 
+    /// @dev The chain keeps no state or message format older than the L1 code of this line reads, so a core upgrade
+    ///      can swap that code in under it.
+    ///      See {docs/registry-driven-upgrades.md#preconditions-checked-against-live-state}.
+    uint32 internal constant CHAIN_ON_CURRENT_L1_FORMATS = 33;
+
     /// @notice Whether contracts on `_protocolVersion` have `_feature`.
     /// @param _protocolVersion A packed protocol version, as the CTM and the chains report it.
     /// @param _feature One of the constants above.
