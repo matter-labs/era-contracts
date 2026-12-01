@@ -1,5 +1,9 @@
 # General guidelines
 
+## Public repository
+
+This repo is public. Keep details that exist only in private repositories out of files, commit messages and PR text: names, branches, commit SHAs, PR numbers and implementation notes. Refer to the server by protocol version.
+
 ## NEVER kill Anvil processes globally
 
 **THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
@@ -112,17 +116,18 @@ const contract = new Contract(addr, someAbi, provider);
 
 AI-generated code tends to over-explain: huge doc comments that restate the protocol, repeat themselves, and carry a high noise-to-signal ratio. The rules below exist to keep every piece of information described **exactly once**, in the right place.
 
-### Single source of truth: `protocol-docs/`
+### Single source of truth: `docs/`
 
-- The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `protocol-docs/`.
-- Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{protocol-docs/<path>.md}` instead of restating it.
-- When adding a feature whose design/motivation is not yet in `protocol-docs/`, add it there — do not write it into contract comments instead.
+- The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `docs/`.
+- Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{docs/<path>.md}` instead of restating it.
+- `{protocol-docs/<path>.md}` is the same pointer under the folder's old name and resolves to `docs/` too. Leave it as is in contract sources: rewriting a comment changes the contract's metadata hash, and so its bytecode.
+- When adding a feature whose design/motivation is not yet in `docs/`, add it there — do not write it into contract comments instead.
 
 ### Doc comments (natspec)
 
 - Contract and function doc comments consist of a `@notice` with a high-level summary plus `@param` descriptions (and `@return` where useful). That's it.
 - Anything inherited from an interface **MUST** use `/// @inheritdoc` — never copy the interface docs into the implementation.
-- `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `protocol-docs/` or in the function's own `@notice`.
+- `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `docs/` or in the function's own `@notice`.
 
 ### Never re-describe a function at its call sites
 
@@ -137,7 +142,7 @@ Do not write comments that explain how Solidity works, or that preempt a misread
 
 ### SDKs, tests, scripts
 
-- Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `protocol-docs/` for protocol context instead of restating it in comments.
+- Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `docs/` for protocol context instead of restating it in comments.
 
 ## Protocol Versions That Ship Out of Order (Server Side)
 
@@ -163,7 +168,7 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
   - regenerate `AllContractsHashes.json` (CI), then the Era genesis from the CI Linux build artifacts with the server
     repo's `genesis_generator` (no workflow does this step), then the anvil chain states. On merge conflicts in derived
     files, regenerate them instead of picking either side.
-- **Server mapping.** Write down the intended protocol → VM → prebuilt mapping and check it in tests.
+- **Server mapping.** Define the intended protocol → VM → prebuilt mapping in code and check it in tests.
   - Add the deployment candidate's bootloaders as a new prebuilt folder built from its CI Linux artifacts (macOS zksolc
     output differs), with the source commit in the folder's `commit` file. Never change a folder older versions use.
   - Move the old meaning up one version by reviewing each gate of the old version by what it does (state keeper,
@@ -187,9 +192,10 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 - **Feature lines.** Owners of feature branches (e.g. `draft-v34-era-only`) merge the dev integration into their branch
   (no force-push) and regenerate derived files. The feature becomes the checkout through its own server PR, which adds
   the server support, refreshes the prebuilts and moves the pin together.
-- **Example (2026-09).** zksync-era-private #138 validated v0.33.0 at `4b4bdcaa2` (base cut from `3c96bae48`); the first
-  `era-validated` tag has not been created yet. #151 pinned `draft-v34-era-only` and therefore depended on server #108
-  (contracts #2451 "require both Boojum and Airbender proofs"), which is what the rules above avoid.
+- **Example (2026-09).** The v0.33.0 validation PR passed on a base cut from the last server commit before the
+  force-fail integration; no `era-validated` tag exists yet. A later server PR that pinned `draft-v34-era-only`
+  therefore depended on unmerged server support for contracts #2451 ("require both Boojum and Airbender proofs"),
+  which is what the rules above avoid.
 - A bootloader change needs a minor bump: patch upgrades cannot set the bootloader.
 
 ## Executing Stage and Testnet Upgrades
@@ -371,14 +377,7 @@ ANVIL_INTEROP_FRESH_DEPLOY=1 yarn test:hardhat:interop
 ANVIL_INTEROP_KEEP_CHAINS=1 yarn test:hardhat:interop
 ```
 
-After modifying mock system contracts (e.g., `MockL2ToL1Messenger`, `MockMintBaseTokenHook`), regenerate chain states:
-
-```bash
-cd l1-contracts
-forge build
-cd test/anvil-interop
-npx ts-node setup-and-dump-state.ts
-```
+After modifying mock system contracts (e.g., `MockL2ToL1Messenger`, `MockMintBaseTokenHook`), the committed chain states are stale: test locally with `ANVIL_INTEROP_FRESH_DEPLOY=1`, and regenerate them with the **Update All Generated Artifacts** dispatch before merge, not locally (see "Generated Artifacts and Draft-PR CI Policy" below).
 
 ### Common Issues
 
@@ -388,19 +387,19 @@ npx ts-node setup-and-dump-state.ts
 
 3. **L1-context vs L2-context tests**: Tests in `l2-tests-in-l1-context` run L2 logic in an L1 environment. Some L2 system contract features may not work as expected in these tests, so assertions should account for this limitation.
 
-4. **zkstack-out artifacts out of date**: If CI fails with "l1-contracts/zkstack-out is out of date", you need to regenerate the compiled artifacts. This happens when you modify interface files (e.g., adding events, functions). Run:
+4. **zkstack-out artifacts out of date**: If CI fails with "l1-contracts/zkstack-out is out of date", the compiled artifacts need regenerating. This happens when you modify interface files (e.g., adding events, functions). Unlike the other generated artifacts, commit it together with the contract change that moved it, drafts included: it is ABI-only, and the per-commit `protocol-ops-clippy` job compiles against the committed copy (see "Generated Artifacts and Draft-PR CI Policy" below). `yarn l1 build:foundry` already rewrites it; the manual equivalent is:
 
    ```bash
    cd l1-contracts
    forge build
-   yarn copy-to-zkstack-out.ts
+   yarn copy-to-zkstack-out
    cd ..
    yarn prettier:fix  # Required to add trailing newlines to JSON files
    ```
 
    Then commit the updated JSON files in `zkstack-out/`.
 
-5. **Selectors out of date**: If CI fails with selectors check, regenerate them:
+5. **Selectors out of date**: If CI fails with selectors check, ignore it on a draft PR (see "Generated Artifacts and Draft-PR CI Policy" below), and when preparing for merge prefer the **Update All Generated Artifacts** dispatch. Manual alternative:
 
    ```bash
    cd l1-contracts
@@ -408,6 +407,23 @@ npx ts-node setup-and-dump-state.ts
    ```
 
    Then commit the updated `selectors` file.
+
+## Generated Artifacts and Draft-PR CI Policy
+
+The repo commits several build-derived artifacts: `AllContractsHashes.json`, `l1-contracts/selectors`, `l1-contracts/zkstack-out/`, and the anvil-interop chain-state snapshots (`l1-contracts/test/anvil-interop/chain-states/`). A contract change can invalidate any of them (the hashes and chain states follow bytecode, the selectors and zkstack-out follow ABIs), and the only fix is a regeneration + commit. The checks that validate them (`check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check`) are the pre-merge tier in `.github/workflows/pre-merge-checks.yaml`: they skip while a PR is a draft, and `pre-merge-verified` reports their verdict. The full flow is "CI tiers" in `docs/ai-review/docs/ci-green.md`.
+
+**Regenerate once per PR, right before merge — never per commit** (two exceptions below: zkstack-out, and a failing `test:verification-input`).
+
+Open PRs as **drafts** while iterating. While a PR is in draft / under active development:
+
+- Do NOT regenerate these artifacts after every change, locally or via CI dispatch. The exception is `l1-contracts/zkstack-out/`: it is ABI-only, `yarn l1 build:foundry` rewrites it, and the per-commit `protocol-ops-clippy` job compiles against the committed copy, so commit whatever the build changes there together with the contract change that moved it. The per-commit `yarn test:verification-input` (system-contracts CI) also reads the committed `AllContractsHashes.json`: if a PR that adds or renames a system contract fails it with `<contract> is not in AllContractsHashes.json`, dispatch the workflow below then.
+- These checks skip on a draft PR; a red result from an earlier non-draft run (theirs or `pre-merge-verified`'s) is EXPECTED and ACCEPTABLE there. Do not spend time investigating these failures, do not treat them as blockers, and do not try to fix them — they will all be cleared by the single pre-merge regeneration. `check-zkstack-out` is the exception: commit the build output as above.
+- Stale chain-state snapshots also break the tests that consume them: the anvil-interop integration tests load contract bytecode from the snapshots, so after a bytecode change they may fail — or silently exercise the old code — until the snapshots are regenerated. When interop tests fail right after a contract change, suspect snapshot staleness before debugging the contracts; to run the suite against your actual code locally, use `ANVIL_INTEROP_FRESH_DEPLOY=1`.
+
+When the PR is done and ready to merge:
+
+1. If the PR changed anything that feeds the artifacts (Solidity or Yul sources, compiler settings, deploy or generator scripts, the anvil-interop setup), dispatch the **Update All Generated Artifacts** workflow (Actions tab) with the PR number. One dispatch regenerates and commits everything to the PR branch: hashes + selectors + zkstack-out, then the chain-state snapshots. It only accepts PRs whose branch is in this repo; for a PR from a fork, ask a maintainer. Never regenerate `AllContractsHashes.json` or the chain states locally — local toolchains (macOS zksolc in particular) diverge from CI, and CI is the only oracle. A PR that changes none of those (docs only, say) skips the dispatch: the regen always commits a new chain-state snapshot, even when nothing changed.
+2. Mark the PR **ready for review**: the pre-merge checks then run (a PR touching only docs and Markdown skips them), and `pre-merge-verified` must be green, with every other check, before merging. If a pre-merge check fails on a PR you didn't dispatch for, dispatch then. They also run on every later push, so a review fix that changes bytecode needs another dispatch.
 
 ## Before Pushing Changes
 
@@ -445,6 +461,16 @@ yarn prettier:fix
 ## PR Description Maintenance
 
 Whenever an agent makes changes in a PR, it **MUST** update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent **MUST** follow that same style and tone when updating it.
+
+## Linear Review Queue
+
+PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's issues that carry the `era-contracts PR` label. When the task an agent works on is a PR in this repo, the agent **MUST** make sure the PR is in that queue:
+
+- If the task already has a Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
+- If it has none, create one in the Protocol (EVM) team with that label.
+- Link the PR on the ticket.
+
+An agent without Linear access **MUST** say so in its report instead of skipping this silently.
 
 ## Git Best Practices
 
