@@ -43,7 +43,9 @@ interface IL1AssetTracker {
 
     /// @notice Emitted when the governance irreversibly shuts down a chain.
     /// @param batchNumber The number of executed batches of the chain at shutdown. The distributor's Merkle snapshot
-    /// must be taken from the state after this batch, the final state of the chain.
+    /// takes the L2 balances after this batch, the final state of the chain, and the L1 claims (unfinalized
+    /// withdrawals, unclaimed failed deposits and unprocessed priority operations) as of the block of this event. L1
+    /// keeps paying those claims until this block, so a snapshot taken earlier pays some of them twice.
     /// @param chainAdmin The admin of the chain before the governance took over.
     event ChainShutdown(uint256 indexed chainId, uint256 batchNumber, address chainAdmin);
 

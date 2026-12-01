@@ -398,19 +398,20 @@ contract L1AssetTracker is AssetTrackerBase, IL1AssetTracker {
     /// It can not check that the filterer rejects everything, that the chain has no validators other than the
     /// ValidatorTimelocks, that the admin that handed the chain over is still the installer's `CHAIN_ADMIN` (the
     /// installer only checks it when deployed), that the distributor is a proxy administered by the governance whose
-    /// implementation is a `ShutdownDistributorInstaller` pinned to the audited distributor, that no custom bridge
-    /// holds funds of the chain outside the native token vault (see below), or that the chain never was a settlement
-    /// layer (it only checks that it is not one now, and a Gateway that the governance removed from the settlement
-    /// layers may still hold the balances of the chains that settled on it), so these have to be reviewed off-chain
-    /// before the governance proposal is executed.
+    /// implementation is a `ShutdownDistributorInstaller` pinned to the audited distributor, that every custom bridge
+    /// holding funds of the chain outside the native token vault handles the shutdown (see below), or that the chain
+    /// never was a settlement layer (it only checks that it is not one now, and a Gateway that the governance removed
+    /// from the settlement layers may still hold the balances of the chains that settled on it), so these have to be
+    /// reviewed off-chain before the governance proposal is executed.
     /// @dev No value can reach the chain after the shutdown, whatever the filterer: every deposit, including the base
     /// token `mintValue` of any L1->L2 transaction, goes through `handleChainBalanceIncreaseOnL1`, which rejects shut
     /// down chains. Service transactions skip the filterer, but they always have zero `mintValue` and `l2Value` and,
     /// with no validators, can never be processed.
     /// @dev From this point on, no deposits, withdrawals or failed deposit claims can be processed for the chain
     /// through the native token vault, and the funds it holds for the chain can only be sent to the shutdown
-    /// distributor. Any custom bridge that holds funds of the chain outside the native token vault (e.g. Sophon's USDC
-    /// bridge) is not covered here and has to be handled separately before the chain is shut down.
+    /// distributor. Funds that a custom bridge holds for the chain outside the native token vault are not covered
+    /// here: the bridge itself has to stop serving the chain once `isChainShutdown` is true and send those funds to
+    /// the chain's distributor.
     /// @param _chainId The id of the chain to shut down.
     /// @param _distributor The claim distributor: a proxy whose admin is the governance, with the
     /// `ShutdownDistributorInstaller` implementation for this chain and this asset tracker, until the chain admin
