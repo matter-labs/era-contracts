@@ -2,8 +2,7 @@ name: "Commit and push generated outputs"
 description: >
   Commits one directory to a branch through the GitHub API, so GitHub signs the commit. The commit
   goes on top of the checked-out HEAD and fails if the branch has moved since: the outputs never
-  land on a tree they were not generated from. Shared by the workflows that commit generated
-  upgrade outputs.
+  land on a tree they were not generated from.
 
 inputs:
   path:

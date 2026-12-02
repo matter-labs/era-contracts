@@ -59,7 +59,10 @@ already verified.
    `stageN_schedule_calldata` then `stageN_execute_calldata` to the Governance for N = 0, 1, 2
    (`[governance_operations]`).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
-   executes `chain-upgrades/<id>/01_*` (`setUpgradeTimestamp`), then `02_*` (the cut).
+   executes the chain's bundles from the artifact of a `generate-chain-upgrade-calldata.yaml` run on the
+   reviewed commit (`chain-upgrades/<id>/`, not committed): `01_*` (`setUpgradeTimestamp`), then `02_*` (the
+   cut). Before signing, replay them on a fork of L1:
+   `protocol_ops dev execution-runbook --input <artifact>/chain-upgrades/<id>/manifest.json --env stage3 --check-fork-url <l1-rpc>`.
 
 ## Validation (before execution)
 
@@ -73,3 +76,6 @@ already verified.
 
 `rehearse.sh` was this directory's rehearsal script when these checks ran; f4777d583 replaced it with
 `upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
+
+The per-chain bundles and `[chain_upgrades.<id>]` these checks read are no longer committed:
+`generate-chain-upgrade-calldata.yaml` regenerates the bundles and their scenarios into its run's artifact.

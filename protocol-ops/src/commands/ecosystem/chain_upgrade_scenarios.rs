@@ -5,8 +5,6 @@ use anyhow::Context;
 use clap::Parser;
 
 use crate::commands::ecosystem::simulator::{run_manifest_to_simulator, ManifestToSimulatorArgs};
-use crate::commands::ecosystem::sync_executed::{self, SyncAlreadyExecutedArgs};
-use crate::commands::ecosystem::verifier_only_check::committed_chain_ids;
 use crate::common::env_config::EnvConfig;
 use crate::common::l1_contracts::resolve_zk_chain;
 use crate::common::upgrade_descriptor::validate_upgrade_name;
@@ -18,7 +16,7 @@ const DEFAULT_NAME: &str = "chain-upgrade";
 /// (`<chain id>/manifest.json`), as `<simulator-dir>/<UTC date>-<upgrade>-<env>-2-chain-<id>.json`:
 /// the manifest's transactions tagged `chain_upgrade_<id>` (`_schedule` / `_execute` per bundle),
 /// the chain's diamond settled first (`--emulate-all-batches-executed-for` of
-/// `manifest-to-simulator`), and what already ran on L1 marked (`sync-already-executed`).
+/// `manifest-to-simulator`).
 #[derive(Debug, Clone, Parser)]
 pub struct ChainUpgradeScenariosArgs {
     /// Environment (`upgrade-envs/permanent-values/<env>.toml`): the bridgehub and the L1.
@@ -61,12 +59,10 @@ pub async fn run(args: ChainUpgradeScenariosArgs) -> anyhow::Result<()> {
     write_scenarios(&l1, &args, name, &date).await
 }
 
-/// How a chain's scenario is written and brought up to date with L1.
+/// How a chain's scenario is written.
 trait ScenarioSource {
     /// Write the scenario of `chain_id`'s `manifest` to `out`.
     async fn write(&self, chain_id: u64, manifest: &Path, out: &Path) -> anyhow::Result<()>;
-    /// Mark what of `scenario` already ran on L1 (`sync-already-executed`).
-    async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()>;
 }
 
 struct OnL1<'a> {
@@ -89,20 +85,11 @@ impl ScenarioSource for OnL1<'_> {
         })
         .await
     }
-
-    async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()> {
-        sync_executed::run(SyncAlreadyExecutedArgs {
-            scenario: scenario.to_path_buf(),
-            execution: None,
-            l1_rpc_url: self.l1_rpc_url.to_string(),
-        })
-        .await
-    }
 }
 
-/// The command, scenarios dated `date`. A chain's new scenario is written and marked under another
-/// name first and only then replaces its earlier ones, of the same date too, so a failed run leaves
-/// them in place.
+/// The command, scenarios dated `date`. A chain's new scenario is written under another name first
+/// and only then replaces its earlier ones, of the same date too, so a failed run leaves them in
+/// place.
 async fn write_scenarios(
     source: &impl ScenarioSource,
     args: &ChainUpgradeScenariosArgs,
@@ -112,7 +99,7 @@ async fn write_scenarios(
     fs::create_dir_all(&args.simulator_dir)
         .with_context(|| format!("create {}", args.simulator_dir.display()))?;
 
-    for chain_id in committed_chain_ids(&args.chain_upgrades)? {
+    for chain_id in chain_ids(&args.chain_upgrades)? {
         let manifest = args
             .chain_upgrades
             .join(chain_id.to_string())
@@ -125,12 +112,7 @@ async fn write_scenarios(
         let replaced = earlier_scenarios(&args.simulator_dir, &suffix, &scenario)?;
 
         let partial = scenario.with_extension("tmp");
-        let written = async {
-            source.write(chain_id, &manifest, &partial).await?;
-            source.mark_executed(&partial).await
-        }
-        .await;
-        if let Err(err) = written {
+        if let Err(err) = source.write(chain_id, &manifest, &partial).await {
             let _ = fs::remove_file(&partial);
             return Err(err.context(format!("chain {chain_id}")));
         }
@@ -141,6 +123,26 @@ async fn write_scenarios(
         }
     }
     Ok(())
+}
+
+/// The numeric subdirectories of `chain_upgrades`, sorted.
+fn chain_ids(chain_upgrades: &Path) -> anyhow::Result<Vec<u64>> {
+    if !chain_upgrades.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(chain_upgrades)
+        .with_context(|| format!("read {}", chain_upgrades.display()))?
+    {
+        let entry = entry?;
+        if entry.path().is_dir() {
+            if let Some(id) = entry.file_name().to_str().and_then(|n| n.parse().ok()) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort_unstable();
+    Ok(ids)
 }
 
 /// A chain scenario's file name after its date.
@@ -178,25 +180,16 @@ mod tests {
 
     const UPGRADE: &str = "v0.33.2-verifier";
 
-    /// Writes `written` and appends `, marked` when it marks (or fails either, with `fail_writes` /
-    /// `fail_marks`), instead of using L1.
+    /// Writes `written` (and then fails, with `fail_writes`) instead of using L1.
     #[derive(Default)]
     struct Offline {
         fail_writes: bool,
-        fail_marks: bool,
     }
 
     impl ScenarioSource for Offline {
         async fn write(&self, _: u64, _: &Path, out: &Path) -> anyhow::Result<()> {
-            anyhow::ensure!(!self.fail_writes, "replay failed");
             fs::write(out, "written")?;
-            Ok(())
-        }
-
-        async fn mark_executed(&self, scenario: &Path) -> anyhow::Result<()> {
-            anyhow::ensure!(!self.fail_marks, "L1 unreachable");
-            let written = fs::read_to_string(scenario)?;
-            fs::write(scenario, format!("{written}, marked"))?;
+            anyhow::ensure!(!self.fail_writes, "replay failed");
             Ok(())
         }
     }
@@ -227,7 +220,7 @@ mod tests {
 
     /// Regenerated on a later day, and again on the same day.
     #[tokio::test]
-    async fn a_scenario_is_replaced_only_once_its_successor_is_written_and_marked() {
+    async fn a_scenario_is_replaced_only_once_its_successor_is_written() {
         for date in ["2026-12-01", EARLIER] {
             let dir = tempfile::tempdir().unwrap();
             let (args, old) = chain_with_a_scenario(dir.path());
@@ -236,29 +229,30 @@ mod tests {
                 scenario_suffix(UPGRADE, "testnet", 1913)
             ));
 
-            for failing in [
-                Offline {
-                    fail_writes: true,
-                    ..Default::default()
-                },
-                Offline {
-                    fail_marks: true,
-                    ..Default::default()
-                },
-            ] {
-                assert!(write_scenarios(&failing, &args, UPGRADE, date)
-                    .await
-                    .is_err());
-                assert_eq!(fs::read_to_string(&old).unwrap(), "old", "{date}");
-                assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
-            }
+            let failing = Offline { fail_writes: true };
+            assert!(write_scenarios(&failing, &args, UPGRADE, date)
+                .await
+                .is_err());
+            assert_eq!(fs::read_to_string(&old).unwrap(), "old", "{date}");
+            assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
 
             write_scenarios(&Offline::default(), &args, UPGRADE, date)
                 .await
                 .unwrap();
-            assert_eq!(fs::read_to_string(&new).unwrap(), "written, marked");
+            assert_eq!(fs::read_to_string(&new).unwrap(), "written");
             assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
         }
+    }
+
+    #[test]
+    fn reads_the_chain_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(chain_ids(&dir.path().join("missing")).unwrap().is_empty());
+        for id in ["27271", "2727", "README.md"] {
+            fs::create_dir_all(dir.path().join(id)).unwrap();
+        }
+        fs::write(dir.path().join("42"), "").unwrap();
+        assert_eq!(chain_ids(dir.path()).unwrap(), vec![2727, 27271]);
     }
 
     #[test]
