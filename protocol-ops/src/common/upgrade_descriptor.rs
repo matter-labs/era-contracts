@@ -288,9 +288,9 @@ mod tests {
 prepare = "forge-script"
 script = "deploy-scripts/upgrade/v33/CTMUpgrade_v33.s.sol:CTMUpgrade_v33"
 signature = "prepare(string,string)"
-args = ["/upgrade-envs/v0.33.0-compiler/{env}.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/ecosystem.toml"]
-verify_fork = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh"]
-verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--published-only"]
+args = ["/upgrade-envs/example-upgrade/{env}.toml", "/upgrade-envs/example-upgrade/output/{env}/ecosystem.toml"]
+verify_fork = ["bash", "upgrade-envs/example-upgrade/check.sh"]
+verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-only"]
 "#;
 
     #[test]
@@ -338,6 +338,16 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
             "/upgrade-envs/v0.33.2-verifier/output/testnet/execution.json"
         );
         execution.calldata("testnet").unwrap();
+        // The emergency proposal script still declares the function the pipeline calls.
+        let (script, _) = execution.script.split_once(':').unwrap();
+        let (function, _) = execution.signature.split_once('(').unwrap();
+        let source =
+            std::fs::read_to_string(crate::common::paths::path_to_foundry_scripts().join(script))
+                .unwrap();
+        assert!(
+            source.contains(&format!("function {function}(")),
+            "{script}: no {function}"
+        );
         assert!(verifier_only_prepare("../x").is_err());
         // `verifier_only` belongs to prepare-all only.
         assert!(
@@ -355,8 +365,8 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
         assert_eq!(
             upgrade.args_for("stage"),
             vec![
-                "/upgrade-envs/v0.33.0-compiler/stage.toml".to_string(),
-                "/upgrade-envs/v0.33.0-compiler/output/stage/ecosystem.toml".to_string(),
+                "/upgrade-envs/example-upgrade/stage.toml".to_string(),
+                "/upgrade-envs/example-upgrade/output/stage/ecosystem.toml".to_string(),
             ]
         );
         let calldata = upgrade.calldata("stage").unwrap();
@@ -368,16 +378,16 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
             .unwrap();
         assert_eq!(
             decoded[1].as_str(),
-            Some("/upgrade-envs/v0.33.0-compiler/output/stage/ecosystem.toml")
+            Some("/upgrade-envs/example-upgrade/output/stage/ecosystem.toml")
         );
     }
 
     const EXECUTION: &str = r#"
 [execution]
 script = "deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol:EmergencyUpgradeCalldata"
-signature = "emergencyUpgradeAllStages(string,string,string)"
-args = ["/upgrade-envs/permanent-values/{env}.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/ecosystem.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/emergency-upgrade-board.json"]
-output = "emergency-upgrade-board.json"
+signature = "emergencyUpgradeEachStage(string,string,string)"
+args = ["/upgrade-envs/permanent-values/{env}.toml", "/upgrade-envs/example-upgrade/output/{env}/ecosystem.toml", "/upgrade-envs/example-upgrade/output/{env}/execution.json"]
+output = "execution.json"
 "#;
 
     #[test]
@@ -388,14 +398,14 @@ output = "emergency-upgrade-board.json"
             panic!("expected a forge-script upgrade");
         };
         let execution = upgrade.execution.expect("execution parsed");
-        assert_eq!(execution.output, "emergency-upgrade-board.json");
+        assert_eq!(execution.output, "execution.json");
         assert_eq!(
             execution.args_for("testnet")[0],
             "/upgrade-envs/permanent-values/testnet.toml"
         );
         let calldata = execution.calldata("testnet").unwrap();
         let selector =
-            &alloy::primitives::keccak256("emergencyUpgradeAllStages(string,string,string)")[..4];
+            &alloy::primitives::keccak256("emergencyUpgradeEachStage(string,string,string)")[..4];
         assert_eq!(&calldata[..4], selector);
         // Without the table the upgrade has no runbook.
         let UpgradeDescriptor::ForgeScript(plain) = UpgradeDescriptor::parse(FORGE_SCRIPT).unwrap()
@@ -408,10 +418,8 @@ output = "emergency-upgrade-board.json"
     #[test]
     fn rejects_an_execution_output_outside_the_env_dir_and_unknown_keys() {
         for bad in ["../x.json", "a/b.json", ".."] {
-            let raw = format!("{FORGE_SCRIPT}{EXECUTION}").replace(
-                "output = \"emergency-upgrade-board.json\"",
-                &format!("output = {bad:?}"),
-            );
+            let raw = format!("{FORGE_SCRIPT}{EXECUTION}")
+                .replace("output = \"execution.json\"", &format!("output = {bad:?}"));
             assert!(UpgradeDescriptor::parse(&raw).is_err(), "{bad:?} accepted");
         }
         let raw = format!("{FORGE_SCRIPT}{EXECUTION}extra = 1\n");

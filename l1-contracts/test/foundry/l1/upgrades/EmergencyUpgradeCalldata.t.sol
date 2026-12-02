@@ -147,26 +147,6 @@ contract EmergencyUpgradeCalldataTest is Test {
         stage2.push(IProtocolUpgradeHandler.Call({target: makeAddr("assetRouter"), value: 0, data: hex"04"}));
     }
 
-    /// The whole proposal: one approveHash per approving Safe (the first `EIP1271_THRESHOLD` members of each
-    /// multisig, then the ZK Foundation Safe), each of the board digest for that role, and last the execute call
-    /// with the calls of all three stages and an approved-hash marker of the owner per approving Safe.
-    function test_emergencyUpgradeAllStagesWritesTheWholeProposal() public {
-        _writeInputs("whole-proposal", PUH_GOVERNANCE_KIND);
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
-        string memory json = vm.readFile(string.concat(vm.projectRoot(), outputJson));
-        vm.removeFile(string.concat(vm.projectRoot(), outputJson));
-        _removeInputs();
-
-        assertEq(vm.parseJsonAddress(json, ".emergency_upgrade_board"), address(board));
-        assertEq(vm.parseJsonAddress(json, ".protocol_upgrade_handler"), address(handler));
-        assertEq(vm.parseJsonAddress(json, ".owner"), owner);
-        assertEq(vm.parseJsonUint(json, ".chain_id"), block.chainid);
-        assertTrue(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(TX_COUNT - 1), "]")));
-        assertFalse(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(TX_COUNT), "]")));
-
-        _assertProposal(json, 0, "", _allCalls());
-    }
-
     /// One proposal per stage, back to back. Each has its own id, so its approvals are of that stage alone, and
     /// its execute call carries only that stage's calls.
     function test_emergencyUpgradeEachStageWritesOneProposalPerStage() public {
@@ -179,6 +159,7 @@ contract EmergencyUpgradeCalldataTest is Test {
         assertEq(vm.parseJsonAddress(json, ".emergency_upgrade_board"), address(board));
         assertEq(vm.parseJsonAddress(json, ".protocol_upgrade_handler"), address(handler));
         assertEq(vm.parseJsonAddress(json, ".owner"), owner);
+        assertEq(vm.parseJsonUint(json, ".chain_id"), block.chainid);
         uint256 total = GOVERNANCE_STAGE_COUNT * TX_COUNT;
         assertTrue(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(total - 1), "]")));
         assertFalse(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(total), "]")));
@@ -191,13 +172,13 @@ contract EmergencyUpgradeCalldataTest is Test {
     function test_revertWhen_envIsNotGovernedByAHandler() public {
         _writeInputs("not-puh", "governance");
         vm.expectRevert(bytes("env is not governed by a ProtocolUpgradeHandler"));
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
+        script.emergencyUpgradeEachStage(permanentValues, ecosystemToml, outputJson);
         _removeInputs();
     }
 
     function test_revertWhen_boardServesAnotherHandler() public {
         board.set(stranger, address(guardians), address(council), address(zkFoundationSafe));
-        _expectAllStagesRevert("other-handler", bytes("board serves another handler"));
+        _expectEachStageRevert("other-handler", bytes("board serves another handler"));
     }
 
     /// The script is written for Safes whose only owner is the owner, and refuses any other Safe among the
@@ -209,13 +190,13 @@ contract EmergencyUpgradeCalldataTest is Test {
         owners[1] = stranger;
         zkFoundationSafe = new SafeStandIn(owners, 1);
         board.set(address(handler), address(guardians), address(council), address(zkFoundationSafe));
-        _expectAllStagesRevert("two-owners", _notOneOfOne(address(zkFoundationSafe)));
+        _expectEachStageRevert("two-owners", _notOneOfOne(address(zkFoundationSafe)));
     }
 
     function test_revertWhen_anApprovingMemberHasAnotherOwner() public {
         SafeStandIn safe = _safeOf(stranger);
         council.setMember(COUNCIL_THRESHOLD - 1, address(safe));
-        _expectAllStagesRevert("other-owner", _notOneOfOne(address(safe)));
+        _expectEachStageRevert("other-owner", _notOneOfOne(address(safe)));
     }
 
     /// `printEmergencyBoard` builds nothing, but checks the same Safes before anyone prepares a proposal. A Safe
@@ -327,10 +308,10 @@ contract EmergencyUpgradeCalldataTest is Test {
         assertEq(vm.parseJsonBytes(_json, string.concat(prefix, ".data")), _data);
     }
 
-    function _expectAllStagesRevert(string memory _test, bytes memory _reason) internal {
+    function _expectEachStageRevert(string memory _test, bytes memory _reason) internal {
         _writeInputs(_test, PUH_GOVERNANCE_KIND);
         vm.expectRevert(_reason);
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
+        script.emergencyUpgradeEachStage(permanentValues, ecosystemToml, outputJson);
         _removeInputs();
     }
 
@@ -380,21 +361,6 @@ contract EmergencyUpgradeCalldataTest is Test {
         address[] memory owners = new address[](1);
         owners[0] = _owner;
         return new SafeStandIn(owners, 1);
-    }
-
-    /// @dev Stages 0, 1 and 2 back to back.
-    function _allCalls() internal view returns (IProtocolUpgradeHandler.Call[] memory calls) {
-        calls = new IProtocolUpgradeHandler.Call[](stage0.length + stage1.length + stage2.length);
-        uint256 next = 0;
-        for (uint256 i = 0; i < stage0.length; ++i) {
-            calls[next++] = stage0[i];
-        }
-        for (uint256 i = 0; i < stage1.length; ++i) {
-            calls[next++] = stage1[i];
-        }
-        for (uint256 i = 0; i < stage2.length; ++i) {
-            calls[next++] = stage2[i];
-        }
     }
 
     function _addresses(SafeStandIn[] storage _safes) internal view returns (address[] memory) {

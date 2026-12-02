@@ -9,7 +9,6 @@ use crate::commands::ecosystem::sync_executed::{self, SyncAlreadyExecutedArgs};
 use crate::commands::ecosystem::verifier_only_check::committed_chain_ids;
 use crate::common::env_config::EnvConfig;
 use crate::common::l1_contracts::resolve_zk_chain;
-use crate::common::logger;
 use crate::common::upgrade_descriptor::validate_upgrade_name;
 
 /// The scenario name part when no upgrade is given.
@@ -42,11 +41,6 @@ pub struct ChainUpgradeScenariosArgs {
     /// scenarios. Default: `chain-upgrade`.
     #[clap(long)]
     pub upgrade: Option<String>,
-
-    /// Keep the scenarios of chains that have one, only marking what ran on L1 since. By default
-    /// a chain's earlier scenarios are replaced.
-    #[clap(long)]
-    pub missing_only: bool,
 }
 
 pub async fn run(args: ChainUpgradeScenariosArgs) -> anyhow::Result<()> {
@@ -128,21 +122,7 @@ async fn write_scenarios(
         }
         let suffix = scenario_suffix(name, &args.env, chain_id);
         let scenario = args.simulator_dir.join(format!("{date}{suffix}"));
-        let earlier =
-            earlier_scenarios(&args.simulator_dir, &suffix, &scenario, args.missing_only)?;
-        let replaced = match earlier {
-            Earlier::Kept(kept) => {
-                logger::info(format!("chain {chain_id}: has a scenario, kept"));
-                for scenario in kept {
-                    source
-                        .mark_executed(&scenario)
-                        .await
-                        .with_context(|| format!("chain {chain_id}"))?;
-                }
-                continue;
-            }
-            Earlier::Replaced(replaced) => replaced,
-        };
+        let replaced = earlier_scenarios(&args.simulator_dir, &suffix, &scenario)?;
 
         let partial = scenario.with_extension("tmp");
         let written = async {
@@ -168,29 +148,13 @@ fn scenario_suffix(name: &str, env: &str, chain_id: u64) -> String {
     format!("-{name}-{env}-2-chain-{chain_id}.json")
 }
 
-/// What becomes of a chain's earlier scenarios.
-#[derive(Debug, PartialEq)]
-enum Earlier {
-    /// `--missing-only` keeps them.
-    Kept(Vec<PathBuf>),
-    /// Removed once the new scenario is in place; one of the same name is overwritten instead.
-    Replaced(Vec<PathBuf>),
-}
-
-/// The scenarios in `dir` ending with `suffix` other than `new`, the one this run writes.
-fn earlier_scenarios(
-    dir: &Path,
-    suffix: &str,
-    new: &Path,
-    missing_only: bool,
-) -> anyhow::Result<Earlier> {
-    let existing = scenarios_ending_with(dir, suffix)?;
-    if missing_only && !existing.is_empty() {
-        return Ok(Earlier::Kept(existing));
-    }
-    Ok(Earlier::Replaced(
-        existing.into_iter().filter(|old| old != new).collect(),
-    ))
+/// The scenarios in `dir` ending with `suffix` other than `new`, the one this run writes: removed
+/// once the new scenario is in place (one of the same name is overwritten instead).
+fn earlier_scenarios(dir: &Path, suffix: &str, new: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    Ok(scenarios_ending_with(dir, suffix)?
+        .into_iter()
+        .filter(|old| old != new)
+        .collect())
 }
 
 fn scenarios_ending_with(dir: &Path, suffix: &str) -> anyhow::Result<Vec<PathBuf>> {
@@ -240,10 +204,7 @@ mod tests {
     const EARLIER: &str = "2026-11-20";
 
     /// Chain 1913's bundles, and its scenario of [`EARLIER`] holding `old`.
-    fn chain_with_a_scenario(
-        dir: &Path,
-        missing_only: bool,
-    ) -> (ChainUpgradeScenariosArgs, PathBuf) {
+    fn chain_with_a_scenario(dir: &Path) -> (ChainUpgradeScenariosArgs, PathBuf) {
         let chain_upgrades = dir.join("chain-upgrades");
         fs::create_dir_all(chain_upgrades.join("1913")).unwrap();
         fs::write(chain_upgrades.join("1913/manifest.json"), "{}").unwrap();
@@ -260,22 +221,8 @@ mod tests {
             simulator_dir,
             l1_rpc_url: String::new(),
             upgrade: Some(UPGRADE.to_string()),
-            missing_only,
         };
         (args, old)
-    }
-
-    #[tokio::test]
-    async fn missing_only_marks_the_kept_scenario() {
-        let dir = tempfile::tempdir().unwrap();
-        let (args, old) = chain_with_a_scenario(dir.path(), true);
-
-        write_scenarios(&Offline::default(), &args, UPGRADE, "2026-12-01")
-            .await
-            .unwrap();
-
-        assert_eq!(fs::read_to_string(&old).unwrap(), "old, marked");
-        assert_eq!(fs::read_dir(&args.simulator_dir).unwrap().count(), 1);
     }
 
     /// Regenerated on a later day, and again on the same day.
@@ -283,7 +230,7 @@ mod tests {
     async fn a_scenario_is_replaced_only_once_its_successor_is_written_and_marked() {
         for date in ["2026-12-01", EARLIER] {
             let dir = tempfile::tempdir().unwrap();
-            let (args, old) = chain_with_a_scenario(dir.path(), false);
+            let (args, old) = chain_with_a_scenario(dir.path());
             let new = args.simulator_dir.join(format!(
                 "{date}{}",
                 scenario_suffix(UPGRADE, "testnet", 1913)
@@ -347,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_only_keeps_a_chain_that_has_a_scenario() {
+    fn a_chains_earlier_scenarios_are_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let old = dir
             .path()
@@ -358,21 +305,15 @@ mod tests {
         let new = |suffix: &str| dir.path().join(format!("2026-12-01{suffix}"));
 
         assert_eq!(
-            earlier_scenarios(dir.path(), &has_one, &new(&has_one), false).unwrap(),
-            Earlier::Replaced(vec![old.clone()])
+            earlier_scenarios(dir.path(), &has_one, &new(&has_one)).unwrap(),
+            vec![old.clone()]
         );
-        assert_eq!(
-            earlier_scenarios(dir.path(), &has_one, &new(&has_one), true).unwrap(),
-            Earlier::Kept(vec![old.clone()])
-        );
-        assert_eq!(
-            earlier_scenarios(dir.path(), &has_none, &new(&has_none), true).unwrap(),
-            Earlier::Replaced(vec![])
-        );
+        assert!(earlier_scenarios(dir.path(), &has_none, &new(&has_none))
+            .unwrap()
+            .is_empty());
         // Regenerated the same day: the new scenario overwrites it, so it is not removed after.
-        assert_eq!(
-            earlier_scenarios(dir.path(), &has_one, &old, false).unwrap(),
-            Earlier::Replaced(vec![])
-        );
+        assert!(earlier_scenarios(dir.path(), &has_one, &old)
+            .unwrap()
+            .is_empty());
     }
 }

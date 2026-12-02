@@ -32,7 +32,7 @@ owner_is_governance = false
 testnet_verifier = true
 
 # The GovernanceUpgradeTimer's INITIAL_DELAY. Nothing on L2 changes, so stage 1 may follow stage 0
-# immediately, which is also what lets stages 0-2 run as one emergency proposal.
+# immediately, which is also what lets the three per-stage emergency proposals run back to back.
 governance_upgrade_timer_initial_delay = 0
 
 # Fresh for this upgrade, distinct from stage's: a repeated (salt, initcode) pair resolves to an already
