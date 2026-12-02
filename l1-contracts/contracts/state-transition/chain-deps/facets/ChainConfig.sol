@@ -119,7 +119,8 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     }
 
     /// @notice Decodes the `IChainConfigChanges` calls of an update.
-    /// @param _changes The calls to decode: at least one, each of a supported selector and each field at most once.
+    /// @param _changes The calls to decode: at least one, each exactly the calldata of a supported setter and each
+    /// field at most once.
     /// @return changes The fields the update lists.
     function _decodeChainConfigChanges(
         bytes[] calldata _changes
