@@ -115,9 +115,9 @@
     ],
     "outputs": [
       {
-        "name": "changes",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
+        "name": "changesHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
       },
       {
         "name": "timestamp",
