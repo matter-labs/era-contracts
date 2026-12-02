@@ -1,8 +1,8 @@
 # v0.33.2 — stage3
 
 The atomic-interop stage ecosystem deployed from `release/v0.33.0-atomic-interop` on 2026-08-27, "stage3" in
-`AGENTS.md`; its permanent values are `../../permanent-values/stage3.toml`. It is **not** the older stage
-ecosystem that `../../v0.33.0-atomic-interop/stage.toml` and `permanent-values/stage.toml` describe (bridgehub
+`AGENTS.md`; its permanent values are `../../../permanent-values/stage3.toml`. It is **not** the older stage
+ecosystem that `../../../v0.33.0-atomic-interop/stage.toml` and `../../../permanent-values/stage.toml` describe (bridgehub
 `0x236D1c3F…`, owned by the stage ProtocolUpgradeHandler). Everything below was read from Sepolia.
 
 | what                        | address                                      | notes                                                                  |

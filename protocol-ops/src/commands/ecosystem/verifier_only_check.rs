@@ -236,20 +236,7 @@ pub async fn check_chain(
             .protocolVersionVerifier(expected.new_version)
             .call()
             .await?;
-        if fork_block_pinned && verifier != expected.verifier {
-            logger::warn(format!(
-                "CTM verifier for the new version is {verifier:#x}, not this deployment's {:#x}: \
-                 the bundle was generated at a pinned fork block, and the environment took the \
-                 upgrade with other contracts",
-                expected.verifier
-            ));
-        } else {
-            report.check(
-                "CTM verifier for the new version",
-                verifier,
-                expected.verifier,
-            );
-        }
+        check_new_version_verifier(&mut report, verifier, expected.verifier, fork_block_pinned);
     } else {
         report.check(
             "CTM still on the old version (governance not run yet)",
@@ -258,6 +245,25 @@ pub async fn check_chain(
         );
     }
     report.finish("verifier-only deployment check")
+}
+
+/// The CTM's verifier for the new version is this deployment's; with `fork_block_pinned` (see
+/// [`check_chain`]) another one is only reported.
+fn check_new_version_verifier(
+    report: &mut Report,
+    verifier: Address,
+    expected: Address,
+    fork_block_pinned: bool,
+) {
+    if fork_block_pinned && verifier != expected {
+        logger::warn(format!(
+            "CTM verifier for the new version is {verifier:#x}, not this deployment's {expected:#x}: \
+             the bundle was generated at a pinned fork block, and the environment took the \
+             upgrade with other contracts"
+        ));
+    } else {
+        report.check("CTM verifier for the new version", verifier, expected);
+    }
 }
 
 /// The upgrade rehearsed on a fork on which the deploy bundle was replayed. Sends impersonated
@@ -980,6 +986,25 @@ mod tests {
                 data: c.data.clone().into(),
             })
             .collect()
+    }
+
+    #[test]
+    fn only_a_pinned_fork_block_tolerates_another_verifier() {
+        let (ours, other) = (Address::repeat_byte(1), Address::repeat_byte(2));
+        for (verifier, pinned, fails) in [
+            (ours, false, false),
+            (ours, true, false),
+            (other, false, true),
+            (other, true, false),
+        ] {
+            let mut report = Report::default();
+            check_new_version_verifier(&mut report, verifier, ours, pinned);
+            assert_eq!(
+                !report.failures.is_empty(),
+                fails,
+                "verifier {verifier}, pinned {pinned}"
+            );
+        }
     }
 
     /// An ecosystem toml with three stages, and the files that execute them.
