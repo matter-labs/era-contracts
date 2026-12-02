@@ -11,6 +11,7 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::call_description::{tagged, Describer, Names};
+use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::governance_calls::decode_calls;
@@ -116,7 +117,8 @@ pub struct GovernanceTomlToSimulatorArgs {
     pub acks: Vec<String>,
 
     /// When set, write a curated, machine-independent **sim-inputs** set to this
-    /// directory instead of emitting the sim JSON: a normalized `manifest.json`
+    /// directory instead of emitting the sim JSON (`rehearse-upgrade` writes it for prepare-all,
+    /// with the runbook of its bundles): a normalized `manifest.json`
     /// (just `bundles[]` — no `metadata[]`, which embeds local paths / the RPC
     /// URL / timestamps) plus the referenced Camp-B `*.safe.json` bundles.
     /// Camp-A (deployer) bundles are dropped, mirroring the sim's own
@@ -381,6 +383,21 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
                 )
             })?,
     };
+
+    // `--emit-sim-inputs`: write the curated, git-portable sim-inputs set and
+    // stop. This is the handoff step of a regen that ran a bare prepare
+    // (`rehearse-upgrade` writes the set itself); a local emit later reproduces
+    // the sim from the committed set.
+    if let Some(sim_inputs_dir) = args.emit_sim_inputs.as_ref() {
+        let manifest = manifest_path.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "--emit-sim-inputs needs a manifest; none found (pass --include-manifest or run with --env after prepare)"
+            )
+        })?;
+        write_sim_inputs(manifest, &args.camp_a_signers, sim_inputs_dir)?;
+        return Ok(());
+    }
+
     let mut names = env_cfg.as_ref().map(Names::from_env).unwrap_or_default();
     names.add_ecosystem_toml(&ecosystem);
     let mut describer = Describer::new(
@@ -389,20 +406,6 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             .as_ref()
             .map(|cfg| cfg.permanent.core_contracts.governance_kind),
     );
-
-    // `--emit-sim-inputs`: write the curated, git-portable sim-inputs set and
-    // stop. This is the VPS regen's handoff step — it has the prepare manifest
-    // right there; a local emit later reproduces the sim from the committed set.
-    if let Some(sim_inputs_dir) = args.emit_sim_inputs.as_ref() {
-        let manifest = manifest_path.as_ref().ok_or_else(|| {
-            anyhow::anyhow!(
-                "--emit-sim-inputs needs a manifest; none found (pass --include-manifest or run with --env after prepare)"
-            )
-        })?;
-        write_sim_inputs(manifest, &args.camp_a_signers, sim_inputs_dir)?;
-        write_sim_inputs_runbook(sim_inputs_dir, env_cfg.as_ref(), &mut describer)?;
-        return Ok(());
-    }
 
     // Parse the ecosystem TOML once up-front to identify CTM admin calls by
     // exact ChainAdmin calldata. This keeps shared-ChainAdmin environments
@@ -520,7 +523,7 @@ fn ack_placeholders(
 /// Bundle `file` fields stay bare filenames resolved relative to the manifest
 /// dir, so the copied set is portable: commit `out_dir` and a local emit
 /// reproduces the sim with no out-of-band copy. See the fix-calldata-bug skill.
-fn write_sim_inputs(
+pub(crate) fn write_sim_inputs(
     manifest_path: &Path,
     explicit_camp_a: &[Address],
     out_dir: &Path,
@@ -861,14 +864,17 @@ fn bundle_phases(
         .collect())
 }
 
-/// Write `EXECUTE.md` next to the sim-inputs directory: the copy-into-MetaMask runbook of the
-/// Camp-B bundles, which their signers send by hand, each labelled with what it does. Nothing is
-/// written when no Camp-B bundle is left.
-fn write_sim_inputs_runbook(
+/// The runbook of the Camp-B bundles in `sim_inputs_dir`, which their signers send by hand, for a
+/// page at `runbook_path`: each tx labelled with what it does, and the addresses the env and
+/// `ecosystem` (its `ecosystem.toml`) name added to `options.names`. `None` when no Camp-B bundle
+/// is left.
+pub(crate) fn sim_inputs_runbook(
     sim_inputs_dir: &Path,
-    env_cfg: Option<&crate::common::env_config::EnvConfig>,
-    describer: &mut Describer,
-) -> anyhow::Result<()> {
+    runbook_path: &Path,
+    env_cfg: &EnvConfig,
+    ecosystem: &toml::Table,
+    mut options: execution_runbook::LoadOptions,
+) -> anyhow::Result<Option<execution_runbook::Runbook>> {
     let manifest_path = sim_inputs_dir.join("manifest.json");
     let manifest: PrepareManifest = serde_json::from_str(
         &fs::read_to_string(&manifest_path)
@@ -876,23 +882,18 @@ fn write_sim_inputs_runbook(
     )
     .with_context(|| format!("failed to parse {}", manifest_path.display()))?;
     if manifest.bundles.is_empty() {
-        logger::info("No Camp-B bundles, so no execution runbook");
-        return Ok(());
+        logger::info("No Camp-B bundles to send by hand");
+        return Ok(None);
     }
-    let path = execution_runbook::default_runbook_path(sim_inputs_dir)?;
-    let options = execution_runbook::LoadOptions {
-        chain_id: env_cfg.and_then(|cfg| cfg.l1_chain_id()),
-        env: env_cfg.map(|cfg| cfg.env.clone()),
-        names: describer.names().as_map().clone(),
-        ..Default::default()
-    };
-    let mut runbook = execution_runbook::load(sim_inputs_dir, &path, &options)?;
+    let mut names = Names::from_env(env_cfg);
+    names.add_ecosystem_toml(ecosystem);
+    let mut describer = Describer::new(names, Some(env_cfg.governance_kind()));
+    options.names.extend(describer.names().as_map().clone());
+    let mut runbook = execution_runbook::load(sim_inputs_dir, runbook_path, &options)?;
     for tx in &mut runbook.txs {
         tx.label = describer.describe_call(tx.to, &tx.data)?;
     }
-    execution_runbook::write(&runbook, &path)?;
-    logger::info(format!("Wrote execution runbook {}", path.display()));
-    Ok(())
+    Ok(Some(runbook))
 }
 
 /// Walk `manifest.json`, drop every Camp-A bundle entirely, then emit one

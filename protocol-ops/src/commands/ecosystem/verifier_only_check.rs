@@ -30,7 +30,7 @@ use anyhow::Context;
 use crate::common::anvil::set_balance;
 use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
-use crate::common::governance_calls::{decode_calls, GovernanceCall};
+use crate::common::governance_calls::{decode_calls, GovernanceCall, GOVERNANCE_STAGES};
 use crate::common::logger;
 use crate::common::tx_origin;
 
@@ -288,7 +288,7 @@ pub async fn check_fork(
 
     // ── 2. governance stages 0/1/2, from the CTM's owner
     let owner = ctm.owner().call().await?;
-    for stage in 0..3 {
+    for stage in 0..GOVERNANCE_STAGES {
         let calls = decode_calls(string(
             &expected.ecosystem,
             &format!("governance_calls.stage{stage}_calls"),
@@ -741,7 +741,7 @@ fn bundle_tx(dir: &Path, step: &str) -> anyhow::Result<(Address, Bytes, Option<A
 pub fn check_execution_matches(source: &Path, ecosystem_toml: &Path) -> anyhow::Result<()> {
     let ecosystem = read_toml(ecosystem_toml)?;
     let mut expected = Vec::new();
-    for stage in 0..3 {
+    for stage in 0..GOVERNANCE_STAGES {
         expected.extend(
             decode_calls(string(
                 &ecosystem,

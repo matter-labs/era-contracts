@@ -9,7 +9,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # directory with an upgrade.toml of `prepare = "prepare-all"` + `verifier_only = true` and one
 # `<env>.toml` input per environment (see upgrade-envs/v0.33.2-verifier/). The pipeline then runs
 # `upgrade-prepare-all --verifier-only` and its built-in checks, and writes the execution
-# transactions (EXECUTE.md) and the simulator scenario.
+# transactions (EXECUTE.md; none on Ethereum mainnet's ProtocolUpgradeHandler) and the simulator
+# scenario.
 
 # ═════════════════════════════════════════════════════════════════════════════
 # RUNBOOK — from "nothing" to "this chain is upgraded"
@@ -189,9 +190,10 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -> pack the deploy bundle                       (the transferable handoff)
 #     -> fund + fork-replay the prepare bundles
 #     -> protocol_ops ecosystem verify-upgrade (PUVT)
-#   then emit the git-portable `sim-inputs/` handoff set (and its `EXECUTE.md`)
-#   and the dated ecosystem simulator scenario.
-# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md`.
+#   (for prepare-all, the deployer's bundles, then the git-portable `sim-inputs/` handoff
+#   set of the other signers' bundles, `EXECUTE.md` checked on the fork, then the rest),
+#   then the dated ecosystem simulator scenario.
+# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `execution.json` + `EXECUTE.md` + `simulator/`.
 #
 # ─── WHY THE DEPLOY BUNDLE IS THE POINT ───
 # Solidity output is not byte-stable across build environments (the default
@@ -460,8 +462,8 @@ jobs:
               echo "::error::No config for upgrade '$UPGRADE' / env '$ENVIRONMENT' at $f — commit it first."; exit 1
             fi
           done
-          # Only `prepare-all` emits sim-inputs/ below; a verifier-only upgrade is `prepare-all` +
-          # `verifier_only = true`.
+          # Only `prepare-all` writes sim-inputs/, which the scenario below starts from; a
+          # verifier-only upgrade is `prepare-all` + `verifier_only = true`.
           PREPARE_KIND="$(./protocol-ops/target/release/protocol_ops dev upgrade-kind --upgrade "$UPGRADE")"
           echo "upgrade=$UPGRADE prepare=$PREPARE_KIND"
           echo "PREPARE_KIND=$PREPARE_KIND" >> "$GITHUB_ENV"
@@ -551,15 +553,7 @@ jobs:
           BIN=./protocol-ops/target/release/protocol_ops
           OUT="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
           args=(--env "$ENVIRONMENT" --governance-toml "$OUT/ecosystem.toml")
-          if [ "$PREPARE_KIND" = prepare-all ]; then
-            # The normalized manifest + Camp-B `*.safe.json` bundles, and `EXECUTE.md`, their
-            # runbook. $DEPLOYER_ADDR is the Camp-A signer: its bundles are broadcast to the real
-            # chain, so the simulator's fork inherits their effects and replaying them would revert.
-            "$BIN" ecosystem governance-toml-to-simulator "${args[@]}" \
-              --include-manifest "$OUT/prepare/manifest.json" \
-              --camp-a-signers "$DEPLOYER_ADDR" \
-              --emit-sim-inputs "$OUT/sim-inputs"
-          else
+          if [ "$PREPARE_KIND" != prepare-all ]; then
             args+=(--l1-rpc-url "$L1_FORK_URL")
             [ -z "$FORK_BLOCK" ] || args+=(--block "$FORK_BLOCK")
           fi

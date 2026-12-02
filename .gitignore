@@ -43,8 +43,9 @@ l1-contracts/upgrade-envs/**/output/**/*.safe.json
 l1-contracts/upgrade-envs/**/output/**/manifest.json
 # Exception: the curated, machine-independent `sim-inputs/` set (normalized
 # manifest.json minus metadata[] + the Camp-B *.safe.json bundles) IS tracked.
-# It's what `governance-toml-to-simulator --emit-sim-inputs` writes so the sim
-# can be reproduced from git on any machine (see the fix-calldata-bug skill).
+# It's what `ecosystem rehearse-upgrade` (or `governance-toml-to-simulator
+# --emit-sim-inputs`) writes so the sim can be reproduced from git on any
+# machine (see the fix-calldata-bug skill).
 !l1-contracts/upgrade-envs/**/output/**/sim-inputs/manifest.json
 !l1-contracts/upgrade-envs/**/output/**/sim-inputs/*.safe.json
 # Exception: `chain-upgrades/<chainId>/` holds the per-chain cut bundles, which

@@ -72,6 +72,7 @@ calldata.
 | `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                      |
 | `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                         |
 | `…/output/<env>/sim-inputs/`, `…/simulator/`                      | the transaction-simulator inputs and scenarios                                                                                                                                                 |
+| `…/output/<env>/execution.json`, `…/EXECUTE.md`                   | the governance stages' transactions, and the runbook of everything sent by hand after the deployer's bundles                                                                                   |
 | `…/output/<env>/chain-upgrades/<chain-id>/`                       | the per-chain bundles                                                                                                                                                                          |
 | `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                    |
 
@@ -236,8 +237,9 @@ How the calls are executed depends on the governance:
   Security Council and Guardians, or through the emergency upgrade board;
   `emergencyUpgradeEachStage` of `l1-contracts/deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol`
   emits the three stages as three emergency proposals, one per stage, so each can be executed on its
-  own, when every emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). A
-  verifier-only upgrade uses it (`verifier_only_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
+  own, when every emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). Every
+  `prepare-all` upgrade, verifier-only or not, uses it outside Ethereum mainnet
+  (`governance_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and
