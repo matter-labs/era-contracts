@@ -30,6 +30,3 @@ governance_upgrade_timer_initial_delay = 0
 # pair resolves to an already deployed contract. To deploy anew, commit a new salt here before
 # generating.
 create2_factory_salt = "0xff21a787a5744a33f9d809f97f4272aae124589dff93834bc970d08fa9bea9b3"
-
-# Every chain registered on the CTM, all on v0.33.0. 20250714 has never committed a batch.
-chain_ids = [5790, 51703, 61703, 20250714, 886229927]

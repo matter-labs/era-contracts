@@ -31,7 +31,6 @@ pub mod init;
 pub mod new_gateway_prepare;
 pub mod simulator;
 pub mod stage3;
-pub mod sync_executed;
 pub mod upgrade;
 pub mod upgrade_full;
 pub mod upgrade_inner;
@@ -95,11 +94,6 @@ pub enum EcosystemCommands {
     #[command(name = "governance-toml-to-simulator")]
     GovernanceTomlToSimulator(GovernanceTomlToSimulatorArgs),
 
-    /// Mark the transactions of a transaction-simulator scenario that already ran on L1, moving
-    /// their top-ups to what is left to send.
-    #[command(name = "sync-already-executed")]
-    SyncAlreadyExecuted(sync_executed::SyncAlreadyExecutedArgs),
-
     /// Write a transaction-simulator scenario for every chain's upgrade bundles in a directory.
     #[command(name = "chain-upgrade-scenarios")]
     ChainUpgradeScenarios(chain_upgrade_scenarios::ChainUpgradeScenariosArgs),
@@ -121,7 +115,6 @@ pub async fn run(args: EcosystemCommands) -> anyhow::Result<()> {
         EcosystemCommands::Stage3(args) => stage3::run(args).await,
         EcosystemCommands::ListCtms(args) => upgrade::run_list_ctms(args).await,
         EcosystemCommands::GovernanceTomlToSimulator(args) => simulator::run(args).await,
-        EcosystemCommands::SyncAlreadyExecuted(args) => sync_executed::run(args).await,
         EcosystemCommands::ChainUpgradeScenarios(args) => chain_upgrade_scenarios::run(args).await,
     }
 }

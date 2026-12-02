@@ -77,27 +77,10 @@ impl Names {
         &self.0
     }
 
-    /// Name every contract an ecosystem TOML records: each `[chain_upgrades.<id>]` chain and its
-    /// ChainAdmin, and every other address-valued key after the key itself.
+    /// Name every contract an ecosystem TOML records after its address-valued key.
     pub fn add_ecosystem_toml(&mut self, toml: &toml::Table) {
-        if let Some(toml::Value::Table(chains)) = toml.get("chain_upgrades") {
-            for (chain_id, entry) in chains {
-                let address = |key: &str| {
-                    entry
-                        .get(key)
-                        .and_then(toml::Value::as_str)
-                        .and_then(|value| value.parse::<Address>().ok())
-                };
-                if let Some(chain) = address("chain") {
-                    self.insert(chain, format!("chain {chain_id}"));
-                }
-                if let Some(admin) = address("chain_admin") {
-                    self.insert(admin, format!("chain {chain_id}'s ChainAdmin"));
-                }
-            }
-        }
         for (section, value) in toml {
-            if section != "chain_upgrades" && !SENDER_SECTIONS.contains(&section.as_str()) {
+            if !SENDER_SECTIONS.contains(&section.as_str()) {
                 self.add_keys(value);
             }
         }
@@ -513,6 +496,25 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_manifests_metadata_names_the_chain_and_its_chain_admin() {
+        let mut names = Names::default();
+        names.add_chain_manifest_metadata(&[
+            serde_json::json!({"output": {"admin_address": format!("{:#x}", address(9))}}),
+            serde_json::json!({"output": {
+                "chain_id": 4221,
+                "chain_address": format!("{:#x}", address(1)),
+                "admin_address": format!("{:#x}", address(2)),
+                "bridgehub": format!("{:#x}", address(3)),
+            }}),
+        ]);
+        assert_eq!(names.get(address(1)), Some("chain 4221"));
+        assert_eq!(names.get(address(2)), Some("chain 4221's ChainAdmin"));
+        assert_eq!(names.get(address(3)), Some("Bridgehub"));
+        // An entry without a chain id names nothing.
+        assert_eq!(names.get(address(9)), None);
+    }
+
+    #[test]
     fn a_wrapped_server_notifier_call_reads_as_the_chain_it_schedules() {
         let mut names = Names::default();
         names.insert(address(1), "chain 4221's ChainAdmin".to_string());
@@ -680,12 +682,6 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(names.get(validator), Some("UpgradeStageValidator"));
-        let admin: Address = toml["chain_upgrades"]["4221"]["chain_admin"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert_eq!(names.get(admin), Some("chain 4221's ChainAdmin"));
 
         let mut describer = Describer::new(names, Some(GovernanceKind::Puh));
         let mut descriptions = Vec::new();

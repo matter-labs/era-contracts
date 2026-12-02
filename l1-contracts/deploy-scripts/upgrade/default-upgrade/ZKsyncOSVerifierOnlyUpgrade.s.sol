@@ -8,11 +8,8 @@ import {stdToml} from "forge-std/StdToml.sol";
 
 import {Call} from "contracts/governance/Common.sol";
 import {IGovernance} from "contracts/governance/IGovernance.sol";
-import {IChainAdmin} from "contracts/governance/IChainAdmin.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
-import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
-import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {ChainTypeManagerBase} from "contracts/state-transition/ChainTypeManagerBase.sol";
@@ -43,11 +40,9 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
     using stdToml for string;
 
     /// @notice Input keys this flow adds to the default ones, see `upgrade-envs/<release>/<env>.toml`.
-    // solhint-disable-next-line gas-struct-packing
     struct VerifierOnlyInput {
         uint256 expectedOldProtocolVersion;
         bool ownerIsGovernance;
-        uint256[] chainIds;
     }
 
     VerifierOnlyInput internal verifierOnlyInput;
@@ -61,7 +56,6 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
         address ctm = toml.readAddress("$.ctm");
         verifierOnlyInput.expectedOldProtocolVersion = toml.readUint("$.old_protocol_version");
         verifierOnlyInput.ownerIsGovernance = toml.readBool("$.owner_is_governance");
-        verifierOnlyInput.chainIds = toml.readUintArray("$.chain_ids");
         require(IChainTypeManager(ctm).isZKsyncOS(), "vk-only: not a ZKsync OS CTM");
 
         (bytes memory creationCut, bytes memory forceDeployments) = _currentChainCreationParams(ctm, toml);
@@ -206,8 +200,8 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
 
     /// @inheritdoc DefaultCTMUpgrade
     /// @dev Only `test_create_chain`, under the ZKsync OS flavour keys protocol-ops gives it when it merges
-    /// per-CTM outputs. The per-chain upgrade is covered by the `protocol_ops chain upgrade` bundles, which
-    /// also set the upgrade timestamp first; the simulator scenario acknowledges the absence (as for v33).
+    /// per-CTM outputs. The per-chain upgrade is generated separately (`protocol_ops chain upgrade`, which
+    /// also sets the upgrade timestamp first); the simulator scenario acknowledges the absence (as for v33).
     function prepareDefaultTestUpgradeCalls() public override {
         string memory o = "test_upgrade_calls";
         vm.serializeAddress(o, "test_create_chain_zkos_caller", getBridgehubAdmin());
@@ -240,22 +234,6 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
 
     // ======================== Output ========================
 
-    function _upgradeChainCalls(address _chain) internal view returns (Call[] memory calls) {
-        calls = new Call[](1);
-        calls[0] = Call({
-            target: _chain,
-            value: 0,
-            data: abi.encodeCall(
-                IAdmin.upgradeChainFromVersion,
-                (
-                    _chain,
-                    getOldProtocolVersion(),
-                    abi.decode(newlyGeneratedData.upgradeCutData, (Diamond.DiamondCutData))
-                )
-            )
-        });
-    }
-
     function _saveVerifierOnlyOutput() internal {
         string memory path = upgradeConfig.outputPath;
         vm.serializeBytes32("verification_key", "old_vk_hash", oldVkHash);
@@ -264,7 +242,6 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
         if (verifierOnlyInput.ownerIsGovernance) {
             vm.writeToml(_serializeGovernanceOperations(), path, ".governance_operations");
         }
-        vm.writeToml(_serializeChainUpgrades(), path, ".chain_upgrades");
     }
 
     /// @dev The CREATE2 factory calls the deployments above made, in order. Any sender can submit them.
@@ -327,33 +304,6 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
                 string.concat(prefix, "_execute_calldata"),
                 abi.encodeCall(IGovernance.execute, (op))
             );
-        }
-    }
-
-    function _serializeChainUpgrades() internal returns (string memory out) {
-        for (uint256 i = 0; i < verifierOnlyInput.chainIds.length; ++i) {
-            uint256 chainId = verifierOnlyInput.chainIds[i];
-            require(
-                bridgehub.chainTypeManager(chainId) == ctmAddresses.stateTransition.proxies.chainTypeManager,
-                "vk-only: chain on another CTM"
-            );
-            address chain = bridgehub.getZKChain(chainId);
-            require(
-                IGetters(chain).getProtocolVersion() == getOldProtocolVersion(),
-                "vk-only: chain not on old version"
-            );
-            address chainAdmin = IGetters(chain).getAdmin();
-            string memory key = vm.toString(chainId);
-            string memory o = string.concat("chain_upgrade_", key);
-            vm.serializeAddress(o, "chain", chain);
-            vm.serializeAddress(o, "chain_admin", chainAdmin);
-            vm.serializeAddress(o, "chain_admin_owner", IOwnable(chainAdmin).owner());
-            string memory entry = vm.serializeBytes(
-                o,
-                "chain_admin_calldata",
-                abi.encodeCall(IChainAdmin.multicall, (_upgradeChainCalls(chain), true))
-            );
-            out = vm.serializeString("chain_upgrades", key, entry);
         }
     }
 }

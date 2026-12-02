@@ -769,16 +769,7 @@ async fn check_upgrade(
             let input = verifier_only_input(upgrade_name, &env_cfg.env)?;
             match target {
                 CheckTarget::Fork => {
-                    let chain_bundles =
-                        protocol_ops_out_dir(upgrade_name, &env_cfg.env)?.join("chain-upgrades");
-                    verifier_only_check::check_fork(
-                        rpc_url,
-                        &env_cfg.env,
-                        &paths.ecosystem_toml,
-                        &input,
-                        &chain_bundles,
-                    )
-                    .await
+                    verifier_only_check::check_fork(rpc_url, &paths.ecosystem_toml, &input).await
                 }
                 CheckTarget::Chain { fork_block_pinned } => {
                     verifier_only_check::check_chain(
@@ -895,7 +886,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
 
     // Remove what the previous run wrote, so nothing stale survives into this one. Only those
     // entries: the env dir also holds committed files no run regenerates (the real-network
-    // `transactions.txt`, READMEs, per-chain bundles, simulator scenarios).
+    // `transactions.txt`, READMEs, simulator scenarios).
     fs::create_dir_all(&output_dir)?;
     for name in pipeline_outputs(&descriptor) {
         let path = output_dir.join(name);

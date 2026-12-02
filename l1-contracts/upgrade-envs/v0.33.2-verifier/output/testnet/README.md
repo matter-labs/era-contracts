@@ -56,7 +56,10 @@ directly; the other three were matched by Etherscan to identical bytecode it had
    `executeEmergencyUpgrade`. Before stage 1 carried the repeated pause, stage 1 on its own reverted with
    `MigrationsNotPaused` (reproduced on a fork at block 11947772).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
-   follows `chain-upgrades/<id>/EXECUTE.md`: `01_*` (`setUpgradeTimestamp`), then `02_*` (the cut).
+   executes the chain's bundles from the artifact of a `generate-chain-upgrade-calldata.yaml` run on the
+   reviewed commit (`chain-upgrades/<id>/`, not committed): `01_*` (`setUpgradeTimestamp`), then `02_*` (the
+   cut). Before signing, replay them on a fork of L1:
+   `protocol_ops dev execution-runbook --input <artifact>/chain-upgrades/<id>/manifest.json --env testnet --check-fork-url <l1-rpc>`.
 
 ## Validation
 
@@ -71,3 +74,6 @@ directly; the other three were matched by Etherscan to identical bytecode it had
 
 `rehearse.sh` and `generate.sh` were this directory's scripts when these checks ran; f4777d583 replaced them with
 `upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
+
+The per-chain bundles and `[chain_upgrades.<id>]` these checks read are no longer committed:
+`generate-chain-upgrade-calldata.yaml` regenerates the bundles and their scenarios into its run's artifact.

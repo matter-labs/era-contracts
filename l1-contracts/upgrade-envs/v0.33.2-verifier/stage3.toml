@@ -32,9 +32,6 @@ governance_upgrade_timer_initial_delay = 0
 # generating.
 create2_factory_salt = "0x2a089f887e5f31c7d3d527b3599e417eb20fd4b5f0c7f8140c6dc52b2f174557"
 
-# Every chain registered on the CTM, all on v0.33.0. 2727 has never committed a batch.
-chain_ids = [2727, 2728, 2729, 27271, 27272, 27273]
-
 # 2729 and 27272 are validium-priced chains that already commit FullPubdata with the EmptyNoDA scheme, which
 # is not the recommended DA state. This upgrade keeps their DA as it is: run the per-chain workflow for them
 # with `acknowledge_unrecommended_noda`.
