@@ -10,7 +10,7 @@ Each chain has an L1 diamond proxy whose facets share `ZKChainStorage`:
 | `AdminFacet`       | Apply CTM-approved upgrades and manage chain-local fee, DA, Priority Mode, pause/freeze, and transaction-filter settings.                                          |
 | `GettersFacet`     | Expose chain state and EIP-2535 diamond-loupe views without mutating storage.                                                                                      |
 | `MigratorFacet`    | Hold deposit-pause and migration-compatibility entry points; production chain migration is disabled by the current release-level constant.                         |
-| `ChainConfigFacet` | Apply the chain configuration updates scheduled on the `ServerNotifier`, described in [chain-config.md](../../../chain-config.md#scheduled-configuration-updates). |
+| `ChainConfigFacet` | Check the chain configuration updates scheduled on the `ServerNotifier`, described in [chain-config.md](../../../chain-config.md#scheduled-configuration-updates). |
 
 The proxy fallback dispatches selectors to facets. Freezing the diamond blocks facets marked freezable;
 getter and recovery paths that must remain available are configured accordingly.

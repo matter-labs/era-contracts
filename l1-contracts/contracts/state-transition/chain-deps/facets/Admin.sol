@@ -51,7 +51,8 @@ import {
     TooMuchGas,
     Unauthorized,
     UpgradeTimestampNotReached,
-    NotCompatibleWithPriorityMode
+    NotCompatibleWithPriorityMode,
+    ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "../../../common/L1ContractErrors.sol";
 import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
@@ -162,23 +163,45 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external onlyAdmin onlySettlementLayer notPriorityMode {
+    function setZKsyncOSMaxTxGasLimit(
+        uint64 _newMaxTxGasLimit
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
         _validateZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
-        _setZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
+
+        uint64 oldMaxTxGasLimit = _getZKsyncOSMaxTxGasLimit();
+        s.zksyncOSMaxTxGasLimit = _newMaxTxGasLimit;
+        emit NewZKsyncOSMaxTxGasLimit(oldMaxTxGasLimit, _newMaxTxGasLimit);
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSL1TxFiltering(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
+    function setZKsyncOSL1TxFiltering(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
         _validateZKsyncOSL1TxFiltering(_enabled);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
-        _setZKsyncOSL1TxFiltering(_enabled);
+
+        bool oldEnabled = s.zksyncOSL1TxFilteringEnabled;
+        s.zksyncOSL1TxFilteringEnabled = _enabled;
+        emit NewZKsyncOSL1TxFiltering(oldEnabled, _enabled);
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSLargeContractsEnabled(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
+    function setZKsyncOSLargeContractsEnabled(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
-        _setZKsyncOSLargeContractsEnabled(_enabled);
+
+        bool oldEnabled = s.zksyncOSLargeContractsEnabled;
+        s.zksyncOSLargeContractsEnabled = _enabled;
+        emit NewZKsyncOSLargeContracts(oldEnabled, _enabled);
+    }
+
+    /// @notice Enforces the configuration-update boundary described in {protocol-docs/chain-config.md}.
+    function _enforceNoUnverifiedBatchesForChainConfigUpdate() internal view {
+        if (s.totalBatchesCommitted != s.totalBatchesVerified) {
+            revert ZKsyncOSChainConfigUpdateWithUnverifiedBatches(s.totalBatchesVerified, s.totalBatchesCommitted);
+        }
     }
 
     /// @inheritdoc IAdmin
@@ -351,16 +374,17 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function setDAValidatorPair(
         address _l1DAValidator,
         L2DACommitmentScheme _l2DACommitmentScheme
-    ) external onlyAdmin notPriorityMode {
+    ) external onlyAdminOrServerNotifier notPriorityMode {
         _validateDAValidatorPair(ROLLUP_DA_MANAGER, _l1DAValidator, _l2DACommitmentScheme);
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
     }
 
     /// @inheritdoc IAdmin
-    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdmin notPriorityMode {
+    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdminOrServerNotifier notPriorityMode {
         _validatePubdataContentChange();
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
-        _setPubdataContent(_pubdataContent);
+        emit NewPubdataContent(s.pubdataContent, _pubdataContent);
+        s.pubdataContent = _pubdataContent;
     }
 
     /// @inheritdoc IAdmin

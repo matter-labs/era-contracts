@@ -3,7 +3,8 @@
 pragma solidity ^0.8.21;
 
 /// @title Interface for applying a ZK chain's scheduled configuration update.
-/// @dev Shared by IChainConfig (diamond facet) and IValidatorTimelock to ensure signature parity at compile time.
+/// @dev Shared by IServerNotifier and IValidatorTimelock to ensure signature parity at compile time: the
+/// ValidatorTimelock forwards its calldata to the ServerNotifier as is.
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 interface IChainConfigApplier {

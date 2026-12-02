@@ -5,8 +5,10 @@ import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 import {Initializable} from "@openzeppelin/contracts-v4/proxy/utils/Initializable.sol";
 import {
     ChainConfigUpdateAlreadyDue,
+    ChainConfigUpdateMismatch,
     CutDataForProtocolVersionNotAvailable,
     NoPendingChainConfigUpdate,
+    NotAZKChain,
     Unauthorized,
     UpgradeTimestampNotReached,
     ZeroAddress,
@@ -17,6 +19,9 @@ import {IServerNotifier, ScheduledChainConfigUpdate} from "./IServerNotifier.sol
 import {IUpgradePreconditionChecker} from "../upgrades/IUpgradePreconditionChecker.sol";
 import {IChainTypeManager} from "../state-transition/IChainTypeManager.sol";
 import {IChainConfig} from "../state-transition/chain-interfaces/IChainConfig.sol";
+import {IChainConfigApplier} from "../state-transition/chain-interfaces/IChainConfigApplier.sol";
+import {IGetters} from "../state-transition/chain-interfaces/IGetters.sol";
+import {NotSettlementLayer} from "../state-transition/L1StateTransitionErrors.sol";
 import {IBridgehubBase} from "../core/bridgehub/IBridgehubBase.sol";
 import {IChainAssetHandlerBase} from "../core/chain-asset-handler/IChainAssetHandler.sol";
 import {IL1ChainAssetHandler} from "../core/chain-asset-handler/IL1ChainAssetHandler.sol";
@@ -26,7 +31,7 @@ import {ChainNotReadyForMigration} from "../core/bridgehub/L1BridgehubErrors.sol
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice This contract lets chain admins notify the server of migrations, upgrade timestamps and scheduled chain
-///         config updates.
+///         config updates, and applies those updates once they are due.
 /// @dev The proxy sits under the CTM-domain `ProxyAdmin`, and its `owner` is the CTM's governing
 ///      authority: the bound `CTMUpgradeExecutor` (see {docs/upgrade-operations.md}).
 contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServerNotifier {
@@ -188,19 +193,50 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         emit ChainConfigUpdateCancelled(_chainId);
     }
 
-    /// @inheritdoc IServerNotifier
-    function consumeChainConfigUpdate(uint256 _chainId) external returns (bytes[] memory changes) {
-        if (msg.sender != chainTypeManager.getZKChain(_chainId)) {
+    /// @inheritdoc IChainConfigApplier
+    /// @dev Only the chain type manager's ValidatorTimelock, which checks the caller's `UPGRADER_ROLE`, or the chain
+    /// admin. Calls each change on the chain; the setters accept this contract and check their values again.
+    function applyChainConfigUpdate(address _chainAddress, bytes[] calldata _expectedChanges) external {
+        uint256 chainId = IGetters(_chainAddress).getChainId();
+        if (chainTypeManager.getZKChain(chainId) != _chainAddress) {
+            revert NotAZKChain(_chainAddress);
+        }
+        if (
+            msg.sender != chainTypeManager.validatorTimelockPostV29() &&
+            msg.sender != chainTypeManager.getChainAdmin(chainId)
+        ) {
             revert Unauthorized(msg.sender);
         }
-        uint256 timestamp = chainConfigUpdates[_chainId].timestamp;
+        // Applied anywhere else, the update would not reach the chain's live configuration.
+        if (IGetters(_chainAddress).getSettlementLayer() != address(0)) {
+            revert NotSettlementLayer();
+        }
+        uint256 timestamp = chainConfigUpdates[chainId].timestamp;
         if (timestamp == 0) {
             revert NoPendingChainConfigUpdate();
         }
         if (block.timestamp < timestamp) {
             revert UpgradeTimestampNotReached(timestamp, block.timestamp);
         }
-        changes = chainConfigUpdates[_chainId].changes;
-        delete chainConfigUpdates[_chainId];
+        bytes[] memory scheduledChanges = chainConfigUpdates[chainId].changes;
+        bytes32 scheduledHash = keccak256(abi.encode(scheduledChanges));
+        bytes32 expectedHash = keccak256(abi.encode(_expectedChanges));
+        if (scheduledHash != expectedHash) {
+            revert ChainConfigUpdateMismatch(expectedHash, scheduledHash);
+        }
+        delete chainConfigUpdates[chainId];
+
+        uint256 length = _expectedChanges.length;
+        for (uint256 i = 0; i < length; ++i) {
+            // slither-disable-next-line calls-loop
+            (bool success, bytes memory returnData) = _chainAddress.call(_expectedChanges[i]);
+            if (!success) {
+                // Propagate an error if the call fails.
+                assembly {
+                    revert(add(returnData, 0x20), mload(returnData))
+                }
+            }
+        }
+        emit ChainConfigUpdateApplied(chainId, _expectedChanges);
     }
 }

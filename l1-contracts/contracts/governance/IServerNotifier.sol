@@ -3,9 +3,10 @@ pragma solidity ^0.8.0;
 
 import {IChainTypeManager} from "../state-transition/IChainTypeManager.sol";
 import {IUpgradePreconditionChecker} from "../upgrades/IUpgradePreconditionChecker.sol";
+import {IChainConfigApplier} from "../state-transition/chain-interfaces/IChainConfigApplier.sol";
 
 /// @notice A chain configuration update its admin scheduled.
-/// @param changes The `IChainConfigChanges` calls of the update.
+/// @param changes The `IAdmin` setter calls of the update.
 /// @param timestamp The timestamp from which the update can be applied; `0` if none is scheduled.
 struct ScheduledChainConfigUpdate {
     bytes[] changes;
@@ -14,7 +15,7 @@ struct ScheduledChainConfigUpdate {
 
 /// @title IServerNotifier
 /// @notice Events and external API for ServerNotifier.
-interface IServerNotifier {
+interface IServerNotifier is IChainConfigApplier {
     /// @notice Emitted to notify the server before a chain migrates to the ZK gateway.
     /// @param chainId The identifier for the chain initiating migration to the ZK gateway.
     /// @param migrationNumber The migration number for this migration.
@@ -38,13 +39,18 @@ interface IServerNotifier {
 
     /// @notice Emitted when a chain admin schedules a configuration update.
     /// @param chainId The ID of the chain the update is for.
-    /// @param changes The `IChainConfigChanges` calls of the update.
+    /// @param changes The `IAdmin` setter calls of the update.
     /// @param timestamp UNIX timestamp from which the update can be applied.
     event ChainConfigUpdateScheduled(uint256 indexed chainId, bytes[] changes, uint256 timestamp);
 
     /// @notice Emitted when a chain admin cancels the scheduled configuration update.
     /// @param chainId The ID of the chain the update was for.
     event ChainConfigUpdateCancelled(uint256 indexed chainId);
+
+    /// @notice Emitted when the scheduled configuration update of a chain is applied.
+    /// @param chainId The ID of the chain the update was for.
+    /// @param changes The `IAdmin` setter calls the update consisted of.
+    event ChainConfigUpdateApplied(uint256 indexed chainId, bytes[] changes);
 
     /// @notice Returns the upgrade timestamp for a specific chain ID and protocol version.
     /// @param _chainId The ID of the chain to query.
@@ -76,7 +82,7 @@ interface IServerNotifier {
 
     /// @notice Returns the configuration update scheduled for a chain.
     /// @param _chainId The ID of the chain to query.
-    /// @return changes The `IChainConfigChanges` calls of the update.
+    /// @return changes The `IAdmin` setter calls of the update.
     /// @return timestamp The timestamp from which `changes` can be applied; `0` if no update is scheduled.
     function scheduledChainConfigUpdate(
         uint256 _chainId
@@ -85,7 +91,7 @@ interface IServerNotifier {
     /// @notice Schedules a configuration update of a chain, replacing any update that is not yet due. Only the chain
     /// admin. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainId The ID of the chain the update is for.
-    /// @param _changes The `IChainConfigChanges` calls of the update.
+    /// @param _changes The `IAdmin` setter calls of the update.
     /// @param _timestamp The timestamp from which the update can be applied.
     function scheduleChainConfigUpdate(uint256 _chainId, bytes[] calldata _changes, uint256 _timestamp) external;
 
@@ -94,10 +100,4 @@ interface IServerNotifier {
     /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainId The ID of the chain the update is for.
     function cancelChainConfigUpdate(uint256 _chainId) external;
-
-    /// @notice Removes and returns the configuration update scheduled for a chain once it is due. Only the chain
-    /// itself, which applies the update.
-    /// @param _chainId The ID of the chain the update is for.
-    /// @return changes The `IChainConfigChanges` calls of the update.
-    function consumeChainConfigUpdate(uint256 _chainId) external returns (bytes[] memory changes);
 }

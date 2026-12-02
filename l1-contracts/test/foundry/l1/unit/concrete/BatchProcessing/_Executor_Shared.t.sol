@@ -121,10 +121,8 @@ contract ExecutorTest is UtilsCallMockerTest {
     }
 
     function getChainConfigSelectors() private view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](2);
-        uint256 i = 0;
-        selectors[i++] = chainConfig.validateChainConfigUpdate.selector;
-        selectors[i++] = chainConfig.applyChainConfigUpdate.selector;
+        bytes4[] memory selectors = new bytes4[](1);
+        selectors[0] = chainConfig.validateChainConfigUpdate.selector;
         return selectors;
     }
 
@@ -148,7 +146,7 @@ contract ExecutorTest is UtilsCallMockerTest {
     }
 
     function getGettersSelectors() public view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](39);
+        bytes4[] memory selectors = new bytes4[](40);
         uint256 i = 0;
         selectors[i++] = getters.getVerifier.selector;
         selectors[i++] = getters.getZKsyncOSChainConfigHash.selector;
@@ -188,6 +186,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         selectors[i++] = getters.isPriorityQueueActive.selector;
         selectors[i++] = getters.getChainTypeManager.selector;
         selectors[i++] = getters.getChainId.selector;
+        selectors[i++] = getters.getSettlementLayer.selector;
         selectors[i++] = getters.getSemverProtocolVersion.selector;
         return selectors;
     }
@@ -360,6 +359,7 @@ contract ExecutorTest is UtilsCallMockerTest {
             address(validatorTimelock),
             keccak256(abi.encode(genesisStoredBatchInfo))
         );
+        mockServerNotifier(address(chainTypeManager), address(0));
         // The verifier `DiamondInit` installs comes from the release the CTM pins. Must be mocked
         // AFTER the shared mockers above, which re-install the release mock with its default.
         vm.mockCall(

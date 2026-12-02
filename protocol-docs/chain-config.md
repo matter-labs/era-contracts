@@ -122,8 +122,9 @@ subsequent deployments; already deployed large contracts remain callable.
 ## Configuration updates
 
 The filtering, large-contracts, and maximum-transaction-gas setters require the
-chain admin on the active settlement layer. Validators and the chain type manager
-do not have direct permission to call them unless they are also the chain admin.
+chain admin on the active settlement layer, or the chain type manager's `ServerNotifier`
+applying a scheduled update. Validators and the chain type manager do not have direct permission
+to call them unless they are also the chain admin.
 In active Priority Mode they revert with `OnlyNormalMode`
 ([Chain configuration in Priority Mode](system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode)).
 The admin can also schedule a change of these values, the pubdata content and the
@@ -162,8 +163,8 @@ directly.
 
 1. The chain admin calls `scheduleChainConfigUpdate(chainId, changes, timestamp)` on the CTM's
    `ServerNotifier`, as it schedules a protocol upgrade ([upgrade-scheduling.md](./upgrade-scheduling.md)).
-   Each change is an `IChainConfigChanges` call encoded with `abi.encodeCall`: the calldata of the
-   AdminFacet setter of one field, with its new value. The update lists each field it sets once and
+   Each change is an `IAdmin` setter call encoded with `abi.encodeCall`: the calldata of the setter
+   of one field, with its new value. The update lists each field it sets once and
    leaves the others as they are. The notifier keeps one update per chain, with
    `ChainConfigUpdateScheduled`, and exposes it by `scheduledChainConfigUpdate(chainId)`.
 2. The node reads the scheduled update. The first batch it seals after `timestamp` runs under the
@@ -171,13 +172,17 @@ directly.
    committer accepts it only under the new configuration hash.
 3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` calls
    `ValidatorTimelock.applyChainConfigUpdate(chain, changes)` once `timestamp` has passed, with the
-   changes it read. The timelock forwards it to the chain's `ChainConfigFacet`, which takes the
-   update off the notifier (`consumeChainConfigUpdate`, which only the chain may call), reverts with
-   `ChainConfigUpdateMismatch` if the update is not the one the caller passed, sets the fields it
-   lists with the setters' events and emits `ChainConfigUpdateApplied`. The chain admin, and the
-   chain type manager, may call `applyChainConfigUpdate` on the chain too; a validator whitelisted on
-   the chain itself may not. Applying before the node has committed the batches it sealed under the
-   old configuration strands them, as a setter call does.
+   changes it read. The timelock forwards it to the chain type manager's `ServerNotifier`, which
+   reverts with `ChainConfigUpdateMismatch` if the scheduled update is not the one the caller passed,
+   removes it, calls each change on the chain in the order the update lists them and emits
+   `ChainConfigUpdateApplied`. The setters accept the notifier as they accept the chain admin and
+   emit their usual events; a change that reverts reverts them all and leaves the update scheduled.
+   The chain admin may call `applyChainConfigUpdate` on the notifier too; the chain type manager and
+   a validator whitelisted on the chain itself may not. Applying before the node has committed the
+   batches it sealed under the old configuration strands them, as a setter call does.
+
+Accepting the notifier in the setters adds no trust: the notifier's owner is the chain type manager's
+governing authority, which already upgrades the chain.
 
 Encoding the changes as setter calls rather than as one struct of every field lets the set of fields
 grow without changing the format: a chain whose `ChainConfigFacet` predates a new field rejects an
@@ -187,13 +192,14 @@ calldata (`MalformedChainConfigChange` for trailing or missing bytes), so the ch
 whatever its decoder, read the same update from the same bytes.
 
 Scheduling runs the setters' checks for each field the update lists, through the chain's
-`validateChainConfigUpdate`; applying runs them again, because the chain's state may have changed in
-between (for example, priority mode allowed after filtering was scheduled, or the chain made a
-permanent rollup after a pubdata change was scheduled). A field the update does not list is not
-checked: a permanent rollup whose DA pair the `RollupDAManager` has since disallowed can still change
-its other fields. When the update changes the configuration hash, applying it requires all committed
-batches to be verified, as the setters do ([Configuration updates](#configuration-updates)). The DA
-pair is not part of the hash, so a change of the DA pair alone does not, as with `setDAValidatorPair`.
+`validateChainConfigUpdate`; applying calls the setters, which run them again, because the chain's
+state may have changed in between (for example, priority mode allowed after filtering was scheduled,
+or the chain made a permanent rollup after a pubdata change was scheduled). A field the update does
+not list is not checked: a permanent rollup whose DA pair the `RollupDAManager` has since disallowed
+can still change its other fields. Applying an update that lists a field of the configuration hash
+requires all committed batches to be verified, as the setters do
+([Configuration updates](#configuration-updates)). The DA pair is not part of the hash, so a change of
+the DA pair alone does not, as with `setDAValidatorPair`.
 Neither scheduling nor applying works in active Priority Mode, where they revert with `OnlyNormalMode`
 as the setters do, so an update that falls due then waits until Priority Mode ends or the admin
 cancels it.

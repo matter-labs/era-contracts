@@ -16,8 +16,8 @@ import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
-import {IChainConfigChanges} from "contracts/state-transition/chain-interfaces/IChainConfigChanges.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
+import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
@@ -29,6 +29,7 @@ import {
     InvalidL2DACommitmentScheme,
     MalformedChainConfigChange,
     NoPendingChainConfigUpdate,
+    NotAZKChain,
     NotCompatibleWithPriorityMode,
     OnlyNormalMode,
     PubdataContentLockedForPermanentRollup,
@@ -79,11 +80,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(serverNotifierOwner);
         serverNotifier.setChainTypeManager(IChainTypeManager(chainTypeManager));
         // The CTM stub has no server notifier; it points at the real one above.
-        vm.mockCall(
-            chainTypeManager,
-            abi.encodeWithSelector(IChainTypeManager.serverNotifierAddress.selector),
-            abi.encode(address(serverNotifier))
-        );
+        mockServerNotifier(chainTypeManager, address(serverNotifier));
         assertEq(IChainTypeManager(chainTypeManager).getChainAdmin(chainId), getters.getAdmin());
         assertEq(IChainTypeManager(chainTypeManager).getZKChain(chainId), address(chainConfig));
     }
@@ -143,11 +140,11 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function testFuzz_RevertWhen_scheduleAnUnsupportedChange(bytes4 _selector, bytes memory _value) public {
-        vm.assume(_selector != IChainConfigChanges.setDAValidatorPair.selector);
-        vm.assume(_selector != IChainConfigChanges.setPubdataContent.selector);
-        vm.assume(_selector != IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector);
-        vm.assume(_selector != IChainConfigChanges.setZKsyncOSL1TxFiltering.selector);
-        vm.assume(_selector != IChainConfigChanges.setZKsyncOSLargeContractsEnabled.selector);
+        vm.assume(_selector != IAdmin.setDAValidatorPair.selector);
+        vm.assume(_selector != IAdmin.setPubdataContent.selector);
+        vm.assume(_selector != IAdmin.setZKsyncOSMaxTxGasLimit.selector);
+        vm.assume(_selector != IAdmin.setZKsyncOSL1TxFiltering.selector);
+        vm.assume(_selector != IAdmin.setZKsyncOSLargeContractsEnabled.selector);
         bytes[] memory update = _list(_maxTxGasLimitChange(2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT));
         update = _append(update, abi.encodePacked(_selector, _value));
 
@@ -190,23 +187,21 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     /// @dev A value its setter's type cannot hold fails ABI decoding, which reverts without data.
     function test_RevertWhen_scheduleAMalformedChange() public {
-        bytes[5] memory malformed = [
+        bytes[6] memory malformed = [
             abi.encodeWithSelector(
-                IChainConfigChanges.setDAValidatorPair.selector,
+                IAdmin.setDAValidatorPair.selector,
                 uint256(type(uint160).max) + 1,
                 L2DACommitmentScheme.BLOBS_ZKSYNC_OS
             ),
             abi.encodeWithSelector(
-                IChainConfigChanges.setDAValidatorPair.selector,
+                IAdmin.setDAValidatorPair.selector,
                 makeAddr("l1DAValidator"),
                 uint256(type(uint8).max)
             ),
-            abi.encodeWithSelector(IChainConfigChanges.setPubdataContent.selector, uint256(type(uint8).max)),
-            abi.encodeWithSelector(
-                IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector,
-                uint256(type(uint64).max) + 1
-            ),
-            abi.encodeWithSelector(IChainConfigChanges.setZKsyncOSL1TxFiltering.selector, uint256(2))
+            abi.encodeWithSelector(IAdmin.setPubdataContent.selector, uint256(type(uint8).max)),
+            abi.encodeWithSelector(IAdmin.setZKsyncOSMaxTxGasLimit.selector, uint256(type(uint64).max) + 1),
+            abi.encodeWithSelector(IAdmin.setZKsyncOSL1TxFiltering.selector, uint256(2)),
+            abi.encodeWithSelector(IAdmin.setZKsyncOSLargeContractsEnabled.selector, uint256(2))
         ];
         for (uint256 i = 0; i < malformed.length; ++i) {
             vm.prank(getters.getAdmin());
@@ -235,18 +230,6 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         }
 
         _assertNoPending();
-    }
-
-    /// @dev A change is the calldata of the AdminFacet setter of its field.
-    function test_changesAreTheAdminSetters() public pure {
-        assertEq(IChainConfigChanges.setDAValidatorPair.selector, IAdmin.setDAValidatorPair.selector);
-        assertEq(IChainConfigChanges.setPubdataContent.selector, IAdmin.setPubdataContent.selector);
-        assertEq(IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector, IAdmin.setZKsyncOSMaxTxGasLimit.selector);
-        assertEq(IChainConfigChanges.setZKsyncOSL1TxFiltering.selector, IAdmin.setZKsyncOSL1TxFiltering.selector);
-        assertEq(
-            IChainConfigChanges.setZKsyncOSLargeContractsEnabled.selector,
-            IAdmin.setZKsyncOSLargeContractsEnabled.selector
-        );
     }
 
     function test_scheduleReplacesAnUpdateNotYetDue() public {
@@ -478,8 +461,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         this.commitOSBatchExternal(firstBatch);
 
         _expectHashedFieldEvents(oldConfig, newConfig);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateApplied(update);
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateApplied(chainId, update);
         _applyThroughTimelock(update);
 
         _assertConfig(newConfig);
@@ -511,8 +494,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.warp(block.timestamp + _delay);
         _expectHashedFieldEvents(oldConfig, newConfig);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateApplied(update);
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateApplied(chainId, update);
         _applyThroughTimelock(update);
 
         _assertConfig(newConfig);
@@ -520,7 +503,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         assertEq(_currentChainConfigHash(), _chainConfigHash(newConfig));
     }
 
-    /// @dev The fields are set in a fixed order, whatever the order the update lists them in.
+    /// @dev The setters run in the order the update lists them.
     function test_applyAnUpdateListingEveryFieldInReverseOrder() public {
         _proveFirstBatch();
         Config memory oldConfig = _currentConfig();
@@ -537,12 +520,19 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(block.timestamp + DELAY);
 
         vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewZKsyncOSLargeContracts(oldConfig.largeContractsEnabled, newConfig.largeContractsEnabled);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewZKsyncOSL1TxFiltering(oldConfig.l1TxFilteringEnabled, newConfig.l1TxFilteringEnabled);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewZKsyncOSMaxTxGasLimit(oldConfig.maxTxGasLimit, newConfig.maxTxGasLimit);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewPubdataContent(oldConfig.pubdataContent, newConfig.pubdataContent);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
         emit IAdmin.NewL1DAValidator(oldConfig.l1DAValidator, newConfig.l1DAValidator);
         vm.expectEmit(true, true, true, true, address(chainConfig));
         emit IAdmin.NewL2DACommitmentScheme(oldConfig.l2DACommitmentScheme, newConfig.l2DACommitmentScheme);
-        _expectHashedFieldEvents(oldConfig, newConfig);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateApplied(update);
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateApplied(chainId, update);
         _applyThroughTimelock(update);
 
         _assertConfig(newConfig);
@@ -566,19 +556,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(getters.getAdmin());
-        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
-
-        _assertConfig(_changingConfig());
-        _assertNoPending();
-    }
-
-    function test_chainTypeManagerCanApply() public {
-        bytes[] memory update = _changingUpdate();
-        _schedule(update, block.timestamp + DELAY);
-        vm.warp(block.timestamp + DELAY);
-
-        vm.prank(getters.getChainTypeManager());
-        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertConfig(_changingConfig());
         _assertNoPending();
@@ -586,15 +564,28 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function testFuzz_RevertWhen_applyByUnauthorizedCaller(address _caller) public {
         vm.assume(_caller != getters.getAdmin());
-        vm.assume(_caller != getters.getChainTypeManager());
         vm.assume(_caller != address(validatorTimelock));
+        vm.assume(_caller != serverNotifierProxyAdmin);
         bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
+
+        _assertPending(update, block.timestamp);
+    }
+
+    function test_RevertWhen_applyByTheChainTypeManager() public {
+        address chainTypeManager = getters.getChainTypeManager();
+        bytes[] memory update = _changingUpdate();
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(chainTypeManager);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainTypeManager));
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertPending(update, block.timestamp);
     }
@@ -619,13 +610,13 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         for (uint256 i = 0; i < validators.length; ++i) {
             vm.prank(validators[i]);
             vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, validators[i]));
-            chainConfig.applyChainConfigUpdate(address(chainConfig), update);
+            serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
         }
 
         _assertPending(update, block.timestamp);
     }
 
-    /// @dev The chain accepts the ValidatorTimelock its chain type manager currently designates.
+    /// @dev The ServerNotifier accepts the ValidatorTimelock the chain type manager currently designates.
     function test_RevertWhen_applyThroughATimelockTheChainTypeManagerReplaced() public {
         bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
@@ -697,44 +688,38 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertPending(update, block.timestamp);
     }
 
-    /// @dev Only the chain takes its update off the ServerNotifier, so nobody else can drop a scheduled update.
-    function testFuzz_RevertWhen_consumeByNotTheChain(address _caller) public {
-        vm.assume(_caller != address(chainConfig));
-        vm.assume(_caller != serverNotifierProxyAdmin);
+    /// @dev A contract the chain type manager does not register under the chain ID it reports cannot take that
+    /// chain's update: the other chain is a mock claiming this chain's ID.
+    function test_RevertWhen_applyToAnotherAddressReportingTheChainId() public {
+        address otherChain = makeAddr("otherChain");
+        // Code at the address lets the call pass Solidity's extcodesize check and reach the mock.
+        vm.etch(otherChain, hex"00");
+        vm.mockCall(otherChain, abi.encodeCall(IGetters.getChainId, ()), abi.encode(chainId));
         bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
-        vm.prank(_caller);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        serverNotifier.consumeChainConfigUpdate(chainId);
+        vm.prank(address(validatorTimelock));
+        vm.expectRevert(abi.encodeWithSelector(NotAZKChain.selector, otherChain));
+        serverNotifier.applyChainConfigUpdate(otherChain, update);
 
         _assertPending(update, block.timestamp);
     }
 
-    /// @dev The CTM stub maps every chain ID to this chain. Here the next ID maps to another chain, so the
-    /// notifier must accept the consume only from the chain of the ID it is given.
-    function test_consumeOnlyByTheChainOfTheGivenChainId() public {
-        uint256 otherChainId = chainId + 1;
-        address otherChain = makeAddr("otherChain");
-        vm.mockCall(
-            getters.getChainTypeManager(),
-            abi.encodeCall(IChainTypeManager.getZKChain, (otherChainId)),
-            abi.encode(otherChain)
-        );
-        bytes[] memory update = _changingUpdate();
-        _schedule(update, block.timestamp + DELAY);
-        vm.warp(block.timestamp + DELAY);
+    /// @dev The setters an update may list take the chain admin and the ServerNotifier, which applies the update.
+    function testFuzz_RevertWhen_setByNeitherAdminNorServerNotifier(address _caller) public {
+        vm.assume(_caller != getters.getAdmin());
+        vm.assume(_caller != address(serverNotifier));
+        Config memory oldConfig = _currentConfig();
+        bytes[] memory changes = _everyFieldChanges(_changingConfig());
+        for (uint256 i = 0; i < changes.length; ++i) {
+            vm.prank(_caller);
+            (bool success, bytes memory returnData) = address(chainConfig).call(changes[i]);
+            assertFalse(success);
+            assertEq(returnData, abi.encodeWithSelector(Unauthorized.selector, _caller));
+        }
 
-        vm.prank(otherChain);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, otherChain));
-        serverNotifier.consumeChainConfigUpdate(chainId);
-
-        vm.prank(address(chainConfig));
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(chainConfig)));
-        serverNotifier.consumeChainConfigUpdate(otherChainId);
-
-        _assertPending(update, block.timestamp);
+        _assertConfig(oldConfig);
     }
 
     /// @dev Schedules for an ID the CTM maps to another chain and admin, so the notifier must check the admin,
@@ -843,21 +828,35 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         assertEq(getters.getTotalBatchesVerified(), 0);
     }
 
-    /// @dev An update that lists the hashed fields with their current values keeps the configuration hash, so it
-    /// does not wait for the committed batches to be verified.
-    function test_applyAnUpdateKeepingTheConfigHashWithUnverifiedBatches() public {
+    /// @dev As when the admin calls them, the setters of the hashed fields wait for the committed batches to be
+    /// verified, even when the update keeps the configuration hash.
+    function test_RevertWhen_applyAnUpdateKeepingTheConfigHashWithUnverifiedBatches() public {
         _commitFirstBatch();
-        bytes32 configHash = _currentChainConfigHash();
-        Config memory config = _currentConfig();
-        bytes[] memory update = _hashedFieldChanges(config);
+        bytes[] memory update = _hashedFieldChanges(_currentConfig());
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
-        _applyThroughTimelock(update);
+        vm.prank(validator);
+        vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
-        _assertConfig(config);
-        _assertNoPending();
-        assertEq(_currentChainConfigHash(), configHash);
+        _assertPending(update, block.timestamp);
+    }
+
+    /// @dev The pubdata content is part of the configuration hash, so its setter alone waits for the committed
+    /// batches to be verified.
+    function test_RevertWhen_applyPubdataOnlyUpdateWithUnverifiedBatches() public {
+        _commitFirstBatch();
+        bytes[] memory update = _list(_pubdataContentChange(PubdataContent.LOGS_ONLY));
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(validator);
+        vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+
+        assertEq(uint256(getters.getPubdataContent()), uint256(PubdataContent.FULL_PUBDATA));
+        _assertPending(update, block.timestamp);
     }
 
     /// @dev The update sets the fields it lists, overriding a setter call made after it was scheduled, and leaves
@@ -941,8 +940,31 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertPending(update, block.timestamp);
     }
 
+    /// @dev A change that fails reverts the changes listed before it, and the update stays scheduled.
+    function test_RevertWhen_applyAChangeFailingAfterAnother() public {
+        Config memory oldConfig = _currentConfig();
+        bytes[] memory update = _list(_maxTxGasLimitChange(2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT));
+        update = _append(
+            update,
+            _daPairChange(makeAddr("disallowedL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS)
+        );
+        _schedule(update, block.timestamp + DELAY);
+        _makePermanentRollup();
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(validator);
+        vm.expectRevert(InvalidDAForPermanentRollup.selector);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+
+        _assertConfig(oldConfig);
+        _assertPending(update, block.timestamp);
+    }
+
+    /// @dev `setDAValidatorPair` does not check the settlement layer itself, so only the notifier refuses this update.
     function test_RevertWhen_applyNotOnSettlementLayer() public {
-        bytes[] memory update = _changingUpdate();
+        bytes[] memory update = _list(
+            _daPairChange(makeAddr("newL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS)
+        );
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
         utilsFacet.util_setSettlementLayer(makeAddr("settlementLayer"));
@@ -950,6 +972,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(validator);
         vm.expectRevert(NotSettlementLayer.selector);
         validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+
+        _assertPending(update, block.timestamp);
     }
 
     /// @dev An update scheduled before Priority Mode was activated waits on the notifier until it is deactivated.
@@ -1022,23 +1046,23 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         address _l1DAValidator,
         L2DACommitmentScheme _l2DACommitmentScheme
     ) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainConfigChanges.setDAValidatorPair, (_l1DAValidator, _l2DACommitmentScheme));
+        return abi.encodeCall(IAdmin.setDAValidatorPair, (_l1DAValidator, _l2DACommitmentScheme));
     }
 
     function _pubdataContentChange(PubdataContent _pubdataContent) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainConfigChanges.setPubdataContent, (_pubdataContent));
+        return abi.encodeCall(IAdmin.setPubdataContent, (_pubdataContent));
     }
 
     function _maxTxGasLimitChange(uint64 _maxTxGasLimit) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainConfigChanges.setZKsyncOSMaxTxGasLimit, (_maxTxGasLimit));
+        return abi.encodeCall(IAdmin.setZKsyncOSMaxTxGasLimit, (_maxTxGasLimit));
     }
 
     function _filteringChange(bool _enabled) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainConfigChanges.setZKsyncOSL1TxFiltering, (_enabled));
+        return abi.encodeCall(IAdmin.setZKsyncOSL1TxFiltering, (_enabled));
     }
 
     function _largeContractsChange(bool _enabled) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainConfigChanges.setZKsyncOSLargeContractsEnabled, (_enabled));
+        return abi.encodeCall(IAdmin.setZKsyncOSLargeContractsEnabled, (_enabled));
     }
 
     function _list(bytes memory _change) internal pure returns (bytes[] memory changes) {

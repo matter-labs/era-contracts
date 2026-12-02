@@ -5,11 +5,13 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {AccessControlEnumerablePerChainAddressUpgradeable} from "../AccessControlEnumerablePerChainAddressUpgradeable.sol";
 import {LibMap} from "../libraries/LibMap.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
+import {IChainTypeManager} from "../IChainTypeManager.sol";
 import {
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
-    TimeNotReached
+    TimeNotReached,
+    ZeroAddress
 } from "../../common/L1ContractErrors.sol";
 import {MAX_VALIDATOR_TIMELOCK_EXECUTION_DELAY} from "../../common/Config.sol";
 import {IL1Bridgehub} from "../../core/bridgehub/IL1Bridgehub.sol";
@@ -355,11 +357,18 @@ contract ValidatorTimelock is
     }
 
     /// @inheritdoc IChainConfigApplier
+    /// @dev Forwarded to the ServerNotifier of the chain's chain type manager, which holds the update and applies it.
     function applyChainConfigUpdate(
         address _chainAddress,
-        bytes[] calldata // _expectedChanges (checked by the chain)
+        bytes[] calldata // _expectedChanges (checked by the ServerNotifier)
     ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
-        _propagateToAddress(_chainAddress);
+        address serverNotifier = IChainTypeManager(IZKChain(_chainAddress).getChainTypeManager())
+            .serverNotifierAddress();
+        // A call to an address without code would succeed without applying anything.
+        if (serverNotifier == address(0)) {
+            revert ZeroAddress();
+        }
+        _propagateToAddress(serverNotifier);
     }
 
     /// @dev Forwards the current calldata to `_target`.

@@ -17,7 +17,6 @@ import {
     Unauthorized,
     OnlyNormalMode,
     OnlyPriorityMode,
-    ZKsyncOSChainConfigUpdateWithUnverifiedBatches,
     ZKsyncOSMaxTxGasLimitTooHigh,
     ZKsyncOSMaxTxGasLimitTooLow
 } from "../../../common/L1ContractErrors.sol";
@@ -32,8 +31,7 @@ import {
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_FRI_PROOF_VERIFICATION_DISABLED,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
-    L2DACommitmentScheme,
-    PubdataContent
+    L2DACommitmentScheme
 } from "../../../common/Config.sol";
 import {CantRevertExecutedBatch, RevertedBatchNotAfterNewLastBatch} from "../../../common/L1ContractErrors.sol";
 import {IAdmin} from "../../chain-interfaces/IAdmin.sol";
@@ -41,6 +39,7 @@ import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
 import {IExecutor} from "../../chain-interfaces/IExecutor.sol";
 import {StoredBatchHashing} from "../StoredBatchHashing.sol";
 import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
+import {IChainTypeManager} from "../../IChainTypeManager.sol";
 
 /// @title Base contract containing functions accessible to the other facets.
 /// @author Matter Labs
@@ -57,6 +56,14 @@ contract ZKChainBase is ReentrancyGuard {
         if (msg.sender != s.admin) {
             revert Unauthorized(msg.sender);
         }
+        _;
+    }
+
+    /// @notice Checks that the message sender is the chain admin or the ServerNotifier of the chain type manager, which
+    /// applies the configuration updates the admin scheduled. See
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    modifier onlyAdminOrServerNotifier() {
+        _onlyAdminOrServerNotifier();
         _;
     }
 
@@ -353,13 +360,6 @@ contract ZKChainBase is ReentrancyGuard {
         }
     }
 
-    /// @notice Sets the chain's pubdata content.
-    /// @param _pubdataContent The new pubdata content.
-    function _setPubdataContent(PubdataContent _pubdataContent) internal {
-        emit IAdmin.NewPubdataContent(s.pubdataContent, _pubdataContent);
-        s.pubdataContent = _pubdataContent;
-    }
-
     /// @notice Reverts unless `_newMaxTxGasLimit` can be set as the ZKsync OS single-transaction gas limit.
     /// @param _newMaxTxGasLimit The gas limit to check.
     function _validateZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) internal pure {
@@ -373,14 +373,6 @@ contract ZKChainBase is ReentrancyGuard {
         }
     }
 
-    /// @notice Sets the ZKsync OS single-transaction gas limit.
-    /// @param _newMaxTxGasLimit The new gas limit.
-    function _setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) internal {
-        uint64 oldMaxTxGasLimit = _getZKsyncOSMaxTxGasLimit();
-        s.zksyncOSMaxTxGasLimit = _newMaxTxGasLimit;
-        emit IAdmin.NewZKsyncOSMaxTxGasLimit(oldMaxTxGasLimit, _newMaxTxGasLimit);
-    }
-
     /// @notice Reverts unless L1 transaction filtering can be set to `_enabled`.
     /// @param _enabled Whether L1 transactions are to be filtered.
     function _validateZKsyncOSL1TxFiltering(bool _enabled) internal view {
@@ -389,26 +381,11 @@ contract ZKChainBase is ReentrancyGuard {
         }
     }
 
-    /// @notice Enables or disables L1 transaction filtering.
-    /// @param _enabled Whether L1 transactions are filtered.
-    function _setZKsyncOSL1TxFiltering(bool _enabled) internal {
-        bool oldEnabled = s.zksyncOSL1TxFilteringEnabled;
-        s.zksyncOSL1TxFilteringEnabled = _enabled;
-        emit IAdmin.NewZKsyncOSL1TxFiltering(oldEnabled, _enabled);
-    }
-
-    /// @notice Enables or disables large contracts.
-    /// @param _enabled Whether large contracts are enabled.
-    function _setZKsyncOSLargeContractsEnabled(bool _enabled) internal {
-        bool oldEnabled = s.zksyncOSLargeContractsEnabled;
-        s.zksyncOSLargeContractsEnabled = _enabled;
-        emit IAdmin.NewZKsyncOSLargeContracts(oldEnabled, _enabled);
-    }
-
-    /// @notice Enforces the configuration-update boundary described in {protocol-docs/chain-config.md}.
-    function _enforceNoUnverifiedBatchesForChainConfigUpdate() internal view {
-        if (s.totalBatchesCommitted != s.totalBatchesVerified) {
-            revert ZKsyncOSChainConfigUpdateWithUnverifiedBatches(s.totalBatchesVerified, s.totalBatchesCommitted);
+    /// @notice Reverts unless the message sender is the chain admin or the ServerNotifier of the chain type manager.
+    /// @dev A function rather than the modifier's body: the five setters that use it would not fit AdminFacet otherwise.
+    function _onlyAdminOrServerNotifier() internal view {
+        if (msg.sender != s.admin && msg.sender != IChainTypeManager(s.chainTypeManager).serverNotifierAddress()) {
+            revert Unauthorized(msg.sender);
         }
     }
 
