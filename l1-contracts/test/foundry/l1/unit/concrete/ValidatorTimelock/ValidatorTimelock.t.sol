@@ -7,6 +7,7 @@ import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmi
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
+import {IChainConfigChanges} from "contracts/state-transition/chain-interfaces/IChainConfigChanges.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {CommitBatchInfoZKsyncOS, ICommitter} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
@@ -169,6 +170,11 @@ contract ValidatorTimelockTest is Test {
         require(validator.hasRoleForChainId(_chainId, validator.PROVER_ROLE(), _addr) == _expected);
         require(validator.hasRoleForChainId(_chainId, validator.EXECUTOR_ROLE(), _addr) == _expected);
         require(validator.hasRoleForChainId(_chainId, validator.UPGRADER_ROLE(), _addr) == _expected);
+    }
+
+    function _chainConfigChanges() internal pure returns (bytes[] memory changes) {
+        changes = new bytes[](1);
+        changes[0] = abi.encodeCall(IChainConfigChanges.setZKsyncOSLargeContractsEnabled, (true));
     }
 
     function test_addValidatorForChainId() public {
@@ -361,27 +367,29 @@ contract ValidatorTimelockTest is Test {
     }
 
     function test_applyChainConfigUpdate_PropagatesToDiamondProxy() public {
-        vm.mockCall(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync)), "");
-        vm.expectCall(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync)));
+        bytes[] memory changes = _chainConfigChanges();
+        vm.mockCall(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync, changes)), "");
+        vm.expectCall(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync, changes)));
 
         vm.prank(alice);
-        validator.applyChainConfigUpdate(zkSync);
+        validator.applyChainConfigUpdate(zkSync, changes);
     }
 
     function test_RevertWhen_applyChainConfigUpdateNotUpgrader() public {
         vm.prank(bob);
         vm.expectRevert(abi.encodeWithSelector(RoleAccessDenied.selector, zkSync, upgraderRole, bob));
-        validator.applyChainConfigUpdate(zkSync);
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChanges());
     }
 
     /// @notice The chain's revert reaches the caller with its data unchanged.
     function test_RevertWhen_applyChainConfigUpdateRevertsInTheChain() public {
+        bytes[] memory changes = _chainConfigChanges();
         bytes memory reason = abi.encodeWithSelector(NoPendingChainConfigUpdate.selector);
-        vm.mockCallRevert(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync)), reason);
+        vm.mockCallRevert(zkSync, abi.encodeCall(IChainConfig.applyChainConfigUpdate, (zkSync, changes)), reason);
 
         vm.prank(alice);
         vm.expectRevert(reason);
-        validator.applyChainConfigUpdate(zkSync);
+        validator.applyChainConfigUpdate(zkSync, changes);
     }
 
     function test_executeBatchesSharedBridge() public {

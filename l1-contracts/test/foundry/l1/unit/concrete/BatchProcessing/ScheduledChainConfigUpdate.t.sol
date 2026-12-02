@@ -15,19 +15,25 @@ import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
-import {ChainConfigUpdate, IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
+import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
+import {IChainConfigChanges} from "contracts/state-transition/chain-interfaces/IChainConfigChanges.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
     ChainConfigUpdateAlreadyDue,
+    ChainConfigUpdateMismatch,
+    DuplicateChainConfigChange,
+    EmptyChainConfigUpdate,
     InvalidDAForPermanentRollup,
     InvalidL2DACommitmentScheme,
+    MalformedChainConfigChange,
     NoPendingChainConfigUpdate,
     NotCompatibleWithPriorityMode,
     OnlyNormalMode,
     PubdataContentLockedForPermanentRollup,
     Unauthorized,
+    UnsupportedChainConfigChange,
     UpgradeTimestampNotReached,
     ZKsyncOSChainConfigUpdateWithUnverifiedBatches,
     ZKsyncOSMaxTxGasLimitTooHigh,
@@ -38,6 +44,17 @@ import {
 /// @notice Scheduled chain configuration updates: the admin schedules on the ServerNotifier, a validator applies
 /// through the ValidatorTimelock's `UPGRADER_ROLE`. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
 contract ScheduledChainConfigUpdateTest is ChainConfigTest {
+    /// @dev The fields an update can change, as the tests expect them on the chain.
+    // solhint-disable-next-line gas-struct-packing
+    struct Config {
+        address l1DAValidator;
+        L2DACommitmentScheme l2DACommitmentScheme;
+        PubdataContent pubdataContent;
+        uint64 maxTxGasLimit;
+        bool l1TxFilteringEnabled;
+        bool largeContractsEnabled;
+    }
+
     uint256 internal constant DELAY = 1 hours;
 
     ServerNotifier internal serverNotifier;
@@ -77,7 +94,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function test_scheduleStoresTheUpdate() public {
         bytes32 configHash = _currentChainConfigHash();
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
 
         _schedule(update, block.timestamp + DELAY);
 
@@ -88,7 +105,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     function testFuzz_nonAdminCannotSchedule(address _caller) public {
         vm.assume(_caller != getters.getAdmin());
         vm.assume(_caller != serverNotifierProxyAdmin);
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
@@ -98,7 +115,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function test_validatorCannotSchedule() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         address[2] memory validators = [validator, address(validatorTimelock)];
         for (uint256 i = 0; i < validators.length; ++i) {
             vm.prank(validators[i]);
@@ -110,17 +127,131 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function test_RevertWhen_scheduleWithZeroTimestamp() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZeroUpgradeTimestamp.selector);
         serverNotifier.scheduleChainConfigUpdate(chainId, update, 0);
     }
 
+    function test_RevertWhen_scheduleAnEmptyUpdate() public {
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(EmptyChainConfigUpdate.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, new bytes[](0), block.timestamp + DELAY);
+
+        _assertNoPending();
+    }
+
+    function testFuzz_RevertWhen_scheduleAnUnsupportedChange(bytes4 _selector, bytes memory _value) public {
+        vm.assume(_selector != IChainConfigChanges.setDAValidatorPair.selector);
+        vm.assume(_selector != IChainConfigChanges.setPubdataContent.selector);
+        vm.assume(_selector != IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector);
+        vm.assume(_selector != IChainConfigChanges.setZKsyncOSL1TxFiltering.selector);
+        vm.assume(_selector != IChainConfigChanges.setZKsyncOSLargeContractsEnabled.selector);
+        bytes[] memory update = _list(_maxTxGasLimitChange(2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT));
+        update = _append(update, abi.encodePacked(_selector, _value));
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(abi.encodeWithSelector(UnsupportedChainConfigChange.selector, _selector));
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+
+        _assertNoPending();
+    }
+
+    /// @dev Another AdminFacet setter is not a change a scheduled update may list.
+    function test_RevertWhen_scheduleAnotherAdminSetter() public {
+        bytes memory change = abi.encodeCall(IAdmin.setTokenMultiplier, (1, 1));
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(
+            abi.encodeWithSelector(UnsupportedChainConfigChange.selector, IAdmin.setTokenMultiplier.selector)
+        );
+        serverNotifier.scheduleChainConfigUpdate(chainId, _list(change), block.timestamp + DELAY);
+    }
+
+    /// @dev A change shorter than a selector reads as one padded with zeros.
+    function test_RevertWhen_scheduleAnEmptyChange() public {
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(abi.encodeWithSelector(UnsupportedChainConfigChange.selector, bytes4(0)));
+        serverNotifier.scheduleChainConfigUpdate(chainId, _list(""), block.timestamp + DELAY);
+    }
+
+    /// @dev Listing a field twice is ambiguous even with the same value.
+    function test_RevertWhen_scheduleAFieldTwice() public {
+        bytes[] memory changes = _everyFieldChanges(_currentConfig());
+        for (uint256 i = 0; i < changes.length; ++i) {
+            vm.prank(getters.getAdmin());
+            vm.expectRevert(abi.encodeWithSelector(DuplicateChainConfigChange.selector, bytes4(changes[i])));
+            serverNotifier.scheduleChainConfigUpdate(chainId, _append(changes, changes[i]), block.timestamp + DELAY);
+        }
+
+        _assertNoPending();
+    }
+
+    /// @dev A value its setter's type cannot hold fails ABI decoding, which reverts without data.
+    function test_RevertWhen_scheduleAMalformedChange() public {
+        bytes[5] memory malformed = [
+            abi.encodeWithSelector(
+                IChainConfigChanges.setDAValidatorPair.selector,
+                uint256(type(uint160).max) + 1,
+                L2DACommitmentScheme.BLOBS_ZKSYNC_OS
+            ),
+            abi.encodeWithSelector(
+                IChainConfigChanges.setDAValidatorPair.selector,
+                makeAddr("l1DAValidator"),
+                uint256(type(uint8).max)
+            ),
+            abi.encodeWithSelector(IChainConfigChanges.setPubdataContent.selector, uint256(type(uint8).max)),
+            abi.encodeWithSelector(
+                IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector,
+                uint256(type(uint64).max) + 1
+            ),
+            abi.encodeWithSelector(IChainConfigChanges.setZKsyncOSL1TxFiltering.selector, uint256(2))
+        ];
+        for (uint256 i = 0; i < malformed.length; ++i) {
+            vm.prank(getters.getAdmin());
+            vm.expectRevert(bytes(""));
+            serverNotifier.scheduleChainConfigUpdate(chainId, _list(malformed[i]), block.timestamp + DELAY);
+        }
+
+        _assertNoPending();
+    }
+
+    /// @dev A change is exactly its setter's calldata: no argument may be missing and nothing may follow them.
+    function test_RevertWhen_scheduleAChangeOfAnotherLength() public {
+        bytes[] memory changes = _everyFieldChanges(_currentConfig());
+        for (uint256 i = 0; i < changes.length; ++i) {
+            bytes4 selector = bytes4(changes[i]);
+            bytes[3] memory resized = [
+                abi.encodePacked(selector),
+                abi.encodePacked(changes[i], bytes1(0)),
+                abi.encodePacked(changes[i], bytes32(0))
+            ];
+            for (uint256 j = 0; j < resized.length; ++j) {
+                vm.prank(getters.getAdmin());
+                vm.expectRevert(abi.encodeWithSelector(MalformedChainConfigChange.selector, selector));
+                serverNotifier.scheduleChainConfigUpdate(chainId, _list(resized[j]), block.timestamp + DELAY);
+            }
+        }
+
+        _assertNoPending();
+    }
+
+    /// @dev A change is the calldata of the AdminFacet setter of its field.
+    function test_changesAreTheAdminSetters() public pure {
+        assertEq(IChainConfigChanges.setDAValidatorPair.selector, IAdmin.setDAValidatorPair.selector);
+        assertEq(IChainConfigChanges.setPubdataContent.selector, IAdmin.setPubdataContent.selector);
+        assertEq(IChainConfigChanges.setZKsyncOSMaxTxGasLimit.selector, IAdmin.setZKsyncOSMaxTxGasLimit.selector);
+        assertEq(IChainConfigChanges.setZKsyncOSL1TxFiltering.selector, IAdmin.setZKsyncOSL1TxFiltering.selector);
+        assertEq(
+            IChainConfigChanges.setZKsyncOSLargeContractsEnabled.selector,
+            IAdmin.setZKsyncOSLargeContractsEnabled.selector
+        );
+    }
+
     function test_scheduleReplacesAnUpdateNotYetDue() public {
         _schedule(_changingUpdate(), block.timestamp + DELAY);
-        ChainConfigUpdate memory replacement = _currentConfig();
-        replacement.largeContractsEnabled = true;
+        bytes[] memory replacement = _list(_largeContractsChange(true));
 
         vm.warp(block.timestamp + DELAY - 1);
         _schedule(replacement, block.timestamp + 2 * DELAY);
@@ -130,10 +261,9 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function test_RevertWhen_scheduleReplacesADueUpdate() public {
         uint256 timestamp = block.timestamp + DELAY;
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, timestamp);
-        ChainConfigUpdate memory replacement = _currentConfig();
-        replacement.largeContractsEnabled = true;
+        bytes[] memory replacement = _list(_largeContractsChange(true));
 
         vm.warp(timestamp);
         vm.prank(getters.getAdmin());
@@ -150,27 +280,30 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function testFuzz_RevertWhen_scheduleMaxTxGasLimitTooLow(uint64 _maxTxGasLimit) public {
         _maxTxGasLimit = uint64(bound(_maxTxGasLimit, 0, ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT - 1));
-        ChainConfigUpdate memory update = _currentConfig();
-        update.maxTxGasLimit = _maxTxGasLimit;
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZKsyncOSMaxTxGasLimitTooLow.selector);
-        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(
+            chainId,
+            _list(_maxTxGasLimitChange(_maxTxGasLimit)),
+            block.timestamp + DELAY
+        );
     }
 
     function testFuzz_RevertWhen_scheduleMaxTxGasLimitTooHigh(uint64 _maxTxGasLimit) public {
         _maxTxGasLimit = uint64(bound(_maxTxGasLimit, uint256(ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT) + 1, type(uint64).max));
-        ChainConfigUpdate memory update = _currentConfig();
-        update.maxTxGasLimit = _maxTxGasLimit;
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(ZKsyncOSMaxTxGasLimitTooHigh.selector);
-        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(
+            chainId,
+            _list(_maxTxGasLimitChange(_maxTxGasLimit)),
+            block.timestamp + DELAY
+        );
     }
 
     function test_RevertWhen_scheduleZeroL1DAValidator() public {
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1DAValidator = address(0);
+        bytes[] memory update = _list(_daPairChange(address(0), L2DACommitmentScheme.BLOBS_ZKSYNC_OS));
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(L1DAValidatorAddressIsZero.selector);
@@ -178,8 +311,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function test_RevertWhen_scheduleNoDACommitmentScheme() public {
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l2DACommitmentScheme = L2DACommitmentScheme.NONE;
+        bytes[] memory update = _list(_daPairChange(makeAddr("l1DAValidator"), L2DACommitmentScheme.NONE));
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(abi.encodeWithSelector(InvalidL2DACommitmentScheme.selector, L2DACommitmentScheme.NONE));
@@ -189,28 +321,32 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     function test_RevertWhen_scheduleFilteringWithPriorityModeAllowed() public {
         _requestPriorityOp();
         _allowPriorityMode();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1TxFilteringEnabled = true;
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(NotCompatibleWithPriorityMode.selector);
-        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        serverNotifier.scheduleChainConfigUpdate(chainId, _list(_filteringChange(true)), block.timestamp + DELAY);
     }
 
-    function test_RevertWhen_schedulePubdataChangeForPermanentRollup() public {
+    /// @dev As with `setPubdataContent`, a permanent rollup cannot list its pubdata content, even unchanged.
+    function test_RevertWhen_schedulePubdataContentForPermanentRollup() public {
         _makePermanentRollup();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.pubdataContent = PubdataContent.LOGS_ONLY;
-
-        vm.prank(getters.getAdmin());
-        vm.expectRevert(PubdataContentLockedForPermanentRollup.selector);
-        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        PubdataContent[2] memory contents = [PubdataContent.LOGS_ONLY, PubdataContent.FULL_PUBDATA];
+        for (uint256 i = 0; i < contents.length; ++i) {
+            vm.prank(getters.getAdmin());
+            vm.expectRevert(PubdataContentLockedForPermanentRollup.selector);
+            serverNotifier.scheduleChainConfigUpdate(
+                chainId,
+                _list(_pubdataContentChange(contents[i])),
+                block.timestamp + DELAY
+            );
+        }
     }
 
     function test_RevertWhen_scheduleDisallowedDAPairForPermanentRollup() public {
         _makePermanentRollup();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1DAValidator = makeAddr("disallowedL1DAValidator");
+        bytes[] memory update = _list(
+            _daPairChange(makeAddr("disallowedL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS)
+        );
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(InvalidDAForPermanentRollup.selector);
@@ -219,30 +355,31 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function test_scheduleAllowedDAPairForPermanentRollup() public {
         _makePermanentRollup();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1DAValidator = makeAddr("allowedL1DAValidator");
+        address l1DAValidator = makeAddr("allowedL1DAValidator");
         vm.prank(TEST_ROLLUP_DA_MANAGER_OWNER);
-        rollupDAManager.updateDAPair(update.l1DAValidator, update.l2DACommitmentScheme, true);
+        rollupDAManager.updateDAPair(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS, true);
+        bytes[] memory update = _list(_daPairChange(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS));
 
         _schedule(update, block.timestamp + DELAY);
         _assertPending(update, block.timestamp + DELAY);
     }
 
-    /// @dev Only the fields an update changes are checked: a permanent rollup whose DA pair the RollupDAManager
-    /// has since disallowed can still schedule and apply an update that keeps that pair.
-    function test_updateKeepingADisallowedDAPairOfAPermanentRollup() public {
+    /// @dev Only the fields an update lists are checked: a permanent rollup whose DA pair the RollupDAManager
+    /// has since disallowed can still schedule and apply an update that does not list the pair.
+    function test_updateNotListingADisallowedDAPairOfAPermanentRollup() public {
         _makePermanentRollup();
         (address l1DAValidator, L2DACommitmentScheme l2DACommitmentScheme) = getters.getDAValidatorPair();
         vm.prank(TEST_ROLLUP_DA_MANAGER_OWNER);
         rollupDAManager.updateDAPair(l1DAValidator, l2DACommitmentScheme, false);
-        ChainConfigUpdate memory update = _currentConfig();
-        update.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+        Config memory expected = _currentConfig();
+        expected.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+        bytes[] memory update = _list(_maxTxGasLimitChange(expected.maxTxGasLimit));
 
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
-        _applyThroughTimelock();
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(expected);
     }
 
     function test_scheduleWithUnverifiedBatches() public {
@@ -258,7 +395,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     /// @dev See {protocol-docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
     function test_RevertWhen_scheduleInPriorityMode() public {
         utilsFacet.util_setPriorityModeActivated(true);
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
 
         vm.prank(getters.getAdmin());
         vm.expectRevert(OnlyNormalMode.selector);
@@ -285,7 +422,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function test_cancelADueUpdate() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
@@ -295,7 +432,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
     }
 
     function test_RevertWhen_cancelWithNoPendingUpdate() public {
@@ -325,9 +462,10 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     function test_applyThroughValidatorTimelock() public {
         IExecutor.StoredBatchInfo memory firstBatch = _proveFirstBatch();
         bytes32 oldConfigHash = _currentChainConfigHash();
-        ChainConfigUpdate memory oldConfig = _currentConfig();
-        ChainConfigUpdate memory update = _changingUpdate();
-        bytes32 newConfigHash = _chainConfigHash(update);
+        Config memory oldConfig = _currentConfig();
+        Config memory newConfig = _changingConfig();
+        bytes32 newConfigHash = _chainConfigHash(newConfig);
+        bytes[] memory update = _changingUpdate();
         uint256 timestamp = block.timestamp + DELAY;
         _schedule(update, timestamp);
 
@@ -339,10 +477,12 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.expectRevert(abi.encodeWithSelector(ChainConfigHashMismatch.selector, oldConfigHash, newConfigHash));
         this.commitOSBatchExternal(firstBatch);
 
-        _expectAppliedEvents(oldConfig, update);
-        _applyThroughTimelock();
+        _expectHashedFieldEvents(oldConfig, newConfig);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IChainConfig.ChainConfigUpdateApplied(update);
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(newConfig);
         _assertNoPending();
         assertEq(_currentChainConfigHash(), newConfigHash);
 
@@ -358,57 +498,89 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         uint256 _delay
     ) public {
         _delay = bound(_delay, 0, 365 days);
-        ChainConfigUpdate memory oldConfig = _currentConfig();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.maxTxGasLimit = uint64(
+        Config memory oldConfig = _currentConfig();
+        Config memory newConfig = _currentConfig();
+        newConfig.maxTxGasLimit = uint64(
             bound(_maxTxGasLimit, ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT, ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT)
         );
-        update.pubdataContent = _logsOnly ? PubdataContent.LOGS_ONLY : PubdataContent.FULL_PUBDATA;
-        update.l1TxFilteringEnabled = _filteringEnabled;
-        update.largeContractsEnabled = _largeContractsEnabled;
+        newConfig.pubdataContent = _logsOnly ? PubdataContent.LOGS_ONLY : PubdataContent.FULL_PUBDATA;
+        newConfig.l1TxFilteringEnabled = _filteringEnabled;
+        newConfig.largeContractsEnabled = _largeContractsEnabled;
+        bytes[] memory update = _hashedFieldChanges(newConfig);
         _schedule(update, block.timestamp + _delay);
 
         vm.warp(block.timestamp + _delay);
-        _expectAppliedEvents(oldConfig, update);
-        _applyThroughTimelock();
+        _expectHashedFieldEvents(oldConfig, newConfig);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IChainConfig.ChainConfigUpdateApplied(update);
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(newConfig);
         _assertNoPending();
-        assertEq(_currentChainConfigHash(), _chainConfigHash(update));
+        assertEq(_currentChainConfigHash(), _chainConfigHash(newConfig));
+    }
+
+    /// @dev The fields are set in a fixed order, whatever the order the update lists them in.
+    function test_applyAnUpdateListingEveryFieldInReverseOrder() public {
+        _proveFirstBatch();
+        Config memory oldConfig = _currentConfig();
+        Config memory newConfig = _changingConfig();
+        newConfig.l1DAValidator = makeAddr("newL1DAValidator");
+        newConfig.l2DACommitmentScheme = L2DACommitmentScheme.BLOBS_ZKSYNC_OS;
+        bytes[] memory hashedFieldChanges = _hashedFieldChanges(newConfig);
+        bytes[] memory update = _list(_largeContractsChange(newConfig.largeContractsEnabled));
+        update = _append(update, hashedFieldChanges[2]);
+        update = _append(update, hashedFieldChanges[1]);
+        update = _append(update, hashedFieldChanges[0]);
+        update = _append(update, _daPairChange(newConfig.l1DAValidator, newConfig.l2DACommitmentScheme));
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewL1DAValidator(oldConfig.l1DAValidator, newConfig.l1DAValidator);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IAdmin.NewL2DACommitmentScheme(oldConfig.l2DACommitmentScheme, newConfig.l2DACommitmentScheme);
+        _expectHashedFieldEvents(oldConfig, newConfig);
+        vm.expectEmit(true, true, true, true, address(chainConfig));
+        emit IChainConfig.ChainConfigUpdateApplied(update);
+        _applyThroughTimelock(update);
+
+        _assertConfig(newConfig);
+        _assertNoPending();
     }
 
     /// @dev A timestamp in the past makes the update due at once.
     function test_applyAnUpdateScheduledInThePast() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp - 1);
 
-        _applyThroughTimelock();
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(_changingConfig());
         _assertNoPending();
     }
 
     function test_adminCanApply() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(getters.getAdmin());
-        chainConfig.applyChainConfigUpdate(address(chainConfig));
+        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
 
-        _assertConfig(update);
+        _assertConfig(_changingConfig());
         _assertNoPending();
     }
 
     function test_chainTypeManagerCanApply() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(getters.getChainTypeManager());
-        chainConfig.applyChainConfigUpdate(address(chainConfig));
+        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
 
-        _assertConfig(update);
+        _assertConfig(_changingConfig());
         _assertNoPending();
     }
 
@@ -416,13 +588,13 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.assume(_caller != getters.getAdmin());
         vm.assume(_caller != getters.getChainTypeManager());
         vm.assume(_caller != address(validatorTimelock));
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        chainConfig.applyChainConfigUpdate(address(chainConfig));
+        chainConfig.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertPending(update, block.timestamp);
     }
@@ -439,7 +611,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         );
         assertTrue(getters.isValidator(validator));
         assertTrue(validatorTimelock.hasRole(address(chainConfig), validatorTimelock.UPGRADER_ROLE(), validator));
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
@@ -447,7 +619,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         for (uint256 i = 0; i < validators.length; ++i) {
             vm.prank(validators[i]);
             vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, validators[i]));
-            chainConfig.applyChainConfigUpdate(address(chainConfig));
+            chainConfig.applyChainConfigUpdate(address(chainConfig), update);
         }
 
         _assertPending(update, block.timestamp);
@@ -455,7 +627,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     /// @dev The chain accepts the ValidatorTimelock its chain type manager currently designates.
     function test_RevertWhen_applyThroughATimelockTheChainTypeManagerReplaced() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
         vm.mockCall(
@@ -466,22 +638,70 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(validatorTimelock)));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertPending(update, block.timestamp);
     }
 
     function test_RevertWhen_applyWithNoPendingUpdate() public {
+        bytes[] memory update = _changingUpdate();
+
         vm.prank(validator);
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+    }
+
+    /// @dev The admin replaced the update the applier read; the replacement stays scheduled.
+    function test_RevertWhen_applyExpectingAnotherUpdate() public {
+        bytes[] memory expected = _changingUpdate();
+        _schedule(expected, block.timestamp + DELAY);
+        bytes[] memory replacement = _list(_largeContractsChange(true));
+        _schedule(replacement, block.timestamp + DELAY);
+        Config memory oldConfig = _currentConfig();
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(validator);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChainConfigUpdateMismatch.selector,
+                keccak256(abi.encode(expected)),
+                keccak256(abi.encode(replacement))
+            )
+        );
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), expected);
+
+        _assertConfig(oldConfig);
+        _assertPending(replacement, block.timestamp);
+    }
+
+    /// @dev The same changes listed in another order are another update.
+    function test_RevertWhen_applyExpectingTheChangesInAnotherOrder() public {
+        bytes[] memory update = _changingUpdate();
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+        bytes[] memory reordered = _list(update[1]);
+        reordered = _append(reordered, update[0]);
+        reordered = _append(reordered, update[2]);
+        reordered = _append(reordered, update[3]);
+
+        vm.prank(validator);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChainConfigUpdateMismatch.selector,
+                keccak256(abi.encode(reordered)),
+                keccak256(abi.encode(update))
+            )
+        );
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), reordered);
+
+        _assertPending(update, block.timestamp);
     }
 
     /// @dev Only the chain takes its update off the ServerNotifier, so nobody else can drop a scheduled update.
     function testFuzz_RevertWhen_consumeByNotTheChain(address _caller) public {
         vm.assume(_caller != address(chainConfig));
         vm.assume(_caller != serverNotifierProxyAdmin);
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
@@ -502,7 +722,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
             abi.encodeCall(IChainTypeManager.getZKChain, (otherChainId)),
             abi.encode(otherChain)
         );
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
@@ -539,7 +759,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         // Code at the address lets the call pass Solidity's extcodesize check and reach the mock.
         vm.etch(otherChain, hex"00");
         vm.mockCall(otherChain, abi.encodeWithSelector(IChainConfig.validateChainConfigUpdate.selector), "");
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         uint256 timestamp = block.timestamp + DELAY;
 
         vm.prank(admin);
@@ -552,9 +772,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(otherAdmin);
         serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
 
-        (ChainConfigUpdate memory pending, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(
-            otherChainId
-        );
+        (bytes[] memory pending, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(otherChainId);
         assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(update)));
         assertEq(pendingTimestamp, timestamp);
         _assertNoPending();
@@ -563,41 +781,44 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     function testFuzz_RevertWhen_applyBeforeTheTimestamp(uint256 _delay, uint256 _elapsed) public {
         _delay = bound(_delay, 1, 365 days);
         _elapsed = bound(_elapsed, 0, _delay - 1);
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         uint256 timestamp = block.timestamp + _delay;
         _schedule(update, timestamp);
 
         vm.warp(block.timestamp + _elapsed);
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(UpgradeTimestampNotReached.selector, timestamp, block.timestamp));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertPending(update, timestamp);
     }
 
+    /// @dev Replacing a longer update with a shorter one leaves none of the longer one's changes in storage.
     function test_applyTheUpdateThatReplacedTheScheduledOne() public {
         _schedule(_changingUpdate(), block.timestamp + DELAY);
-        ChainConfigUpdate memory replacement = _currentConfig();
-        replacement.maxTxGasLimit = 3 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+        Config memory expected = _currentConfig();
+        expected.maxTxGasLimit = 3 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+        bytes[] memory replacement = _list(_maxTxGasLimitChange(expected.maxTxGasLimit));
         _schedule(replacement, block.timestamp + 2 * DELAY);
+        _assertPending(replacement, block.timestamp + 2 * DELAY);
         vm.warp(block.timestamp + 2 * DELAY);
 
-        _applyThroughTimelock();
+        _applyThroughTimelock(replacement);
 
-        _assertConfig(replacement);
+        _assertConfig(expected);
         _assertNoPending();
     }
 
     function test_RevertWhen_applyWithUnverifiedBatches() public {
-        ChainConfigUpdate memory oldConfig = _currentConfig();
-        ChainConfigUpdate memory update = _changingUpdate();
+        Config memory oldConfig = _currentConfig();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         _commitFirstBatch();
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
@@ -607,51 +828,77 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     /// changing only the DA pair does not wait for the committed batches to be verified.
     function test_applyDAOnlyUpdateWithUnverifiedBatches() public {
         _commitFirstBatch();
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1DAValidator = makeAddr("newL1DAValidator");
-        update.l2DACommitmentScheme = L2DACommitmentScheme.BLOBS_ZKSYNC_OS;
+        Config memory expected = _currentConfig();
+        expected.l1DAValidator = makeAddr("newL1DAValidator");
+        expected.l2DACommitmentScheme = L2DACommitmentScheme.BLOBS_ZKSYNC_OS;
+        bytes[] memory update = _list(_daPairChange(expected.l1DAValidator, expected.l2DACommitmentScheme));
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
-        _applyThroughTimelock();
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(expected);
         _assertNoPending();
         assertEq(getters.getTotalBatchesCommitted(), 1);
         assertEq(getters.getTotalBatchesVerified(), 0);
     }
 
-    function test_applyAnUpdateThatChangesNothingWithUnverifiedBatches() public {
+    /// @dev An update that lists the hashed fields with their current values keeps the configuration hash, so it
+    /// does not wait for the committed batches to be verified.
+    function test_applyAnUpdateKeepingTheConfigHashWithUnverifiedBatches() public {
         _commitFirstBatch();
         bytes32 configHash = _currentChainConfigHash();
-        ChainConfigUpdate memory update = _currentConfig();
+        Config memory config = _currentConfig();
+        bytes[] memory update = _hashedFieldChanges(config);
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
-        _applyThroughTimelock();
+        _applyThroughTimelock(update);
 
-        _assertConfig(update);
+        _assertConfig(config);
         _assertNoPending();
         assertEq(_currentChainConfigHash(), configHash);
     }
 
-    /// @dev The update carries target values, so it overrides a setter call made after it was scheduled.
-    function test_applyOverridesADirectSetterCallMadeAfterScheduling() public {
-        ChainConfigUpdate memory update = _currentConfig();
-        update.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+    /// @dev The update sets the fields it lists, overriding a setter call made after it was scheduled, and leaves
+    /// the others as they are.
+    function test_applySetsOnlyTheListedFields() public {
+        bytes[] memory update = _list(_maxTxGasLimitChange(2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT));
         _schedule(update, block.timestamp + DELAY);
-        vm.prank(getters.getAdmin());
+        vm.startPrank(getters.getAdmin());
         admin.setZKsyncOSMaxTxGasLimit(3 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT);
+        admin.setZKsyncOSLargeContractsEnabled(true);
+        vm.stopPrank();
+        Config memory expected = _currentConfig();
+        expected.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
         vm.warp(block.timestamp + DELAY);
 
-        _applyThroughTimelock();
+        _applyThroughTimelock(update);
 
-        assertEq(getters.getZKsyncOSMaxTxGasLimit(), 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT);
+        _assertConfig(expected);
+        assertTrue(getters.isZKsyncOSLargeContractsEnabled());
+    }
+
+    /// @dev An update listing one field leaves the others as the admin set them.
+    function test_applyKeepsTheFieldsItDoesNotList() public {
+        vm.startPrank(getters.getAdmin());
+        admin.setPubdataContent(PubdataContent.LOGS_ONLY);
+        admin.setZKsyncOSMaxTxGasLimit(3 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT);
+        admin.setZKsyncOSL1TxFiltering(true);
+        vm.stopPrank();
+        Config memory expected = _currentConfig();
+        expected.largeContractsEnabled = true;
+        bytes[] memory update = _list(_largeContractsChange(true));
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        _applyThroughTimelock(update);
+
+        _assertConfig(expected);
     }
 
     function test_RevertWhen_applyFilteringAfterPriorityModeAllowed() public {
-        ChainConfigUpdate memory update = _currentConfig();
-        update.l1TxFilteringEnabled = true;
+        bytes[] memory update = _list(_filteringChange(true));
         _schedule(update, block.timestamp + DELAY);
         _requestPriorityOp();
         _allowPriorityMode();
@@ -659,54 +906,70 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NotCompatibleWithPriorityMode.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
     }
 
     function test_RevertWhen_applyPubdataChangeAfterPermanentRollup() public {
-        ChainConfigUpdate memory update = _currentConfig();
-        update.pubdataContent = PubdataContent.LOGS_ONLY;
+        bytes[] memory update = _list(_pubdataContentChange(PubdataContent.LOGS_ONLY));
         _schedule(update, block.timestamp + DELAY);
         _makePermanentRollup();
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(validator);
         vm.expectRevert(PubdataContentLockedForPermanentRollup.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         assertEq(uint256(getters.getPubdataContent()), uint256(PubdataContent.FULL_PUBDATA));
     }
 
+    function test_RevertWhen_applyADAPairDisallowedAfterScheduling() public {
+        Config memory oldConfig = _currentConfig();
+        bytes[] memory update = _list(
+            _daPairChange(makeAddr("disallowedL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS)
+        );
+        _schedule(update, block.timestamp + DELAY);
+        _makePermanentRollup();
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(validator);
+        vm.expectRevert(InvalidDAForPermanentRollup.selector);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+
+        _assertConfig(oldConfig);
+        _assertPending(update, block.timestamp);
+    }
+
     function test_RevertWhen_applyNotOnSettlementLayer() public {
-        ChainConfigUpdate memory update = _changingUpdate();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
         utilsFacet.util_setSettlementLayer(makeAddr("settlementLayer"));
 
         vm.prank(validator);
         vm.expectRevert(NotSettlementLayer.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
     }
 
     /// @dev An update scheduled before Priority Mode was activated waits on the notifier until it is deactivated.
     function test_RevertWhen_applyInPriorityMode() public {
-        ChainConfigUpdate memory oldConfig = _currentConfig();
-        ChainConfigUpdate memory update = _changingUpdate();
+        Config memory oldConfig = _currentConfig();
+        bytes[] memory update = _changingUpdate();
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
         utilsFacet.util_setPriorityModeActivated(true);
 
         vm.prank(validator);
         vm.expectRevert(OnlyNormalMode.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
 
         utilsFacet.util_setPriorityModeActivated(false);
-        _applyThroughTimelock();
-        _assertConfig(update);
+        _applyThroughTimelock(update);
+        _assertConfig(_changingConfig());
         _assertNoPending();
     }
 
@@ -719,7 +982,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _commitOSBatchGetStored(_previousBatch, newCommitBatchInfoZKsyncOS);
     }
 
-    function _currentConfig() internal view returns (ChainConfigUpdate memory config) {
+    function _currentConfig() internal view returns (Config memory config) {
         (config.l1DAValidator, config.l2DACommitmentScheme) = getters.getDAValidatorPair();
         config.pubdataContent = getters.getPubdataContent();
         config.maxTxGasLimit = getters.getZKsyncOSMaxTxGasLimit();
@@ -728,15 +991,70 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     /// @dev Changes every field in the configuration hash; the DA pair stays, so batches still commit.
-    function _changingUpdate() internal view returns (ChainConfigUpdate memory update) {
-        update = _currentConfig();
-        update.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
-        update.pubdataContent = PubdataContent.LOGS_ONLY;
-        update.l1TxFilteringEnabled = true;
-        update.largeContractsEnabled = true;
+    function _changingConfig() internal view returns (Config memory config) {
+        config = _currentConfig();
+        config.maxTxGasLimit = 2 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
+        config.pubdataContent = PubdataContent.LOGS_ONLY;
+        config.l1TxFilteringEnabled = true;
+        config.largeContractsEnabled = true;
     }
 
-    function _chainConfigHash(ChainConfigUpdate memory _config) internal view returns (bytes32) {
+    /// @dev The update to `_changingConfig()`.
+    function _changingUpdate() internal view returns (bytes[] memory) {
+        return _hashedFieldChanges(_changingConfig());
+    }
+
+    /// @dev Lists every field in the configuration hash with its value in `_config`.
+    function _hashedFieldChanges(Config memory _config) internal pure returns (bytes[] memory changes) {
+        changes = _list(_pubdataContentChange(_config.pubdataContent));
+        changes = _append(changes, _maxTxGasLimitChange(_config.maxTxGasLimit));
+        changes = _append(changes, _filteringChange(_config.l1TxFilteringEnabled));
+        changes = _append(changes, _largeContractsChange(_config.largeContractsEnabled));
+    }
+
+    /// @dev Lists every field with its value in `_config`.
+    function _everyFieldChanges(Config memory _config) internal pure returns (bytes[] memory) {
+        return
+            _append(_hashedFieldChanges(_config), _daPairChange(_config.l1DAValidator, _config.l2DACommitmentScheme));
+    }
+
+    function _daPairChange(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) internal pure returns (bytes memory) {
+        return abi.encodeCall(IChainConfigChanges.setDAValidatorPair, (_l1DAValidator, _l2DACommitmentScheme));
+    }
+
+    function _pubdataContentChange(PubdataContent _pubdataContent) internal pure returns (bytes memory) {
+        return abi.encodeCall(IChainConfigChanges.setPubdataContent, (_pubdataContent));
+    }
+
+    function _maxTxGasLimitChange(uint64 _maxTxGasLimit) internal pure returns (bytes memory) {
+        return abi.encodeCall(IChainConfigChanges.setZKsyncOSMaxTxGasLimit, (_maxTxGasLimit));
+    }
+
+    function _filteringChange(bool _enabled) internal pure returns (bytes memory) {
+        return abi.encodeCall(IChainConfigChanges.setZKsyncOSL1TxFiltering, (_enabled));
+    }
+
+    function _largeContractsChange(bool _enabled) internal pure returns (bytes memory) {
+        return abi.encodeCall(IChainConfigChanges.setZKsyncOSLargeContractsEnabled, (_enabled));
+    }
+
+    function _list(bytes memory _change) internal pure returns (bytes[] memory changes) {
+        changes = new bytes[](1);
+        changes[0] = _change;
+    }
+
+    function _append(bytes[] memory _changes, bytes memory _change) internal pure returns (bytes[] memory changes) {
+        changes = new bytes[](_changes.length + 1);
+        for (uint256 i = 0; i < _changes.length; ++i) {
+            changes[i] = _changes[i];
+        }
+        changes[_changes.length] = _change;
+    }
+
+    function _chainConfigHash(Config memory _config) internal view returns (bytes32) {
         return
             Utils.chainConfigHash({
                 _chainId: getters.getChainId(),
@@ -747,33 +1065,27 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
             });
     }
 
-    function _schedule(ChainConfigUpdate memory _update, uint256 _timestamp) internal {
+    function _schedule(bytes[] memory _changes, uint256 _timestamp) internal {
         vm.expectEmit(true, true, true, true, address(serverNotifier));
-        emit IServerNotifier.ChainConfigUpdateScheduled(chainId, _update, _timestamp);
+        emit IServerNotifier.ChainConfigUpdateScheduled(chainId, _changes, _timestamp);
         vm.prank(getters.getAdmin());
-        serverNotifier.scheduleChainConfigUpdate(chainId, _update, _timestamp);
+        serverNotifier.scheduleChainConfigUpdate(chainId, _changes, _timestamp);
     }
 
-    function _applyThroughTimelock() internal {
+    function _applyThroughTimelock(bytes[] memory _expectedChanges) internal {
         vm.prank(validator);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _expectedChanges);
     }
 
-    function _expectAppliedEvents(ChainConfigUpdate memory _oldConfig, ChainConfigUpdate memory _update) internal {
+    function _expectHashedFieldEvents(Config memory _oldConfig, Config memory _newConfig) internal {
         vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewL1DAValidator(_oldConfig.l1DAValidator, _update.l1DAValidator);
+        emit IAdmin.NewPubdataContent(_oldConfig.pubdataContent, _newConfig.pubdataContent);
         vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewL2DACommitmentScheme(_oldConfig.l2DACommitmentScheme, _update.l2DACommitmentScheme);
+        emit IAdmin.NewZKsyncOSMaxTxGasLimit(_oldConfig.maxTxGasLimit, _newConfig.maxTxGasLimit);
         vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewPubdataContent(_oldConfig.pubdataContent, _update.pubdataContent);
+        emit IAdmin.NewZKsyncOSL1TxFiltering(_oldConfig.l1TxFilteringEnabled, _newConfig.l1TxFilteringEnabled);
         vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewZKsyncOSMaxTxGasLimit(_oldConfig.maxTxGasLimit, _update.maxTxGasLimit);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewZKsyncOSL1TxFiltering(_oldConfig.l1TxFilteringEnabled, _update.l1TxFilteringEnabled);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IAdmin.NewZKsyncOSLargeContracts(_oldConfig.largeContractsEnabled, _update.largeContractsEnabled);
-        vm.expectEmit(true, true, true, true, address(chainConfig));
-        emit IChainConfig.ChainConfigUpdateApplied(_update);
+        emit IAdmin.NewZKsyncOSLargeContracts(_oldConfig.largeContractsEnabled, _newConfig.largeContractsEnabled);
     }
 
     function _proveFirstBatch() internal returns (IExecutor.StoredBatchInfo memory firstBatch) {
@@ -801,18 +1113,17 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         assertTrue(utilsFacet.util_getPriorityModeCanBeActivated());
     }
 
-    function _assertPending(ChainConfigUpdate memory _update, uint256 _timestamp) internal view {
-        (ChainConfigUpdate memory pending, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
-        assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(_update)));
+    function _assertPending(bytes[] memory _changes, uint256 _timestamp) internal view {
+        (bytes[] memory pending, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
+        assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(_changes)));
         assertEq(timestamp, _timestamp);
     }
 
     function _assertNoPending() internal view {
-        ChainConfigUpdate memory empty;
-        _assertPending(empty, 0);
+        _assertPending(new bytes[](0), 0);
     }
 
-    function _assertConfig(ChainConfigUpdate memory _config) internal view {
+    function _assertConfig(Config memory _config) internal view {
         assertEq(keccak256(abi.encode(_currentConfig())), keccak256(abi.encode(_config)));
     }
 }

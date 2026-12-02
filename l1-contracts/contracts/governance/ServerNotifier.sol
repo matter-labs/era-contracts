@@ -13,10 +13,10 @@ import {
     ZeroUpgradeTimestamp
 } from "../common/L1ContractErrors.sol";
 import {ReentrancyGuard} from "../common/ReentrancyGuard.sol";
-import {IServerNotifier} from "./IServerNotifier.sol";
+import {IServerNotifier, ScheduledChainConfigUpdate} from "./IServerNotifier.sol";
 import {IUpgradePreconditionChecker} from "../upgrades/IUpgradePreconditionChecker.sol";
 import {IChainTypeManager} from "../state-transition/IChainTypeManager.sol";
-import {ChainConfigUpdate, IChainConfig} from "../state-transition/chain-interfaces/IChainConfig.sol";
+import {IChainConfig} from "../state-transition/chain-interfaces/IChainConfig.sol";
 import {IBridgehubBase} from "../core/bridgehub/IBridgehubBase.sol";
 import {IChainAssetHandlerBase} from "../core/chain-asset-handler/IChainAssetHandler.sol";
 import {IL1ChainAssetHandler} from "../core/chain-asset-handler/IL1ChainAssetHandler.sol";
@@ -43,11 +43,7 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         override upgradePreconditionChecker;
 
     /// @notice Maps each chainId => the configuration update its admin scheduled.
-    mapping(uint256 chainId => ChainConfigUpdate update) internal chainConfigUpdates;
-
-    /// @notice Maps each chainId => the timestamp from which its scheduled configuration update can be applied;
-    /// `0` if none is scheduled.
-    mapping(uint256 chainId => uint256 timestamp) internal chainConfigUpdateTimestamps;
+    mapping(uint256 chainId => ScheduledChainConfigUpdate update) internal chainConfigUpdates;
 
     /// @notice Modifier to ensure the caller is the administrator of the specified chain.
     /// @param _chainId The ID of the chain that requires the caller to be an admin.
@@ -151,55 +147,60 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
     /// @inheritdoc IServerNotifier
     function scheduledChainConfigUpdate(
         uint256 _chainId
-    ) external view returns (ChainConfigUpdate memory update, uint256 timestamp) {
-        return (chainConfigUpdates[_chainId], chainConfigUpdateTimestamps[_chainId]);
+    ) external view returns (bytes[] memory changes, uint256 timestamp) {
+        ScheduledChainConfigUpdate storage update = chainConfigUpdates[_chainId];
+        return (update.changes, update.timestamp);
     }
 
     /// @inheritdoc IServerNotifier
     function scheduleChainConfigUpdate(
         uint256 _chainId,
-        ChainConfigUpdate calldata _update,
+        bytes[] calldata _changes,
         uint256 _timestamp
     ) external onlyChainAdmin(_chainId) {
         if (_timestamp == 0) {
             revert ZeroUpgradeTimestamp();
         }
-        uint256 scheduledTimestamp = chainConfigUpdateTimestamps[_chainId];
+        uint256 scheduledTimestamp = chainConfigUpdates[_chainId].timestamp;
         // A node may already run the due update, so replacing it takes an explicit `cancelChainConfigUpdate`.
         if (scheduledTimestamp != 0 && block.timestamp >= scheduledTimestamp) {
             revert ChainConfigUpdateAlreadyDue(scheduledTimestamp);
         }
-        IChainConfig(chainTypeManager.getZKChain(_chainId)).validateChainConfigUpdate(_update);
+        IChainConfig(chainTypeManager.getZKChain(_chainId)).validateChainConfigUpdate(_changes);
 
-        chainConfigUpdates[_chainId] = _update;
-        chainConfigUpdateTimestamps[_chainId] = _timestamp;
-        emit ChainConfigUpdateScheduled(_chainId, _update, _timestamp);
+        delete chainConfigUpdates[_chainId];
+        ScheduledChainConfigUpdate storage update = chainConfigUpdates[_chainId];
+        // The legacy code generator cannot copy a nested calldata array to storage in one assignment.
+        uint256 length = _changes.length;
+        for (uint256 i = 0; i < length; ++i) {
+            update.changes.push(_changes[i]);
+        }
+        update.timestamp = _timestamp;
+        emit ChainConfigUpdateScheduled(_chainId, _changes, _timestamp);
     }
 
     /// @inheritdoc IServerNotifier
     function cancelChainConfigUpdate(uint256 _chainId) external onlyChainAdmin(_chainId) {
-        if (chainConfigUpdateTimestamps[_chainId] == 0) {
+        if (chainConfigUpdates[_chainId].timestamp == 0) {
             revert NoPendingChainConfigUpdate();
         }
         delete chainConfigUpdates[_chainId];
-        delete chainConfigUpdateTimestamps[_chainId];
         emit ChainConfigUpdateCancelled(_chainId);
     }
 
     /// @inheritdoc IServerNotifier
-    function consumeChainConfigUpdate(uint256 _chainId) external returns (ChainConfigUpdate memory update) {
+    function consumeChainConfigUpdate(uint256 _chainId) external returns (bytes[] memory changes) {
         if (msg.sender != chainTypeManager.getZKChain(_chainId)) {
             revert Unauthorized(msg.sender);
         }
-        uint256 timestamp = chainConfigUpdateTimestamps[_chainId];
+        uint256 timestamp = chainConfigUpdates[_chainId].timestamp;
         if (timestamp == 0) {
             revert NoPendingChainConfigUpdate();
         }
         if (block.timestamp < timestamp) {
             revert UpgradeTimestampNotReached(timestamp, block.timestamp);
         }
-        update = chainConfigUpdates[_chainId];
+        changes = chainConfigUpdates[_chainId].changes;
         delete chainConfigUpdates[_chainId];
-        delete chainConfigUpdateTimestamps[_chainId];
     }
 }

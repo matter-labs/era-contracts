@@ -81,6 +81,8 @@ error ChainBalanceMustBeZeroBeforeMigration(uint256 chainId, bytes32 assetId, ui
 error ChainConfigHashMismatch(bytes32 expected, bytes32 actual);
 // 0x177d0f88
 error ChainConfigUpdateAlreadyDue(uint256 timestamp);
+// 0x3f917d53
+error ChainConfigUpdateMismatch(bytes32 expected, bytes32 actual);
 // 0x24591d89
 error ChainIdAlreadyExists();
 // 0x717a1656
@@ -125,10 +127,14 @@ error DepositExists();
 error DiamondAlreadyFrozen();
 // 0xa7151b9a
 error DiamondNotFrozen();
+// 0x214cc4a1
+error DuplicateChainConfigChange(bytes4 selector);
 // 0x7138356f
 error EmptyAddress();
 // 0x2d4d012f
 error EmptyAssetId();
+// 0xf830be76
+error EmptyChainConfigUpdate();
 // 0x99d8fec9
 error EmptyData();
 // 0x668fd6f3
@@ -250,6 +256,8 @@ error L2PlanTooManyFactoryDeps(uint256 count, uint256 max);
 error L2TimestampTooBig();
 // 0x5d5571a8
 error LiveRoutingDiverged();
+// 0x46100ffd
+error MalformedChainConfigChange(bytes4 selector);
 // 0xafbb7a4e
 error MerkleIndexOrHeightMismatch();
 // 0x9bb54c35
@@ -496,6 +504,8 @@ error UndefinedDiamondCutAction();
 error UnknownProofType(uint256 proofType);
 // 0xc352bb73
 error UnknownVerifierType();
+// 0x88b2644e
+error UnsupportedChainConfigChange(bytes4 selector);
 // 0xf3dd1b9c
 error UnsupportedCommitBatchEncoding(uint8 version);
 // 0x084a1449

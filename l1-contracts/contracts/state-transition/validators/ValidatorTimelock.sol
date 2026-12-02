@@ -355,7 +355,10 @@ contract ValidatorTimelock is
     }
 
     /// @inheritdoc IChainConfigApplier
-    function applyChainConfigUpdate(address _chainAddress) external onlyRole(_chainAddress, UPGRADER_ROLE) {
+    function applyChainConfigUpdate(
+        address _chainAddress,
+        bytes[] calldata // _expectedChanges (checked by the chain)
+    ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
         _propagateToAddress(_chainAddress);
     }
 

@@ -160,39 +160,50 @@ The update covers the parameters a chain changes most often: the DA validator pa
 limit, L1 transaction filtering and large contracts. Every other parameter is changed by the admin
 directly.
 
-1. The chain admin calls `scheduleChainConfigUpdate(chainId, update, timestamp)` on the CTM's
+1. The chain admin calls `scheduleChainConfigUpdate(chainId, changes, timestamp)` on the CTM's
    `ServerNotifier`, as it schedules a protocol upgrade ([upgrade-scheduling.md](./upgrade-scheduling.md)).
-   `update` holds the target value of every field, including the ones that stay. The notifier
-   stores it per chain, with `ChainConfigUpdateScheduled`, and exposes it by
-   `scheduledChainConfigUpdate(chainId)`.
+   Each change is an `IChainConfigChanges` call encoded with `abi.encodeCall`: the calldata of the
+   AdminFacet setter of one field, with its new value. The update lists each field it sets once and
+   leaves the others as they are. The notifier keeps one update per chain, with
+   `ChainConfigUpdateScheduled`, and exposes it by `scheduledChainConfigUpdate(chainId)`.
 2. The node reads the scheduled update. The first batch it seals after `timestamp` runs under the
    new configuration, and the node holds committing that batch until the update is applied: the
    committer accepts it only under the new configuration hash.
 3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` calls
-   `ValidatorTimelock.applyChainConfigUpdate(chain)` once `timestamp` has passed. The timelock
-   forwards it to the chain's `ChainConfigFacet`, which takes the update off the notifier
-   (`consumeChainConfigUpdate`, which only the chain may call), writes its values with the setters'
-   events and emits `ChainConfigUpdateApplied`. The chain admin, and the chain type manager, may
-   call `applyChainConfigUpdate` on the chain too; a validator whitelisted on the chain itself may
-   not. Applying before the node has committed the batches it sealed under the old configuration
-   strands them, as a setter call does.
+   `ValidatorTimelock.applyChainConfigUpdate(chain, changes)` once `timestamp` has passed, with the
+   changes it read. The timelock forwards it to the chain's `ChainConfigFacet`, which takes the
+   update off the notifier (`consumeChainConfigUpdate`, which only the chain may call), reverts with
+   `ChainConfigUpdateMismatch` if the update is not the one the caller passed, sets the fields it
+   lists with the setters' events and emits `ChainConfigUpdateApplied`. The chain admin, and the
+   chain type manager, may call `applyChainConfigUpdate` on the chain too; a validator whitelisted on
+   the chain itself may not. Applying before the node has committed the batches it sealed under the
+   old configuration strands them, as a setter call does.
 
-Scheduling runs the setters' checks for each field the update changes, through the chain's
+Encoding the changes as setter calls rather than as one struct of every field lets the set of fields
+grow without changing the format: a chain whose `ChainConfigFacet` predates a new field rejects an
+update listing it with `UnsupportedChainConfigChange` and still accepts the others. An update that
+lists no change or a field twice is rejected too, and so is a change that is not exactly its setter's
+calldata (`MalformedChainConfigChange` for trailing or missing bytes), so the chain and the node,
+whatever its decoder, read the same update from the same bytes.
+
+Scheduling runs the setters' checks for each field the update lists, through the chain's
 `validateChainConfigUpdate`; applying runs them again, because the chain's state may have changed in
 between (for example, priority mode allowed after filtering was scheduled, or the chain made a
-permanent rollup after a pubdata change was scheduled). A field the update keeps is not checked: a
-permanent rollup whose DA pair the `RollupDAManager` has since disallowed can still change its other
-fields. When the update changes the configuration hash, applying it requires all committed batches to
-be verified, as the setters do ([Configuration updates](#configuration-updates)). A change of the DA
-pair alone does not, as with `setDAValidatorPair`. Neither scheduling nor applying works in active Priority Mode,
-where they revert with `OnlyNormalMode` as the setters do, so an update that falls due then waits until Priority
-Mode ends or the admin cancels it.
+permanent rollup after a pubdata change was scheduled). A field the update does not list is not
+checked: a permanent rollup whose DA pair the `RollupDAManager` has since disallowed can still change
+its other fields. When the update changes the configuration hash, applying it requires all committed
+batches to be verified, as the setters do ([Configuration updates](#configuration-updates)). The DA
+pair is not part of the hash, so a change of the DA pair alone does not, as with `setDAValidatorPair`.
+Neither scheduling nor applying works in active Priority Mode, where they revert with `OnlyNormalMode`
+as the setters do, so an update that falls due then waits until Priority Mode ends or the admin
+cancels it.
 
 The admin may replace a scheduled update with another `scheduleChainConfigUpdate` until it is due.
 After that the node may already run it, so replacing it takes an explicit `cancelChainConfigUpdate`,
 which the admin may call at any time. Cancelling a due update strands the blocks the node already
-produced under it: the committer no longer accepts their configuration hash. Applying takes the
-update scheduled at that moment, so a replacement scheduled after a cancel applies in its place.
+produced under it: the committer no longer accepts their configuration hash. A validator applies only
+the update it read, so one the admin replaced in the meantime stays scheduled until a validator
+applies it under its own changes.
 
-Applying an update writes all of its values, so it undoes a setter call the admin made for one of
-its fields after scheduling it.
+Applying an update sets the fields it lists, so it undoes a setter call the admin made for one of them
+after scheduling it.
