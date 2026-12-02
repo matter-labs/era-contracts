@@ -219,16 +219,16 @@ struct GovernanceCalls {
     stage2_calls: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct SimulatorTransaction {
+#[derive(Debug, Serialize)]
+struct SimulatorTransaction {
     description: String,
     network: String,
-    pub(crate) from: String,
-    pub(crate) to: String,
-    pub(crate) data: String,
+    from: String,
+    to: String,
+    data: String,
     value: String,
     #[serde(rename = "valueToMint", skip_serializing_if = "Option::is_none")]
-    pub(crate) value_to_mint: Option<String>,
+    value_to_mint: Option<String>,
     /// Seconds the local fork should advance via `evm_increaseTime` before
     /// this tx fires. Used for timer-protected gates like
     /// `GovernanceUpgradeTimer.checkDeadline()` — without it the local sim
@@ -257,12 +257,11 @@ pub(crate) struct SimulatorTransaction {
         skip_serializing_if = "Option::is_none"
     )]
     emulate_all_batches_executed_for: Option<String>,
-    pub(crate) tag: String,
+    tag: String,
     /// Recorded but not sent: the simulator skips the entry. Used for the placeholder that stands
-    /// in for a checked tag an artifact deliberately does not carry (`--ack`), and for what
-    /// `sync-already-executed` finds already ran on L1.
+    /// in for a checked tag an artifact deliberately does not carry (`--ack`).
     #[serde(rename = "alreadyExecuted", skip_serializing_if = "Option::is_none")]
-    pub(crate) already_executed: Option<bool>,
+    already_executed: Option<bool>,
 }
 
 /// Selector → time-advance map. When a sim tx targets one of these,
@@ -695,7 +694,7 @@ const WEI_PER_ETH: u64 = 1_000_000_000_000_000_000;
 /// `U256` of wei. Passing either through unconverted multiplies it by 1e18, so a one-wei call
 /// would simulate as a one-ETH call. Every call this tool emits today is value-0, where the bug
 /// is invisible; this makes it correct for the ones that are not.
-pub(crate) fn wei_to_eth_decimal(wei: U256) -> String {
+fn wei_to_eth_decimal(wei: U256) -> String {
     let divisor = U256::from(WEI_PER_ETH);
     let whole = wei / divisor;
     let frac = wei % divisor;
@@ -1248,17 +1247,79 @@ mod value_conversion_tests {
 mod chain_phase_tests {
     use super::*;
 
+    const CHAIN_ADMIN: &str = "0x4e48a5152f8d705073b5accccaf234571b2a0621";
+    const CHAIN_ADMIN_OWNER: &str = "0x397aa1340b514cb3ef8f474db72b7e62c9159c63";
+
+    alloy::sol! {
+        function setUpgradeTimestamp(uint256 chainId, uint256 timestamp);
+        struct FacetCut { address facet; uint8 action; bool isFreezable; bytes4[] selectors; }
+        struct DiamondCutData { FacetCut[] facetCuts; address initAddress; bytes initCalldata; }
+        function upgradeChainFromVersion(address chain, uint256 oldProtocolVersion, DiamondCutData diamondCut);
+    }
+
+    /// A chain's bundles as `chain set-upgrade-timestamp` and `chain upgrade` write them into one
+    /// directory: the timestamp first, then the cut, each one ChainAdmin call.
+    fn write_chain_bundles(dir: &Path) {
+        let schedule = setUpgradeTimestampCall {
+            chainId: U256::from(42111u32),
+            timestamp: U256::from(1u8),
+        }
+        .abi_encode();
+        let cut = upgradeChainFromVersionCall {
+            chain: Address::repeat_byte(0xcc),
+            oldProtocolVersion: U256::from(0x21_0000_0000u64),
+            diamondCut: DiamondCutData {
+                facetCuts: vec![],
+                initAddress: Address::ZERO,
+                initCalldata: Default::default(),
+            },
+        }
+        .abi_encode();
+        let mut bundles = Vec::new();
+        for (index, step, inner, target) in [
+            (
+                1,
+                "chain.set-upgrade-timestamp",
+                schedule,
+                Address::repeat_byte(0x5e),
+            ),
+            (2, "chain.upgrade", cut, CHAIN_ADMIN.parse().unwrap()),
+        ] {
+            let file = format!("{index:02}_{step}_{CHAIN_ADMIN_OWNER}.safe.json");
+            let data = ChainAdminAbi::multicallCall {
+                _calls: vec![ChainAdminCall {
+                    target,
+                    value: U256::ZERO,
+                    data: inner.into(),
+                }],
+                _requireSuccess: true,
+            }
+            .abi_encode();
+            let bundle = serde_json::json!({
+                "chainId": "11155111",
+                "transactions": [{"to": CHAIN_ADMIN, "data": format!("0x{}", hex::encode(data)), "value": "0"}],
+                "version": "1.0",
+            });
+            fs::write(dir.join(&file), bundle.to_string()).unwrap();
+            bundles.push(serde_json::json!({
+                "file": file,
+                "index": index,
+                "steps": [step],
+                "target": CHAIN_ADMIN_OWNER,
+                "tx_count": 1,
+            }));
+        }
+        let manifest = serde_json::json!({ "bundles": bundles });
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
     #[test]
     fn chain_bundles_are_tagged_schedule_then_execute() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/testnet/chain-upgrades/42111",
-        );
-        let out = std::env::temp_dir().join(format!(
-            "manifest-to-simulator-phase-{}.json",
-            std::process::id()
-        ));
+        let dir = tempfile::tempdir().unwrap();
+        write_chain_bundles(dir.path());
+        let out = dir.path().join("scenario.json");
         let args = ManifestToSimulatorArgs {
-            manifest: vec![dir.join("manifest.json")],
+            manifest: vec![dir.path().join("manifest.json")],
             network: "sepolia".to_string(),
             tag: "chain_upgrade_42111".to_string(),
             camp_a_signers: vec![],
@@ -1272,7 +1333,6 @@ mod chain_phase_tests {
             .unwrap();
         let emitted: Vec<serde_json::Value> =
             serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
-        fs::remove_file(&out).ok();
         let tags: Vec<&str> = emitted.iter().map(|t| t["tag"].as_str().unwrap()).collect();
         assert_eq!(
             tags,
@@ -1363,17 +1423,11 @@ mod chain_phase_tests {
     /// A chain scenario whose bundle ends with `assertTxOrigin()` needs the L1 to name its sender.
     #[test]
     fn a_bundle_ending_with_the_assertion_needs_the_l1_rpc() {
-        let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/testnet/chain-upgrades/42111",
-        );
         let dir = tempfile::tempdir().unwrap();
-        for entry in fs::read_dir(&committed).unwrap() {
-            let path = entry.unwrap().path();
-            fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
-        }
+        write_chain_bundles(dir.path());
         let cut = dir
             .path()
-            .join("02_chain.upgrade_0x397aa1340b514cb3ef8f474db72b7e62c9159c63.safe.json");
+            .join(format!("02_chain.upgrade_{CHAIN_ADMIN_OWNER}.safe.json"));
         let mut bundle: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&cut).unwrap()).unwrap();
         let asserter = Address::repeat_byte(0xaa);

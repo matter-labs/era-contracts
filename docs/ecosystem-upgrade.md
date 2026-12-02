@@ -60,21 +60,21 @@ calldata.
 
 ## Artifacts and inputs
 
-| Path                                                              | Role                                                                                                                                                                                           |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the release branch's build artifacts                              | built with the default Foundry profile (`yarn da build:foundry && yarn sc build:foundry && yarn l1 build:foundry`); the deployed bytecode                                                      |
-| `AllContractsHashes.json`                                         | the registry of every contract's bytecode hashes; verification identifies deployments by it, so it must be regenerated with the release                                                        |
-| `SystemConfig.json`                                               | the system and fee constants (batch overhead, pubdata and L1 transaction gas parameters) the scripts read                                                                                      |
-| `configs/genesis/<vm>/latest.json`                                | the target protocol version and the chain creation parameters (genesis root, initial contracts) of the release                                                                                 |
-| `l1-contracts/upgrade-envs/permanent-values/<env>.toml`           | the environment's fact sheet: L1 chain id, Bridgehub, CTMs (with VM type), governance kind, testnet-verifier flag, ZK token asset id, legacy gateway history; independent of the release       |
-| `l1-contracts/upgrade-envs/<release>/<env>.toml`                  | the release × environment input: owner, Era chain id, governance timer delay, `[legacy_gateway] chain_id`, `pre_v32_introspection`, CREATE2 salts; `protocol_ops --env <env>` reads both files |
-| `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address plus the hex-encoded governance calls of stages 0, 1 and 2; what reviewers diff and what every downstream tool reads                                       |
-| `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                      |
-| `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                         |
-| `…/output/<env>/sim-inputs/`, `…/simulator/`                      | the transaction-simulator inputs and scenarios                                                                                                                                                 |
-| `…/output/<env>/execution.json`, `…/EXECUTE.md`                   | the governance stages' transactions, and the runbook of everything sent by hand after the deployer's bundles                                                                                   |
-| `…/output/<env>/chain-upgrades/<chain-id>/`                       | the per-chain bundles                                                                                                                                                                          |
-| `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                    |
+| Path                                                              | Role                                                                                                                                                                                                      |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the release branch's build artifacts                              | built with the default Foundry profile (`yarn da build:foundry && yarn sc build:foundry && yarn l1 build:foundry`); the deployed bytecode                                                                 |
+| `AllContractsHashes.json`                                         | the registry of every contract's bytecode hashes; verification identifies deployments by it, so it must be regenerated with the release                                                                   |
+| `SystemConfig.json`                                               | the system and fee constants (batch overhead, pubdata and L1 transaction gas parameters) the scripts read                                                                                                 |
+| `configs/genesis/<vm>/latest.json`                                | the target protocol version and the chain creation parameters (genesis root, initial contracts) of the release                                                                                            |
+| `l1-contracts/upgrade-envs/permanent-values/<env>.toml`           | the environment's fact sheet: L1 chain id, Bridgehub, CTMs (with VM type), governance kind, testnet-verifier flag, ZK token asset id, legacy gateway history; independent of the release                  |
+| `l1-contracts/upgrade-envs/<release>/<env>.toml`                  | the release × environment input: owner, Era chain id, governance timer delay, `[legacy_gateway] chain_id`, `pre_v32_introspection`, CREATE2 salts; `protocol_ops --env <env>` reads both files            |
+| `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address plus the hex-encoded governance calls of stages 0, 1 and 2; what reviewers diff and what every downstream tool reads                                                  |
+| `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                                 |
+| `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                                    |
+| `…/output/<env>/sim-inputs/`, `…/simulator/`                      | the transaction-simulator inputs and scenarios                                                                                                                                                            |
+| `…/output/<env>/execution.json`, `…/EXECUTE.md`                   | the governance stages' transactions, and the runbook of everything sent by hand after the deployer's bundles                                                                                              |
+| `…/output/<env>/chain-upgrades/<chain-id>/`                       | git-ignored: the per-chain bundles `chain upgrade` writes by default; `generate-chain-upgrade-calldata.yaml` builds them and their simulator scenarios into its run's artifact, never into the repository |
+| `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                               |
 
 Everything else (CTM addresses, bytecodes supplier, DA manager, chain admins, verifier, and the old
 protocol version, which the CTM script reads from the CTM) is read from L1 at run time rather than
@@ -198,7 +198,8 @@ Three independent checks, all read-only:
 - **The transaction simulator** (`matter-labs/transaction-simulator`) replays the governance
   ceremony and the per-chain bundles against a fork of the L1 tip, with the wall-clock advance the
   governance timer needs. `ecosystem governance-toml-to-simulator` and `ecosystem
-manifest-to-simulator` emit its scenarios. Because the fork starts from the tip, everything the
+manifest-to-simulator` emit its scenarios; the per-chain ones stay in the chain workflow's run
+  artifact, not in the repository. Because the fork starts from the tip, everything the
   deployer signs must already be on L1 (phase 2) and must not be in the scenario; the scenario
   carries only what the ecosystem's other signers will execute.
 - **Review of `ecosystem.toml`** against the previous artifact and the release notes: the new
@@ -301,8 +302,7 @@ given, and produce no bundle otherwise.
 refuses a v31 chain whose priority-op lower bound has not been recorded and drained, and `chain
 upgrade` refuses to leave a validium-priced chain in an unrecommended DA state. Everything else is
 covered only by the fork replay when the bundle is prepared, which reflects the chain's state at
-that moment. The per-chain preconditions and the DA choices are worked through in
-`l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/testnet/chain-upgrades/README.md`.
+that moment.
 
 ### 7. Close-out
 
@@ -310,9 +310,10 @@ The cut is published with no deadline on the old version. Once every chain has u
 governance can expire the old version with `ChainTypeManager.setProtocolVersionDeadline(oldVersion,
 timestamp)` (calling `setNewVersionUpgrade` again reverts with `OutdatedProtocolVersion`, since the
 CTM is no longer on the old version), after which a chain still on it cannot commit batches until
-it upgrades. The committed artifacts (`ecosystem.toml`, `transactions.txt`, the scenarios, the
-per-chain bundles) stay in the release's `output/<env>/` directory as the record of the rollout, and `permanent-values/<env>.toml` is
-updated with any address the release moved.
+it upgrades. The committed artifacts (`ecosystem.toml`, `transactions.txt`, the ecosystem scenario)
+stay in the release's `output/<env>/` directory as the record of the rollout, and
+`permanent-values/<env>.toml` is updated with any address the release moved. The per-chain bundles
+and scenarios are not committed: the chain workflow's run artifact keeps them for 30 days.
 
 ## Authoring a release
 

@@ -72,7 +72,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # With `commit_outputs`, a third job commits that env dir to the dispatched branch
 # once both jobs pass and if the branch has not moved since the dispatch (the MatterLabs Bots
 # App; unprotected branches of this repository only). The chains' bundles and scenarios
-# come from generate-chain-upgrade-calldata.yaml (step 5), which can commit them the same way.
+# come from generate-chain-upgrade-calldata.yaml (step 5) and stay in its run's artifact:
+# nothing chain-specific is committed.
 #
 # The `verify-bundle-handoff` job then re-deploys and re-verifies that bundle from
 # scratch with no contract build. If it is green, the bundle is provably enough to
@@ -536,10 +537,10 @@ jobs:
           [ -z "$ZKSYNC_FOUNDRY_VERSION" ] || args+=(--foundry-zksync-version "$ZKSYNC_FOUNDRY_VERSION")
           ./protocol-ops/target/release/protocol_ops ecosystem rehearse-upgrade "${args[@]}"
 
-      # The ecosystem scenario, `<date>-<upgrade>-<env>-1-ecosystem.json` next to the chain
-      # workflow's `-2-chain-<id>` ones: the transaction-simulator walks them alphabetically, so it
-      # runs before the chain scenarios of its date and later ones (rerun the chain workflow after
-      # regenerating it).
+      # The ecosystem scenario, `<date>-<upgrade>-<env>-1-ecosystem.json`, sorts before the chain
+      # workflow's `-2-chain-<id>` ones (in that run's artifact): the transaction-simulator walks
+      # them alphabetically, so it runs before the chain scenarios of its date and later ones (after
+      # regenerating it, take the chain scenarios from a later chain workflow run).
       # The per-chain upgrade is its own scenario, so the ecosystem one acknowledges its checked
       # tag. A prepare-all scenario starts with the Camp-B bundles of sim-inputs/ and sends the
       # stages from the env's `owner_address`; the other kinds' ecosystem.toml names the CTM, so
@@ -562,8 +563,6 @@ jobs:
           SCENARIO="$OUT/simulator/$(date -u +%Y-%m-%d)-$UPGRADE-$ENVIRONMENT-1-ecosystem.json"
           "$BIN" ecosystem governance-toml-to-simulator "${args[@]}" \
             --ack test_upgrade_chain_zkos --out "$SCENARIO"
-          # Mark what already ran on L1, from the env's execution.json.
-          "$BIN" ecosystem sync-already-executed --scenario "$SCENARIO" --l1-rpc-url "$L1_FORK_URL"
           echo "scenario: $SCENARIO"
 
       # Upload only the calldata deliverables; the verification logs travel in the
@@ -754,7 +753,9 @@ jobs:
           persist-credentials: false
 
       # The run replaced the dated ecosystem scenario; drop the old one so the download does
-      # not leave both. Everything else in the artifact overwrites its committed copy.
+      # not leave both. Everything else in the artifact overwrites its committed copy. The new
+      # scenario marks nothing `alreadyExecuted`: if the stages already ran on L1, set the marks
+      # by hand before merging.
       - name: Drop the previous ecosystem scenario
         env:
           UPGRADE: ${{ inputs.upgrade }}

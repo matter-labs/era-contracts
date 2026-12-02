@@ -44,15 +44,10 @@ on:
         type: string
         default: ""
       upgrade:
-        description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier. Names the simulator scenarios and is where commit_outputs writes. BLANK = artifacts only."
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
         required: false
         type: string
         default: ""
-      commit_outputs:
-        description: "Commit each chain's bundles to output/<env>/chain-upgrades/<chain id>/ and its scenario to output/<env>/simulator/ of `upgrade`, on the dispatched branch, in one commit. Needs `upgrade`, the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -61,8 +56,6 @@ jobs:
   upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    outputs:
-      chain_ids: ${{ steps.chains.outputs.ids }}
     env:
       WORK_DIR: ${{ github.workspace }}/protocol-ops-workdir
       # protocol-ops.sh mounts the checkout's upgrade-envs/ by default (that is
@@ -87,21 +80,7 @@ jobs:
               || [ ! -d "l1-contracts/upgrade-envs/$UPGRADE" ]; then
               echo "::error::upgrade '$UPGRADE' is not a directory under l1-contracts/upgrade-envs/"; exit 1
             fi
-          elif [ "${{ inputs.commit_outputs }}" = "true" ]; then
-            echo "::error::commit_outputs needs the upgrade input"; exit 1
           fi
-
-      # Outputs go to working branches, never to main or a release line: refused before the run
-      # spends its time on them.
-      - name: Refuse to commit to a protected branch
-        if: ${{ inputs.commit_outputs && github.ref_type == 'branch' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          protected="$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .protected)"
-          [ "$protected" = false ] \
-            || { echo "::error::commit_outputs commits only to unprotected branches; $GITHUB_REF_NAME is protected"; exit 1; }
 
       # Everything but the bundles themselves runs on protocol_ops built from this checkout rather
       # than from the image: the chain selection, the bundle check and the scenarios are plain Rust
@@ -138,7 +117,6 @@ jobs:
           echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
 
       - name: Resolve the chains
-        id: chains
         run: |
           set -euo pipefail
           if [ "$CHAINS" = eligible ]; then
@@ -154,7 +132,6 @@ jobs:
             echo "Chains: $ids"
           fi
           echo "CHAIN_IDS=$ids" >> "$GITHUB_ENV"
-          echo "ids=$ids" >> "$GITHUB_OUTPUT"
 
       # One manifest per chain, under $WORK_DIR/chain-upgrades/<id>/.
       - name: Prepare the bundles
@@ -210,70 +187,3 @@ jobs:
             ${{ env.WORK_DIR }}/simulator/
           if-no-files-found: error
           retention-days: 30
-
-  # Opt-in, in a job of its own so the write token never shares a runner with the toolchain, the
-  # build or the image that `upgrade` ran: only the artifact crosses over. Commits with the
-  # MatterLabs Bots App token, so the branch must live in this repository.
-  commit-outputs:
-    needs: upgrade
-    if: ${{ inputs.commit_outputs && github.ref_type == 'branch' && needs.upgrade.outputs.chain_ids != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    concurrency:
-      group: upgrade-outputs-${{ github.ref_name }}
-      cancel-in-progress: false
-    env:
-      UPGRADE: ${{ inputs.upgrade }}
-      ENVIRONMENT: ${{ inputs.environment }}
-      CHAIN_IDS: ${{ needs.upgrade.outputs.chain_ids }}
-    steps:
-      # The commit the outputs were generated from: the commit step fails if the branch has moved.
-      - name: Checkout the dispatched commit
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Download the bundles and scenarios
-        uses: actions/download-artifact@v4
-        with:
-          name: safe-bundles-chain-upgrade-${{ inputs.environment }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/generated
-
-      # The same layout the committed per-chain outputs have, every chain in one commit.
-      - name: Copy the outputs into the upgrade
-        env:
-          GENERATED: ${{ runner.temp }}/generated
-        run: |
-          set -euo pipefail
-          [[ "$CHAIN_IDS" =~ ^[0-9]+( [0-9]+)*$ ]] || { echo "::error::unexpected chain ids '$CHAIN_IDS'"; exit 1; }
-          OUT="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
-          mkdir -p "$OUT/simulator"
-          for id in $CHAIN_IDS; do
-            rm -rf "$OUT/chain-upgrades/$id"
-            rm -f "$OUT"/simulator/*-"$UPGRADE-$ENVIRONMENT"-2-chain-"$id".json
-            mkdir -p "$OUT/chain-upgrades/$id"
-            cp -r "$GENERATED/chain-upgrades/$id/." "$OUT/chain-upgrades/$id/"
-          done
-          cp "$GENERATED"/simulator/*.json "$OUT/simulator/"
-          echo "CHAIN_LIST=${CHAIN_IDS// /, }" >> "$GITHUB_ENV"
-
-      # The MatterLabs Bots GitHub App, scoped to this repository's contents: the org's way to push
-      # from CI (RELEASE_TOKEN, the bot user's token, is being retired).
-      - name: Generate GitHub App token
-        id: app_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          client-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
-          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
-      - name: Commit and push
-        uses: ./.github/actions/commit-and-push
-        with:
-          token: ${{ steps.app_token.outputs.token }}
-          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
-          message: "chore(upgrade): ${{ inputs.upgrade }} ${{ inputs.environment }} chain upgrade bundles for ${{ env.CHAIN_LIST }}"
-          body: Generated from ${{ github.sha }} by ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          branch: ${{ github.ref_name }}

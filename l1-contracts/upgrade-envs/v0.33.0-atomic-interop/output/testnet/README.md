@@ -134,6 +134,9 @@ the `-1-` / `-2-` prefixes: sorted the other way the chain file would revert, be
 `ServerNotifier.setUpgradeTimestamp` requires `ctm.upgradeCutHash(oldVersion)` to exist and only
 stage 1 puts it there.
 
+The per-chain scenarios and their bundles (`chain-upgrades/<id>/`) are no longer committed:
+`generate-chain-upgrade-calldata.yaml` regenerates them into its run's artifact.
+
 ### Why the per-chain upgrade is not in the artifact
 
 Earlier releases had the CTM prepare emit a `test_upgrade_chain` smoke call into

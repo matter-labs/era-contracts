@@ -204,7 +204,8 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
   1. the deployments and factory-dependency publication, verified on chain;
   2. the ecosystem governance transactions;
   3. each chain's upgrade (and its timestamp operation where needed), once the environment runs a node and prover for
-     the new version.
+     the new version. These bundles are not committed: take them from the artifact of a
+     `generate-chain-upgrade-calldata.yaml` run on that commit.
 
   The upgrade's own README lists its prerequisites.
 

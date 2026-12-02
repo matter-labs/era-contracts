@@ -69,30 +69,28 @@ is a copy of `upgrade.toml` and the `<env>.toml` inputs in a new directory, with
 --verifier-only --upgrade v0.33.2-verifier --env <env>`, writes the execution transactions, and checks the
   result with its built-in verifier-only checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`):
   - on the generation fork, after the deploy bundle: the deployments and their wiring, the execution
-    transactions carry exactly stages 0-2 of `[governance_calls]`, the stages from the CTM owner, the committed
-    per-chain bundles (a chain with batches in flight must refuse the cut with `NotAllBatchesExecuted`, every
-    other chain must upgrade), a chain created after the upgrade, and the resulting CTM state;
+    transactions carry exactly stages 0-2 of `[governance_calls]`, the stages from the CTM owner, a chain
+    created after the upgrade, and the resulting CTM state. The per-chain upgrades are not replayed here: the
+    chain workflow's `chain upgrade` replays each on its own fork, and its run's artifact carries their
+    simulator scenarios;
   - against Sepolia after the deploy workflow's broadcast: the deployments and their wiring, read-only.
 - `<env>.toml` is the input: bridgehub, CTM, the expected current version, the governance kind, the verifier
-  flavour, the timer delay, the CREATE2 salt and the chain list. The script checks it against the live state.
+  flavour, the timer delay and the CREATE2 salt. The script checks it against the live state.
 - `output/<env>/` holds everything for one environment. A run rewrites what it produces and leaves the rest alone:
   - written by the generate workflow (`rehearse-upgrade`):
     - `ecosystem.toml`, the artifact. On top of the standard `DefaultCTMUpgrade` output (`[state_transition]`,
       `[deployed_addresses]`, `[contracts_config]`, `chain_upgrade_diamond_cut`, `[governance_calls]`,
       `[test_upgrade_calls]` with `test_create_chain_zkos`), it carries `[verification_key]` (the old and new
-      VK hashes), `[deploy_calls]` (the four CREATE2 factory calls), `[governance_operations]`
-      (Governance-owned ecosystems: the `scheduleTransparent` / `execute` calldata) and
-      `[chain_upgrades.<id>]` (each ChainAdmin's `multicall` calldata);
+      VK hashes), `[deploy_calls]` (the four CREATE2 factory calls) and `[governance_operations]`
+      (Governance-owned ecosystems: the `scheduleTransparent` / `execute` calldata);
     - `execution.json` and `EXECUTE.md`: the governance transactions and their MetaMask runbook;
     - `extra-verification-logs.txt`: the Etherscan commands;
-    - `simulator/…-<env>-1-ecosystem.json`: the ecosystem transaction-simulator scenario;
+    - `simulator/…-<env>-1-ecosystem.json`: the ecosystem transaction-simulator scenario (a regenerated one
+      marks nothing `alreadyExecuted`: once the stages have run on L1, set those marks by hand);
     - not committed: `deploy-bundle/` (the deployer's calls, what the deploy workflow broadcasts), `prepare/`,
       `fork-rehearsal/`;
-  - written by the chain workflow (`generate-chain-upgrade-calldata.yaml`):
-    - `chain-upgrades/<id>/`: the per-chain bundles from `protocol_ops chain set-upgrade-timestamp` and
-      `chain upgrade`: `01_chain.set-upgrade-timestamp_*.safe.json`, `02_chain.upgrade_*.safe.json` and
-      `manifest.json`;
-    - `simulator/…-<env>-2-chain-<id>.json`: one scenario per chain;
+  - never committed: the chain workflow's (`generate-chain-upgrade-calldata.yaml`) per-chain bundles
+    (`chain-upgrades/<id>/`) and scenarios (`simulator/…-<env>-2-chain-<id>.json`) stay in its run's artifact;
   - by hand: `README.md` (the env's addresses, status and validation) and `transactions.txt` (the Sepolia
     deployment hashes, from the deploy workflow's result).
 
@@ -112,8 +110,7 @@ gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> -f environment=<env
 # 3. governance sends the EXECUTE.md transactions
 # 4. the chains: every chain still on v0.33.0 (`eligible`), or a list of ids
 gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environment=<env> -f chains=eligible \
-  -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 \
-  [-f assert_tx_origin=false] [-f commit_outputs=true]
+  -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 [-f assert_tx_origin=false]
 ```
 
 The deploy run broadcasts the deploy bundle from `DEPLOYER_PRIVATE_KEY_SEPOLIA`, which must be that
@@ -139,4 +136,5 @@ protocol-ops/target/release/protocol_ops ecosystem replay-bundle \
 - The scenarios' `stage0/1/2` entries are sent by the CTM owner, impersonated.
 - The CREATE2 deployments are not in the scenarios: they are live on Sepolia, so the fork already has them.
 - The ecosystem scenario carries no generated test upgrade; its `test_upgrade_chain_zkos` entry is an inert
-  `alreadyExecuted` placeholder pointing at the per-chain scenarios, which use `emulateAllBatchesExecutedFor`.
+  `alreadyExecuted` placeholder pointing at the per-chain scenarios (in the chain workflow's artifact), which
+  use `emulateAllBatchesExecutedFor`.

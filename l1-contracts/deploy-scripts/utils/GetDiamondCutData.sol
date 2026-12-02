@@ -15,6 +15,18 @@ library GetDiamondCutData {
     error NoLogsFound(bytes32 selector);
     error NoMatchingLogEntry();
 
+    /// @dev The fields of `IChainTypeManager.NewChainCreationParams`, in order.
+    struct NewChainCreationParamsData {
+        address genesisUpgrade;
+        bytes32 genesisBatchHash;
+        uint64 genesisIndexRepeatedStorageChanges;
+        bytes32 genesisBatchCommitment;
+        Diamond.DiamondCutData newInitialCut;
+        bytes32 newInitialCutHash;
+        bytes forceDeploymentsData;
+        bytes32 forceDeploymentHash;
+    }
+
     /// @notice Fetches logs from a specific block with a given topic selector.
     function _fetchLogsFromBlock(
         uint256 blockNumber,
@@ -132,28 +144,21 @@ library GetDiamondCutData {
         if (logs.length == 0) {
             revert NoLogsFound(IChainTypeManager.NewChainCreationParams.selector);
         }
+        return _decodeNewChainCreationParams(logs[0].data);
+    }
 
-        // Decode the event data as a tuple of all event parameters
-        // Event: NewChainCreationParams(address, bytes32, uint64, bytes32, Diamond.DiamondCutData, bytes32, bytes, bytes32)
-        (
-            ,
-            ,
-            ,
-            ,
-            // genesisUpgrade
-            // genesisBatchHash
-            // genesisIndexRepeatedStorageChanges
-            // genesisBatchCommitment
-            Diamond.DiamondCutData memory newInitialCut, // newInitialCutHash
-            ,
-            bytes memory forceDeployments, // forceDeploymentHash
+    /// @notice Read the initial cut (ABI-encoded) and the force deployments from a `NewChainCreationParams` log's data.
+    function _decodeNewChainCreationParams(
+        bytes memory _logData
+    ) internal pure returns (bytes memory diamondCutData, bytes memory forceDeploymentsData) {
+        // Read as one struct behind a 32-byte offset: decoding the eight fields as a tuple runs out of stack once
+        // the compiler inlines the cut's decoder into it.
+        NewChainCreationParamsData memory params = abi.decode(
+            bytes.concat(abi.encode(uint256(32)), _logData),
+            (NewChainCreationParamsData)
+        );
 
-        ) = abi.decode(
-                logs[0].data,
-                (address, bytes32, uint64, bytes32, Diamond.DiamondCutData, bytes32, bytes, bytes32)
-            );
-
-        diamondCutData = abi.encode(newInitialCut);
-        forceDeploymentsData = forceDeployments;
+        diamondCutData = abi.encode(params.newInitialCut);
+        forceDeploymentsData = params.forceDeploymentsData;
     }
 }
