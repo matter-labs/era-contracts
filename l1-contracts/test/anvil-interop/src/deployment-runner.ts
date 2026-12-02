@@ -136,7 +136,6 @@ export class DeploymentRunner {
       ctmDeploymentTracker: ZERO_ADDRESS,
       l1ChainAssetHandler: ZERO_ADDRESS,
       chainRegistrationSender: ZERO_ADDRESS,
-      chainFeatureGate: ZERO_ADDRESS,
     };
   }
 

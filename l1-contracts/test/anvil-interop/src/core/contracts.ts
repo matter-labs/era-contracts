@@ -50,7 +50,6 @@ const ARTIFACTS = {
   ServerNotifier: "ServerNotifier.sol/ServerNotifier.json",
   BridgedStandardERC20: "BridgedStandardERC20.sol/BridgedStandardERC20.json",
   ChainAdminOwnable: "ChainAdminOwnable.sol/ChainAdminOwnable.json",
-  ChainFeatureGate: "ChainFeatureGate.sol/ChainFeatureGate.json",
   ChainRegistrationSender: "ChainRegistrationSender.sol/ChainRegistrationSender.json",
   DummyInteropRecipient: "DummyInteropRecipient.sol/DummyInteropRecipient.json",
   ExecutorFacet: "Executor.sol/ExecutorFacet.json",

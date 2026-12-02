@@ -6,8 +6,8 @@ import {InvalidL2DACommitmentScheme, Unauthorized} from "contracts/common/L1Cont
 import {L1DAValidatorAddressIsZero} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {L2DACommitmentScheme} from "contracts/common/Config.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
-import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
-import {ChainFeatureNotEnabled} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract SetDAValidatorPair is AdminTest {
     function test_revertWhen_calledByNonAdmin() public {

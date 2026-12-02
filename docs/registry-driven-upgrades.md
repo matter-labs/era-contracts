@@ -188,9 +188,7 @@ upgraded" statement**. The length check means every contract of the domain HAS a
 be smuggled in, and the enum — being the same one deployment uses — is the single naming scheme end
 to end. `ProxyUpgradeRowLib.toRows` flattens the array into the `ProxyUpgradeRow[]` the executors
 apply, dropping the inert slots. An executor has its domain's inventory length compiled in and checks it
-again after the engine returns, so a member appended to the enum needs a new executor. A release that adds a
-contract without one deploys it from its engine instead, as `CoreUpgradeEngineV36` does for the
-`ChainFeatureGate`.
+again after the engine returns, so a member appended to the enum needs a new executor.
 
 **What the length check does not give you.** It guarantees the SLOTS exist, not that preparation
 populated every intended change: an inert slot is the same bytes whether the upgrade deliberately
@@ -276,7 +274,7 @@ Their wiring setters accept the owner and the contract's _upgrade authority_: th
 
 | Contract               | Setters                                                            |
 | ---------------------- | ------------------------------------------------------------------ |
-| `L1Bridgehub`          | `setAddresses`, `setAddressesV31`, `setChainFeatureGate`           |
+| `L1Bridgehub`          | `setAddresses`, `setAddressesV31`                                  |
 | `CTMDeploymentTracker` | `setCtmAssetHandlerAddressOnL1`                                    |
 | `L1ChainAssetHandler`  | `setAddresses`                                                     |
 | `L1Nullifier`          | `setL1NativeTokenVault`, `setL1AssetRouter`, `setL1InteropHandler` |
@@ -294,12 +292,7 @@ has the check. A release that only wires deploys a `ProxyUpgradeTransition` with
 participating row: its prepare returns true from `engineRunsWithoutSwaps()`, and the upgrade review
 refuses a transition with no rows unless its engine is a reviewed one with hooks of its own.
 
-`UpgraderWiring.t.sol` holds this on real proxies and a real `CoreUpgradeExecutor`. The first release
-engine is v36's `CoreUpgradeEngineV36`: it deploys the `ChainFeatureGate` proxy under the ecosystem
-`ProxyAdmin` and calls `L1Bridgehub.setChainFeatureGate`, and its postconditions hold the gate to that
-`ProxyAdmin`, the reviewed implementation and the Bridgehub.
-On a v36 patch, that engine upgrades the existing gate proxy only from the implementation the prepare read from
-the live proxy. A stale core-only replay after a later gate move reverts.
+`UpgraderWiring.t.sol` holds this on real proxies and a real `CoreUpgradeExecutor`.
 
 ### Supporting libraries
 

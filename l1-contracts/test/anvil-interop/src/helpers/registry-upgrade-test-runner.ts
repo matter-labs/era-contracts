@@ -384,13 +384,17 @@ export async function runRegistryDrivenUpgradeScenario(scenario: RegistryUpgrade
       getAbi("L1Bridgehub"),
       l1Provider
     ).owner();
-    const chainFeatureGate = new ethers.Contract(l1Addresses.chainFeatureGate, getAbi("ChainFeatureGate"), l1Provider);
+    const chainRegistrationSender = new ethers.Contract(
+      l1Addresses.chainRegistrationSender,
+      getAbi("ChainRegistrationSender"),
+      l1Provider
+    );
     await impersonateAndRun(l1Provider, bridgehubOwner, async (signer) => {
       for (const chain of upgradeChains) {
         await sendAndCheck(
           l1Provider,
-          chainFeatureGate.connect(signer).setChainFeatureEnabled(chain.chainId, VALIDIUM_FEATURE, true),
-          `chainFeatureGate.setChainFeatureEnabled(Validium) for chain ${chain.chainId}`
+          chainRegistrationSender.connect(signer).setChainFeatureEnabled(chain.chainId, VALIDIUM_FEATURE, true),
+          `chainRegistrationSender.setChainFeatureEnabled(Validium) for chain ${chain.chainId}`
         );
       }
     });

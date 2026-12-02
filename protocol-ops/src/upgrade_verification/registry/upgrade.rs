@@ -59,7 +59,7 @@ use super::lifecycle::{
 use super::member_construction::{MemberReview, ReviewedEnv};
 use super::members::{
     verify_engine_and_l2_plan, verify_proxy_upgrade_engine, verify_release_members,
-    DepartingMembers, CORE_DOMAIN_PROXY_UPGRADE_ENGINES, DEFAULT_PROXY_UPGRADE_ENGINE,
+    DepartingMembers, DEFAULT_PROXY_UPGRADE_ENGINE,
 };
 use super::package::{LegKind, UpgradePackage};
 use super::provenance::{expect_code_identity, expect_code_present, tolerate};
@@ -1248,14 +1248,6 @@ pub(super) async fn verify_proxy_upgrade_transition<P: Provider>(
         ));
         return Ok(None);
     }
-    if !engine_fits_domain(engine, manifest.domain) {
-        result.report_error(&format!(
-            "{label} at {transition} is a {}-domain object, but its engine is written for the Core \
-             domain: its hooks call ecosystem contracts that only accept the core executor, so the \
-             leg would revert",
-            Inventory::domain_name(manifest.domain)
-        ));
-    }
     // With no rows, only an engine with hooks of its own does anything.
     if participating(&manifest.proxyUpgrades) == 0
         && engine.is_none_or(|name| name == DEFAULT_PROXY_UPGRADE_ENGINE)
@@ -1603,13 +1595,6 @@ pub(super) fn cross_check(
         )),
         (None, None) => {}
     }
-}
-
-/// Whether the reviewed `engine` can run in a transition of `domain`: an engine written for the
-/// Core domain ([`CORE_DOMAIN_PROXY_UPGRADE_ENGINES`]) fits only a Core-domain transition.
-fn engine_fits_domain(engine: Option<&str>, domain: u8) -> bool {
-    domain == Inventory::Ecosystem.domain_tag()
-        || !engine.is_some_and(|name| CORE_DOMAIN_PROXY_UPGRADE_ENGINES.contains(&name))
 }
 
 #[cfg(test)]
@@ -2054,29 +2039,9 @@ mod tests {
 
     // ───────────────────────── the domain-tagged inventory object ─────────────────────────
 
-    /// An engine written for the Core domain is refused in a CTM-domain transition, where its hooks
-    /// would call ecosystem contracts without the core executor's authority.
-    #[test]
-    fn a_core_domain_engine_fits_only_a_core_transition() {
-        for engine in CORE_DOMAIN_PROXY_UPGRADE_ENGINES {
-            assert!(engine_fits_domain(Some(engine), PROXY_UPGRADE_DOMAIN_CORE));
-            assert!(!engine_fits_domain(Some(engine), PROXY_UPGRADE_DOMAIN_CTM));
-        }
-        for domain in [PROXY_UPGRADE_DOMAIN_CORE, PROXY_UPGRADE_DOMAIN_CTM] {
-            assert!(engine_fits_domain(
-                Some(DEFAULT_PROXY_UPGRADE_ENGINE),
-                domain
-            ));
-            // An engine the review did not identify is reported where it is identified.
-            assert!(engine_fits_domain(None, domain));
-        }
-    }
-
     const SALT: B256 = B256::repeat_byte(0x5A);
     const TRANSITION_RUNTIME: &[u8] = b"the reviewed ProxyUpgradeTransition runtime";
     const ENGINE_RUNTIME: &[u8] = b"the reviewed DefaultProxyUpgradeEngine runtime";
-    const CORE_ENGINE_RUNTIME: &[u8] = b"the reviewed CoreUpgradeEngineV36 runtime";
-    const GATE_RUNTIME: &[u8] = b"the reviewed ChainFeatureGate runtime";
 
     fn transition_code() -> Vec<u8> {
         b"reviewed creation code of ProxyUpgradeTransition".to_vec()
@@ -2084,10 +2049,6 @@ mod tests {
 
     fn engine_code() -> Vec<u8> {
         b"reviewed creation code of DefaultProxyUpgradeEngine".to_vec()
-    }
-
-    fn core_engine_code() -> Vec<u8> {
-        b"reviewed creation code of CoreUpgradeEngineV36".to_vec()
     }
 
     /// Where the prepare deploys the default engine (no constructor arguments) under [`SALT`].
@@ -2216,97 +2177,6 @@ mod tests {
         Address,
     ) {
         verify_object_with(manifest, expected, ENGINE_RUNTIME, &engine_records()).await
-    }
-
-    /// The transition verifier must reject a reviewed core engine in a CTM-domain object, even
-    /// when the object's own domain matches the CTM leg and both objects have valid records.
-    #[tokio::test]
-    async fn a_ctm_transition_with_a_core_engine_reports_the_domain_error() {
-        use alloy::dyn_abi::DynSolValue;
-
-        let bridgehub = Address::repeat_byte(0x21);
-        let gate_implementation = Address::repeat_byte(0x22);
-        let args = DynSolValue::Tuple(vec![
-            DynSolValue::Address(bridgehub),
-            DynSolValue::Address(gate_implementation),
-            DynSolValue::Address(Address::ZERO),
-        ])
-        .abi_encode_params();
-        let engine = canonical_create2_address(SALT, &core_engine_code(), &args);
-        let records: MemberDeployments = [(
-            engine,
-            MemberDeploymentRecord {
-                contract: "CoreUpgradeEngineV36".to_string(),
-                create2_factory: DETERMINISTIC_CREATE2_FACTORY,
-                create2_salt: SALT,
-                constructor_args: Bytes::from(args),
-            },
-        )]
-        .into_iter()
-        .collect();
-        let mut manifest = manifest(PROXY_UPGRADE_DOMAIN_CTM, CTM_CONTRACTS.len());
-        manifest.proxyUpgradeEngine = engine;
-        let transition =
-            canonical_create2_address(SALT, &transition_code(), &manifest.abi_encode());
-        let mut artifacts = object_artifacts();
-        artifacts.push((
-            "CoreUpgradeEngineV36.sol",
-            "CoreUpgradeEngineV36",
-            core_engine_code(),
-            CORE_ENGINE_RUNTIME.to_vec(),
-            Vec::new(),
-        ));
-        artifacts.push((
-            "ChainFeatureGate.sol",
-            "ChainFeatureGate",
-            b"reviewed creation code of ChainFeatureGate".to_vec(),
-            GATE_RUNTIME.to_vec(),
-            Vec::new(),
-        ));
-        let build = ReviewedBuild::from_artifacts(
-            CodeIdentity::empty()
-                .with_contract("l1-contracts/ProxyUpgradeTransition", TRANSITION_RUNTIME)
-                .with_contract("l1-contracts/CoreUpgradeEngineV36", CORE_ENGINE_RUNTIME)
-                .with_contract("l1-contracts/ChainFeatureGate", GATE_RUNTIME),
-            artifacts,
-        )
-        .with_constructor(
-            "CoreUpgradeEngineV36",
-            &[
-                ("_bridgehub", "address"),
-                ("_chainFeatureGateImplementation", "address"),
-                ("_expectedChainFeatureGateImplementation", "address"),
-            ],
-        );
-        let asserter = Asserter::new();
-        asserter.push_success(&Bytes::from_static(TRANSITION_RUNTIME));
-        asserter.push_success(&Bytes::from(manifest.abi_encode()));
-        asserter.push_success(&Bytes::from_static(CORE_ENGINE_RUNTIME));
-        asserter.push_success(&Bytes::from_static(GATE_RUNTIME));
-        asserter.push_success(&Bytes::from(Address::ZERO.abi_encode()));
-        let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
-        let env = ReviewedEnv::for_test(None, Some(bridgehub));
-        let mut result = VerificationResult::default();
-        let mut reviewed = BTreeMap::new();
-
-        let rows = verify_proxy_upgrade_transition(
-            &provider,
-            &build,
-            &mut result,
-            &MemberReview::new(&records, &env, None, None),
-            "the object",
-            transition,
-            Inventory::CtmDomain,
-            &[SALT],
-            &mut reviewed,
-        )
-        .await
-        .unwrap();
-
-        assert!(result.has_error("its engine is written for the Core domain"));
-        assert_eq!(result.errors, 1, "{:?}", result.error_messages);
-        assert_eq!(rows.map(|rows| rows.len()), Some(CTM_CONTRACTS.len()));
-        assert!(asserter.read_q().is_empty());
     }
 
     /// A genuine object of the leg's domain: its construction re-derives (the constructor argument

@@ -16,12 +16,11 @@ import {LiveL2Table} from "./UpgradeTestFresh_Local.t.sol";
 import {ContractHash, PreviousReleaseFixture} from "./utils/PreviousReleaseFixture.sol";
 import {EcosystemUpgradeParams} from "../../../../deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
-import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
-import {ChainFeatureGate} from "contracts/core/chain-features/ChainFeatureGate.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
-} from "contracts/core/chain-features/ChainFeatures.sol";
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
@@ -229,6 +228,7 @@ abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase
         chainId = UPGRADED_CHAIN_ID;
         releaseBeforeUpgrade = IChainTypeManager(previousRelease.chainTypeManager).currentRelease();
         rollupDAManagerBeforeUpgrade = IAdmin(chain.diamondProxy).getRollupDAManager();
+
         ECOSYSTEM_UPGRADE_INPUT = RELEASE_UPGRADE_INPUT;
         ECOSYSTEM_OUTPUT = string.concat("/script-out/foundry-upgrade/", _outputTag, "-core-out.toml");
         CTM_OUTPUT = string.concat("/script-out/foundry-upgrade/", _outputTag, "-ctm.toml");
@@ -358,14 +358,7 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         _recordedMember(ctmOutput, ctmSalt, transition.chainUpgradeEngine());
 
         if (address(coreUpgrade.coreTransition()) != address(0)) {
-            (, bytes memory coreEngineArgs) = _recordedMember(
-                coreOutput,
-                coreSalt,
-                coreUpgrade.coreTransition().proxyUpgradeEngine()
-            );
-            if (coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate != address(0)) {
-                _assertChainFeatureGateMembersRecorded(coreOutput, coreSalt, coreEngineArgs);
-            }
+            _recordedMember(coreOutput, coreSalt, coreUpgrade.coreTransition().proxyUpgradeEngine());
             ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
             for (uint256 i = 0; i < rows.length; ++i) {
                 _recordedMember(coreOutput, coreSalt, rows[i].implNew);
@@ -438,36 +431,17 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         );
     }
 
-    /// @dev The v36 core engine pins the live Bridgehub, the gate build and the absent v35 gate. The gate build is
-    ///      itself bound to the Bridgehub. Both members are reproducible from their records.
-    function _assertChainFeatureGateMembersRecorded(
-        string memory _coreOutput,
-        bytes32 _coreSalt,
-        bytes memory _engineArgs
-    ) internal view {
-        address gateImplementation = coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate;
-        (address engineBridgehub, address engineGateImplementation, address expectedOldGateImplementation) = abi.decode(
-            _engineArgs,
-            (address, address, address)
-        );
-        assertEq(engineBridgehub, previousRelease.bridgehub, "the engine is built for the live Bridgehub");
-        assertEq(engineGateImplementation, gateImplementation, "the engine deploys the gate over the prepare's build");
-        assertEq(expectedOldGateImplementation, address(0), "the v35 ecosystem had no gate implementation");
-        (, bytes memory gateArgs) = _recordedMember(_coreOutput, _coreSalt, gateImplementation);
-        assertEq(abi.decode(gateArgs, (address)), previousRelease.bridgehub, "the gate serves the live Bridgehub");
-    }
-
     /// @notice A chain that had interop under the previous release keeps it across the edge with nothing migrated:
-    ///         the `L1MessageRoot` still stores the flag and the gate reads it there. From the edge on, interop is
-    ///         enabled through the gate and only through it.
-    function test_releaseEdge_movesEnablingInteropToTheChainFeatureGate() public {
-        IL1Bridgehub bridgehub = IL1Bridgehub(previousRelease.bridgehub);
-        ChainFeatureGate chainFeatureGate = ChainFeatureGate(bridgehub.chainFeatureGate());
+    ///         the `L1MessageRoot` still stores the flag and the `ChainRegistrationSender` reads it there. From the
+    ///         edge on, interop is enabled through the sender and only through it.
+    function test_releaseEdge_movesEnablingInteropToTheChainRegistrationSender() public {
+        IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
+        IChainRegistrationSender sender = IChainRegistrationSender(bridgehub.chainRegistrationSender());
         IL1MessageRoot messageRoot = IL1MessageRoot(address(bridgehub.messageRoot()));
         address bridgehubOwner = IOwnable(address(bridgehub)).owner();
 
         assertTrue(messageRoot.isInteropEnabled(UPGRADED_CHAIN_ID), "the fixture chain had interop before the edge");
-        assertTrue(chainFeatureGate.isChainFeatureEnabled(UPGRADED_CHAIN_ID, INTEROP_FEATURE));
+        assertTrue(sender.isChainFeatureEnabled(UPGRADED_CHAIN_ID, INTEROP_FEATURE));
 
         assertFalse(messageRoot.isInteropEnabled(CHAIN_WITHOUT_INTEROP_ID));
         vm.prank(bridgehubOwner);
@@ -475,16 +449,12 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         messageRoot.enableInterop(CHAIN_WITHOUT_INTEROP_ID, false);
 
         vm.startPrank(bridgehubOwner);
-        chainFeatureGate.setChainFeatureEnabled(
-            CHAIN_WITHOUT_INTEROP_ID,
-            INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
-            true
-        );
-        chainFeatureGate.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
         vm.stopPrank();
 
         assertTrue(messageRoot.isInteropEnabled(CHAIN_WITHOUT_INTEROP_ID));
-        assertTrue(chainFeatureGate.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
     }
 
     function test_releaseEdge_Local() public view {
@@ -551,28 +521,6 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
             for (uint256 i = 0; i < rows.length; ++i) {
                 assertEq(DeployScriptUtils.getImplementation(rows[i].proxy), rows[i].implNew, "row not installed");
             }
-        }
-
-        // The release that deploys a gate implementation installs it on the ecosystem's gate proxy.
-        address gateImplementation = coreUpgrade.getDiscoveredBridgehub().implementations.chainFeatureGate;
-        if (gateImplementation != address(0)) {
-            address chainFeatureGate = IL1Bridgehub(previousRelease.bridgehub).chainFeatureGate();
-            assertTrue(chainFeatureGate != address(0), "the Bridgehub names no ChainFeatureGate");
-            assertEq(
-                DeployScriptUtils.getImplementation(chainFeatureGate),
-                gateImplementation,
-                "the gate runs the implementation the prepare deployed"
-            );
-            assertEq(
-                address(ChainFeatureGate(chainFeatureGate).BRIDGE_HUB()),
-                previousRelease.bridgehub,
-                "the gate serves the Bridgehub"
-            );
-            assertEq(
-                DeployScriptUtils.getProxyAdminAddress(chainFeatureGate),
-                DeployScriptUtils.getProxyAdminAddress(previousRelease.bridgehub),
-                "the gate is a proxy of the ecosystem ProxyAdmin"
-            );
         }
 
         // Every CTM-domain implementation the CTM leg replaces is installed.

@@ -22,9 +22,9 @@ export class InteropChainRegistrar {
   async enableInterop(chainId: number, diamondProxy: string): Promise<void> {
     const zkChain = new ethers.Contract(diamondProxy, getAbi("IZKChain"), this.l1Wallet);
     const messageRoot = new ethers.Contract(this.l1Addresses.messageRoot, getAbi("L1MessageRoot"), this.l1Wallet);
-    const chainFeatureGate = new ethers.Contract(
-      this.l1Addresses.chainFeatureGate,
-      getAbi("ChainFeatureGate"),
+    const chainRegistrationSender = new ethers.Contract(
+      this.l1Addresses.chainRegistrationSender,
+      getAbi("ChainRegistrationSender"),
       this.l1Wallet
     );
     const l1Bridgehub = new ethers.Contract(this.l1Addresses.bridgehub, getAbi("L1Bridgehub"), this.l1Wallet);
@@ -37,7 +37,7 @@ export class InteropChainRegistrar {
 
     await this.requireChainAdmin(zkChain);
     await (await zkChain.permanentlyRequireSecondProofSystem()).wait();
-    await (await chainFeatureGate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)).wait();
+    await (await chainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)).wait();
     for (const assetId of assetIds) {
       await (await ntv.moveChainBalanceToInteropPool(chainId, assetId)).wait();
     }

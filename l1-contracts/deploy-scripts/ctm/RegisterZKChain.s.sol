@@ -8,8 +8,8 @@ import {stdToml} from "forge-std/StdToml.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
-import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
-import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
@@ -334,10 +334,10 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
         if (config.validiumMode) {
             // FinalizeChainInit then sets a non-rollup DA pair or logs-only pubdata, which needs the feature.
             calls[1] = IChainAdminOwnable.Call({
-                target: bridgehub.chainFeatureGate(),
+                target: bridgehub.chainRegistrationSender(),
                 value: 0,
                 data: abi.encodeCall(
-                    IChainFeatureGate.setChainFeatureEnabled,
+                    IChainRegistrationSender.setChainFeatureEnabled,
                     (config.chainChainId, VALIDIUM_FEATURE, true)
                 )
             });

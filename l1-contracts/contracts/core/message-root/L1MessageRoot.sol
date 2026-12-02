@@ -4,7 +4,6 @@ pragma solidity 0.8.28;
 
 import {MessageRootBase} from "./MessageRootBase.sol";
 import {IBridgehubBase} from "../bridgehub/IBridgehubBase.sol";
-import {IL1Bridgehub} from "../bridgehub/IL1Bridgehub.sol";
 import {IL1MessageRoot} from "./IL1MessageRoot.sol";
 import {
     InteropAlreadyEnabled,
@@ -70,7 +69,7 @@ contract L1MessageRoot is MessageRootBase, IL1MessageRoot {
 
     /// @inheritdoc IL1MessageRoot
     function enableInterop(uint256 _chainId, bool _requireSecondProofSystem) external {
-        require(msg.sender == IL1Bridgehub(BRIDGE_HUB).chainFeatureGate(), Unauthorized(msg.sender));
+        require(msg.sender == IBridgehubBase(BRIDGE_HUB).chainRegistrationSender(), Unauthorized(msg.sender));
         address zkChain = IBridgehubBase(BRIDGE_HUB).getZKChain(_chainId);
         require(zkChain != address(0), ZKChainNotRegistered());
         require(!interopEnabled[_chainId], InteropAlreadyEnabled(_chainId));

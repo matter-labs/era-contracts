@@ -40,8 +40,8 @@ import {
 } from "contracts/upgrades/registry/RegistryTypes.sol";
 import {ISelfDescribingFacet} from "contracts/state-transition/chain-interfaces/ISelfDescribingFacet.sol";
 import {IComplexUpgrader} from "contracts/state-transition/l2-deps/IComplexUpgrader.sol";
-import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
-import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
+import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 
 bytes32 constant DEFAULT_L2_LOGS_TREE_ROOT_HASH = 0x0000000000000000000000000000000000000000000000000000000000000000;
 address constant L2_BOOTLOADER_ADDRESS = 0x0000000000000000000000000000000000008001;
@@ -54,16 +54,21 @@ library Utils {
     // solhint-disable-next-line const-name-snakecase
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    /// @dev The `ChainFeatureGate` that `mockChainFeature` gives the unit tests' Bridgehub.
-    address internal constant MOCK_CHAIN_FEATURE_GATE = address(uint160(uint256(keccak256("mockChainFeatureGate"))));
+    /// @dev The `ChainRegistrationSender` that `mockChainFeature` gives the unit tests' Bridgehub.
+    address internal constant MOCK_CHAIN_REGISTRATION_SENDER =
+        address(uint160(uint256(keccak256("mockChainRegistrationSender"))));
 
-    /// @notice Mocks whether `_feature` is enabled for `_chainId` on the gate of `_bridgehub`. Facet unit tests use it
-    /// to isolate the facet from the gate, which has tests of its own.
+    /// @notice Mocks whether `_feature` is enabled for `_chainId` on the `ChainRegistrationSender` of `_bridgehub`.
+    /// Facet unit tests use it to isolate the facet from the `ChainRegistrationSender`, which has tests of its own.
     function mockChainFeature(address _bridgehub, uint256 _chainId, bytes32 _feature, bool _enabled) internal {
-        vm.mockCall(_bridgehub, abi.encodeCall(IL1Bridgehub.chainFeatureGate, ()), abi.encode(MOCK_CHAIN_FEATURE_GATE));
         vm.mockCall(
-            MOCK_CHAIN_FEATURE_GATE,
-            abi.encodeCall(IChainFeatureGate.isChainFeatureEnabled, (_chainId, _feature)),
+            _bridgehub,
+            abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()),
+            abi.encode(MOCK_CHAIN_REGISTRATION_SENDER)
+        );
+        vm.mockCall(
+            MOCK_CHAIN_REGISTRATION_SENDER,
+            abi.encodeCall(IChainRegistrationSender.isChainFeatureEnabled, (_chainId, _feature)),
             abi.encode(_enabled)
         );
     }

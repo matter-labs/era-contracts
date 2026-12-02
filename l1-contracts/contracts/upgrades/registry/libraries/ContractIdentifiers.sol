@@ -106,8 +106,8 @@ enum ZKsyncOSUpgradeType {
 ///         inert slot and a row that was never built are the same bytes (see
 ///         {ProxyUpgradeRowLib.toRows}).
 /// @dev APPEND-ONLY once a manifest indexed by it is deployed: numeric values are then stable
-///      identifiers — never reorder or remove members. Appending one grows the manifest array,
-///      which the next release's objects pick up.
+///      identifiers — never reorder or remove members. Appending one changes the inventory length,
+///      which a deployed executor has compiled in, so it takes a new executor.
 enum L1EcosystemContract {
     L1Bridgehub,
     L1ChainAssetHandler,

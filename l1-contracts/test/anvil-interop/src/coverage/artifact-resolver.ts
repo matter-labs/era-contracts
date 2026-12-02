@@ -112,7 +112,6 @@ const KNOWN_CONTRACT_NAMES: Record<string, string[]> = {
   messageRoot: ["MessageRoot"],
   ctmDeploymentTracker: ["CTMDeploymentTracker"],
   chainRegistrationSender: ["ChainRegistrationSender"],
-  chainFeatureGate: ["ChainFeatureGate"],
   // Diamond facets
   adminFacet: ["AdminFacet"],
   gettersFacet: ["GettersFacet"],

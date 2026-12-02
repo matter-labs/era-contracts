@@ -21,7 +21,7 @@ import {
 import {PRIORITY_TX_MAX_GAS_LIMIT} from "contracts/common/Config.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
-import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 
 /// @title Extended tests for AdminFacet to increase coverage
 contract AdminExtendedTest is AdminTest {

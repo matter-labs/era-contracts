@@ -11,8 +11,8 @@ import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
-import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
-import {ChainFeatureNotEnabled} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 import {
     AlreadyPermanentRollup,

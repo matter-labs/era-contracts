@@ -2,25 +2,25 @@
 pragma solidity 0.8.28;
 
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
-import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
-} from "contracts/core/chain-features/ChainFeatures.sol";
-import {ChainFeatureIsOneWay} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {ProofSystem, ZKSYNC_OS_PLONK_VERIFICATION_TYPE} from "contracts/common/Config.sol";
 import {NotMultiProofMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {
     InteropAlreadyEnabled,
+    InteropCannotBeDisabled,
     SecondProofSystemNotRequired,
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
 import {InteropGatingDeployer} from "../_SharedInteropGatingDeployer.t.sol";
 
-/// @notice Enabling interop through the `ChainFeatureGate`, and the preconditions `L1MessageRoot.enableInterop`
+/// @notice Enabling interop through the `ChainRegistrationSender`, and the preconditions `L1MessageRoot.enableInterop`
 /// checks. See {protocol-docs/interop-gating.md#enabling-interop} and {protocol-docs/chain-features.md}.
 contract EnableInteropTest is InteropGatingDeployer {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
@@ -28,31 +28,31 @@ contract EnableInteropTest is InteropGatingDeployer {
     uint256 internal chainId;
     address internal chain;
     address internal governance;
-    IChainFeatureGate internal gate;
+    IChainRegistrationSender internal sender;
 
     function setUp() public {
         _deployInteropGatingEcosystem();
         chainId = zkChainIds[0];
         chain = getZKChainAddress(chainId);
         governance = addresses.bridgehubOwnerAddress;
-        gate = addresses.chainFeatureGate;
+        sender = addresses.chainRegistrationSender;
     }
 
     function test_enableInterop() public {
         _permanentlyRequireSecondProofSystem(chainId);
-        assertFalse(gate.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
 
         vm.expectEmit(true, true, true, true, address(messageRoot));
         emit IL1MessageRoot.InteropEnabled(chainId);
-        vm.expectEmit(true, true, true, true, address(gate));
-        emit IChainFeatureGate.ChainFeatureSet(chainId, INTEROP_FEATURE, true);
+        vm.expectEmit(true, true, true, true, address(sender));
+        emit IChainRegistrationSender.ChainFeatureSet(chainId, INTEROP_FEATURE, true);
         vm.prank(governance);
-        gate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
 
         assertTrue(messageRoot.isInteropEnabled(chainId));
-        assertTrue(gate.isChainFeatureEnabled(chainId, INTEROP_FEATURE), "the gate reads the message root");
+        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE), "the sender reads the message root");
         assertFalse(messageRoot.isInteropEnabled(zkChainIds[1]), "other chains stay disabled");
-        assertFalse(gate.isChainFeatureEnabled(zkChainIds[1], INTEROP_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(zkChainIds[1], INTEROP_FEATURE));
     }
 
     /// @notice Governance may enable a chain it trusts for reasons checked offchain: with the waiver, a chain
@@ -63,20 +63,20 @@ contract EnableInteropTest is InteropGatingDeployer {
         IAdmin(chain).setProofSystemStatus(ProofSystem.Zisk, false);
 
         vm.startPrank(governance);
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         vm.expectEmit(true, true, true, true, address(messageRoot));
         emit IL1MessageRoot.InteropEnabled(chainId);
-        gate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
         vm.stopPrank();
 
         assertTrue(messageRoot.isInteropEnabled(chainId));
         assertFalse(IGetters(chain).isSecondProofSystemRequired(), "the chain stays without the requirement");
         assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_PLONK_VERIFICATION_TYPE, "the chain stays single-proof");
 
-        assertTrue(gate.isChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE));
+        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE));
         vm.prank(governance);
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, chainId));
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
     }
 
     /// @notice Enabling is one-way: a later emergency ZiSK-off leaves the chain enabled, and it can be neither
@@ -88,12 +88,12 @@ contract EnableInteropTest is InteropGatingDeployer {
         assertTrue(messageRoot.isInteropEnabled(chainId));
 
         vm.prank(governance);
-        vm.expectRevert(abi.encodeWithSelector(ChainFeatureIsOneWay.selector, INTEROP_FEATURE));
-        gate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, false);
+        vm.expectRevert(abi.encodeWithSelector(InteropCannotBeDisabled.selector, chainId));
+        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, false);
 
         vm.prank(governance);
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, chainId));
-        gate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
 
         assertTrue(messageRoot.isInteropEnabled(chainId));
     }
@@ -118,11 +118,11 @@ contract EnableInteropTest is InteropGatingDeployer {
         );
         vm.prank(bridgehubAdmin);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, bridgehubAdmin));
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
     }
 
-    /// @notice The message root takes the call only from the gate, so the feature's rules can't be skipped, by
-    /// governance either.
+    /// @notice The message root takes the call only from the sender, so the waiver can't be skipped, by governance
+    /// either.
     function test_enableInterop_revertWhen_messageRootCalledDirectly() public {
         _permanentlyRequireSecondProofSystem(chainId);
 
@@ -152,8 +152,8 @@ contract EnableInteropTest is InteropGatingDeployer {
     /// @notice A waiver granted and withdrawn again leaves the requirement in force.
     function test_enableInterop_revertWhen_waiverWithdrawn() public {
         vm.startPrank(governance);
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
         vm.stopPrank();
 
         _expectEnableInteropRevert(
@@ -189,8 +189,8 @@ contract EnableInteropTest is InteropGatingDeployer {
         vm.mockCallRevert(chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), bytes("F"));
 
         vm.startPrank(governance);
-        gate.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        gate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
         vm.stopPrank();
 
         assertTrue(messageRoot.isInteropEnabled(chainId));
@@ -199,13 +199,13 @@ contract EnableInteropTest is InteropGatingDeployer {
     function testFuzz_isInteropEnabled_unknownChain(uint256 _chainId) public view {
         vm.assume(_chainId != chainId && _chainId != zkChainIds[1]);
         assertFalse(messageRoot.isInteropEnabled(_chainId));
-        assertFalse(gate.isChainFeatureEnabled(_chainId, INTEROP_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(_chainId, INTEROP_FEATURE));
     }
 
     function _expectEnableInteropRevert(address _caller, uint256 _chainId, bytes memory _revertData) internal {
         vm.prank(_caller);
         vm.expectRevert(_revertData);
-        gate.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
         assertFalse(messageRoot.isInteropEnabled(_chainId));
     }
 

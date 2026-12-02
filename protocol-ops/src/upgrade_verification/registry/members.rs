@@ -88,16 +88,9 @@ pub(crate) const TRANSITION_ENGINES: &[&str] = &["DefaultUpgrade"];
 /// the rows (`DefaultCoreUpgrade` / `DefaultCTMUpgrade.deployProxyUpgradeEngine`). A release whose
 /// proxy upgrade needs follow-up calls deploys a `DefaultProxyUpgradeEngine` subclass instead, and
 /// admits it here, so its follow-up calls are reviewed code.
-pub(crate) const PROXY_UPGRADE_ENGINES: &[&str] =
-    &[DEFAULT_PROXY_UPGRADE_ENGINE, CORE_UPGRADE_ENGINE_V36];
+pub(crate) const PROXY_UPGRADE_ENGINES: &[&str] = &[DEFAULT_PROXY_UPGRADE_ENGINE];
 /// The engine that applies the rows and nothing else.
 pub(crate) const DEFAULT_PROXY_UPGRADE_ENGINE: &str = "DefaultProxyUpgradeEngine";
-/// The engine of the v36 core transition: after the rows it deploys the `ChainFeatureGate` proxy
-/// and points the Bridgehub at it, or upgrades the existing proxy on a v36 patch.
-const CORE_UPGRADE_ENGINE_V36: &str = "CoreUpgradeEngineV36";
-/// The admitted engines whose hooks reach ecosystem contracts through the core executor's
-/// authority. A CTM-domain transition pinning one would revert when applied.
-pub(crate) const CORE_DOMAIN_PROXY_UPGRADE_ENGINES: &[&str] = &[CORE_UPGRADE_ENGINE_V36];
 /// Each L2 upgrade delegate an authored L2 plan may name, with the `IL2DelegateCalldataComposer`
 /// that composes its calldata. A plan naming a delegate without a composer cannot be constructed
 /// (`L2PlanLib.build` reverts with `L2PlanDelegateNeedsComposer`).
@@ -133,7 +126,6 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
     ("ZiskVerifier.sol", "ZiskVerifier"),
     ("DefaultUpgrade.sol", "DefaultUpgrade"),
     ("DefaultProxyUpgradeEngine.sol", "DefaultProxyUpgradeEngine"),
-    ("CoreUpgradeEngineV36.sol", "CoreUpgradeEngineV36"),
     (
         "L2DefaultDelegateCalldataComposer.sol",
         "L2DefaultDelegateCalldataComposer",
@@ -147,8 +139,6 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
     ("L1InteropHandler.sol", "L1InteropHandler"),
     ("CTMDeploymentTracker.sol", "CTMDeploymentTracker"),
     ("ChainRegistrationSender.sol", "ChainRegistrationSender"),
-    // Not an inventory member: the proxy `CoreUpgradeEngineV36` deploys runs it.
-    ("ChainFeatureGate.sol", "ChainFeatureGate"),
     ("ChainTypeManager.sol", "ChainTypeManager"),
     ("ValidatorTimelock.sol", "ValidatorTimelock"),
     ("MultisigCommitter.sol", "MultisigCommitter"),

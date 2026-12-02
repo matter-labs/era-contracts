@@ -9,11 +9,6 @@ pub const EIP1967_PROXY_ADMIN_SLOT: B256 =
 pub const EIP1967_IMPLEMENTATION_SLOT: B256 =
     b256!("0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc");
 
-/// `L1Bridgehub.chainFeatureGate` is appended at slot 257, unused by the v35 implementation.
-/// The v36 prepare and package verifier read the same slot because v35 has no gate getter.
-pub const BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT: B256 =
-    b256!("0x0000000000000000000000000000000000000000000000000000000000000101");
-
 /// `AddressAliasHelper.offset`: an L1 contract's `msg.sender` as an L2 sees it is its address plus
 /// this, modulo 2^160.
 pub const L1_TO_L2_ALIAS_OFFSET: Address = address!("0x1111000000000000000000000000000000001111");
@@ -575,17 +570,6 @@ mod tests {
             alloy::primitives::keccak256(b"eip1967.proxy.implementation").0,
         ) - alloy::primitives::U256::from(1);
         assert_eq!(B256::from(slot), EIP1967_IMPLEMENTATION_SLOT);
-    }
-
-    #[test]
-    fn the_bridgehub_gate_slot_matches_the_prepare() {
-        const SLOTS: &str =
-            include_str!("../../../l1-contracts/deploy-scripts/utils/StorageSlots.sol");
-        assert!(SLOTS.contains("BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT = bytes32(uint256(257))"));
-        assert_eq!(
-            BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT,
-            B256::from(alloy::primitives::U256::from(257))
-        );
     }
 
     #[test]

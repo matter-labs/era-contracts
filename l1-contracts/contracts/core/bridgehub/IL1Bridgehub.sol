@@ -40,14 +40,6 @@ interface IL1Bridgehub is IBridgehubBase {
     //     address _chainRegistrationSender
     // ) external;
 
-    /// @notice The `ChainFeatureGate`, which enables protocol features per chain.
-    /// See {protocol-docs/chain-features.md}.
-    function chainFeatureGate() external view returns (address);
-
-    /// @notice Sets the `ChainFeatureGate`. Callable by the owner and by the upgrade authority.
-    /// @param _chainFeatureGate The address of the gate.
-    function setChainFeatureGate(address _chainFeatureGate) external;
-
     /// @notice Register already deployed ZK chain
     function registerAlreadyDeployedZKChain(uint256 _chainId, address _zkChain) external;
 }

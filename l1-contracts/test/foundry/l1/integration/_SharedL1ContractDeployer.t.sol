@@ -7,7 +7,6 @@ import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {DeployCTMIntegrationScript} from "./deploy-scripts/DeployCTMIntegration.s.sol";
 import {RegisterCTM} from "../../../../deploy-scripts/ecosystem/RegisterCTM.s.sol";
 import {ChainRegistrationSender} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
-import {ChainFeatureGate} from "contracts/core/chain-features/ChainFeatureGate.sol";
 import {IInteropCenter} from "contracts/interop/IInteropCenter.sol";
 import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
 import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
@@ -41,7 +40,6 @@ contract L1ContractDeployer is UtilsCallMockerTest {
         L1NativeTokenVault l1NativeTokenVault;
         IChainTypeManager chainTypeManager;
         ChainRegistrationSender chainRegistrationSender;
-        ChainFeatureGate chainFeatureGate;
     }
 
     /// @notice The upgrade executors a fresh ecosystem is born with (see `DeployL1CoreContracts` and
@@ -115,7 +113,6 @@ contract L1ContractDeployer is UtilsCallMockerTest {
         addresses.chainRegistrationSender = ChainRegistrationSender(
             ecosystemAddresses.bridgehub.proxies.chainRegistrationSender
         );
-        addresses.chainFeatureGate = ChainFeatureGate(addresses.bridgehub.chainFeatureGate());
         upgradeExecutors = UpgradeExecutorAddresses({
             coreExecutor: l1CoreContractsScript.getUpgradeExecutor().coreExecutor,
             ctmExecutor: ctmScript.getCTMUpgradeExecutor().ctmExecutor

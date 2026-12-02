@@ -34,9 +34,6 @@ use crate::common::env_config::EnvConfig;
 use crate::common::forge::scripts::member_deployments::{
     MemberDeploymentRecord, MemberDeployments,
 };
-use crate::upgrade_verification::constants::{
-    BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT, EIP1967_IMPLEMENTATION_SLOT,
-};
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{
@@ -62,9 +59,6 @@ pub(super) enum ArgSource {
     /// The live ecosystem proxy of the `L1EcosystemContract` member, discovered through the
     /// reviewed Bridgehub ([`discover_slot_proxy`]).
     EcosystemProxy(&'static str),
-    /// The implementation of the gate proxy named in the reviewed Bridgehub's appended slot,
-    /// or zero when the slot is unused (the v35 departure) or names no gate.
-    LiveChainFeatureGateImplementation,
     /// The asset router's `L1_WETH_TOKEN()`.
     L1WethToken,
     /// The Bridgehub's `MAX_NUMBER_OF_ZK_CHAINS()`.
@@ -77,8 +71,7 @@ pub(super) enum ArgSource {
     RollupDaManager,
     /// The value the CTM row's getter check establishes for this immutable ([`super::rows`]).
     CtmImmutable(CtmImmutable),
-    /// Any non-zero address running the reviewed build of one of these contracts; one whose
-    /// constructor takes arguments is also held to its construction record.
+    /// Any non-zero address running the reviewed build of one of these contracts.
     ReviewedContract(&'static [&'static str]),
     /// The sub-verifier the verifier-tree walk read through this getter on this node.
     SubVerifier(SubVerifierGetter),
@@ -151,20 +144,6 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ),
     ("DefaultUpgrade", &[]),
     ("DefaultProxyUpgradeEngine", &[]),
-    (
-        "CoreUpgradeEngineV36",
-        &[
-            ("_bridgehub", Bridgehub),
-            (
-                "_chainFeatureGateImplementation",
-                ReviewedContract(&["ChainFeatureGate"]),
-            ),
-            (
-                "_expectedChainFeatureGateImplementation",
-                LiveChainFeatureGateImplementation,
-            ),
-        ],
-    ),
     ("L2DefaultDelegateCalldataComposer", &[]),
     (
         "L1Bridgehub",
@@ -222,7 +201,6 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
         ],
     ),
     ("ChainRegistrationSender", &[("_bridgehub", Bridgehub)]),
-    ("ChainFeatureGate", &[("_bridgehub", Bridgehub)]),
     (
         "ChainTypeManager",
         &[
@@ -494,33 +472,6 @@ impl<'a> MemberReview<'a> {
                     )),
                     None => Err(format!("{member} is no ecosystem proxy")),
                 }
-            }
-            LiveChainFeatureGateImplementation => {
-                let (bridgehub, _) = self.bridgehub(provider).await?;
-                let gate_word = provider
-                    .get_storage_at(bridgehub, BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT.into())
-                    .await
-                    .map_err(|e| {
-                        format!("the Bridgehub {bridgehub}'s gate slot could not be read ({e})")
-                    })?;
-                let gate = Address::from_word(gate_word.into());
-                if gate.is_zero() {
-                    return Ok((
-                        DynSolValue::Address(Address::ZERO),
-                        format!("the Bridgehub {bridgehub} names no gate"),
-                    ));
-                }
-                let word = provider
-                    .get_storage_at(gate, EIP1967_IMPLEMENTATION_SLOT.into())
-                    .await
-                    .map_err(|e| {
-                        format!("the gate {gate}'s implementation slot could not be read ({e})")
-                    })?;
-                let implementation = Address::from_word(word.into());
-                Ok((
-                    DynSolValue::Address(implementation),
-                    format!("the gate {gate}'s live implementation"),
-                ))
             }
             L1WethToken | EcosystemOwner => {
                 let router = match Box::pin(self.establish(
@@ -936,9 +887,8 @@ async fn judge_arguments<P: Provider>(
     Ok(())
 }
 
-/// An argument that must name a contract running the reviewed build of one of `names`. Code
-/// identity masks immutables, so a contract whose constructor takes arguments must also re-derive
-/// from its record; any other recorded deployment found there counts as consulted.
+/// An argument that must name a contract running the reviewed build of one of `names`. A
+/// recorded deployment found there counts as consulted.
 #[allow(clippy::too_many_arguments)]
 async fn judge_reviewed_contract<P: Provider>(
     provider: &P,
@@ -965,33 +915,10 @@ async fn judge_reviewed_contract<P: Provider>(
     let code = provider.get_code_at(target).await?;
     match classify_code(build, &code, names) {
         CodeVerdict::Reviewed { name, .. } => {
+            review.consulted.borrow_mut().insert(target);
             result.report_ok(&format!(
                 "{label}: {contract}.{param} is {target}, which runs the reviewed {name}"
-            ));
-            let takes_arguments = !build
-                .get(name)
-                .is_ok_and(|artifact| artifact.constructor_inputs().is_empty());
-            if !takes_arguments {
-                review.consulted.borrow_mut().insert(target);
-                return Ok(());
-            }
-            let installed = format!("{label}: {contract}.{param}");
-            Box::pin(expect_member_construction(
-                provider,
-                build,
-                result,
-                review,
-                Member {
-                    label: &installed,
-                    address: target,
-                    admitted: names,
-                    identified: name,
-                    carried_over: None,
-                    new_because: "the package installs it",
-                    context: ArgContext::None,
-                },
             ))
-            .await?;
         }
         _ => result.report_error(&format!(
             "{label}: {contract}.{param} is {target}, but the code there ({} bytes) is not the \
@@ -1013,7 +940,6 @@ fn show(value: &DynSolValue) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::keyed_l1::KeyedL1;
     use super::*;
     use crate::upgrade_verification::registry::members::{FACETS, MEMBER_ARTIFACTS, VERIFIERS};
     use crate::upgrade_verification::registry::provenance::CodeIdentity;
@@ -1070,15 +996,6 @@ mod tests {
                 &[("_owner", "address"), ("_maxNumberOfZKChains", "uint256")],
             ),
             ("ZKsyncOSTestnetVerifier", &[("_plonkVerifier", "address")]),
-            ("ChainFeatureGate", &[("_bridgehub", "address")]),
-            (
-                "CoreUpgradeEngineV36",
-                &[
-                    ("_bridgehub", "address"),
-                    ("_chainFeatureGateImplementation", "address"),
-                    ("_expectedChainFeatureGateImplementation", "address"),
-                ],
-            ),
             ("Unexpected", &[]),
         ];
         let mut build = ReviewedBuild::from_artifacts(
@@ -1181,39 +1098,6 @@ mod tests {
 
     fn address(asserter: &Asserter, value: Address) {
         asserter.push_success(&Bytes::from(value.abi_encode()));
-    }
-
-    #[tokio::test]
-    async fn the_gate_source_is_the_live_proxy_implementation() {
-        let gate = Address::repeat_byte(0x61);
-        let implementation = Address::repeat_byte(0x62);
-        let l1 = KeyedL1::default();
-        l1.storage(
-            BRIDGEHUB,
-            BRIDGEHUB_CHAIN_FEATURE_GATE_SLOT,
-            gate.into_word(),
-        );
-        l1.storage(
-            gate,
-            EIP1967_IMPLEMENTATION_SLOT,
-            implementation.into_word(),
-        );
-        let provider = l1.provider();
-        let records = MemberDeployments::new();
-        let env = ReviewedEnv::for_test(None, Some(BRIDGEHUB));
-        let review = MemberReview::new(&records, &env, None, None);
-
-        let (actual, source) = review
-            .establish(
-                &provider,
-                LiveChainFeatureGateImplementation,
-                ArgContext::None,
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(actual, DynSolValue::Address(implementation));
-        assert!(source.contains("live implementation"));
     }
 
     fn chain_id(asserter: &Asserter) {
@@ -1769,45 +1653,6 @@ mod tests {
         let result = run(Address::ZERO, None).await;
         assert_eq!(result.errors, 1);
         assert!(result.has_error("but it must be a deployed EIP7702Checker"));
-    }
-
-    /// The v36 engine's gate implementation runs the reviewed gate AND re-derives from its record
-    /// over the reviewed Bridgehub: code identity alone masks the gate's `BRIDGE_HUB` immutable.
-    #[tokio::test]
-    async fn the_engines_gate_implementation_is_held_to_its_record() {
-        let run = |gate_bridgehub: Address, recorded: bool| async move {
-            let gate = record("ChainFeatureGate", gate_bridgehub.abi_encode());
-            let implementation = landing(&gate);
-            let engine = record(
-                "CoreUpgradeEngineV36",
-                (BRIDGEHUB, implementation, Address::ZERO).abi_encode_params(),
-            );
-            let address = landing(&engine);
-            let mut records = at(address, engine);
-            if recorded {
-                records.insert(implementation, gate);
-            }
-            hold(
-                &records,
-                &env(Some(BRIDGEHUB), None, &[]),
-                (None, Some(BRIDGEHUB)),
-                member(address, &["CoreUpgradeEngineV36"], "CoreUpgradeEngineV36"),
-                |asserter| {
-                    asserter.push_success(&Bytes::from_static(b"the runtime of ChainFeatureGate"));
-                    // The Bridgehub's gate slot is empty: there is no live gate before v36.
-                    asserter.push_success(&U256::ZERO);
-                },
-            )
-            .await
-        };
-        let result = run(BRIDGEHUB, true).await;
-        assert_eq!(result.errors, 0, "{:?}", result.error_messages);
-        let result = run(OTHER, true).await;
-        assert_eq!(result.errors, 1, "{:?}", result.error_messages);
-        assert!(result.has_error("ChainFeatureGate._bridgehub is"));
-        let result = run(BRIDGEHUB, false).await;
-        assert_eq!(result.errors, 1, "{:?}", result.error_messages);
-        assert!(result.has_error("records no construction"));
     }
 
     /// A verifier node's sub-verifier argument is the one the walk read through its getter.

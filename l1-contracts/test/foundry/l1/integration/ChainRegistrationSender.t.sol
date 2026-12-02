@@ -27,7 +27,7 @@ import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
 import {LogFinder} from "test-utils/LogFinder.sol";
 
 /// @notice The interop peer whitelist of `ChainRegistrationSender`. Sending a chain feature to L2 is in
-/// `ChainFeatureGate.t.sol`. See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+/// `ChainFeatures.t.sol`. See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
 contract ChainRegistrationSenderTests is InteropGatingDeployer {
     using LogFinder for Vm.Log[];
 

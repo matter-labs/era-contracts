@@ -13,8 +13,8 @@ import {
     Unauthorized,
     ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "contracts/common/L1ContractErrors.sol";
-import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
-import {ChainFeatureNotEnabled} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract L1TxFilteringTest is ChainConfigTest {
     function test_filteringDisabledByDefault() public view {

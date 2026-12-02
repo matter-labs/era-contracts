@@ -89,9 +89,8 @@ from calldata:
   `testnet_verifier`, the reviewed Bridgehub (the env's `bridgehub_proxy_addr` or
   `--expected-bridgehub`, which the package's CTM and `bridgehub_proxy_addr` must agree with) and
   the proxies, WETH token, owner and chain cap read through it, the rollup DA manager of a chain on
-  the CTM (and the env's, which must agree), a deployed reviewed `EIP7702Checker` or `ChainFeatureGate`
-  (one whose constructor takes arguments re-derives from its own record), the sub-verifiers the walk
-  read, the CTM immutables the row check established — never a package value. A missing
+  the CTM (and the env's, which must agree), a deployed reviewed `EIP7702Checker`, the sub-verifiers
+  the walk read, the CTM immutables the row check established — never a package value. A missing
   record, a record that does not re-derive, a wrong or unestablished argument, a parameter without
   an expectation all fail. What this cannot cover: the values in a CARRIED-OVER member's immutable
   slots, accepted by the review that installed it (none for a release `ctm init` deployed), and

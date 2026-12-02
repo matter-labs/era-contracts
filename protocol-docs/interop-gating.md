@@ -12,7 +12,7 @@ Interop is opt-in at two levels:
 | Interop peers     | none can be whitelisted                                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
 | L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction))                 | any                                                                                                        |
 
-Enabling a chain is one of the ecosystem's per-chain switches, which all go through the `ChainFeatureGate`
+Enabling a chain is one of the ecosystem's per-chain switches, which all go through `ChainRegistrationSender`
 ([Chain features](./chain-features.md)).
 
 ## Safety argument
@@ -52,17 +52,17 @@ out of the chain admin's hands.
 ## Enabling interop
 
 The Bridgehub owner enables interop for a chain with
-`ChainFeatureGate.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)). The
-gate calls `L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)`, which only the gate can call. It
+`ChainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)).
+The sender calls `L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)`, which only the sender can call. It
 requires the chain to be registered and no longer pending its [backfill](#backfill) (`ChainBalanceBackfillPending`).
-It is one-way: there is no way to disable interop again (`ChainFeatureIsOneWay`, and `InteropAlreadyEnabled` on a
-second call). The message root keeps the flag, and `isInteropEnabled(chainId)` reads it.
+It is one-way: there is no way to disable interop again (`InteropCannotBeDisabled`, and `InteropAlreadyEnabled`
+on a second call). The message root keeps the flag, and `isInteropEnabled(chainId)` reads it.
 
 The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
 multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
 a chain it trusts for reasons checked offchain, by setting `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` for the chain
-before enabling it. For chains enabled through the gate, the waiver then stays readable as a record of whether
-governance skipped those checks; it is unset for chains enabled before v36.
+before enabling it. The waiver then stays readable as a record of whether governance skipped those checks; it is
+unset for chains enabled before v36.
 
 These checks are necessary, not sufficient: governance enables a chain only after the checks in
 [Before enabling](#before-enabling).
@@ -251,7 +251,7 @@ Before enabling interop for X:
 2. Governance deregisters the chain's legacy pairs.
 3. Governance sets the chain's backfill and marks it backfilled.
 4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
-5. Governance enables interop for the chain through the `ChainFeatureGate`.
+5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
 

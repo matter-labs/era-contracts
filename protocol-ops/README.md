@@ -264,8 +264,6 @@ re-read independently — never against anything the package supplies:
 | the Admin facet's RollupDAManager                                               | the env's `rollup_da_manager` for the CTM and the `getRollupDAManager()` of a chain on it, which must agree                            |
 | the Mailbox's EIP-7702 checker                                                  | a deployed reviewed `EIP7702Checker`                                                                                                   |
 | a verifier's sub-verifier                                                       | the address the verifier-tree walk read through its getter                                                                             |
-| `CoreUpgradeEngineV36`'s gate implementation                                    | a deployed reviewed `ChainFeatureGate`, re-derived from its record with `_bridgehub` the reviewed Bridgehub                            |
-| `CoreUpgradeEngineV36`'s expected gate implementation                           | the EIP-1967 implementation of the gate in the reviewed Bridgehub's `chainFeatureGate` slot (257); zero when that slot is empty        |
 | a new `ChainTypeManager` implementation's `_bridgehub`                          | the reviewed Bridgehub, as above                                                                                                       |
 | its other three                                                                 | the values its getter check (below) establishes                                                                                        |
 

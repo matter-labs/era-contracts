@@ -105,7 +105,6 @@ export class ForgeDeployer {
       ctmDeploymentTracker: bridgehub.ctm_deployment_tracker_proxy_addr as string,
       l1ChainAssetHandler: deployed.chain_asset_handler_proxy_addr as string,
       chainRegistrationSender: bridgehub.chain_registration_sender_proxy_addr as string,
-      chainFeatureGate: bridgehub.chain_feature_gate_proxy_addr as string,
     };
   }
 

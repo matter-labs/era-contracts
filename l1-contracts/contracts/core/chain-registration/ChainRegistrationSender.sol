@@ -9,10 +9,10 @@ import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 import {IL1CrossChainSender} from "../../bridge/interfaces/IL1CrossChainSender.sol";
 
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../bridgehub/IBridgehubBase.sol";
-import {IL1Bridgehub} from "../bridgehub/IL1Bridgehub.sol";
 import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {IGetters} from "../../state-transition/chain-interfaces/IGetters.sol";
 import {IL1MessageRoot} from "../message-root/IL1MessageRoot.sol";
+import {IOwnable} from "../../common/interfaces/IOwnable.sol";
 
 import {L2_BRIDGEHUB_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {TWO_BRIDGES_MAGIC_VALUE} from "../../common/Config.sol";
@@ -22,14 +22,23 @@ import {Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractE
 import {
     ChainFeaturesNotSupported,
     ChainHasNoBatchesInMessageRoot,
+    InteropAlreadyEnabled,
+    InteropCannotBeDisabled,
     InteropNotEnabled,
     InteropPeerAlreadyAllowed,
     InteropPeerNotAllowed,
     InvalidInteropPeer,
     NoEthAllowed,
+    UnknownChainFeature,
     ZKChainNotRegistered
 } from "../bridgehub/L1BridgehubErrors.sol";
 import {IL2Bridgehub} from "../bridgehub/IL2Bridgehub.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
+    TRANSACTION_FILTERING_FEATURE,
+    VALIDIUM_FEATURE
+} from "./ChainFeatures.sol";
 
 /// @dev The encoding version of `bridgehubDeposit` data that re-sends the registration of an allowed pair.
 /// The retired version `0x01` registered any pair without consent.
@@ -38,12 +47,19 @@ bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 /// @dev The first protocol version, v0.36.0, whose `L2Bridgehub` has `setChainFeatureEnabled`.
 uint256 constant CHAIN_FEATURES_MIN_PROTOCOL_VERSION = 36 << SEMVER_MINOR_OFFSET;
 
+/// @dev The rules of a chain feature. See {protocol-docs/chain-features.md#rules}.
+struct ChainFeatureRules {
+    /// @dev Only the Bridgehub owner sets it. Otherwise the Bridgehub admin can too.
+    bool governanceOnly;
+    /// @dev Each change is also sent to the chain's L2 Bridgehub.
+    bool sentToL2;
+}
+
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
-/// the chain admins whitelisted, and sends each chain's features to its own L2 Bridgehub for the
-/// `ChainFeatureGate`. See {protocol-docs/interop-gating.md#interop-peer-whitelist} and
-/// {protocol-docs/chain-features.md}.
+/// the chain admins whitelisted, and holds each chain's features. See
+/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/chain-features.md}.
 contract ChainRegistrationSender is
     IChainRegistrationSender,
     IL1CrossChainSender,
@@ -58,6 +74,9 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IChainRegistrationSender
     mapping(uint256 chainId => mapping(uint256 peerChainId => bool allowed)) public interopPeerAllowed;
+
+    /// @dev The features this contract stores; interop's flag is in the `L1MessageRoot`.
+    mapping(uint256 chainId => mapping(bytes32 feature => bool enabled)) internal storedChainFeatures;
 
     /// @notice Checks that the message sender is the bridgehub.
     modifier onlyBridgehub() {
@@ -89,7 +108,7 @@ contract ChainRegistrationSender is
         _checkPeerPair(_chainId, _peerChainId);
         require(BRIDGE_HUB.getZKChain(_peerChainId) != address(0), ZKChainNotRegistered());
         require(!interopPeerAllowed[_chainId][_peerChainId], InteropPeerAlreadyAllowed(_chainId, _peerChainId));
-        IL1MessageRoot messageRoot = IL1MessageRoot(address(BRIDGE_HUB.messageRoot()));
+        IL1MessageRoot messageRoot = _messageRoot();
         require(messageRoot.isInteropEnabled(_chainId), InteropNotEnabled(_chainId));
         require(messageRoot.isInteropEnabled(_peerChainId), InteropNotEnabled(_peerChainId));
 
@@ -101,23 +120,50 @@ contract ChainRegistrationSender is
     }
 
     /// @inheritdoc IChainRegistrationSender
-    function sendChainFeature(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
-        require(msg.sender == IL1Bridgehub(address(BRIDGE_HUB)).chainFeatureGate(), Unauthorized(msg.sender));
+    function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) public view returns (bool) {
+        if (_feature == INTEROP_FEATURE) {
+            return _messageRoot().isInteropEnabled(_chainId);
+        }
+        return storedChainFeatures[_chainId][_feature];
+    }
+
+    /// @inheritdoc IChainRegistrationSender
+    function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
+        ChainFeatureRules memory rules = _chainFeatureRules(_feature);
+        _checkBridgehubOwnerOrAdmin(rules.governanceOnly);
         address zkChain = BRIDGE_HUB.getZKChain(_chainId);
         require(zkChain != address(0), ZKChainNotRegistered());
-        // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that
-        // reports the version already has the setter on L2.
-        uint256 protocolVersion = IGetters(zkChain).getProtocolVersion();
-        require(
-            protocolVersion >= CHAIN_FEATURES_MIN_PROTOCOL_VERSION,
-            ChainFeaturesNotSupported(_chainId, protocolVersion)
-        );
+        if (rules.sentToL2) {
+            // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that
+            // reports the version already has the setter on L2.
+            uint256 protocolVersion = IGetters(zkChain).getProtocolVersion();
+            require(
+                protocolVersion >= CHAIN_FEATURES_MIN_PROTOCOL_VERSION,
+                ChainFeaturesNotSupported(_chainId, protocolVersion)
+            );
+        }
 
-        // slither-disable-next-line unused-return
-        IMailbox(zkChain).requestL2ServiceTransaction(
-            L2_BRIDGEHUB_ADDR,
-            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (_feature, _enabled))
-        );
+        if (_feature == INTEROP_FEATURE) {
+            require(_enabled, InteropCannotBeDisabled(_chainId));
+            _messageRoot().enableInterop(
+                _chainId,
+                !storedChainFeatures[_chainId][INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE]
+            );
+        } else {
+            if (_feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
+                require(!_messageRoot().isInteropEnabled(_chainId), InteropAlreadyEnabled(_chainId));
+            }
+            storedChainFeatures[_chainId][_feature] = _enabled;
+        }
+        emit ChainFeatureSet(_chainId, _feature, _enabled);
+
+        if (rules.sentToL2) {
+            // slither-disable-next-line unused-return
+            IMailbox(zkChain).requestL2ServiceTransaction(
+                L2_BRIDGEHUB_ADDR,
+                abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (_feature, _enabled))
+            );
+        }
     }
 
     /// @inheritdoc IChainRegistrationSender
@@ -193,6 +239,33 @@ contract ChainRegistrationSender is
             revert ChainHasNoBatchesInMessageRoot(_peerChainId);
         }
         return abi.encodeCall(IL2Bridgehub.allowInteropPeer, (_peerChainId, baseTokenAssetId));
+    }
+
+    /// @notice Returns the rules of `_feature`, and reverts for a feature this contract does not know.
+    /// @dev Virtual only so that tests can add a feature that is sent to L2: no production feature is yet.
+    /// @param _feature The feature id.
+    function _chainFeatureRules(bytes32 _feature) internal pure virtual returns (ChainFeatureRules memory) {
+        if (_feature == INTEROP_FEATURE || _feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
+            return ChainFeatureRules({governanceOnly: true, sentToL2: false});
+        }
+        if (_feature == VALIDIUM_FEATURE || _feature == TRANSACTION_FILTERING_FEATURE) {
+            return ChainFeatureRules({governanceOnly: false, sentToL2: false});
+        }
+        revert UnknownChainFeature(_feature);
+    }
+
+    /// @notice Reverts unless the caller is the Bridgehub owner or, when `_ownerOnly` is false, the Bridgehub admin.
+    /// @param _ownerOnly Whether only the Bridgehub owner may call.
+    function _checkBridgehubOwnerOrAdmin(bool _ownerOnly) internal view {
+        require(
+            msg.sender == IOwnable(address(BRIDGE_HUB)).owner() || (!_ownerOnly && msg.sender == BRIDGE_HUB.admin()),
+            Unauthorized(msg.sender)
+        );
+    }
+
+    /// @notice Returns the L1 message root, which keeps the interop flag.
+    function _messageRoot() internal view returns (IL1MessageRoot) {
+        return IL1MessageRoot(address(BRIDGE_HUB.messageRoot()));
     }
 
     /// @notice Rejects pairs whose L2 Bridgehub entry must never change: the chain itself, L1, and a chain

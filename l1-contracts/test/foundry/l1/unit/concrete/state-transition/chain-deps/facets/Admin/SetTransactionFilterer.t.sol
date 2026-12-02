@@ -4,8 +4,8 @@ pragma solidity 0.8.28;
 
 import {AdminTest} from "./_Admin_Shared.t.sol";
 import {NotCompatibleWithPriorityMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
-import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
-import {ChainFeatureNotEnabled} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract SetTransactionFiltererTest is AdminTest {
     event NewTransactionFilterer(address oldTransactionFilterer, address newTransactionFilterer);

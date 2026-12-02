@@ -24,7 +24,7 @@ import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVer
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {ValidiumL1DAValidator} from "contracts/state-transition/data-availability/ValidiumL1DAValidator.sol";
-import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {
     ProofSystem,
     DisabledProofSystems,

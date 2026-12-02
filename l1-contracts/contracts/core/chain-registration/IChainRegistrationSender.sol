@@ -11,19 +11,25 @@ interface IChainRegistrationSender {
     /// @notice The owner or the admin of `chainRegisteredOn` removed `chainId` from its L2 Bridgehub.
     event InteropPairDeregistered(uint256 indexed chainRegisteredOn, uint256 indexed chainId);
 
+    /// @notice `feature` was enabled or disabled for `chainId`.
+    event ChainFeatureSet(uint256 indexed chainId, bytes32 indexed feature, bool enabled);
+
     function initialize(address _owner) external;
 
     /// @notice Whether the admin of `_chainId` allowed interop with `_peerChainId`.
     /// See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
     function interopPeerAllowed(uint256 _chainId, uint256 _peerChainId) external view returns (bool);
 
-    /// @notice Sends the value of `_feature` to the L2 Bridgehub of `_chainId`. Callable by the `ChainFeatureGate`,
-    /// once the chain runs a protocol version whose L2 Bridgehub has the setter.
+    /// @notice Whether `_feature` is enabled for `_chainId`; `false` for a feature this contract does not know.
     /// See {protocol-docs/chain-features.md}.
+    function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) external view returns (bool);
+
+    /// @notice Enables or disables `_feature` for `_chainId`. Callable by the Bridgehub owner and, for the features
+    /// whose rules allow it, the Bridgehub admin. See {protocol-docs/chain-features.md}.
     /// @param _chainId The chain.
     /// @param _feature The feature id.
     /// @param _enabled Whether the feature is enabled.
-    function sendChainFeature(uint256 _chainId, bytes32 _feature, bool _enabled) external;
+    function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external;
 
     /// @notice Allows interop between `_chainId` and `_peerChainId` on `_chainId`'s side, on L1 and on
     /// `_chainId`'s L2 Bridgehub. `deregisterInteropPairs` revokes it.
