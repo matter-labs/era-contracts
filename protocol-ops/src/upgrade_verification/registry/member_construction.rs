@@ -968,9 +968,9 @@ async fn judge_reviewed_contract<P: Provider>(
             result.report_ok(&format!(
                 "{label}: {contract}.{param} is {target}, which runs the reviewed {name}"
             ));
-            let takes_arguments = build
+            let takes_arguments = !build
                 .get(name)
-                .is_ok_and(|artifact| !artifact.constructor_inputs().is_empty());
+                .is_ok_and(|artifact| artifact.constructor_inputs().is_empty());
             if !takes_arguments {
                 review.consulted.borrow_mut().insert(target);
                 return Ok(());
