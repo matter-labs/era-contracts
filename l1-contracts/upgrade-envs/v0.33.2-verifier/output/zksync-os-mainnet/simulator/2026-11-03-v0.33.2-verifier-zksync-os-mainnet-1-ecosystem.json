@@ -7,7 +7,8 @@
     "data": "0xac700e63",
     "value": "0",
     "valueToMint": "1",
-    "tag": "stage0"
+    "tag": "stage0",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 0: start the governance upgrade timer (GovernanceUpgradeTimer.startTimer)",
@@ -16,7 +17,8 @@
     "to": "0xe4ed33dbdbe8662dd4f6556d42042c5c0519316a",
     "data": "0xa39f7449",
     "value": "0",
-    "tag": "stage0"
+    "tag": "stage0",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 1: check the governance upgrade timer's deadline has passed (GovernanceUpgradeTimer.checkDeadline)",
@@ -26,7 +28,8 @@
     "data": "0x43bf9936",
     "value": "0",
     "timeIncrease": 200000,
-    "tag": "stage1"
+    "tag": "stage1",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 1: check chain migrations are paused (UpgradeStageValidator.checkMigrationsPaused)",
@@ -35,7 +38,8 @@
     "to": "0x2039bade9c289996dcb48dd9932f7a40b809859d",
     "data": "0x386584cf",
     "value": "0",
-    "tag": "stage1"
+    "tag": "stage1",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 1: register v0.33.2 as an upgrade of v0.33.0 with the new Verifier (ChainTypeManager.createNewVerifierOnlyUpgrade)",
@@ -44,7 +48,8 @@
     "to": "0xf9fc08eaa6dad8dde886f3b174a019c9ac56b2ef",
     "data": "0xca4ea3570000000000000000000000000000000000000000000000000000002100000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000021000000020000000000000000000000000d3389de1fa6c769fdfd29a561734b4a458c5c38",
     "value": "0",
-    "tag": "stage1"
+    "tag": "stage1",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 2: check the new protocol version is registered on the CTM (UpgradeStageValidator.checkProtocolUpgradePresence)",
@@ -54,7 +59,8 @@
     "data": "0x37076ce3",
     "value": "0",
     "valueToMint": "10",
-    "tag": "stage2"
+    "tag": "stage2",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 2: unpause chain migrations (ChainAssetHandler.unpauseMigration)",
@@ -63,7 +69,8 @@
     "to": "0x47abb5a613e6befc5fe247a8b769bcec1dabb917",
     "data": "0xf7c7eb92",
     "value": "0",
-    "tag": "stage2"
+    "tag": "stage2",
+    "alreadyExecuted": true
   },
   {
     "description": "Stage 2: check chain migrations are unpaused (UpgradeStageValidator.checkMigrationsUnpaused)",
@@ -72,7 +79,8 @@
     "to": "0x2039bade9c289996dcb48dd9932f7a40b809859d",
     "data": "0x407a5a0b",
     "value": "0",
-    "tag": "stage2"
+    "tag": "stage2",
+    "alreadyExecuted": true
   },
   {
     "description": "Test: create chain 556 on ZKsync OS CTM (Bridgehub.createNewChain)",
