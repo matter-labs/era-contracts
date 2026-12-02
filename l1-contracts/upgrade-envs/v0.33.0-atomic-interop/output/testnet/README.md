@@ -308,7 +308,7 @@ protocol_ops ecosystem upgrade-broadcast \
 protocol_ops ecosystem governance-toml-to-simulator --env testnet \
   --camp-a-signers 0x<deployer> --ack test_upgrade_chain_zkos \
   --include-manifest <out>/sim-inputs/manifest.json \
-  --out <out>/simulator/<date>-v33-atomic-interop-testnet-1-ecosystem.json
+  --out <out>/simulator/<date>-v0.33.0-atomic-interop-testnet-1-ecosystem.json
 protocol_ops ecosystem governance-toml-to-simulator --env testnet \
   --camp-a-signers 0x<deployer> --emit-sim-inputs <out>/sim-inputs
 

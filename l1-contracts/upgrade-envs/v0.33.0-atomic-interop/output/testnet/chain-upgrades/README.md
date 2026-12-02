@@ -168,7 +168,7 @@ Each bundle is a Safe Transaction Builder file signed by the ChainAdmin owner in
 Execute with `protocol_ops dev execute-safe`, or import it into the Safe UI. Run `01_` before `02_`.
 
 Every chain here already has a committed transaction-simulator scenario, one file per chain, in
-`../simulator/2026-09-04-v33-atomic-interop-testnet-2-chain-<id>.json`. They are regenerated with:
+`../simulator/2026-09-04-v0.33.0-atomic-interop-testnet-2-chain-<id>.json`. They are regenerated with:
 
 ```bash
 protocol_ops ecosystem manifest-to-simulator --manifest <dir>/manifest.json \
