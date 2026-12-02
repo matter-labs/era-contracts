@@ -34,10 +34,10 @@
   {
     "contractName": "l1-contracts/AdminFacet",
     "evmBytecodePath": "/l1-contracts/out/Admin.sol/AdminFacet.json",
-    "evmBytecodeHash": "0x0afc832bef57e0fb78085a9dd2c73c3ae006a6c85d344cc70d4ff4b49ad57614",
-    "evmDeployedBytecodeHash": "0xd5d2e670e7f6e989cea9bf19968575f1c11d2882acf072ce0a0c68ebea6b2cd9",
-    "evmDeployedBytecodeBlakeHash": "0xc4a9d26ae23b9606957fef3405e6c3f9d2a99013bc2d2f269d3cb51e36964d93",
-    "evmDeployedBytecodeLength": 23763
+    "evmBytecodeHash": "0x5be96fada155473d1139bb2478028ed5017956b374258459817b9e22504934da",
+    "evmDeployedBytecodeHash": "0x74bdc8b056c1e2c35e3328aab8e62fd25602a3ff6b7049f3ec1314cc057dfbcd",
+    "evmDeployedBytecodeBlakeHash": "0xe1464340933cbc72041d8badf1313dd19fe42435c7ca3963df486b6f9968ec46",
+    "evmDeployedBytecodeLength": 24342
   },
   {
     "contractName": "l1-contracts/Arrays",
@@ -218,10 +218,10 @@
   {
     "contractName": "l1-contracts/ChainFeatureGate",
     "evmBytecodePath": "/l1-contracts/out/ChainFeatureGate.sol/ChainFeatureGate.json",
-    "evmBytecodeHash": "0x6997736308d5dac3aa62070347c610c99edde2be4b48489452c027a79353d181",
-    "evmDeployedBytecodeHash": "0x2459d2540c330ec514835d0334402531a70afc3111bfdd3839823512159a40d9",
-    "evmDeployedBytecodeBlakeHash": "0x993a85b27a932b1d9a4b9abb0276f4c3050c12638f4cda670276e87f58aa0a32",
-    "evmDeployedBytecodeLength": 2697
+    "evmBytecodeHash": "0x96ab5e5fd8371a26a6922e0953a18b05bba885fd038ea49c02a183355eadc4e3",
+    "evmDeployedBytecodeHash": "0xbe661ab55155b129fd77ceadb6fafab19e26d69c2192addd0eb1f6222781b9b0",
+    "evmDeployedBytecodeBlakeHash": "0x264e070b83c71a8faa366aad1e2a461f5d658dbdca8edecb3b9dc8657be4cb77",
+    "evmDeployedBytecodeLength": 2812
   },
   {
     "contractName": "l1-contracts/ChainRegistrationSender",
