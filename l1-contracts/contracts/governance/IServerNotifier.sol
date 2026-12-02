@@ -85,12 +85,10 @@ interface IServerNotifier is IChainConfigApplier {
     /// @param _chainId The ID of the chain to query.
     /// @return changesHash `keccak256(abi.encode(changes))` of the update's `IAdmin` setter calls.
     /// @return timestamp The timestamp from which the update can be applied; `0` if no update is scheduled.
-    function scheduledChainConfigUpdate(
-        uint256 _chainId
-    ) external view returns (bytes32 changesHash, uint256 timestamp);
+    function chainConfigUpdates(uint256 _chainId) external view returns (bytes32 changesHash, uint256 timestamp);
 
-    /// @notice Schedules a configuration update of a chain, replacing any update that is not yet due. Only the chain
-    /// admin. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// @notice Schedules a configuration update of a chain that has none scheduled. Only the chain admin.
+    /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainId The ID of the chain the update is for.
     /// @param _changes The `IAdmin` setter calls of the update.
     /// @param _timestamp The timestamp from which the update can be applied.

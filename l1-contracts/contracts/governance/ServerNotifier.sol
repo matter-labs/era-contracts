@@ -4,7 +4,7 @@ pragma solidity ^0.8.0;
 import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 import {Initializable} from "@openzeppelin/contracts-v4/proxy/utils/Initializable.sol";
 import {
-    ChainConfigUpdateAlreadyDue,
+    ChainConfigUpdateAlreadyScheduled,
     ChainConfigUpdateMismatch,
     CutDataForProtocolVersionNotAvailable,
     NoPendingChainConfigUpdate,
@@ -47,8 +47,8 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         public
         override upgradePreconditionChecker;
 
-    /// @notice Maps each chainId => the configuration update its admin scheduled.
-    mapping(uint256 chainId => ScheduledChainConfigUpdate update) internal chainConfigUpdates;
+    /// @inheritdoc IServerNotifier
+    mapping(uint256 chainId => ScheduledChainConfigUpdate update) public override chainConfigUpdates;
 
     /// @notice Modifier to ensure the caller is the administrator of the specified chain.
     /// @param _chainId The ID of the chain that requires the caller to be an admin.
@@ -150,14 +150,6 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
     }
 
     /// @inheritdoc IServerNotifier
-    function scheduledChainConfigUpdate(
-        uint256 _chainId
-    ) external view returns (bytes32 changesHash, uint256 timestamp) {
-        ScheduledChainConfigUpdate storage update = chainConfigUpdates[_chainId];
-        return (update.changesHash, update.timestamp);
-    }
-
-    /// @inheritdoc IServerNotifier
     function scheduleChainConfigUpdate(
         uint256 _chainId,
         bytes[] calldata _changes,
@@ -167,9 +159,8 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
             revert ZeroUpgradeTimestamp();
         }
         uint256 scheduledTimestamp = chainConfigUpdates[_chainId].timestamp;
-        // A node may already run the due update, so replacing it takes an explicit `cancelChainConfigUpdate`.
-        if (scheduledTimestamp != 0 && block.timestamp >= scheduledTimestamp) {
-            revert ChainConfigUpdateAlreadyDue(scheduledTimestamp);
+        if (scheduledTimestamp != 0) {
+            revert ChainConfigUpdateAlreadyScheduled(scheduledTimestamp);
         }
         IChainConfig(chainTypeManager.getZKChain(_chainId)).validateChainConfigUpdate(_changes);
 

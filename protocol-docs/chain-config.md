@@ -167,7 +167,7 @@ directly.
    of one field, with its new value. The update lists each field it sets once and
    leaves the others as they are. The notifier keeps one update per chain: it publishes the changes
    in `ChainConfigUpdateScheduled` and, as `Governance` does for operations, stores only their hash
-   and the timestamp, which `scheduledChainConfigUpdate(chainId)` returns.
+   and the timestamp, which `chainConfigUpdates(chainId)` returns.
 2. The node reads the scheduled changes from that event. The first batch it seals after `timestamp` runs under the
    new configuration, and the node holds committing that batch until the update is applied: the
    committer accepts it only under the new configuration hash.
@@ -205,12 +205,13 @@ Neither scheduling nor applying works in active Priority Mode, where they revert
 as the setters do, so an update that falls due then waits until Priority Mode ends or the admin
 cancels it.
 
-The admin may replace a scheduled update with another `scheduleChainConfigUpdate` until it is due.
-After that the node may already run it, so replacing it takes an explicit `cancelChainConfigUpdate`,
-which the admin may call at any time. Cancelling a due update strands the blocks the node already
-produced under it: the committer no longer accepts their configuration hash. A validator applies only
-the update it read, so one the admin replaced in the meantime stays scheduled until a validator
-applies it under its own changes.
+To change a scheduled update, the admin cancels it with `cancelChainConfigUpdate`, which it may call
+at any time, and schedules another: `scheduleChainConfigUpdate` reverts with
+`ChainConfigUpdateAlreadyScheduled` while an update is scheduled, so the node learns of every
+withdrawn update from `ChainConfigUpdateCancelled`. Cancelling a due update strands the blocks the
+node already produced under it: the committer no longer accepts their configuration hash. A validator
+applies only the update it read, so one the admin scheduled after a cancel in the meantime stays
+scheduled until a validator applies it under its own changes.
 
 Applying an update sets the fields it lists, so it undoes a setter call the admin made for one of them
 after scheduling it.

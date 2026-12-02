@@ -79,8 +79,8 @@ error ChainAlreadyLive();
 error ChainBalanceMustBeZeroBeforeMigration(uint256 chainId, bytes32 assetId, uint256 chainBalance);
 // 0x1ca295a9
 error ChainConfigHashMismatch(bytes32 expected, bytes32 actual);
-// 0x177d0f88
-error ChainConfigUpdateAlreadyDue(uint256 timestamp);
+// 0x7fd8aa48
+error ChainConfigUpdateAlreadyScheduled(uint256 timestamp);
 // 0x3f917d53
 error ChainConfigUpdateMismatch(bytes32 expected, bytes32 actual);
 // 0x24591d89

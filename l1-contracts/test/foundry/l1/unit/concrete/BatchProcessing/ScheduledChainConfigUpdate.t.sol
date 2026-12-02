@@ -21,7 +21,7 @@ import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol
 import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
-    ChainConfigUpdateAlreadyDue,
+    ChainConfigUpdateAlreadyScheduled,
     ChainConfigUpdateMismatch,
     DuplicateChainConfigChange,
     EmptyChainConfigUpdate,
@@ -232,31 +232,21 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertNoPending();
     }
 
-    function test_scheduleReplacesAnUpdateNotYetDue() public {
-        _schedule(_changingUpdate(), block.timestamp + DELAY);
-        bytes[] memory replacement = _list(_largeContractsChange(true));
-
-        vm.warp(block.timestamp + DELAY - 1);
-        _schedule(replacement, block.timestamp + 2 * DELAY);
-
-        _assertPending(replacement, block.timestamp + 2 * DELAY);
-    }
-
-    function test_RevertWhen_scheduleReplacesADueUpdate() public {
+    /// @dev Before and after the scheduled update is due, another one takes a cancel first.
+    function testFuzz_RevertWhen_scheduleWhileAnUpdateIsScheduled(uint256 _elapsed) public {
+        _elapsed = bound(_elapsed, 0, 2 * DELAY);
         uint256 timestamp = block.timestamp + DELAY;
         bytes[] memory update = _changingUpdate();
         _schedule(update, timestamp);
         bytes[] memory replacement = _list(_largeContractsChange(true));
 
-        vm.warp(timestamp);
+        vm.warp(block.timestamp + _elapsed);
         vm.prank(getters.getAdmin());
-        vm.expectRevert(abi.encodeWithSelector(ChainConfigUpdateAlreadyDue.selector, timestamp));
+        vm.expectRevert(abi.encodeWithSelector(ChainConfigUpdateAlreadyScheduled.selector, timestamp));
         serverNotifier.scheduleChainConfigUpdate(chainId, replacement, block.timestamp + DELAY);
         _assertPending(update, timestamp);
 
-        // Replacing a due update takes an explicit cancel.
-        vm.prank(getters.getAdmin());
-        serverNotifier.cancelChainConfigUpdate(chainId);
+        _cancel();
         _schedule(replacement, block.timestamp + DELAY);
         _assertPending(replacement, block.timestamp + DELAY);
     }
@@ -642,11 +632,12 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
     }
 
-    /// @dev The admin replaced the update the applier read; the replacement stays scheduled.
+    /// @dev The admin cancelled the update the applier read and scheduled another, which stays scheduled.
     function test_RevertWhen_applyExpectingAnotherUpdate() public {
         bytes[] memory expected = _changingUpdate();
         _schedule(expected, block.timestamp + DELAY);
         bytes[] memory replacement = _list(_largeContractsChange(true));
+        _cancel();
         _schedule(replacement, block.timestamp + DELAY);
         Config memory oldConfig = _currentConfig();
         vm.warp(block.timestamp + DELAY);
@@ -757,7 +748,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(otherAdmin);
         serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
 
-        (bytes32 pendingHash, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(otherChainId);
+        (bytes32 pendingHash, uint256 pendingTimestamp) = serverNotifier.chainConfigUpdates(otherChainId);
         assertEq(pendingHash, keccak256(abi.encode(update)));
         assertEq(pendingTimestamp, timestamp);
         _assertNoPending();
@@ -778,12 +769,13 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertPending(update, timestamp);
     }
 
-    /// @dev Only the replacement takes effect, none of the replaced update's changes.
-    function test_applyTheUpdateThatReplacedTheScheduledOne() public {
+    /// @dev Only the update scheduled after the cancel takes effect, none of the cancelled update's changes.
+    function test_applyTheUpdateScheduledAfterACancel() public {
         _schedule(_changingUpdate(), block.timestamp + DELAY);
         Config memory expected = _currentConfig();
         expected.maxTxGasLimit = 3 * ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT;
         bytes[] memory replacement = _list(_maxTxGasLimitChange(expected.maxTxGasLimit));
+        _cancel();
         _schedule(replacement, block.timestamp + 2 * DELAY);
         _assertPending(replacement, block.timestamp + 2 * DELAY);
         vm.warp(block.timestamp + 2 * DELAY);
@@ -1096,6 +1088,13 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.scheduleChainConfigUpdate(chainId, _changes, _timestamp);
     }
 
+    function _cancel() internal {
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateCancelled(chainId);
+        vm.prank(getters.getAdmin());
+        serverNotifier.cancelChainConfigUpdate(chainId);
+    }
+
     function _applyThroughTimelock(bytes[] memory _expectedChanges) internal {
         vm.prank(validator);
         validatorTimelock.applyChainConfigUpdate(address(chainConfig), _expectedChanges);
@@ -1138,13 +1137,13 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function _assertPending(bytes[] memory _changes, uint256 _timestamp) internal view {
-        (bytes32 changesHash, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
+        (bytes32 changesHash, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
         assertEq(changesHash, keccak256(abi.encode(_changes)));
         assertEq(timestamp, _timestamp);
     }
 
     function _assertNoPending() internal view {
-        (bytes32 changesHash, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
+        (bytes32 changesHash, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
         assertEq(changesHash, bytes32(0));
         assertEq(timestamp, 0);
     }
