@@ -171,9 +171,9 @@ directly.
 2. The node reads the scheduled changes from that event. The first batch it seals after `timestamp` runs under the
    new configuration, and the node holds committing that batch until the update is applied: the
    committer accepts it only under the new configuration hash.
-3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` calls
-   `ValidatorTimelock.applyChainConfigUpdate(chain, changes)` once `timestamp` has passed, with the
-   changes it read. The timelock forwards it to the chain type manager's `ServerNotifier`, which
+3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` (a `MultisigCommitter`)
+   calls `applyChainConfigUpdate(chain, changes)` on it once `timestamp` has passed, with the changes it
+   read. The timelock forwards it to the chain type manager's `ServerNotifier`, which
    reverts with `ChainConfigUpdateMismatch` unless the changes the caller passed hash to the scheduled
    ones, removes the update, calls each change on the chain in the order the update lists them and emits
    `ChainConfigUpdateApplied`. The setters accept the notifier as they accept the chain admin and
@@ -201,7 +201,8 @@ can still change its other fields. Applying an update that lists a field of the 
 requires all committed batches to be verified, as the setters do
 ([Configuration updates](#configuration-updates)). The DA pair is not part of the hash, so a change of
 the DA pair alone does not, as with `setDAValidatorPair`.
-Neither scheduling nor applying works in active Priority Mode, where they revert with `OnlyNormalMode`
+Both scheduling and applying revert with `NotSettlementLayer` while the chain settles elsewhere than L1.
+Neither works in active Priority Mode either, where they revert with `OnlyNormalMode`
 as the setters do, so an update that falls due then waits until Priority Mode ends or the admin
 cancels it.
 

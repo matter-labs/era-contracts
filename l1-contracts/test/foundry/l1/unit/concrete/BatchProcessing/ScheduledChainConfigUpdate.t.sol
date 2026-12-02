@@ -18,6 +18,7 @@ import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
+import {MultisigCommitter} from "contracts/state-transition/validators/MultisigCommitter.sol";
 import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
@@ -385,10 +386,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         bytes32 configHash = _currentChainConfigHash();
         _schedule(_changingUpdate(), block.timestamp + DELAY);
 
-        vm.expectEmit(true, true, true, true, address(serverNotifier));
-        emit IServerNotifier.ChainConfigUpdateCancelled(chainId);
-        vm.prank(getters.getAdmin());
-        serverNotifier.cancelChainConfigUpdate(chainId);
+        _cancel();
 
         _assertNoPending();
         assertEq(_currentChainConfigHash(), configHash);
@@ -399,8 +397,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _schedule(update, block.timestamp + DELAY);
         vm.warp(block.timestamp + DELAY);
 
-        vm.prank(getters.getAdmin());
-        serverNotifier.cancelChainConfigUpdate(chainId);
+        _cancel();
         _assertNoPending();
 
         vm.prank(validator);
@@ -424,6 +421,18 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.cancelChainConfigUpdate(chainId);
 
         _assertPending(_changingUpdate(), block.timestamp + DELAY);
+    }
+
+    /// @dev Validating these changes does not check the settlement layer, so only the modifier refuses them.
+    function test_RevertWhen_scheduleNotOnSettlementLayer() public {
+        utilsFacet.util_setSettlementLayer(makeAddr("settlementLayer"));
+        bytes[] memory update = _changingUpdate();
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(NotSettlementLayer.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+
+        _assertNoPending();
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -491,6 +500,42 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertConfig(newConfig);
         _assertNoPending();
         assertEq(_currentChainConfigHash(), _chainConfigHash(newConfig));
+    }
+
+    /// @dev The chain type manager's timelock is a MultisigCommitter, which inherits the apply from the
+    /// ValidatorTimelock.
+    function test_applyThroughMultisigCommitter() public {
+        MultisigCommitter multisigCommitter = MultisigCommitter(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new MultisigCommitter(address(dummyBridgehub))),
+                    makeAddr("multisigCommitterProxyAdmin"),
+                    abi.encodeCall(MultisigCommitter.initializeV2, (owner, 0))
+                )
+            )
+        );
+        vm.prank(owner);
+        multisigCommitter.addValidatorForChainId(chainId, validator);
+        // The chain type manager is a stub; point its timelock at the MultisigCommitter.
+        vm.mockCall(
+            getters.getChainTypeManager(),
+            abi.encodeWithSelector(IChainTypeManager.validatorTimelockPostV29.selector),
+            abi.encode(address(multisigCommitter))
+        );
+        Config memory oldConfig = _currentConfig();
+        Config memory newConfig = _changingConfig();
+        bytes[] memory update = _changingUpdate();
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+
+        _expectHashedFieldEvents(oldConfig, newConfig);
+        vm.expectEmit(true, true, true, true, address(serverNotifier));
+        emit IServerNotifier.ChainConfigUpdateApplied(chainId, update);
+        vm.prank(validator);
+        multisigCommitter.applyChainConfigUpdate(address(chainConfig), update);
+
+        _assertConfig(newConfig);
+        _assertNoPending();
     }
 
     /// @dev The setters run in the order the update lists them.

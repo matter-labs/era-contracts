@@ -37,7 +37,7 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
 
     /// @inheritdoc IChainConfig
     /// @dev Each change must be exactly the calldata of a supported setter, and each setter listed at most once.
-    function validateChainConfigUpdate(bytes[] calldata _changes) external view notPriorityMode {
+    function validateChainConfigUpdate(bytes[] calldata _changes) external view onlySettlementLayer notPriorityMode {
         uint256 length = _changes.length;
         if (length == 0) {
             revert EmptyChainConfigUpdate();
