@@ -114,6 +114,8 @@ pub struct ChainUpgradeArgs {
     /// The pubdata content follows from it (and is set only when it differs from the chain's);
     /// the delivery scheme defaults from it and can be named with `--l2-da-commitment-scheme`.
     /// Requires `--l1-da-validator`. Omitted, the bundle leaves the chain's DA setup as it is.
+    /// A validium setup needs the chain's Validium feature enabled first
+    /// (`protocol-docs/chain-features.md#features`).
     #[clap(long, value_enum, requires = "l1_da_validator", help_heading = "DA")]
     pub da_mode: Option<DAValidatorType>,
 

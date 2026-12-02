@@ -9,6 +9,8 @@ import {Script, console2 as console} from "forge-std/Script.sol";
 // import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
 import {GatewayGovernanceUtils} from "deploy-scripts/gateway/GatewayGovernanceUtils.s.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
+import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
 
 import {DeployGatewayTransactionFilterer} from "deploy-scripts/gateway/DeployGatewayTransactionFilterer.s.sol";
 
@@ -113,6 +115,11 @@ contract GatewayPreparationForTests is Script, GatewayGovernanceUtils {
             chainInfo.admin,
             address(proxyAdmin)
         );
+
+        L1Bridgehub bridgehub = L1Bridgehub(_gatewayGovernanceConfig.bridgehubProxy);
+        IChainFeatureGate gate = IChainFeatureGate(bridgehub.chainFeatureGate());
+        vm.prank(bridgehub.owner());
+        gate.setChainFeatureEnabled(_gatewayGovernanceConfig.gatewayChainId, TRANSACTION_FILTERING_FEATURE, true);
 
         AdminFunctions adminScript = new AdminFunctions();
         adminScript.setTransactionFilterer(

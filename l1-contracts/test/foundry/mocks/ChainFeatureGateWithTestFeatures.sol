@@ -11,8 +11,8 @@ bytes32 constant L2_TEST_FEATURE = keccak256("l2TestFeature");
 /// @dev A test feature that the Bridgehub admin can set and that can't be disabled again.
 bytes32 constant ONE_WAY_TEST_FEATURE = keccak256("oneWayTestFeature");
 
-/// @notice The gate with two test features. No production feature is sent to L2 or open to the Bridgehub admin
-/// yet, so the tests of those rules run on these.
+/// @notice The gate with two test features. No production feature is sent to L2, and none that the Bridgehub admin
+/// sets is one-way, so the tests of those rules run on these.
 contract ChainFeatureGateWithTestFeatures is ChainFeatureGate {
     constructor(IL1Bridgehub _bridgehub) ChainFeatureGate(_bridgehub) {}
 

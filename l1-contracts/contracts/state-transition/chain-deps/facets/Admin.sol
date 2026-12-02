@@ -66,6 +66,10 @@ import {PriorityTree} from "../../libraries/PriorityTree.sol";
 import {IServerNotifier} from "../../../governance/IServerNotifier.sol";
 import {IOwnable} from "../../../common/interfaces/IOwnable.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
+import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
+import {IChainFeatureGate} from "../../../core/chain-features/IChainFeatureGate.sol";
+import {TRANSACTION_FILTERING_FEATURE, VALIDIUM_FEATURE} from "../../../core/chain-features/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "../../../core/chain-features/ChainFeatureErrors.sol";
 
 // While formally the following import is not used, it is needed to inherit documentation from it
 import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
@@ -191,6 +195,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (_enabled && s.priorityModeInfo.canBeActivated) {
             revert NotCompatibleWithPriorityMode();
         }
+        if (_enabled) {
+            _requireChainFeature(TRANSACTION_FILTERING_FEATURE);
+        }
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSL1TxFilteringEnabled;
@@ -211,6 +218,16 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function _enforceNoUnverifiedBatchesForChainConfigUpdate() internal view {
         if (s.totalBatchesCommitted != s.totalBatchesVerified) {
             revert ZKsyncOSChainConfigUpdateWithUnverifiedBatches(s.totalBatchesVerified, s.totalBatchesCommitted);
+        }
+    }
+
+    /// @notice Reverts unless the ecosystem enabled `_feature` for this chain on its `ChainFeatureGate`.
+    /// See {protocol-docs/chain-features.md}.
+    /// @param _feature The feature id.
+    function _requireChainFeature(bytes32 _feature) internal view {
+        IChainFeatureGate gate = IChainFeatureGate(IL1Bridgehub(s.bridgehub).chainFeatureGate());
+        if (!gate.isChainFeatureEnabled(s.chainId, _feature)) {
+            revert ChainFeatureNotEnabled(_feature);
         }
     }
 
@@ -366,6 +383,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (s.priorityModeInfo.canBeActivated) {
             revert NotCompatibleWithPriorityMode();
         }
+        if (_transactionFilterer != address(0)) {
+            _requireChainFeature(TRANSACTION_FILTERING_FEATURE);
+        }
         _setTransactionFilterer(_transactionFilterer);
     }
 
@@ -393,8 +413,11 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
             revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
         }
 
-        if (s.isPermanentRollup && !ROLLUP_DA_MANAGER.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
+        if (!ROLLUP_DA_MANAGER.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+            if (s.isPermanentRollup) {
+                revert InvalidDAForPermanentRollup();
+            }
+            _requireChainFeature(VALIDIUM_FEATURE);
         }
 
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
@@ -406,6 +429,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.
         if (s.isPermanentRollup) {
             revert PubdataContentLockedForPermanentRollup();
+        }
+        if (_pubdataContent != PubdataContent.FULL_PUBDATA) {
+            _requireChainFeature(VALIDIUM_FEATURE);
         }
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         emit NewPubdataContent(s.pubdataContent, _pubdataContent);

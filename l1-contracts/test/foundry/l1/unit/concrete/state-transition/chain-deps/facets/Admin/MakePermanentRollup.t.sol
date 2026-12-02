@@ -11,6 +11,8 @@ import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/core/chain-features/ChainFeatureErrors.sol";
 
 import {
     AlreadyPermanentRollup,
@@ -21,7 +23,6 @@ import {
 } from "contracts/common/L1ContractErrors.sol";
 
 contract MakePermanentRollupTest is AdminTest {
-    RollupDAManager internal rollupDAManager;
     address internal l1DAValidator;
 
     function getExtendedAdminSelectors() internal pure returns (bytes4[] memory) {
@@ -175,6 +176,7 @@ contract MakePermanentRollupTest is AdminTest {
         // Set a valid DA pair, but switch the chain to LOGS_ONLY mode.
         vm.prank(admin);
         adminFacet.setDAValidatorPair(l1DAValidator, L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
+        _mockChainFeature(VALIDIUM_FEATURE, true);
 
         vm.prank(admin);
         adminFacet.setPubdataContent(PubdataContent.LOGS_ONLY);
@@ -192,6 +194,7 @@ contract MakePermanentRollupTest is AdminTest {
         adminFacet.setDAValidatorPair(l1DAValidator, L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
 
         // Move to LOGS_ONLY and back to FULL_PUBDATA; the one-way lock only applies once permanent.
+        _mockChainFeature(VALIDIUM_FEATURE, true);
         vm.prank(admin);
         adminFacet.setPubdataContent(PubdataContent.LOGS_ONLY);
         vm.prank(admin);
@@ -227,6 +230,7 @@ contract MakePermanentRollupTest is AdminTest {
 
     function test_SetPubdataContentSuccessWhenNotPermanentRollup() public {
         address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, true);
 
         vm.prank(admin);
         vm.expectEmit(true, true, false, true, address(adminFacet));
@@ -247,5 +251,27 @@ contract MakePermanentRollupTest is AdminTest {
             uint8(PubdataContent.FULL_PUBDATA),
             "pubdata content not set back to FULL_PUBDATA"
         );
+    }
+
+    function test_RevertWhen_SetPubdataContentLogsOnlyWithoutValidium() public {
+        address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, false);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, VALIDIUM_FEATURE));
+        adminFacet.setPubdataContent(PubdataContent.LOGS_ONLY);
+    }
+
+    /// @dev Going back to full pubdata never needs the feature: the ecosystem may have disabled it since.
+    function test_SetPubdataContentFullWithoutValidium() public {
+        address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, true);
+        vm.prank(admin);
+        adminFacet.setPubdataContent(PubdataContent.LOGS_ONLY);
+
+        _mockChainFeature(VALIDIUM_FEATURE, false);
+        vm.prank(admin);
+        adminFacet.setPubdataContent(PubdataContent.FULL_PUBDATA);
+        assertEq(uint8(utilsFacet.util_getPubdataContent()), uint8(PubdataContent.FULL_PUBDATA));
     }
 }

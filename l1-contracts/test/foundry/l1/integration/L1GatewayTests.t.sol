@@ -52,6 +52,7 @@ import {IL1ChainAssetHandler} from "contracts/core/chain-asset-handler/IL1ChainA
 import {IMessageRootBase, IMessageVerification} from "contracts/core/message-root/IMessageRoot.sol";
 import {OnlyFailureStatusAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
 import {NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
 
 import {LogFinder} from "test-utils/LogFinder.sol";
 
@@ -214,6 +215,8 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
     function testFuzz_filteringUpdateRevertsAfterMigration(bool _oldEnabled, bool _newEnabled) public {
         _setUpGatewayWithFilterer();
         address chainAdmin = migratingChain.getAdmin();
+        vm.prank(Ownable(address(addresses.bridgehub)).owner());
+        addresses.chainFeatureGate.setChainFeatureEnabled(migratingChainId, TRANSACTION_FILTERING_FEATURE, true);
         vm.prank(chainAdmin);
         migratingChain.setZKsyncOSL1TxFiltering(_oldEnabled);
 

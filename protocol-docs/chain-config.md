@@ -76,8 +76,10 @@ are unchanged.
 ## L1 transaction filtering
 
 Filtering is disabled by default, including for chains deployed before the storage
-field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering`; the current
-value is exposed by `isZKsyncOSL1TxFilteringEnabled`.
+field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering` once the
+ecosystem has enabled the chain's Transaction filtering feature
+([chain features](./chain-features.md#features)); the current value is exposed by
+`isZKsyncOSL1TxFilteringEnabled`.
 
 When enabled, the operator's transaction validator applies its begin/finish hooks
 to priority transactions. A rejected transaction must still be processed and

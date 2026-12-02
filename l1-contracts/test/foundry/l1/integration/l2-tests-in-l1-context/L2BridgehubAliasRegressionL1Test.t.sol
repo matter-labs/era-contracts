@@ -15,7 +15,7 @@ import {SharedL2ContractL1Deployer} from "./_SharedL2ContractL1Deployer.sol";
 /// @dev Tests that the modifier correctly compares msg.sender directly against chainRegistrationSender
 ///      instead of applying undoL1ToL2Alias to chainRegistrationSender
 contract L2BridgehubAliasRegressionL1Test is Test, SharedL2ContractL1Deployer {
-    /// @dev No production feature exists yet; the gate takes any id.
+    /// @dev No production feature is sent to L2 yet; the L2 Bridgehub takes any id.
     bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     // The L1 address that will be the chain registration sender

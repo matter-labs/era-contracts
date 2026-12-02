@@ -9,7 +9,9 @@ feature on or off for a chain, and where the result can be read. It is an L1 con
   `ChainFeatureSet`.
 - `isChainFeatureEnabled(chainId, feature)` reads it. It is `false` for a feature the gate does not know.
 
-A chain that wants a feature asks for it offchain. A chain's admin cannot set one.
+A chain that wants a feature asks for it offchain; its admin cannot set one. Some features gate an option that the
+chain's admin sets itself: turning the option on reverts with `ChainFeatureNotEnabled` unless the feature is enabled,
+and turning it off never needs the feature.
 
 ## Rules
 
@@ -27,10 +29,12 @@ The gate has no owner of its own: its authorities are the Bridgehub's owner and 
 
 ## Features
 
-| Feature                    | Id                                           | Set by | One-way                            | Sent to L2 | Stored by       |
-| -------------------------- | -------------------------------------------- | ------ | ---------------------------------- | ---------- | --------------- |
-| Interop                    | `INTEROP_FEATURE`                            | owner  | yes                                | no         | `L1MessageRoot` |
-| Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner  | no; frozen once interop is enabled | no         | the gate        |
+| Feature                    | Id                                           | Set by         | One-way                            | Sent to L2 | Stored by       |
+| -------------------------- | -------------------------------------------- | -------------- | ---------------------------------- | ---------- | --------------- |
+| Interop                    | `INTEROP_FEATURE`                            | owner          | yes                                | no         | `L1MessageRoot` |
+| Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner          | no; frozen once interop is enabled | no         | the gate        |
+| Validium                   | `VALIDIUM_FEATURE`                           | owner or admin | no                                 | no         | the gate        |
+| Transaction filtering      | `TRANSACTION_FILTERING_FEATURE`              | owner or admin | no                                 | no         | the gate        |
 
 - **Interop.** The gate checks the caller and calls `L1MessageRoot.enableInterop`, which only the gate can call.
   The message root runs the remaining checks and keeps the flag, and the L1 contracts keep reading it there
@@ -38,6 +42,19 @@ The gate has no owner of its own: its authorities are the Bridgehub's owner and 
 - **Second proof system waiver.** Interop requires a chain to have permanently required its second proof system,
   unless the chain has this waiver when interop is enabled. Once interop is enabled the waiver can no longer be
   changed (`InteropAlreadyEnabled`). For chains enabled through the gate, it records whether those checks were waived.
+- **Validium.** Lets the chain's admin weaken its DA: set a DA validator pair that the chain's `RollupDAManager` does
+  not allow (`setDAValidatorPair`), or a pubdata content other than `FULL_PUBDATA` (`setPubdataContent`). A permanent
+  rollup still cannot leave its rollup pairs. Users of a validium rely on DA outside Ethereum, so the ecosystem
+  decides which chains may become one. `RegisterZKChain` enables it for a chain registered in validium mode, before
+  `chain init` sets the chain's DA. Any later move to validium DA, `chain upgrade --da-mode` included, needs it
+  enabled first.
+- **Transaction filtering.** Lets the chain's admin filter L1 transactions: set a transaction filterer
+  (`setTransactionFilterer`) or enable ZKsync OS L1 transaction filtering (`setZKsyncOSL1TxFiltering`). The Priority
+  Mode filterer is not gated. The scripts that set a filterer (`DeployPrividiumTransactionFilterer`,
+  `AdminFunctions.setTransactionFilterer`) need it enabled first.
+
+Disabling Validium or Transaction filtering leaves what the chain has already set in place: it stops only the next
+change that needs the feature.
 
 ## Features sent to L2
 
@@ -67,6 +84,9 @@ stores the flag.
 
 The waiver is unset for chains enabled before v36, including those whose second-proof checks were skipped.
 
+No other feature is enabled by the upgrade. A chain that already uses validium DA or a transaction filterer keeps
+it, and needs the feature only to set one again.
+
 ## Adding a feature
 
 A feature comes with the upgrade that ships the code reading it:
@@ -76,6 +96,9 @@ A feature comes with the upgrade that ships the code reading it:
   on L1.
 
 A feature with checks or state of its own, as interop has, gets its own branch in `setChainFeatureEnabled`.
+
+A feature that gates an option of the chain's admin is checked where the option is turned on
+(`AdminFacet._requireChainFeature`), never where it is turned off, so a chain can always return to the default.
 
 The rules are code, so a new feature takes a new implementation of the gate. The gate is not a member of the upgrade
 inventory, so no inventory row swaps it: the release that adds a feature upgrades the gate's proxy from its core

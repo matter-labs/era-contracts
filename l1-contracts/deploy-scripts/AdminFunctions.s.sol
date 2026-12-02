@@ -980,7 +980,8 @@ contract AdminFunctions is Script, IAdminFunctions {
 
     /// @notice Sets the chain's pubdata content (ZKsync OS only): whether its batches commit the full
     ///         pubdata or only the mandatory L2->L1 log region. A new chain starts at `FULL_PUBDATA`, and a
-    ///         permanent rollup is locked to it.
+    ///         permanent rollup is locked to it. Any other content needs the chain's Validium feature
+    ///         ({protocol-docs/chain-features.md#features}).
     /// @dev Rejected by the chain while committed-but-unverified batches exist, since the value is part of
     ///      the batch public input.
     function setPubdataContent(

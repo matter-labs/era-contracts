@@ -17,6 +17,9 @@ Depending on the chain type and active protocol version, the admin can:
 - make the chain a permanent rollup;
 - pause selected bridge or migration operations through their owning contracts.
 
+A transaction filter and a DA pair outside the rollup pairs also take a chain feature that the ecosystem enables
+([chain features](../../../chain-features.md#features)).
+
 These powers affect availability, censorship, and fee safety even though validity proofs continue to
 protect state-transition correctness. The admin should therefore be a governed contract or robust
 multisig, not a hot EOA. Narrow operational roles should be separated where practical.

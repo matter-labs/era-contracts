@@ -24,6 +24,7 @@ import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVer
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {ValidiumL1DAValidator} from "contracts/state-transition/data-availability/ValidiumL1DAValidator.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
 import {
     ProofSystem,
     DisabledProofSystems,
@@ -289,7 +290,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         selectors[0] = IAdmin.setProofSystemStatus.selector;
         selectors[1] = IAdmin.setDAValidatorPair.selector;
         selectors[2] = IAdmin.permanentlyRequireSecondProofSystem.selector;
-        cuts[0] = _cut(address(new AdminFacet(block.chainid, RollupDAManager(address(0)))), selectors);
+        cuts[0] = _cut(address(new AdminFacet(block.chainid, new RollupDAManager())), selectors);
         selectors = new bytes4[](1);
         selectors[0] = ICommitter.commitBatchesSharedBridge.selector;
         cuts[1] = _cut(address(new CommitterFacet(block.chainid)), selectors);
@@ -315,6 +316,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         vm.prank(chainTypeManager);
         result = address(new DiamondProxy(block.chainid, cutData));
         address daValidator = address(new ValidiumL1DAValidator());
+        Utils.mockChainFeature(bridgehub, _chainId, VALIDIUM_FEATURE, true);
         vm.prank(owner);
         IAdmin(result).setDAValidatorPair(daValidator, L2DACommitmentScheme.EMPTY_NO_DA);
     }

@@ -8,6 +8,8 @@ import {stdToml} from "forge-std/StdToml.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
+import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
 
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
@@ -315,7 +317,7 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
         IL1Bridgehub bridgehub = IL1Bridgehub(coreAddresses.bridgehub.proxies.bridgehub);
         ChainAdminOwnable admin = ChainAdminOwnable(payable(coreAddresses.shared.bridgehubAdmin));
 
-        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](config.validiumMode ? 2 : 1);
         calls[0] = IChainAdminOwnable.Call({
             target: coreAddresses.bridgehub.proxies.bridgehub,
             value: 0,
@@ -329,6 +331,17 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
                 )
             )
         });
+        if (config.validiumMode) {
+            // FinalizeChainInit then sets a non-rollup DA pair or logs-only pubdata, which needs the feature.
+            calls[1] = IChainAdminOwnable.Call({
+                target: bridgehub.chainFeatureGate(),
+                value: 0,
+                data: abi.encodeCall(
+                    IChainFeatureGate.setChainFeatureEnabled,
+                    (config.chainChainId, VALIDIUM_FEATURE, true)
+                )
+            });
+        }
         vm.broadcast(admin.owner());
         admin.multicall(calls, true);
         console.log("ZK chain registered");

@@ -49,6 +49,7 @@ import {
   EIP1967_IMPL_SLOT,
   L2_COMPLEX_UPGRADER_ADDR,
   L2_FORCE_DEPLOYER_ADDR,
+  VALIDIUM_FEATURE,
 } from "../core/const";
 import { getAbi, getBytecode, getCreationBytecode } from "../core/contracts";
 import { createProvider, impersonateAndRun } from "../core/utils";
@@ -376,6 +377,23 @@ export async function runRegistryDrivenUpgradeScenario(scenario: RegistryUpgrade
       getAbi("ICTMRelease"),
       l1Provider
     ).genesisParams();
+    // The settler sets a validium DA pair, which takes the Validium feature
+    // ({protocol-docs/chain-features.md#features}).
+    const bridgehubOwner: string = await new ethers.Contract(
+      l1Addresses.bridgehub,
+      getAbi("L1Bridgehub"),
+      l1Provider
+    ).owner();
+    const chainFeatureGate = new ethers.Contract(l1Addresses.chainFeatureGate, getAbi("ChainFeatureGate"), l1Provider);
+    await impersonateAndRun(l1Provider, bridgehubOwner, async (signer) => {
+      for (const chain of upgradeChains) {
+        await sendAndCheck(
+          l1Provider,
+          chainFeatureGate.connect(signer).setChainFeatureEnabled(chain.chainId, VALIDIUM_FEATURE, true),
+          `chainFeatureGate.setChainFeatureEnabled(Validium) for chain ${chain.chainId}`
+        );
+      }
+    });
     const settler = await BatchSettler.create(deployer, upgradeChains, {
       genesisBatchHash,
       genesisIndexRepeatedStorageChanges,

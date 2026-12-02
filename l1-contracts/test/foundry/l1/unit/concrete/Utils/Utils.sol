@@ -40,6 +40,8 @@ import {
 } from "contracts/upgrades/registry/RegistryTypes.sol";
 import {ISelfDescribingFacet} from "contracts/state-transition/chain-interfaces/ISelfDescribingFacet.sol";
 import {IComplexUpgrader} from "contracts/state-transition/l2-deps/IComplexUpgrader.sol";
+import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
+import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
 
 bytes32 constant DEFAULT_L2_LOGS_TREE_ROOT_HASH = 0x0000000000000000000000000000000000000000000000000000000000000000;
 address constant L2_BOOTLOADER_ADDRESS = 0x0000000000000000000000000000000000008001;
@@ -51,6 +53,20 @@ address constant TEST_ROLLUP_DA_MANAGER_OWNER = address(0x1234567890DEADBEEF);
 library Utils {
     // solhint-disable-next-line const-name-snakecase
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+    /// @dev The `ChainFeatureGate` that `mockChainFeature` gives the unit tests' Bridgehub.
+    address internal constant MOCK_CHAIN_FEATURE_GATE = address(uint160(uint256(keccak256("mockChainFeatureGate"))));
+
+    /// @notice Mocks whether `_feature` is enabled for `_chainId` on the gate of `_bridgehub`. Facet unit tests use it
+    /// to isolate the facet from the gate, which has tests of its own.
+    function mockChainFeature(address _bridgehub, uint256 _chainId, bytes32 _feature, bool _enabled) internal {
+        vm.mockCall(_bridgehub, abi.encodeCall(IL1Bridgehub.chainFeatureGate, ()), abi.encode(MOCK_CHAIN_FEATURE_GATE));
+        vm.mockCall(
+            MOCK_CHAIN_FEATURE_GATE,
+            abi.encodeCall(IChainFeatureGate.isChainFeatureEnabled, (_chainId, _feature)),
+            abi.encode(_enabled)
+        );
+    }
 
     /// @dev The genesis-registry address the mocked CTM fixtures return; the registry itself is
     ///      mocked too (see `UtilsCallMocker`), pinning no facets.

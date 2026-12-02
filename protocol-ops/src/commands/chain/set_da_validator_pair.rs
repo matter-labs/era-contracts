@@ -48,6 +48,8 @@ pub struct ChainSetDaValidatorPairArgs {
 
     /// What the chain does with its pubdata. A rollup or logs-only validium defaults to blobs
     /// (`blobs-zksync-os`); a custom-DA chain commits its pubdata hash (`pubdata-keccak256`).
+    /// A pair the chain's `RollupDAManager` does not allow needs the chain's Validium feature
+    /// enabled first (`protocol-docs/chain-features.md#features`).
     #[clap(long, value_enum, default_value_t = DAValidatorType::Rollup)]
     pub da_mode: DAValidatorType,
 

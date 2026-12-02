@@ -9,7 +9,9 @@ import {ChainFeatureGate} from "contracts/core/chain-features/ChainFeatureGate.s
 import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
 import {
     INTEROP_FEATURE,
-    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
+    TRANSACTION_FILTERING_FEATURE,
+    VALIDIUM_FEATURE
 } from "contracts/core/chain-features/ChainFeatures.sol";
 import {ChainFeatureIsOneWay, UnknownChainFeature} from "contracts/core/chain-features/ChainFeatureErrors.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
@@ -28,8 +30,9 @@ import {
 
 /// @notice `ChainFeatureGate` alone. The Bridgehub, the message root and the registration sender are mocked to
 /// isolate the gate's rules; the end-to-end flows with real contracts are in the integration tests
-/// `EnableInterop.t.sol` and `ChainFeatureGate.t.sol`. No production feature is sent to L2 or open to the Bridgehub
-/// admin yet, so those rules run on the test features of `ChainFeatureGateWithTestFeatures`. See {protocol-docs/chain-features.md}.
+/// `EnableInterop.t.sol` and `ChainFeatureGate.t.sol`. No production feature is sent to L2, and none that the
+/// Bridgehub admin sets is one-way, so those rules run on the test features of `ChainFeatureGateWithTestFeatures`.
+/// See {protocol-docs/chain-features.md}.
 contract ChainFeatureGateUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant OTHER_CHAIN_ID = 272;
@@ -205,6 +208,35 @@ contract ChainFeatureGateUnitTest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
+                    Validium and transaction filtering
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice The Bridgehub owner or admin enables and disables each of them per chain. The gate stores them, and
+    /// neither is sent to L2.
+    function test_chainAdminOptIns_byOwnerOrBridgehubAdmin() public {
+        bytes32[2] memory features = [VALIDIUM_FEATURE, TRANSACTION_FILTERING_FEATURE];
+        vm.expectCall(
+            registrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.sendChainFeature.selector),
+            0
+        );
+        for (uint256 i = 0; i < features.length; ++i) {
+            vm.expectEmit(true, true, false, true, address(gate));
+            emit IChainFeatureGate.ChainFeatureSet(CHAIN_ID, features[i], true);
+            vm.prank(ecosystemAdmin);
+            gate.setChainFeatureEnabled(CHAIN_ID, features[i], true);
+            assertTrue(gate.isChainFeatureEnabled(CHAIN_ID, features[i]));
+            assertFalse(gate.isChainFeatureEnabled(OTHER_CHAIN_ID, features[i]));
+
+            vm.expectEmit(true, true, false, true, address(gate));
+            emit IChainFeatureGate.ChainFeatureSet(CHAIN_ID, features[i], false);
+            vm.prank(governance);
+            gate.setChainFeatureEnabled(CHAIN_ID, features[i], false);
+            assertFalse(gate.isChainFeatureEnabled(CHAIN_ID, features[i]));
+        }
+    }
+
+    /*//////////////////////////////////////////////////////////////
                             Rules
     //////////////////////////////////////////////////////////////*/
 
@@ -289,6 +321,8 @@ contract ChainFeatureGateUnitTest is Test {
         vm.assume(
             _feature != INTEROP_FEATURE &&
                 _feature != INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE &&
+                _feature != VALIDIUM_FEATURE &&
+                _feature != TRANSACTION_FILTERING_FEATURE &&
                 _feature != L2_TEST_FEATURE &&
                 _feature != ONE_WAY_TEST_FEATURE
         );
@@ -298,8 +332,8 @@ contract ChainFeatureGateUnitTest is Test {
         assertFalse(gate.isChainFeatureEnabled(CHAIN_ID, _feature));
     }
 
-    /// @notice The production gate knows only the interop features.
-    function test_productionGate_knowsOnlyInteropFeatures() public {
+    /// @notice The production gate knows only the production features.
+    function test_productionGate_knowsOnlyProductionFeatures() public {
         ChainFeatureGate production = new ChainFeatureGate(IL1Bridgehub(bridgehub));
 
         vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, L2_TEST_FEATURE));
@@ -309,6 +343,8 @@ contract ChainFeatureGateUnitTest is Test {
         vm.startPrank(governance);
         production.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         production.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        production.setChainFeatureEnabled(CHAIN_ID, VALIDIUM_FEATURE, true);
+        production.setChainFeatureEnabled(CHAIN_ID, TRANSACTION_FILTERING_FEATURE, true);
         vm.stopPrank();
     }
 

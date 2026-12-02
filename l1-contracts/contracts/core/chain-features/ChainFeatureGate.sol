@@ -3,7 +3,12 @@
 pragma solidity 0.8.28;
 
 import {IChainFeatureGate} from "./IChainFeatureGate.sol";
-import {INTEROP_FEATURE, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE} from "./ChainFeatures.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
+    TRANSACTION_FILTERING_FEATURE,
+    VALIDIUM_FEATURE
+} from "./ChainFeatures.sol";
 import {ChainFeatureIsOneWay, UnknownChainFeature} from "./ChainFeatureErrors.sol";
 
 import {IL1Bridgehub} from "../bridgehub/IL1Bridgehub.sol";
@@ -98,6 +103,9 @@ contract ChainFeatureGate is IChainFeatureGate {
         }
         if (_feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
             return ChainFeatureRules({governanceOnly: true, oneWay: false, sentToL2: false});
+        }
+        if (_feature == VALIDIUM_FEATURE || _feature == TRANSACTION_FILTERING_FEATURE) {
+            return ChainFeatureRules({governanceOnly: false, oneWay: false, sentToL2: false});
         }
         revert UnknownChainFeature(_feature);
     }

@@ -6,10 +6,13 @@ import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmi
 import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {IChainFeatureGate} from "contracts/core/chain-features/IChainFeatureGate.sol";
-import {UnknownChainFeature} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {ChainFeatureNotEnabled, UnknownChainFeature} from "contracts/core/chain-features/ChainFeatureErrors.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-features/ChainFeatures.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
+import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
+import {ETH_TOKEN_ADDRESS, PubdataContent} from "contracts/common/Config.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 
 import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
@@ -21,6 +24,9 @@ import {
 /// @notice The `ChainFeatureGate` of a deployed ecosystem, and a feature that is sent to L2 end to end. Enabling
 /// interop through the gate is in `EnableInterop.t.sol`. See {protocol-docs/chain-features.md}.
 contract ChainFeatureGateTests is InteropGatingDeployer {
+    /// @dev Not one the shared deployer picks, so the run leaves the committed config of chain 11 alone.
+    uint256 internal constant VALIDIUM_CHAIN_ID = 20;
+
     uint256 internal chainId;
     uint256 internal peerChainId;
     address internal governance;
@@ -103,6 +109,44 @@ contract ChainFeatureGateTests is InteropGatingDeployer {
         vm.prank(chainAdmin);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainAdmin));
         addresses.chainRegistrationSender.sendChainFeature(chainId, L2_TEST_FEATURE, true);
+    }
+
+    /// @notice A chain's admin uses an opt-in only once the Bridgehub admin enables it for the chain, and can still
+    /// turn the opt-in off after the feature is disabled again. Validium stands for every opt-in the gate stores.
+    function test_chainAdminOptIn_enabledByBridgehubAdmin() public {
+        address chain = getZKChainAddress(chainId);
+        address chainAdmin = _chainAdmin(chainId);
+
+        vm.prank(chainAdmin);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, VALIDIUM_FEATURE));
+        IAdmin(chain).setPubdataContent(PubdataContent.LOGS_ONLY);
+
+        vm.prank(addresses.bridgehub.admin());
+        gate.setChainFeatureEnabled(chainId, VALIDIUM_FEATURE, true);
+        assertFalse(gate.isChainFeatureEnabled(peerChainId, VALIDIUM_FEATURE));
+        vm.prank(chainAdmin);
+        IAdmin(chain).setPubdataContent(PubdataContent.LOGS_ONLY);
+        assertEq(uint8(IGetters(chain).getPubdataContent()), uint8(PubdataContent.LOGS_ONLY));
+
+        vm.prank(governance);
+        gate.setChainFeatureEnabled(chainId, VALIDIUM_FEATURE, false);
+        vm.prank(chainAdmin);
+        IAdmin(chain).setPubdataContent(PubdataContent.FULL_PUBDATA);
+        assertEq(uint8(IGetters(chain).getPubdataContent()), uint8(PubdataContent.FULL_PUBDATA));
+    }
+
+    /// @notice Registering a chain in validium mode enables its Validium feature, so its admin can set validium DA
+    /// right after; a chain registered as a rollup does not get it.
+    function test_registerZKChain_validiumModeEnablesValidium() public {
+        uint256 validiumChainId = _deployZKChainInner(ETH_TOKEN_ADDRESS, VALIDIUM_CHAIN_ID, true);
+        assertTrue(gate.isChainFeatureEnabled(validiumChainId, VALIDIUM_FEATURE));
+        assertFalse(gate.isChainFeatureEnabled(chainId, VALIDIUM_FEATURE));
+        assertFalse(gate.isChainFeatureEnabled(peerChainId, VALIDIUM_FEATURE));
+
+        address chain = getZKChainAddress(validiumChainId);
+        vm.prank(_chainAdmin(validiumChainId));
+        IAdmin(chain).setPubdataContent(PubdataContent.LOGS_ONLY);
+        assertEq(uint8(IGetters(chain).getPubdataContent()), uint8(PubdataContent.LOGS_ONLY));
     }
 
     /// @dev Upgrades the gate to one that also knows the test features, as an upgrade that ships a feature would.
