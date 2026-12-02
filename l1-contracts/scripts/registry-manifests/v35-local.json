@@ -15,7 +15,7 @@
     {
       "name": "ZKsyncOS",
       "isZKsyncOS": true,
-      "ctmProxy": "0x189c6C2f0cFa9FDebC98B17Ff98b757c80A671A4",
+      "ctmProxy": "0xD78A2073e0F53cB3b699c79b1F98AaDb7a63e002",
       "release": {
         "diamondInit": {
           "address": "0x38A70c040CA5F5439ad52d0e821063b0EC0B52b6"
