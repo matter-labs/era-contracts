@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 import {AtomicInteropProofBuilder} from "./AtomicInteropProofBuilder.sol";
 import {AtomicFlowFixtures} from "./AtomicFlowFixtures.sol";
 
-import {ImtProof, ATOMIC_COMMIT_LEAF_TAG} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {ImtProof, LEGACY_ATOMIC_COMMIT_LEAF_TAG} from "contracts/atomic-interop/IAtomicInterop.sol";
 import {L2InteropCommitmentTree} from "contracts/atomic-interop/L2InteropCommitmentTree.sol";
 import {L2_COMPLEX_UPGRADER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {ChainBatchRootTree} from "contracts/common/libraries/ChainBatchRootTree.sol";
@@ -69,13 +69,13 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     /// expectation from the constant itself, so only this catches a change to the tag preimage.
     function test_commitValueDomainTag_isPinned() public pure {
         // solhint-disable-next-line quotes
-        assertEq(ATOMIC_COMMIT_LEAF_TAG, bytes4(0x3445134c), 'keccak("AtomicInterop.commit.v1")[0:4]');
+        assertEq(LEGACY_ATOMIC_COMMIT_LEAF_TAG, bytes4(0x3445134c), 'keccak("AtomicInterop.commit.v1")[0:4]');
     }
 
     function testFuzz_commitValue_matchesSpec(bytes32 _flowId, bytes32 _bundleHash) public view {
         assertEq(
             proofLib.commitValue(_flowId, _bundleHash),
-            uint256(keccak256(abi.encode(ATOMIC_COMMIT_LEAF_TAG, _flowId, _bundleHash)))
+            uint256(keccak256(abi.encode(LEGACY_ATOMIC_COMMIT_LEAF_TAG, _flowId, _bundleHash)))
         );
     }
 
