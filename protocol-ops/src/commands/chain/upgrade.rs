@@ -113,8 +113,8 @@ pub struct ChainUpgradeArgs {
 
     /// Take a validium-priced chain to v33 or beyond in a state that is not the recommended one:
     /// logs-only pubdata that the chain actually delivers. Without this, such an upgrade is
-    /// refused rather than prepared. For a chain already past v33 whose upgrade sets no DA, this
-    /// accepts the setup it runs today, whatever it is.
+    /// refused rather than prepared. For a chain already at or past v33 whose upgrade sets no DA,
+    /// this accepts the setup it runs today, whatever it is.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
 
@@ -365,9 +365,9 @@ async fn resolve_da_move(
 ///   committed can be read back from L1, its interop commitment tree leaves included.
 ///
 /// Full pubdata is refused whatever the scheme; the log region delivering nothing is refused unless
-/// the caller acknowledges it with `--acknowledge-unrecommended-noda`. A chain already past that
-/// version whose upgrade sets no DA keeps the setup it runs today; the same flag acknowledges that
-/// setup, whatever it is.
+/// the caller acknowledges it with `--acknowledge-unrecommended-noda`. A chain already at or past
+/// that version whose upgrade sets no DA keeps the setup it runs today; the same flag acknowledges
+/// that setup, whatever it is.
 async fn guard_unrecommended_validium_state(
     l1_rpc_url: &str,
     ctm: Address,
@@ -390,7 +390,7 @@ async fn guard_unrecommended_validium_state(
 
     // What the chain runs once this upgrade lands: what the bundle sets, or what it already has
     // where the bundle sets nothing. A chain arriving at the version that introduces the pubdata
-    // content gets that version's default, `FULL_PUBDATA`; one already past it keeps its own.
+    // content gets that version's default, `FULL_PUBDATA`; one already at or past it keeps its own.
     let scheme = match da_move.pair {
         Some(pair) => pair.l2_da_commitment_scheme,
         None => {
@@ -423,8 +423,8 @@ async fn guard_unrecommended_validium_state(
 }
 
 /// The decision of [`guard_unrecommended_validium_state`] on the DA a validium chain runs once the
-/// upgrade to `new_minor` lands: `scheme` and `content`. `already_past`: the chain is already past
-/// the version that introduces the pubdata content.
+/// upgrade to `new_minor` lands: `scheme` and `content`. `already_past`: the chain already runs the
+/// version that introduces the pubdata content, or a later one.
 fn check_validium_da(
     chain_id: u64,
     new_minor: u64,
@@ -434,8 +434,8 @@ fn check_validium_da(
     content: PubdataContent,
     acknowledged: bool,
 ) -> anyhow::Result<()> {
-    // A chain already past the version that introduces the pubdata content runs whatever DA setup
-    // it has; an upgrade that sets none of it leaves that setup exactly as it found it.
+    // A chain already at or past the version that introduces the pubdata content runs whatever DA
+    // setup it has; an upgrade that sets none of it leaves that setup exactly as it found it.
     let leaves_da_unchanged =
         already_past && da_move.pair.is_none() && da_move.pubdata_content.is_none();
     let delivers = !matches!(
