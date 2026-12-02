@@ -8,8 +8,7 @@ use crate::common::abi::ZkChainAbi;
 use crate::common::ethereum::get_provider;
 use crate::common::logger;
 
-/// `ZKChainStorage` slots of a chain diamond's batch counters, the ones the transaction
-/// simulator's `batch-state-emulation.ts` overrides too.
+/// `ZKChainStorage` slots of a chain diamond's batch counters.
 const TOTAL_BATCHES_EXECUTED_SLOT: u64 = 11;
 const TOTAL_BATCHES_VERIFIED_SLOT: u64 = 12;
 const TOTAL_BATCHES_COMMITTED_SLOT: u64 = 13;
