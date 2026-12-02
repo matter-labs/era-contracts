@@ -103,8 +103,8 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
     function verifyBundle(bytes memory _bundle, MessageInclusionProof memory _proof) public {
         (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus status) = _getBundleData(_bundle);
 
-        // `_verifyBundle` runs `_validateVerifiable` (destination-context + fresh-bundle) then the message-
-        // inclusion proof gate, and marks the bundle `Verified`.
+        // `_verifyBundle` runs `_validateVerifiable` then the message-inclusion proof gate, and marks the bundle
+        // `Verified`.
         // solhint-disable-next-line func-named-parameters
         _verifyBundle(_bundle, interopBundle, _proof, bundleHash, status);
     }
@@ -191,7 +191,7 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
         return L1_ASSET_ROUTER;
     }
 
-    /// @notice Verifies the bundle: runs the shared destination-context / fresh-bundle validation, then checks
+    /// @notice Verifies the bundle: runs the shared {_validateVerifiable} checks, then checks
     /// that its `BUNDLE_IDENTIFIER`-prefixed message was included, sent by the canonical L2 InteropCenter. Asset
     /// correctness across chains is guaranteed by ZK proofs, so no on-chain per-chain balance reconciliation is
     /// performed here.
@@ -207,7 +207,7 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
         bytes32 _bundleHash,
         BundleStatus _status
     ) internal {
-        // Destination-context + fresh-bundle gate. Single home for the context check (see {_validateExecutable}).
+        // Single home for the destination-context check (see {_validateExecutable}).
         _validateVerifiable(_bundleHash, _interopBundle, _proof.chainId, _status);
 
         require(
