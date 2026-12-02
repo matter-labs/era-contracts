@@ -31,7 +31,9 @@ import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.
 import {
     BundleAlreadyProcessed,
     EmptyBundle,
+    InvalidInteropCallVersion,
     MessageNotIncluded,
+    ShadowAccountNotSupported,
     UnauthorizedMessageSender,
     WrongDestinationBaseTokenAssetId,
     WrongSourceChainId
@@ -181,6 +183,38 @@ contract L1InteropHandlerTest is Test {
         handler.verifyBundle(bundle, proof);
         bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
         assertTrue(handler.bundleStatus(bundleHash) == BundleStatus.Verified, "bundle must verify while paused");
+    }
+
+    /// @notice Verification checks each call's header as execution does, so a bundle this release can never
+    /// execute cannot be verified and unbundled either. The mock root accepts the proof, so the header is the
+    /// only thing wrong with the bundle.
+    function test_VerifyBundle_RevertWhen_UnsupportedCallVersion() public {
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundle(
+            address(recipient),
+            0,
+            _ethAssetId(),
+            hex""
+        );
+        InteropBundle memory interopBundle = abi.decode(bundle, (InteropBundle));
+        interopBundle.calls[0].version = bytes1(0xff);
+
+        vm.expectRevert(InvalidInteropCallVersion.selector);
+        handler.verifyBundle(abi.encode(interopBundle), proof);
+    }
+
+    /// @notice Verification rejects a shadow-account call, which this release cannot execute.
+    function test_VerifyBundle_RevertWhen_ShadowAccountCall() public {
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundle(
+            address(recipient),
+            0,
+            _ethAssetId(),
+            hex""
+        );
+        InteropBundle memory interopBundle = abi.decode(bundle, (InteropBundle));
+        interopBundle.calls[0].shadowAccount = true;
+
+        vm.expectRevert(ShadowAccountNotSupported.selector);
+        handler.verifyBundle(abi.encode(interopBundle), proof);
     }
 
     /*//////////////////////////////////////////////////////////////
