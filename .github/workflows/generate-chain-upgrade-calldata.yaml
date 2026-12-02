@@ -28,7 +28,7 @@ on:
         type: string
         default: "0x0000000000000000000000000000000000000000"
       acknowledge_unrecommended_noda:
-        description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already past v33, any DA setup this upgrade leaves unchanged (needs a protocol-ops image that has the flag)"
+        description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already at or past v33, any DA setup this upgrade leaves unchanged (needs a protocol-ops image that has the flag)"
         required: false
         type: boolean
         default: false
