@@ -1434,6 +1434,8 @@ ChainConfigFacet
 |----------+------------------------------------------+------------|
 | Error    | NotCompatibleWithPriorityMode()          | 0x7fdf8632 |
 |----------+------------------------------------------+------------|
+| Error    | NotSettlementLayer()                     | 0xd0266e26 |
+|----------+------------------------------------------+------------|
 | Error    | OnlyNormalMode()                         | 0x9d7bb13f |
 |----------+------------------------------------------+------------|
 | Error    | PubdataContentLockedForPermanentRollup() | 0xd95d4d82 |
