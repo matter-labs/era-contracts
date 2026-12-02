@@ -1170,7 +1170,13 @@ async fn governance_execution(
         StagesSource::Nothing => None,
     };
     if let (Some(source), true) = (&source, checked) {
-        verifier_only_check::check_execution_matches(source, ecosystem_toml)?;
+        let executor = verifier_only_check::stages_executor(
+            rpc_url,
+            env_cfg.bridgehub(),
+            env_cfg.governance_kind(),
+        )
+        .await?;
+        verifier_only_check::check_execution_matches(source, ecosystem_toml, executor)?;
     }
     Ok(source)
 }
@@ -1315,6 +1321,23 @@ async fn write_governance_operations(
         return Ok(None);
     };
     logger::step("execution runbook ([governance_operations])");
+    let governance =
+        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
+    let onchain_owner =
+        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
+    write_operations_table(env_cfg, governance, onchain_owner, operations, output_dir).map(Some)
+}
+
+/// Write `operations`, a `[governance_operations]` table, as the transactions `onchain_owner`
+/// sends to `governance` (see [`write_operations_execution`]). Refuses a table whose
+/// `governance_owner` is someone else.
+fn write_operations_table(
+    env_cfg: &EnvConfig,
+    governance: Address,
+    onchain_owner: Address,
+    operations: &toml::Table,
+    output_dir: &Path,
+) -> anyhow::Result<PathBuf> {
     let field = |key: &str| -> anyhow::Result<&str> {
         operations
             .get(key)
@@ -1326,13 +1349,9 @@ async fn write_governance_operations(
         .and_then(|v| v.as_integer())
         .and_then(|delay| u64::try_from(delay).ok())
         .context("governance_operations.delay missing")?;
-    let governance =
-        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
     let owner: Address = field("governance_owner")?
         .parse()
         .context("governance_owner")?;
-    let onchain_owner =
-        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
     anyhow::ensure!(
         owner == onchain_owner,
         "governance_operations.governance_owner {owner:#x} is not Governance({governance:#x}).owner() {onchain_owner:#x}"
@@ -1358,7 +1377,6 @@ async fn write_governance_operations(
         U256::from(delay),
         output_dir,
     )
-    .map(Some)
 }
 
 /// On a legacy-`Governance` env, write the stages of a `prepare-all` upgrade's
@@ -2205,6 +2223,43 @@ mod tests {
         let waits: Vec<_> = runbook.txs.iter().map(|tx| tx.time_increase).collect();
         let wait = Some(259_200);
         assert_eq!(waits, [None, wait, None, wait, None, wait]);
+    }
+
+    /// A `[governance_operations]` table's `delay` is waited out before each `execute`, and a
+    /// table written for another `Governance` owner is refused.
+    #[test]
+    fn governance_operations_wait_out_their_delay() {
+        let output = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../l1-contracts/upgrade-envs/v0.33.2-verifier/output/zksync-os-mainnet");
+        let ecosystem: toml::Table =
+            toml::from_str(&fs::read_to_string(output.join("ecosystem.toml")).unwrap()).unwrap();
+        let mut operations = ecosystem["governance_operations"]
+            .as_table()
+            .unwrap()
+            .clone();
+        operations.insert("delay".to_string(), toml::Value::Integer(259_200));
+        let owner: Address = operations["governance_owner"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let env_cfg = EnvConfig::load("zksync-os-mainnet").unwrap();
+        let governance = Address::repeat_byte(1);
+        let dir = tempfile::tempdir().unwrap();
+
+        let path =
+            write_operations_table(&env_cfg, governance, owner, &operations, dir.path()).unwrap();
+        let txs: Vec<serde_json::Value> =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let waits: Vec<_> = txs.iter().map(|tx| tx["timeIncrease"].as_u64()).collect();
+        let wait = Some(259_200);
+        assert_eq!(waits, [None, wait, None, wait, None, wait]);
+
+        let other = Address::repeat_byte(2);
+        let err = write_operations_table(&env_cfg, governance, other, &operations, dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is not Governance"), "{err}");
     }
 
     #[test]

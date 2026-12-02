@@ -24,15 +24,17 @@ use alloy::network::TransactionBuilder;
 use alloy::primitives::{Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
-use alloy::sol_types::SolCall;
+use alloy::sol_types::{SolCall, SolValue};
 use anyhow::Context;
 
 use crate::common::anvil::set_balance;
-use crate::common::env_config::EnvConfig;
+use crate::common::env_config::{EnvConfig, GovernanceKind};
 use crate::common::ethereum::get_provider;
+use crate::common::execution_runbook;
 use crate::common::governance_calls::{
     decode_calls, GovernanceCall, ILegacyGovernance, GOVERNANCE_STAGES,
 };
+use crate::common::l1_contracts;
 use crate::common::logger;
 use crate::common::tx_origin;
 
@@ -95,15 +97,22 @@ alloy::sol! {
         function getTotalBatchesExecuted() external view returns (uint256);
     }
 
+    #[sol(rpc)]
+    interface IVerifierOnlyUpgradeHandler {
+        function emergencyUpgradeBoard() external view returns (address);
+    }
+
     /// How a ProtocolUpgradeHandler env executes the governance stages by hand; a legacy
     /// `Governance` env sends `ILegacyGovernance.execute`.
+    #[sol(rpc)]
     interface IEmergencyUpgradeBoard {
         struct Call {
             address target;
             uint256 value;
             bytes data;
         }
-        /// Once per stage.
+        /// Once per stage. The guardians' and the security council's signatures are each
+        /// `abi.encode(address[] signers, bytes[] signatures)`.
         function executeEmergencyUpgrade(
             Call[] calldata _calls,
             bytes32 _salt,
@@ -111,6 +120,12 @@ alloy::sol! {
             bytes calldata _securityCouncilSignatures,
             bytes calldata _zkFoundationSignatures
         ) external;
+        function ZK_FOUNDATION_SAFE() external view returns (address);
+    }
+
+    /// A member Safe of the Emergency Upgrade Board, approved on by its owner.
+    interface IVerifierOnlySafe {
+        function approveHash(bytes32 _hashToApprove) external;
     }
 }
 
@@ -731,14 +746,64 @@ fn bundle_tx(dir: &Path, step: &str) -> anyhow::Result<(Address, Bytes, Option<A
     Ok((to, data, asserter))
 }
 
-/// The transactions whoever executes sends by hand (`source`: a list of transactions, or an object
-/// with a `transactions` list) carry exactly stages 0-2 of `[governance_calls]`, in order: the
-/// `Governance.execute` operations, or the emergency proposal's calls.
-pub fn check_execution_matches(source: &Path, ecosystem_toml: &Path) -> anyhow::Result<()> {
+/// Where the governance stages' transactions go, read from L1 by [`stages_executor`].
+#[derive(Clone, Copy, Debug)]
+pub enum StagesExecutor {
+    /// The legacy `Governance`, sent `scheduleTransparent` then `execute` per stage by its owner.
+    Governance { governance: Address, owner: Address },
+    /// The ProtocolUpgradeHandler's Emergency Upgrade Board, sent `executeEmergencyUpgrade` per
+    /// stage after the member Safes' `approveHash` txs.
+    EmergencyBoard {
+        board: Address,
+        zk_foundation_safe: Address,
+    },
+}
+
+/// The [`StagesExecutor`] of the ecosystem whose Bridgehub is `bridgehub`, by its owner.
+pub async fn stages_executor(
+    rpc_url: &str,
+    bridgehub: Address,
+    kind: GovernanceKind,
+) -> anyhow::Result<StagesExecutor> {
+    let owner = l1_contracts::resolve_governance(rpc_url, bridgehub).await?;
+    Ok(match kind {
+        GovernanceKind::Legacy => StagesExecutor::Governance {
+            governance: owner,
+            owner: l1_contracts::resolve_governance_owner(rpc_url, bridgehub).await?,
+        },
+        GovernanceKind::Puh => {
+            let provider = get_provider(rpc_url)?;
+            let board = IVerifierOnlyUpgradeHandler::new(owner, provider.clone())
+                .emergencyUpgradeBoard()
+                .call()
+                .await
+                .with_context(|| format!("emergencyUpgradeBoard() on {owner}"))?;
+            let zk_foundation_safe = IEmergencyUpgradeBoard::new(board, provider)
+                .ZK_FOUNDATION_SAFE()
+                .call()
+                .await
+                .with_context(|| format!("ZK_FOUNDATION_SAFE() on {board}"))?;
+            StagesExecutor::EmergencyBoard {
+                board,
+                zk_foundation_safe,
+            }
+        }
+    })
+}
+
+/// The transactions whoever executes sends by hand (`source`, as `execution_runbook::load_txs`
+/// reads it) do exactly stages 0-2 of `[governance_calls]` through `executor`, and nothing else:
+/// one `Governance` operation (scheduled, then executed) or one emergency proposal (after one
+/// `approveHash` on each Safe that signs it) per stage, in order, sending no value.
+pub fn check_execution_matches(
+    source: &Path,
+    ecosystem_toml: &Path,
+    executor: StagesExecutor,
+) -> anyhow::Result<()> {
     let ecosystem = read_toml(ecosystem_toml)?;
     let mut expected = Vec::new();
     for stage in 0..GOVERNANCE_STAGES {
-        expected.extend(
+        expected.push(
             decode_calls(string(
                 &ecosystem,
                 &format!("governance_calls.stage{stage}_calls"),
@@ -746,42 +811,93 @@ pub fn check_execution_matches(source: &Path, ecosystem_toml: &Path) -> anyhow::
             .with_context(|| format!("governance_calls.stage{stage}_calls"))?,
         );
     }
-    let json: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(source).with_context(|| format!("read {}", source.display()))?,
-    )
-    .with_context(|| format!("parse {}", source.display()))?;
-    let txs = json
-        .as_array()
-        .or_else(|| json["transactions"].as_array())
-        .with_context(|| format!("{}: no transactions", source.display()))?;
-    let mut executed = Vec::new();
-    let mut executions = 0;
-    for tx in txs {
-        let data = hex_bytes(tx["data"].as_str().unwrap_or_default())?;
-        let calls: Vec<GovernanceCall> =
-            if let Ok(call) = ILegacyGovernance::executeCall::abi_decode(&data) {
-                call._operation.calls.into_iter().map(Into::into).collect()
-            } else if let Ok(call) =
-                IEmergencyUpgradeBoard::executeEmergencyUpgradeCall::abi_decode(&data)
-            {
-                call._calls
-                    .into_iter()
-                    .map(|c| GovernanceCall {
-                        target: c.target,
-                        value: c.value,
-                        data: c.data.to_vec(),
-                    })
-                    .collect()
-            } else {
-                continue;
-            };
-        executions += 1;
-        executed.extend(calls);
+    let mut executed: Vec<Vec<GovernanceCall>> = Vec::new();
+    // Legacy: the operation scheduled and not yet executed. Board: the Safes approved on since
+    // the last proposal.
+    let mut scheduled = None;
+    let mut approved = Vec::new();
+    for (i, tx) in execution_runbook::load_txs(source)?.into_iter().enumerate() {
+        let what = format!("{} tx {}", source.display(), i + 1);
+        let (from, to, data) = (tx.from, tx.to, tx.data);
+        anyhow::ensure!(tx.value.is_zero(), "{what} sends value {}", tx.value);
+        match executor {
+            StagesExecutor::Governance { governance, owner } => {
+                anyhow::ensure!(
+                    from == owner && to == governance,
+                    "{what} goes from {from} to {to}, not from the owner {owner} to the Governance {governance}"
+                );
+                if let Ok(call) = ILegacyGovernance::scheduleTransparentCall::abi_decode(&data) {
+                    anyhow::ensure!(
+                        scheduled.is_none(),
+                        "{what} schedules an operation before the one scheduled last is executed"
+                    );
+                    scheduled = Some(call._operation.abi_encode());
+                } else if let Ok(call) = ILegacyGovernance::executeCall::abi_decode(&data) {
+                    anyhow::ensure!(
+                        scheduled.take() == Some(call._operation.abi_encode()),
+                        "{what} executes an operation other than the one scheduled before it"
+                    );
+                    executed.push(call._operation.calls.into_iter().map(Into::into).collect());
+                } else {
+                    anyhow::bail!("{what} is neither Governance.scheduleTransparent nor execute");
+                }
+            }
+            StagesExecutor::EmergencyBoard {
+                board,
+                zk_foundation_safe,
+            } => {
+                if let Ok(call) =
+                    IEmergencyUpgradeBoard::executeEmergencyUpgradeCall::abi_decode(&data)
+                {
+                    anyhow::ensure!(
+                        to == board,
+                        "{what} executes on {to}, not the board {board}"
+                    );
+                    let mut signers = vec![zk_foundation_safe];
+                    for signatures in [&call._guardiansSignatures, &call._securityCouncilSignatures]
+                    {
+                        let (members, _) =
+                            <(Vec<Address>, Vec<Bytes>)>::abi_decode_params(signatures)
+                                .with_context(|| format!("{what}: the signatures"))?;
+                        signers.extend(members);
+                    }
+                    // One approval per signature, so the replay proves each approved hash.
+                    signers.sort();
+                    approved.sort();
+                    anyhow::ensure!(
+                        approved == signers,
+                        "{what}: the approveHash txs before it go to {approved:?}, not once to each of its signers {signers:?}"
+                    );
+                    approved.clear();
+                    executed.push(
+                        call._calls
+                            .into_iter()
+                            .map(|c| GovernanceCall {
+                                target: c.target,
+                                value: c.value,
+                                data: c.data.to_vec(),
+                            })
+                            .collect(),
+                    );
+                } else if IVerifierOnlySafe::approveHashCall::abi_decode(&data).is_ok() {
+                    approved.push(to);
+                } else {
+                    anyhow::bail!("{what} is neither approveHash nor executeEmergencyUpgrade");
+                }
+            }
+        }
     }
     anyhow::ensure!(
-        executions > 0,
-        "{} executes nothing: no Governance.execute or executeEmergencyUpgrade transaction",
+        scheduled.is_none() && approved.is_empty(),
+        "{} ends before its last stage is executed",
         source.display()
+    );
+    anyhow::ensure!(
+        executed.len() == expected.len(),
+        "{} executes {} stage(s), not {}",
+        source.display(),
+        executed.len(),
+        expected.len()
     );
     let key = |calls: &[GovernanceCall]| -> Vec<(Address, U256, Vec<u8>)> {
         calls
@@ -789,17 +905,19 @@ pub fn check_execution_matches(source: &Path, ecosystem_toml: &Path) -> anyhow::
             .map(|c| (c.target, c.value, c.data.clone()))
             .collect()
     };
-    anyhow::ensure!(
-        key(&executed) == key(&expected),
-        "{} executes {} call(s) that differ from the {} of [governance_calls] stages 0-2",
-        source.display(),
-        executed.len(),
-        expected.len()
-    );
+    for (stage, (executed, expected)) in executed.iter().zip(&expected).enumerate() {
+        anyhow::ensure!(
+            key(executed) == key(expected),
+            "{} executes {} call(s) in stage {stage}, not the {} of [governance_calls] stage{stage}_calls",
+            source.display(),
+            executed.len(),
+            expected.len()
+        );
+    }
     logger::success(format!(
-        "{} executes exactly [governance_calls] stages 0-2 ({} calls)",
+        "{} executes exactly [governance_calls] stages 0-2 ({} calls) through {executor:?}",
         source.display(),
-        expected.len()
+        expected.iter().map(Vec::len).sum::<usize>()
     ));
     Ok(())
 }
@@ -937,8 +1055,16 @@ mod tests {
         path
     }
 
+    fn hex(data: impl AsRef<[u8]>) -> String {
+        format!("0x{}", alloy::hex::encode(data))
+    }
+
+    fn tx(from: Address, to: Address, data: impl AsRef<[u8]>) -> serde_json::Value {
+        serde_json::json!({"from": from.to_string(), "to": to.to_string(), "data": hex(data)})
+    }
+
     #[test]
-    fn execution_must_carry_exactly_the_governance_calls() {
+    fn execution_must_do_exactly_the_governance_stages() {
         let dir = tempfile::tempdir().unwrap();
         let stages = [
             vec![call(1, b"a")],
@@ -947,68 +1073,312 @@ mod tests {
         ];
         let ecosystem = fixture(dir.path(), &stages);
         let all: Vec<_> = stages.iter().flatten().cloned().collect();
+        let check = |name: &str, json: serde_json::Value, executor| {
+            check_execution_matches(&write_json(dir.path(), name, json), &ecosystem, executor)
+        };
+        let simulator = |transactions: &[serde_json::Value]| -> serde_json::Value {
+            transactions
+                .iter()
+                .map(|tx| {
+                    let mut tx = tx.clone();
+                    tx["description"] = "tx".into();
+                    tx["network"] = "mainnet".into();
+                    tx
+                })
+                .collect()
+        };
 
-        // A ProtocolUpgradeHandler env: an emergency proposal per stage, each after approveHash txs.
+        // A ProtocolUpgradeHandler env: per stage, approveHash on each Safe that signs the
+        // emergency proposal, then the proposal.
+        let (owner, board, zk_foundation_safe, guardian, council, handler) = (
+            Address::repeat_byte(1),
+            Address::repeat_byte(2),
+            Address::repeat_byte(3),
+            Address::repeat_byte(4),
+            Address::repeat_byte(5),
+            Address::repeat_byte(7),
+        );
+        let executor = StagesExecutor::EmergencyBoard {
+            board,
+            zk_foundation_safe,
+        };
+        let signed_by = |signer: Address| (vec![signer], vec![Bytes::new()]).abi_encode_params();
         let emergency = |calls: &[GovernanceCall]| {
-            format!(
-                "0x{}",
-                alloy::hex::encode(
-                    IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
-                        _calls: sol(calls),
-                        _salt: B256::ZERO,
-                        _guardiansSignatures: Bytes::new(),
-                        _securityCouncilSignatures: Bytes::new(),
-                        _zkFoundationSignatures: Bytes::new(),
-                    }
-                    .abi_encode()
-                )
+            IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
+                _calls: sol(calls),
+                _salt: B256::ZERO,
+                _guardiansSignatures: signed_by(guardian).into(),
+                _securityCouncilSignatures: signed_by(council).into(),
+                _zkFoundationSignatures: Bytes::new(),
+            }
+            .abi_encode()
+        };
+        let approve = |safe: Address| {
+            tx(
+                owner,
+                safe,
+                IVerifierOnlySafe::approveHashCall {
+                    _hashToApprove: B256::ZERO,
+                }
+                .abi_encode(),
             )
         };
-        let mut transactions = Vec::new();
-        for stage in &stages {
-            transactions.push(serde_json::json!({"data": "0x1234"}));
-            transactions.push(serde_json::json!({"data": emergency(stage)}));
-        }
-        let good = write_json(
-            dir.path(),
-            "board.json",
-            serde_json::json!({ "transactions": transactions }),
-        );
-        check_execution_matches(&good, &ecosystem).unwrap();
-        let bad = write_json(
-            dir.path(),
-            "board-bad.json",
-            serde_json::json!({"transactions": [{"data": emergency(&all[..2])}]}),
-        );
-        assert!(check_execution_matches(&bad, &ecosystem).is_err());
-        let altered = [call(1, b"x"), call(2, b"b"), call(3, b"c")];
-        let bad = write_json(
-            dir.path(),
-            "board-altered.json",
-            serde_json::json!({"transactions": [{"data": emergency(&altered)}]}),
-        );
-        assert!(check_execution_matches(&bad, &ecosystem).is_err());
-
-        // A Governance env: schedule + execute per stage.
-        let execute = |calls: &[GovernanceCall]| {
-            let calls = format!("0x{}", alloy::hex::encode(encode_calls(calls)));
-            let operation = stage_operation(&calls, B256::ZERO, 0, U256::ZERO).unwrap();
-            format!("0x{}", alloy::hex::encode(operation.execute))
+        let proposals = |proposals: &[&[GovernanceCall]]| -> Vec<serde_json::Value> {
+            proposals
+                .iter()
+                .flat_map(|calls| {
+                    [guardian, council, zk_foundation_safe]
+                        .map(approve)
+                        .into_iter()
+                        .chain([tx(owner, board, emergency(calls))])
+                })
+                .collect()
         };
-        let txs: Vec<_> = stages
-            .iter()
-            .flat_map(|calls| {
-                [
-                    serde_json::json!({"data": "0xabcdef"}),
-                    serde_json::json!({"data": execute(calls)}),
-                ]
+        let good = proposals(&[&stages[0], &stages[1], &stages[2]]);
+        let file = |transactions: &[serde_json::Value]| {
+            let transactions: Vec<_> = transactions
+                .iter()
+                .enumerate()
+                .map(|(i, tx)| {
+                    let mut tx = tx.clone();
+                    tx["step"] = (i + 1).into();
+                    tx["label"] = "tx".into();
+                    tx
+                })
+                .collect();
+            serde_json::json!({
+                "emergency_upgrade_board": board.to_string(),
+                "protocol_upgrade_handler": handler.to_string(),
+                "owner": owner.to_string(),
+                "transactions": transactions,
             })
-            .collect();
-        let governance = write_json(dir.path(), "gov.json", serde_json::Value::Array(txs));
-        check_execution_matches(&governance, &ecosystem).unwrap();
+        };
+        check("board.json", file(&good), executor).unwrap();
+        let altered = [call(1, b"x")];
+        for (case, transactions) in [
+            ("all stages in one proposal", proposals(&[&all, &[], &[]])),
+            ("a stage missing", proposals(&[&stages[0], &stages[1]])),
+            (
+                "an altered call",
+                proposals(&[&altered, &stages[1], &stages[2]]),
+            ),
+            (
+                "a payment",
+                [good.clone(), vec![tx(owner, guardian, [])]].concat(),
+            ),
+            (
+                "a Safe approved twice",
+                [vec![approve(zk_foundation_safe)], good.clone()].concat(),
+            ),
+            ("an approval missing", good[1..].to_vec()),
+        ] {
+            assert!(
+                check("board.json", file(&transactions), executor).is_err(),
+                "{case}"
+            );
+        }
+        let mut bad = good.clone();
+        bad[0]["to"] = owner.to_string().into();
+        assert!(
+            check("board.json", file(&bad), executor).is_err(),
+            "approved on a non-signer"
+        );
+        let mut bad = good.clone();
+        bad[0]["value"] = "1".into();
+        assert!(check("board.json", file(&bad), executor).is_err(), "value");
+        let mut bad = good.clone();
+        bad[3]["to"] = owner.to_string().into();
+        assert!(
+            check("board.json", file(&bad), executor).is_err(),
+            "executed elsewhere"
+        );
+        let mut bad = file(&good);
+        bad["emergency_upgrade_board"] = owner.to_string().into();
+        assert!(check("board.json", bad, executor).is_err(), "another board");
+        let mut bad = file(&good);
+        bad["bundles"] = serde_json::json!(["bundle.json"]);
+        assert!(check("board.json", bad, executor).is_err(), "bundles too");
+        assert!(
+            check(
+                "board.json",
+                serde_json::json!({"transactions": simulator(&good), "bundles": ["bundle.json"]}),
+                executor
+            )
+            .is_err(),
+            "a manifest"
+        );
+        check("board-list.json", simulator(&good), executor).unwrap();
+        assert!(
+            check(
+                "board-list.json",
+                simulator(&[good.clone(), vec![approve(guardian)]].concat()),
+                executor
+            )
+            .is_err(),
+            "an approval left over"
+        );
 
-        let nothing = write_json(dir.path(), "none.json", serde_json::json!([{"data": "0x"}]));
-        assert!(check_execution_matches(&nothing, &ecosystem).is_err());
+        // A Governance env: per stage, the operation scheduled, then executed, by the owner.
+        let governance = Address::repeat_byte(6);
+        let executor = StagesExecutor::Governance { governance, owner };
+        let operation = |calls: &[GovernanceCall], salt: B256, stage: usize| {
+            stage_operation(&hex(encode_calls(calls)), salt, stage as u64, U256::ZERO).unwrap()
+        };
+        let operations = |stages: &[&[GovernanceCall]]| -> Vec<serde_json::Value> {
+            stages
+                .iter()
+                .enumerate()
+                .flat_map(|(stage, calls)| {
+                    let operation = operation(calls, B256::ZERO, stage);
+                    [
+                        tx(owner, governance, operation.schedule),
+                        tx(owner, governance, operation.execute),
+                    ]
+                })
+                .collect()
+        };
+        let good = operations(&[&stages[0], &stages[1], &stages[2]]);
+        check("gov.json", simulator(&good), executor).unwrap();
+        let stray = tx(
+            owner,
+            governance,
+            operation(&altered, B256::ZERO, 0).schedule,
+        );
+        let resalted = tx(
+            owner,
+            governance,
+            operation(&stages[0], B256::repeat_byte(1), 0).execute,
+        );
+        for (case, transactions) in [
+            (
+                "another call",
+                [good.clone(), vec![tx(owner, governance, b"other")]].concat(),
+            ),
+            ("not scheduled", good[1..].to_vec()),
+            (
+                "a schedule overwritten",
+                [vec![stray.clone()], good.clone()].concat(),
+            ),
+            ("a schedule left over", [good.clone(), vec![stray]].concat()),
+            (
+                "another operation executed",
+                [vec![good[0].clone(), resalted], good[2..].to_vec()].concat(),
+            ),
+        ] {
+            assert!(
+                check("gov.json", simulator(&transactions), executor).is_err(),
+                "{case}"
+            );
+        }
+        let mut bad = good.clone();
+        bad.swap(1, 2);
+        assert!(
+            check("gov.json", simulator(&bad), executor).is_err(),
+            "out of order"
+        );
+        let mut bad = good.clone();
+        bad[1]["from"] = governance.to_string().into();
+        assert!(
+            check("gov.json", simulator(&bad), executor).is_err(),
+            "another sender"
+        );
+        let mut bad = good.clone();
+        bad[1]["to"] = owner.to_string().into();
+        assert!(
+            check("gov.json", simulator(&bad), executor).is_err(),
+            "executed elsewhere"
+        );
+        let mut bad = good.clone();
+        bad[0]["value"] = "1".into();
+        assert!(
+            check("gov.json", simulator(&bad), executor).is_err(),
+            "value"
+        );
+        let bad = operations(&[&all, &[], &[]]);
+        assert!(
+            check("gov.json", simulator(&bad), executor).is_err(),
+            "one operation"
+        );
+        assert!(
+            check(
+                "board.json",
+                file(&proposals(&[&stages[0], &stages[1], &stages[2]])),
+                executor
+            )
+            .is_err(),
+            "a board file"
+        );
+    }
+
+    /// The committed runbooks of v0.33.2: testnet's emergency proposals, zksync-os-mainnet's
+    /// Governance operations, each checked against its own executor and broken as a reviewer did.
+    #[test]
+    fn committed_executions_do_exactly_their_stages() {
+        let output = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../l1-contracts/upgrade-envs/v0.33.2-verifier/output");
+        let dir = tempfile::tempdir().unwrap();
+        let read = |env: &str| -> serde_json::Value {
+            serde_json::from_str(
+                &fs::read_to_string(output.join(env).join("execution.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        let check = |env: &str, json: serde_json::Value, executor| {
+            check_execution_matches(
+                &write_json(dir.path(), "execution.json", json),
+                &output.join(env).join("ecosystem.toml"),
+                executor,
+            )
+        };
+        let eoa = Address::repeat_byte(1).to_string();
+
+        let testnet = read("testnet");
+        let txs = testnet["transactions"].as_array().unwrap();
+        let address = |value: &serde_json::Value| value.as_str().unwrap().parse().unwrap();
+        let executor = StagesExecutor::EmergencyBoard {
+            board: address(&testnet["emergency_upgrade_board"]),
+            zk_foundation_safe: address(
+                &txs.iter()
+                    .find(|tx| tx["label"] == "STAGE 0 ZK_FOUNDATION")
+                    .unwrap()["to"],
+            ),
+        };
+        check("testnet", testnet.clone(), executor).unwrap();
+        let mut paid = testnet.clone();
+        let mut payment = txs[0].clone();
+        payment["to"] = eoa.clone().into();
+        payment["data"] = "0x".into();
+        payment["value"] = "1".into();
+        paid["transactions"].as_array_mut().unwrap().push(payment);
+        assert!(check("testnet", paid, executor).is_err(), "a payment");
+        let mut redirected = testnet.clone();
+        redirected["emergency_upgrade_board"] = eoa.clone().into();
+        for tx in redirected["transactions"].as_array_mut().unwrap() {
+            if tx["label"].as_str().unwrap().ends_with("EXECUTE") {
+                tx["to"] = eoa.clone().into();
+            }
+        }
+        assert!(
+            check("testnet", redirected, executor).is_err(),
+            "executed elsewhere"
+        );
+
+        let mainnet = read("zksync-os-mainnet");
+        let executor = StagesExecutor::Governance {
+            governance: address(&mainnet[0]["to"]),
+            owner: address(&mainnet[0]["from"]),
+        };
+        check("zksync-os-mainnet", mainnet.clone(), executor).unwrap();
+        let mut paid = mainnet.clone();
+        let mut payment = mainnet[0].clone();
+        payment["to"] = eoa.into();
+        payment["data"] = "0x".into();
+        payment["value"] = "1".into();
+        paid.as_array_mut().unwrap().push(payment);
+        assert!(
+            check("zksync-os-mainnet", paid, executor).is_err(),
+            "a payment"
+        );
     }
 
     #[test]

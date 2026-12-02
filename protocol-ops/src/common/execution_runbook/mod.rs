@@ -33,7 +33,7 @@ use anyhow::Context;
 use crate::common::env_config::{EnvConfig, OwnableProxyKind};
 
 pub use check::{check_on_fork, check_parts_on_fork, set_deadline_waits};
-pub use load::{default_runbook_path, load, LoadOptions, SIM_INPUTS_DIR};
+pub use load::{default_runbook_path, load, load_txs, LoadOptions, SIM_INPUTS_DIR};
 pub use render::{render, render_parts};
 
 /// File name of the runbook, written next to the upgrade's outputs.
