@@ -280,6 +280,11 @@
         "name": "_chainAddress",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "_expectedChanges",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       }
     ],
     "outputs": [],

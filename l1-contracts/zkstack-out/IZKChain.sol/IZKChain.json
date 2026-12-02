@@ -21,6 +21,11 @@
         "name": "_chainAddress",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "_expectedChanges",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       }
     ],
     "outputs": [],
@@ -1644,41 +1649,9 @@
     "name": "validateChainConfigUpdate",
     "inputs": [
       {
-        "name": "_update",
-        "type": "tuple",
-        "internalType": "struct ChainConfigUpdate",
-        "components": [
-          {
-            "name": "l1DAValidator",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "l2DACommitmentScheme",
-            "type": "uint8",
-            "internalType": "enum L2DACommitmentScheme"
-          },
-          {
-            "name": "pubdataContent",
-            "type": "uint8",
-            "internalType": "enum PubdataContent"
-          },
-          {
-            "name": "maxTxGasLimit",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "l1TxFilteringEnabled",
-            "type": "bool",
-            "internalType": "bool"
-          },
-          {
-            "name": "largeContractsEnabled",
-            "type": "bool",
-            "internalType": "bool"
-          }
-        ]
+        "name": "_changes",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       }
     ],
     "outputs": [],
@@ -1802,42 +1775,10 @@
     "name": "ChainConfigUpdateApplied",
     "inputs": [
       {
-        "name": "update",
-        "type": "tuple",
+        "name": "changes",
+        "type": "bytes[]",
         "indexed": false,
-        "internalType": "struct ChainConfigUpdate",
-        "components": [
-          {
-            "name": "l1DAValidator",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "l2DACommitmentScheme",
-            "type": "uint8",
-            "internalType": "enum L2DACommitmentScheme"
-          },
-          {
-            "name": "pubdataContent",
-            "type": "uint8",
-            "internalType": "enum PubdataContent"
-          },
-          {
-            "name": "maxTxGasLimit",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "l1TxFilteringEnabled",
-            "type": "bool",
-            "internalType": "bool"
-          },
-          {
-            "name": "largeContractsEnabled",
-            "type": "bool",
-            "internalType": "bool"
-          }
-        ]
+        "internalType": "bytes[]"
       }
     ],
     "anonymous": false
