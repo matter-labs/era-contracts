@@ -1100,7 +1100,8 @@ async fn write_execution_runbook(
 }
 
 /// The `output/<env>/` entries a `rehearse-upgrade` run (and the generate workflow's simulator
-/// step after it) writes.
+/// step after it) writes, and `transaction-simulator.json`, the scenario runs wrote before the
+/// dated `simulator/` ones.
 fn pipeline_outputs(descriptor: &UpgradeDescriptor) -> Vec<&str> {
     let mut names = vec![
         "ecosystem.toml",

@@ -29,7 +29,7 @@ test("verification-only mode cannot load signing keys, broadcast, or overwrite r
   assert.doesNotMatch(network.run, /DEPLOYER_PK|PRIVATE_KEY|upgrade-broadcast/);
 });
 
-function runVerification(log, key = "test-placeholder") {
+function runVerification(log, key = "test-placeholder", env = {}) {
   const directory = mkdtempSync(join(tmpdir(), "verify-only-test-"));
   try {
     if (log !== null) writeFileSync(join(directory, "extra-verification-logs.txt"), log);
@@ -49,7 +49,7 @@ function runVerification(log, key = "test-placeholder") {
     const result = spawnSync("bash", ["-c", mock + verification.run], {
       encoding: "utf8",
       cwd: join(directory, "l1-contracts"),
-      env: { ...process.env, ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory },
+      env: { ...process.env, ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory, ...env },
     });
     const calls = join(directory, "calls");
     return { ...result, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
@@ -103,6 +103,15 @@ test("missing key, missing log, and empty verification list fail closed", () => 
   ]) {
     assert.equal(runVerification(log, key).status, 1);
   }
+});
+
+test("only a forge-script bundle may come without a verification log", () => {
+  for (const kind of ["verifier-only", "prepare-all", ""]) {
+    assert.equal(runVerification(null, "test-placeholder", { UPGRADE_KIND: kind }).status, 1, kind);
+  }
+  const result = runVerification(null, "test-placeholder", { UPGRADE_KIND: "forge-script" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, []);
 });
 
 test("the deployer key never reaches $GITHUB_ENV, and only the select and broadcast steps read it", () => {

@@ -517,10 +517,9 @@ jobs:
           fi
           LOG="$DEPLOY_BUNDLE_DIR/extra-verification-logs.txt"
           if [ ! -f "$LOG" ]; then
-            case "${UPGRADE_KIND:-}" in
-              forge-script|verifier-only)
-                echo "The bundle logged no contract deployments to verify (${UPGRADE:-})."; exit 0 ;;
-            esac
+            if [ "${UPGRADE_KIND:-}" = "forge-script" ]; then
+              echo "The bundle logged no contract deployments to verify (${UPGRADE:-})."; exit 0
+            fi
             echo "::error::extra-verification-logs.txt not found"; exit 1
           fi
           # $ETHERSCAN_CHAIN was resolved from the bundle's l1.chain_id, not from
