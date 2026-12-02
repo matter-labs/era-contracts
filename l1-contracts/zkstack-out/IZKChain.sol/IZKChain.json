@@ -15,24 +15,6 @@
   },
   {
     "type": "function",
-    "name": "applyChainConfigUpdate",
-    "inputs": [
-      {
-        "name": "_chainAddress",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "_expectedChanges",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "baseTokenGasPriceMultiplierDenominator",
     "inputs": [],
     "outputs": [
@@ -1766,19 +1748,6 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "ChainConfigUpdateApplied",
-    "inputs": [
-      {
-        "name": "changes",
-        "type": "bytes[]",
-        "indexed": false,
-        "internalType": "bytes[]"
       }
     ],
     "anonymous": false
