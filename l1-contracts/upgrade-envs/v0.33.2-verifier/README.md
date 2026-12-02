@@ -135,8 +135,7 @@ protocol-ops/target/release/protocol_ops ecosystem replay-bundle \
 
 ## Transaction-simulator notes
 
-- The scenarios' `stage0/1/2` entries are sent by the CTM owner, impersonated, which is the shape the
-  simulator's era-contracts copy-paste check derives from `ecosystem.toml`.
+- The scenarios' `stage0/1/2` entries are sent by the CTM owner, impersonated.
 - The CREATE2 deployments are not in the scenarios: they are live on Sepolia, so the fork already has them.
 - The ecosystem scenario carries no generated test upgrade; its `test_upgrade_chain_zkos` entry is an inert
   `alreadyExecuted` placeholder pointing at the per-chain scenarios, which use `emulateAllBatchesExecutedFor`.

@@ -57,8 +57,7 @@ already verified.
 2. Governance: done. As the Governance owner, the six txs of `EXECUTE.md` (written by the generate run, not
    committed for this env):
    `stageN_schedule_calldata` then `stageN_execute_calldata` to the Governance for N = 0, 1, 2
-   (`[governance_operations]`; `yarn execute-governance-instant` in the transaction-simulator sends the same
-   transactions).
+   (`[governance_operations]`).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
    executes `chain-upgrades/<id>/01_*` (`setUpgradeTimestamp`), then `02_*` (the cut).
 
@@ -70,12 +69,7 @@ already verified.
 | deployed VK vs `zksync-os/latest.json` (asserted by the script)                      | `0xec24ed29…`, also on the live `0x5130E7D9…`                                                                                                                                                                                                                                                 |
 | `rehearse.sh stage` on a Sepolia fork (block 11854801), against the live deployments | `REHEARSAL PASSED`: CTM on v0.33.2 with the new verifier and stored cut, creation params unchanged, migrations unpaused; the committed chain bundles upgrade every chain idle at that block (2727, 2728, 27271), the others refuse with `NotAllBatchesExecuted`; chain 556 created on v0.33.2 |
 | per-chain cut bundles vs `[chain_upgrades.<id>].chain_admin_calldata`                | byte-identical, all six                                                                                                                                                                                                                                                                       |
-| transaction-simulator `yarn simulate --ci` on all seven scenarios, one fork          | `✅ All simulations succeed!` for each: the ecosystem file, then all six chains taking the timestamp and the cut                                                                                                                                                                              |
+| transaction-simulator run on all seven scenarios, one fork                           | `✅ All simulations succeed!` for each: the ecosystem file, then all six chains taking the timestamp and the cut                                                                                                                                                                              |
 
 `rehearse.sh` was this directory's rehearsal script when these checks ran; f4777d583 replaced it with
 `upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
-
-The simulator's era-contracts copy-paste check hardcodes stage's owner as the old ProtocolUpgradeHandler
-`0x8f086275…`, so registering these files in `era-contracts-provenance.json` also needs this ecosystem's
-Governance there. The transaction-simulator's copies (merged in its #374) are named `…-stage-…`, after the env's
-earlier name, and name the earlier test chain admin.
