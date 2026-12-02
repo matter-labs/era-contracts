@@ -152,9 +152,9 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
     /// @inheritdoc IServerNotifier
     function scheduledChainConfigUpdate(
         uint256 _chainId
-    ) external view returns (bytes[] memory changes, uint256 timestamp) {
+    ) external view returns (bytes32 changesHash, uint256 timestamp) {
         ScheduledChainConfigUpdate storage update = chainConfigUpdates[_chainId];
-        return (update.changes, update.timestamp);
+        return (update.changesHash, update.timestamp);
     }
 
     /// @inheritdoc IServerNotifier
@@ -173,14 +173,10 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         }
         IChainConfig(chainTypeManager.getZKChain(_chainId)).validateChainConfigUpdate(_changes);
 
-        delete chainConfigUpdates[_chainId];
-        ScheduledChainConfigUpdate storage update = chainConfigUpdates[_chainId];
-        // The legacy code generator cannot copy a nested calldata array to storage in one assignment.
-        uint256 length = _changes.length;
-        for (uint256 i = 0; i < length; ++i) {
-            update.changes.push(_changes[i]);
-        }
-        update.timestamp = _timestamp;
+        chainConfigUpdates[_chainId] = ScheduledChainConfigUpdate({
+            changesHash: keccak256(abi.encode(_changes)),
+            timestamp: _timestamp
+        });
         emit ChainConfigUpdateScheduled(_chainId, _changes, _timestamp);
     }
 
@@ -218,8 +214,7 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         if (block.timestamp < timestamp) {
             revert UpgradeTimestampNotReached(timestamp, block.timestamp);
         }
-        bytes[] memory scheduledChanges = chainConfigUpdates[chainId].changes;
-        bytes32 scheduledHash = keccak256(abi.encode(scheduledChanges));
+        bytes32 scheduledHash = chainConfigUpdates[chainId].changesHash;
         bytes32 expectedHash = keccak256(abi.encode(_expectedChanges));
         if (scheduledHash != expectedHash) {
             revert ChainConfigUpdateMismatch(expectedHash, scheduledHash);

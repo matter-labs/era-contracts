@@ -757,8 +757,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(otherAdmin);
         serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
 
-        (bytes[] memory pending, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(otherChainId);
-        assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(update)));
+        (bytes32 pendingHash, uint256 pendingTimestamp) = serverNotifier.scheduledChainConfigUpdate(otherChainId);
+        assertEq(pendingHash, keccak256(abi.encode(update)));
         assertEq(pendingTimestamp, timestamp);
         _assertNoPending();
     }
@@ -778,7 +778,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         _assertPending(update, timestamp);
     }
 
-    /// @dev Replacing a longer update with a shorter one leaves none of the longer one's changes in storage.
+    /// @dev Only the replacement takes effect, none of the replaced update's changes.
     function test_applyTheUpdateThatReplacedTheScheduledOne() public {
         _schedule(_changingUpdate(), block.timestamp + DELAY);
         Config memory expected = _currentConfig();
@@ -1138,13 +1138,15 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function _assertPending(bytes[] memory _changes, uint256 _timestamp) internal view {
-        (bytes[] memory pending, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
-        assertEq(keccak256(abi.encode(pending)), keccak256(abi.encode(_changes)));
+        (bytes32 changesHash, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
+        assertEq(changesHash, keccak256(abi.encode(_changes)));
         assertEq(timestamp, _timestamp);
     }
 
     function _assertNoPending() internal view {
-        _assertPending(new bytes[](0), 0);
+        (bytes32 changesHash, uint256 timestamp) = serverNotifier.scheduledChainConfigUpdate(chainId);
+        assertEq(changesHash, bytes32(0));
+        assertEq(timestamp, 0);
     }
 
     function _assertConfig(Config memory _config) internal view {

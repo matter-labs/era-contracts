@@ -165,16 +165,17 @@ directly.
    `ServerNotifier`, as it schedules a protocol upgrade ([upgrade-scheduling.md](./upgrade-scheduling.md)).
    Each change is an `IAdmin` setter call encoded with `abi.encodeCall`: the calldata of the setter
    of one field, with its new value. The update lists each field it sets once and
-   leaves the others as they are. The notifier keeps one update per chain, with
-   `ChainConfigUpdateScheduled`, and exposes it by `scheduledChainConfigUpdate(chainId)`.
-2. The node reads the scheduled update. The first batch it seals after `timestamp` runs under the
+   leaves the others as they are. The notifier keeps one update per chain: it publishes the changes
+   in `ChainConfigUpdateScheduled` and, as `Governance` does for operations, stores only their hash
+   and the timestamp, which `scheduledChainConfigUpdate(chainId)` returns.
+2. The node reads the scheduled changes from that event. The first batch it seals after `timestamp` runs under the
    new configuration, and the node holds committing that batch until the update is applied: the
    committer accepts it only under the new configuration hash.
 3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` calls
    `ValidatorTimelock.applyChainConfigUpdate(chain, changes)` once `timestamp` has passed, with the
    changes it read. The timelock forwards it to the chain type manager's `ServerNotifier`, which
-   reverts with `ChainConfigUpdateMismatch` if the scheduled update is not the one the caller passed,
-   removes it, calls each change on the chain in the order the update lists them and emits
+   reverts with `ChainConfigUpdateMismatch` unless the changes the caller passed hash to the scheduled
+   ones, removes the update, calls each change on the chain in the order the update lists them and emits
    `ChainConfigUpdateApplied`. The setters accept the notifier as they accept the chain admin and
    emit their usual events; a change that reverts reverts them all and leaves the update scheduled.
    The chain admin may call `applyChainConfigUpdate` on the notifier too; the chain type manager and
