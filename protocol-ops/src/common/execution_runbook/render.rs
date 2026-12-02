@@ -626,7 +626,8 @@ fn body(runbook: &Runbook, heading: &str) -> Vec<String> {
         if let Some(seconds) = tx.time_increase {
             bullets.push(format!(
                 "- **Before tx {}:** a replay advances time by {seconds} s here; on a real chain, \
-                 send it only once the deadline it checks has passed.",
+                 send it only once the delay it waits for (its operation's, or the deadline it \
+                 checks) has passed.",
                 i + 1
             ));
         }

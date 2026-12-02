@@ -8,8 +8,8 @@
 > workflow writes the dated `simulator/<date>-<upgrade>-<env>-1-ecosystem.json` scenario in place of
 > `transaction-simulator.json`, for every kind of upgrade. There `rehearse-upgrade` itself writes
 > `sim-inputs/` and `EXECUTE.md`, the runbook of everything sent by hand after the deployer's bundles,
-> so step 1b only emits the scenario. Outside Ethereum mainnet it also writes the governance stages'
-> transactions (`execution.json`), which the runbook ends with.
+> so step 1b only emits the scenario. It also writes the governance stages' transactions
+> (`execution.json`), which the runbook ends with, except on Ethereum mainnet's ProtocolUpgradeHandler.
 
 The v31 ecosystem upgrade is produced and shipped in **two steps**, each runnable
 locally and in CI:
@@ -121,7 +121,8 @@ legacy-Governance-owned ValidatorTimelock with governance pending. Expect those
 errors on an `adi` run until PUVT gains the matching gates; read the printed output
 rather than trusting the exit code. Note also that ADI's Governance has a real
 security council and a three-day `minDelay()`, so a ceremony replay needs the council
-impersonated or the delay advanced.
+impersonated or the delay advanced. `rehearse-upgrade` schedules each stage with that delay and
+advances the fork's clock by it before each `execute`.
 
 > **Already-deployed ecosystems.** Re-running the prepare against the chain tip
 > of an ecosystem whose v31 upgrade is already live reverts (the deployer no

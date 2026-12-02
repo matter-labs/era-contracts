@@ -55,6 +55,16 @@ pub struct GovernanceCall {
     pub data: Vec<u8>,
 }
 
+impl From<Call> for GovernanceCall {
+    fn from(call: Call) -> Self {
+        Self {
+            target: call.target,
+            value: call.value,
+            data: call.data.to_vec(),
+        }
+    }
+}
+
 /// `abi.encode(Call[])`.
 pub fn encode_calls(calls: &[GovernanceCall]) -> Vec<u8> {
     let sol_calls: Vec<Call> = calls
@@ -76,14 +86,7 @@ pub fn decode_calls(hex_str: &str) -> anyhow::Result<Vec<GovernanceCall>> {
     }
     let raw = hex::decode(trimmed).context("invalid governance calls hex")?;
     let sol_calls = <Vec<Call>>::abi_decode(&raw).context("Call[] ABI decode")?;
-    Ok(sol_calls
-        .into_iter()
-        .map(|c| GovernanceCall {
-            target: c.target,
-            value: c.value,
-            data: c.data.to_vec(),
-        })
-        .collect())
+    Ok(sol_calls.into_iter().map(GovernanceCall::from).collect())
 }
 
 /// Concatenated re-encoding of multiple `Call[]` hex strings, in the order
@@ -107,7 +110,7 @@ pub fn empty_calls_hex() -> String {
 pub struct GovernanceOperation {
     /// `Governance.hashOperation(op)`.
     pub id: B256,
-    /// `scheduleTransparent(op, 0)`.
+    /// `scheduleTransparent(op, delay)`.
     pub schedule: Vec<u8>,
     /// `execute(op)`.
     pub execute: Vec<u8>,
@@ -115,11 +118,13 @@ pub struct GovernanceOperation {
 
 /// Stage `stage`'s calls (`abi.encode(Call[])` hex) as the operation
 /// `ZKsyncOSVerifierOnlyUpgrade._serializeGovernanceOperations` builds: no predecessor, and a salt
-/// derived from the upgrade's CREATE2 salt and the stage, so no two stages share an id.
+/// derived from the upgrade's CREATE2 salt and the stage, so no two stages share an id. It is
+/// scheduled with `delay`, at least the `Governance`'s `minDelay()`.
 pub fn stage_operation(
     calls_hex: &str,
     create2_salt: B256,
     stage: u64,
+    delay: U256,
 ) -> anyhow::Result<GovernanceOperation> {
     let calls = decode_calls(calls_hex)?
         .into_iter()
@@ -146,7 +151,7 @@ pub fn stage_operation(
         id: keccak256(operation.abi_encode()),
         schedule: ILegacyGovernance::scheduleTransparentCall {
             _operation: operation.clone(),
-            _delay: U256::ZERO,
+            _delay: delay,
         }
         .abi_encode(),
         execute: ILegacyGovernance::executeCall {
@@ -186,7 +191,7 @@ mod tests {
             let calls = output["governance_calls"][&format!("stage{stage}_calls")]
                 .as_str()
                 .unwrap();
-            let operation = stage_operation(calls, create2_salt, stage).unwrap();
+            let operation = stage_operation(calls, create2_salt, stage, U256::ZERO).unwrap();
             assert_eq!(
                 operation,
                 GovernanceOperation {
@@ -197,5 +202,19 @@ mod tests {
                 "stage {stage}"
             );
         }
+    }
+
+    /// The delay goes into `scheduleTransparent` only: the operation, and so its id, stay the same.
+    #[test]
+    fn a_stage_operation_is_scheduled_with_its_delay() {
+        let calls = empty_calls_hex();
+        let delay = U256::from(259_200);
+        let delayed = stage_operation(&calls, B256::ZERO, 1, delay).unwrap();
+        let immediate = stage_operation(&calls, B256::ZERO, 1, U256::ZERO).unwrap();
+        let schedule =
+            ILegacyGovernance::scheduleTransparentCall::abi_decode(&delayed.schedule).unwrap();
+        assert_eq!(schedule._delay, delay);
+        assert_eq!(delayed.id, immediate.id);
+        assert_eq!(delayed.execute, immediate.execute);
     }
 }

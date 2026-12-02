@@ -20,7 +20,7 @@ const NETWORKS: [(u64, &str, &str); 2] = [
 
 /// Directory of committed Safe-bundle sim inputs under `output/<env>/`; a manifest inside it
 /// puts the runbook next to the directory, among the env's other outputs.
-const SIM_INPUTS_DIR: &str = "sim-inputs";
+pub const SIM_INPUTS_DIR: &str = "sim-inputs";
 const MANIFEST_FILE: &str = "manifest.json";
 
 /// What the caller knows beyond the list itself.

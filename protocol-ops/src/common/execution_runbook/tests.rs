@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use alloy::primitives::{address, keccak256, Address, Bytes, FixedBytes, U256};
 use alloy::sol_types::SolCall;
 
-use super::check::{deadline_timers, replayed_after_part};
+use super::check::{deadline_timers, replayed_after_part, wait_at_least};
 use super::load::relative_link;
 use super::*;
 use crate::common::calldata::{self as decode, protocol_version};
@@ -636,6 +636,30 @@ fn only_executed_deadline_checks_wait() {
     let out = default_runbook_path(&bundles).unwrap();
     let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
     assert_eq!(deadline_timers(&runbook), vec![(1, TIMER)]);
+}
+
+/// A deadline's wait never shortens a longer one the tx already has: its operation's delay.
+#[test]
+fn a_deadline_wait_keeps_a_longer_one() {
+    let tx = |time_increase| RunbookTx {
+        label: String::new(),
+        from: OWNER_A,
+        to: GOVERNANCE,
+        value: U256::ZERO,
+        data: Bytes::new(),
+        safe_file: None,
+        time_increase,
+    };
+    let mut txs = vec![
+        tx(None),
+        tx(None),
+        tx(Some(60)),
+        tx(Some(259_200)),
+        tx(None),
+    ];
+    wait_at_least(&mut txs, &[(0, 0), (1, 1200), (2, 1200), (3, 1200)]);
+    let waits: Vec<_> = txs.iter().map(|tx| tx.time_increase).collect();
+    assert_eq!(waits, [None, Some(1200), Some(1200), Some(259_200), None]);
 }
 
 // ─── transaction-simulator JSON ──────────────────────────────────────────────────

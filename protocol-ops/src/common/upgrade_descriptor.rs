@@ -10,7 +10,8 @@
 //!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
 //!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
 //!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks and its execution transactions are
-//!   built in (`commands::ecosystem::verifier_only_check`, [`governance_stages_execution`]).
+//!   built in (`commands::ecosystem::verifier_only_check`, [`governance_stages_execution`]), but
+//!   there are no execution transactions on Ethereum mainnet's ProtocolUpgradeHandler.
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
 //!   The upgrade supplies its own checks, since PUVT only knows the release's upgrade. An optional

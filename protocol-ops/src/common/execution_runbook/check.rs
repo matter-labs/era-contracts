@@ -12,7 +12,7 @@ use alloy::rpc::types::TransactionRequest;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 
-use super::{CheckFacts, Runbook};
+use super::{CheckFacts, Runbook, RunbookTx};
 use crate::common::anvil::{evm_increase_time_and_mine, evm_revert, evm_snapshot, set_balance};
 use crate::common::calldata::{self as decode, WrapperKind};
 use crate::common::ethereum::get_provider;
@@ -136,11 +136,12 @@ async fn check_part(
     Ok((nonces, eoa_senders))
 }
 
-/// Set the `time_increase` of each tx that runs a stage timer's `checkDeadline()` to that timer's
+/// Make each tx that runs a stage timer's `checkDeadline()` wait at least that timer's
 /// `INITIAL_DELAY()` at `rpc_url`: the least time between the stage that starts the timer and
-/// the tx. A zero delay needs no wait.
+/// the tx. A longer wait the tx already has (its operation's delay) stays.
 pub async fn set_deadline_waits(rpc_url: &str, runbook: &mut Runbook) -> anyhow::Result<()> {
     let provider = get_provider(rpc_url)?;
+    let mut waits = Vec::new();
     for (index, timer) in deadline_timers(runbook) {
         let delay = IGovernanceUpgradeTimer::new(timer, provider.clone())
             .INITIAL_DELAY()
@@ -148,11 +149,19 @@ pub async fn set_deadline_waits(rpc_url: &str, runbook: &mut Runbook) -> anyhow:
             .await
             .with_context(|| format!("GovernanceUpgradeTimer({timer:#x}).INITIAL_DELAY()"))?;
         let delay = u64::try_from(delay).context("INITIAL_DELAY does not fit in u64")?;
-        if delay > 0 {
-            runbook.txs[index].time_increase = Some(delay);
-        }
+        waits.push((index, delay));
     }
+    wait_at_least(&mut runbook.txs, &waits);
     Ok(())
+}
+
+/// Make tx `index` of `txs` wait at least `seconds` for each `(index, seconds)` of `waits`; a
+/// longer wait it already has stays, and no wait is set when both are zero.
+pub(super) fn wait_at_least(txs: &mut [RunbookTx], waits: &[(usize, u64)]) {
+    for &(index, seconds) in waits {
+        let tx = &mut txs[index];
+        tx.time_increase = Some(tx.time_increase.unwrap_or(0).max(seconds)).filter(|&s| s > 0);
+    }
 }
 
 /// The index of each tx that executes (not schedules) wrapped calls with a `checkDeadline()`, and

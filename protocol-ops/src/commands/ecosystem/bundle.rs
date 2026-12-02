@@ -16,8 +16,9 @@
 //!   It also writes `EXECUTE.md`, the runbook of the txs sent by hand after the deployer's,
 //!   checked on the same fork: a `prepare-all` upgrade's other signers' bundles (`sim-inputs/`),
 //!   then the governance stages. On a ProtocolUpgradeHandler env the stages come from the
-//!   upgrade's execution script (a `forge-script` upgrade's `[execution]`), on a
-//!   legacy-`Governance` env they are `Governance` operations.
+//!   upgrade's execution script (a `forge-script` upgrade's `[execution]`), except a
+//!   `prepare-all` upgrade's on Ethereum mainnet, which has none; on a legacy-`Governance` env
+//!   they are `Governance` operations.
 //! - `replay-bundle` (CONSUME): rehearse a packed bundle on a fresh fork, broadcast the
 //!   deployer's bundles for real, or only run PUVT against an already-upgraded chain.
 //! - `verify-bundle`: the integrity check on its own.
@@ -1025,7 +1026,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
                 Some(args.deployer_address),
             )
             .await?;
-            let sim_inputs = output_dir.join(SIM_INPUTS_DIR);
+            let sim_inputs = output_dir.join(execution_runbook::SIM_INPUTS_DIR);
             simulator::write_sim_inputs(&paths.manifest, &[args.deployer_address], &sim_inputs)?;
             Some(sim_inputs)
         }
@@ -1087,19 +1088,21 @@ enum StagesSource {
     Nothing,
 }
 
+/// Where [`governance_execution`] gets the stages' transactions from on `env_cfg`, and whether it
+/// checks them against the upgrade's `[governance_calls]`.
 fn stages_source(
     descriptor: &UpgradeDescriptor,
     upgrade: &str,
-    governance: GovernanceKind,
-    on_mainnet: bool,
-) -> anyhow::Result<StagesSource> {
+    env_cfg: &EnvConfig,
+) -> anyhow::Result<(StagesSource, bool)> {
     let execution = match descriptor {
         UpgradeDescriptor::PrepareAll | UpgradeDescriptor::VerifierOnly => {
             Some(governance_stages_execution(upgrade)?)
         }
         UpgradeDescriptor::ForgeScript(upgrade) => upgrade.execution.as_deref().cloned(),
     };
-    Ok(match (governance, execution) {
+    let on_mainnet = env_cfg.l1_network().ok() == Some(L1Network::Mainnet);
+    let source = match (env_cfg.governance_kind(), execution) {
         (GovernanceKind::Legacy, _) if matches!(descriptor, UpgradeDescriptor::PrepareAll) => {
             StagesSource::StageOperations
         }
@@ -1111,12 +1114,17 @@ fn stages_source(
         }
         (GovernanceKind::Puh, Some(execution)) => StagesSource::Script(execution),
         (GovernanceKind::Puh, None) => StagesSource::Nothing,
-    })
+    };
+    let checked = matches!(
+        descriptor,
+        UpgradeDescriptor::PrepareAll | UpgradeDescriptor::VerifierOnly
+    );
+    Ok((source, checked))
 }
 
 /// The transactions that execute the upgrade's governance stages, written to `output/<env>/`
-/// (and checked against its `[governance_calls]` for a `prepare-all` upgrade). `None` when the
-/// upgrade has none to send by hand.
+/// (and checked against its `[governance_calls]` for a `prepare-all` or verifier-only upgrade).
+/// `None` when the upgrade has none to send by hand.
 async fn governance_execution(
     descriptor: &UpgradeDescriptor,
     upgrade: &str,
@@ -1125,8 +1133,8 @@ async fn governance_execution(
     ecosystem_toml: &Path,
     output_dir: &Path,
 ) -> anyhow::Result<Option<PathBuf>> {
-    let on_mainnet = matches!(env_cfg.l1_network(), Ok(L1Network::Mainnet));
-    let source = match stages_source(descriptor, upgrade, env_cfg.governance_kind(), on_mainnet)? {
+    let (source, checked) = stages_source(descriptor, upgrade, env_cfg)?;
+    let source = match source {
         StagesSource::StageOperations => {
             Some(write_stage_operations(env_cfg, rpc_url, ecosystem_toml, output_dir).await?)
         }
@@ -1161,9 +1169,7 @@ async fn governance_execution(
         }
         StagesSource::Nothing => None,
     };
-    if let (Some(source), UpgradeDescriptor::PrepareAll | UpgradeDescriptor::VerifierOnly) =
-        (&source, descriptor)
-    {
+    if let (Some(source), true) = (&source, checked) {
         verifier_only_check::check_execution_matches(source, ecosystem_toml)?;
     }
     Ok(source)
@@ -1254,7 +1260,7 @@ fn pipeline_outputs(descriptor: &UpgradeDescriptor) -> Vec<&str> {
         "gw-verification-logs.txt",
         execution_runbook::RUNBOOK_FILE,
         GOVERNANCE_OPERATIONS_EXECUTION,
-        SIM_INPUTS_DIR,
+        execution_runbook::SIM_INPUTS_DIR,
         "transaction-simulator.json",
     ];
     if let UpgradeDescriptor::ForgeScript(ForgeScriptUpgrade {
@@ -1269,8 +1275,6 @@ fn pipeline_outputs(descriptor: &UpgradeDescriptor) -> Vec<&str> {
 
 /// `output/<env>/` file the transactions of a legacy-`Governance` env are written to.
 const GOVERNANCE_OPERATIONS_EXECUTION: &str = "execution.json";
-/// `output/<env>/` directory of a `prepare-all` upgrade's other signers' bundles.
-const SIM_INPUTS_DIR: &str = "sim-inputs";
 /// `EXECUTE.md`'s part titles, when it has both parts.
 const OTHER_SIGNERS_TITLE: &str = "Bundles of the signers other than the deployer";
 const STAGES_TITLE: &str = "Governance stages 0 to 2";
@@ -1284,6 +1288,9 @@ struct ExecutionTx {
     to: String,
     data: String,
     value: &'static str,
+    /// Seconds to wait before sending it.
+    #[serde(rename = "timeIncrease", skip_serializing_if = "Option::is_none")]
+    time_increase: Option<u64>,
 }
 
 /// On a legacy-`Governance` env, write the `[governance_operations]` of the upgrade's
@@ -1314,11 +1321,11 @@ async fn write_governance_operations(
             .and_then(|v| v.as_str())
             .with_context(|| format!("governance_operations.{key} missing"))
     };
-    let delay = operations.get("delay").and_then(|v| v.as_integer());
-    anyhow::ensure!(
-        delay == Some(0),
-        "governance_operations.delay is {delay:?}: a Governance delay needs a wait between schedule and execute"
-    );
+    let delay = operations
+        .get("delay")
+        .and_then(|v| v.as_integer())
+        .and_then(|delay| u64::try_from(delay).ok())
+        .context("governance_operations.delay missing")?;
     let governance =
         crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
     let owner: Address = field("governance_owner")?
@@ -1343,12 +1350,20 @@ async fn write_governance_operations(
             execute: hex_field(format!("stage{stage}_execute_calldata"))?,
         });
     }
-    write_operations_execution(env_cfg, governance, owner, &operations, output_dir).map(Some)
+    write_operations_execution(
+        env_cfg,
+        governance,
+        owner,
+        &operations,
+        U256::from(delay),
+        output_dir,
+    )
+    .map(Some)
 }
 
 /// On a legacy-`Governance` env, write the stages of a `prepare-all` upgrade's
-/// `[governance_calls]` as the `Governance` operations its owner sends (one per stage, see
-/// [`governance_calls::stage_operation`]), to `output/<env>/execution.json`.
+/// `[governance_calls]` as the `Governance` operations its owner sends, scheduled with the
+/// `Governance`'s `minDelay()`, to `output/<env>/execution.json`.
 async fn write_stage_operations(
     env_cfg: &EnvConfig,
     rpc_url: &str,
@@ -1361,6 +1376,27 @@ async fn write_stage_operations(
             .with_context(|| format!("read {}", ecosystem_toml.display()))?,
     )
     .with_context(|| format!("parse {}", ecosystem_toml.display()))?;
+    let governance =
+        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
+    let delay = governance_calls::ILegacyGovernance::new(governance, get_provider(rpc_url)?)
+        .minDelay()
+        .call()
+        .await
+        .with_context(|| format!("Governance({governance:#x}).minDelay()"))?;
+    let owner =
+        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
+    let operations = stage_operations(env_cfg, &ecosystem, delay)?;
+    write_operations_execution(env_cfg, governance, owner, &operations, delay, output_dir)
+}
+
+/// The stages of `ecosystem`'s `[governance_calls]` as `Governance` operations scheduled with
+/// `delay`, one per stage (see [`governance_calls::stage_operation`]), salted with the upgrade's
+/// CREATE2 salt.
+fn stage_operations(
+    env_cfg: &EnvConfig,
+    ecosystem: &toml::Table,
+    delay: U256,
+) -> anyhow::Result<Vec<governance_calls::GovernanceOperation>> {
     let create2_salt = env_cfg
         .create2_factory_salt_for_upgrade()?
         .with_context(|| {
@@ -1369,41 +1405,28 @@ async fn write_stage_operations(
                 env_cfg.upgrade_input_path.display()
             )
         })?;
-    let governance =
-        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
-    let delay = governance_calls::ILegacyGovernance::new(governance, get_provider(rpc_url)?)
-        .minDelay()
-        .call()
-        .await
-        .with_context(|| format!("Governance({governance:#x}).minDelay()"))?;
-    anyhow::ensure!(
-        delay.is_zero(),
-        "Governance({governance:#x}).minDelay() is {delay}: a Governance delay needs a wait between schedule and execute"
-    );
-    let owner =
-        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
-    let mut operations = Vec::new();
-    for stage in 0..governance_calls::GOVERNANCE_STAGES {
-        let calls = ecosystem
-            .get("governance_calls")
-            .and_then(|calls| calls.get(format!("stage{stage}_calls")))
-            .and_then(|calls| calls.as_str())
-            .with_context(|| format!("governance_calls.stage{stage}_calls missing"))?;
-        operations.push(
-            governance_calls::stage_operation(calls, create2_salt, stage)
-                .with_context(|| format!("governance_calls.stage{stage}_calls"))?,
-        );
-    }
-    write_operations_execution(env_cfg, governance, owner, &operations, output_dir)
+    (0..governance_calls::GOVERNANCE_STAGES)
+        .map(|stage| {
+            let calls = ecosystem
+                .get("governance_calls")
+                .and_then(|calls| calls.get(format!("stage{stage}_calls")))
+                .and_then(|calls| calls.as_str())
+                .with_context(|| format!("governance_calls.stage{stage}_calls missing"))?;
+            governance_calls::stage_operation(calls, create2_salt, stage, delay)
+                .with_context(|| format!("governance_calls.stage{stage}_calls"))
+        })
+        .collect()
 }
 
-/// Write `operations` (one per stage: `scheduleTransparent`, then `execute`), sent by `owner` to
-/// `governance`, as a transaction-simulator list to `output/<env>/execution.json`.
+/// Write `operations` (one per stage: `scheduleTransparent` with `delay`, then `execute` once it
+/// has passed), sent by `owner` to `governance`, as a transaction-simulator list to
+/// `output/<env>/execution.json`.
 fn write_operations_execution(
     env_cfg: &EnvConfig,
     governance: Address,
     owner: Address,
     operations: &[governance_calls::GovernanceOperation],
+    delay: U256,
     output_dir: &Path,
 ) -> anyhow::Result<PathBuf> {
     let network = match env_cfg.l1_chain_id() {
@@ -1411,15 +1434,34 @@ fn write_operations_execution(
         Some(11_155_111) => "sepolia",
         other => anyhow::bail!("no transaction-simulator network for L1 chain id {other:?}"),
     };
+    let txs = operations_execution(network, governance, owner, operations, delay)?;
+    let path = output_dir.join(GOVERNANCE_OPERATIONS_EXECUTION);
+    fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
+        .with_context(|| format!("write {}", path.display()))?;
+    Ok(path)
+}
+
+/// The transactions of [`write_operations_execution`]: each `execute` waits `delay` after its
+/// `scheduleTransparent`.
+fn operations_execution(
+    network: &'static str,
+    governance: Address,
+    owner: Address,
+    operations: &[governance_calls::GovernanceOperation],
+    delay: U256,
+) -> anyhow::Result<Vec<ExecutionTx>> {
+    let wait = u64::try_from(delay).context("Governance delay does not fit in u64")?;
+    let wait = (wait > 0).then_some(wait);
     let mut txs = Vec::new();
     for (stage, operation) in operations.iter().enumerate() {
         let id = operation.id;
-        for (call, data) in [
+        for (call, data, time_increase) in [
             (
-                format!("scheduleTransparent({id:#x}, 0)"),
+                format!("scheduleTransparent({id:#x}, {delay})"),
                 &operation.schedule,
+                None,
             ),
-            (format!("execute({id:#x})"), &operation.execute),
+            (format!("execute({id:#x})"), &operation.execute, wait),
         ] {
             txs.push(ExecutionTx {
                 description: format!("Stage {stage}: Governance.{call}"),
@@ -1428,13 +1470,11 @@ fn write_operations_execution(
                 to: governance.to_checksum(None),
                 data: format!("0x{}", alloy::hex::encode(data)),
                 value: "0",
+                time_increase,
             });
         }
     }
-    let path = output_dir.join(GOVERNANCE_OPERATIONS_EXECUTION);
-    fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
-        .with_context(|| format!("write {}", path.display()))?;
-    Ok(path)
+    Ok(txs)
 }
 
 // ─── replay-bundle ───────────────────────────────────────────────────────────────
@@ -1663,6 +1703,8 @@ pub fn run_verify_bundle(args: VerifyBundleArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use alloy::primitives::B256;
+
     use super::*;
 
     #[test]
@@ -2083,6 +2125,88 @@ mod tests {
         assert!(msg.contains("--transactions-log"), "{msg}");
     }
 
+    /// The v0.33.2-verifier zksync-os-mainnet output's `execution.json` was written from the
+    /// `[governance_operations]` its script derived from the input's CREATE2 salt. A `prepare-all`
+    /// input records that salt under `[contracts]`, next to the legacy-Governance one: the stage
+    /// operations it gives with no delay are the same transactions.
+    #[test]
+    fn stage_operations_give_the_committed_execution() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../l1-contracts/upgrade-envs/v0.33.2-verifier");
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+        let input: toml::Table = toml::from_str(&read(dir.join("zksync-os-mainnet.toml"))).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env_cfg = EnvConfig::load("zksync-os-mainnet").unwrap();
+        env_cfg.upgrade_input_path = tmp.path().join("zksync-os-mainnet.toml");
+        fs::write(
+            &env_cfg.upgrade_input_path,
+            format!(
+                "[contracts]\ncreate2_factory_salt = \"{}\"\nlegacy_gov_salt = \"{:#x}\"\n",
+                input["create2_factory_salt"].as_str().unwrap(),
+                B256::repeat_byte(1)
+            ),
+        )
+        .unwrap();
+        let output = dir.join("output/zksync-os-mainnet");
+        let ecosystem: toml::Table = toml::from_str(&read(output.join("ecosystem.toml"))).unwrap();
+        let committed = read(output.join(GOVERNANCE_OPERATIONS_EXECUTION));
+        let txs: serde_json::Value = serde_json::from_str(&committed).unwrap();
+        let address = |key: &str| -> Address { txs[0][key].as_str().unwrap().parse().unwrap() };
+
+        let operations = stage_operations(&env_cfg, &ecosystem, U256::ZERO).unwrap();
+        let execution = operations_execution(
+            "mainnet",
+            address("to"),
+            address("from"),
+            &operations,
+            U256::ZERO,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string_pretty(&execution).unwrap() + "\n",
+            committed
+        );
+    }
+
+    /// With a `Governance` delay, each stage is scheduled with it and its `execute` waits it out,
+    /// which the runbook reads back as that tx's wait.
+    #[test]
+    fn a_governance_delay_is_waited_out_before_each_execute() {
+        let delay = U256::from(259_200);
+        let operations: Vec<_> = (0..governance_calls::GOVERNANCE_STAGES)
+            .map(|stage| {
+                let calls = governance_calls::empty_calls_hex();
+                governance_calls::stage_operation(&calls, B256::ZERO, stage, delay).unwrap()
+            })
+            .collect();
+        let txs = operations_execution(
+            "mainnet",
+            Address::repeat_byte(1),
+            Address::repeat_byte(2),
+            &operations,
+            delay,
+        )
+        .unwrap();
+        assert!(
+            txs[0].description.ends_with(", 259200)"),
+            "{}",
+            txs[0].description
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(GOVERNANCE_OPERATIONS_EXECUTION);
+        fs::write(&path, serde_json::to_string(&txs).unwrap()).unwrap();
+        let runbook = execution_runbook::load(
+            &path,
+            &dir.path().join(execution_runbook::RUNBOOK_FILE),
+            &execution_runbook::LoadOptions::default(),
+        )
+        .unwrap();
+        let waits: Vec<_> = runbook.txs.iter().map(|tx| tx.time_increase).collect();
+        let wait = Some(259_200);
+        assert_eq!(waits, [None, wait, None, wait, None, wait]);
+    }
+
     #[test]
     fn governance_stages_come_from_the_env_and_the_upgrade_kind() {
         let forge = |execution: Option<ExecutionScript>| {
@@ -2100,41 +2224,51 @@ mod tests {
             output: "own.json".to_string(),
             ..emergency.clone()
         };
-        let source = |descriptor: &UpgradeDescriptor, governance, on_mainnet| {
-            stages_source(descriptor, DEFAULT_UPGRADE, governance, on_mainnet).unwrap()
+        let source = |descriptor: &UpgradeDescriptor, env: &str| {
+            stages_source(descriptor, DEFAULT_UPGRADE, &EnvConfig::load(env).unwrap()).unwrap()
         };
-        use GovernanceKind::{Legacy, Puh};
         use UpgradeDescriptor::{PrepareAll, VerifierOnly};
 
+        // A `prepare-all` or verifier-only upgrade's stages are checked against its
+        // `[governance_calls]`.
         assert_eq!(
-            source(&PrepareAll, Puh, false),
-            StagesSource::Script(emergency.clone())
+            source(&PrepareAll, "stage"),
+            (StagesSource::Script(emergency.clone()), true)
         );
         assert_eq!(
-            source(&VerifierOnly, Puh, false),
-            StagesSource::Script(emergency)
+            source(&VerifierOnly, "testnet"),
+            (StagesSource::Script(emergency), true)
         );
         // Mainnet's Board members are not 1-of-1 Safes, which the emergency script refuses.
-        assert_eq!(source(&PrepareAll, Puh, true), StagesSource::MainnetBoard);
-        assert_eq!(source(&VerifierOnly, Puh, true), StagesSource::MainnetBoard);
+        assert_eq!(
+            source(&PrepareAll, "mainnet"),
+            (StagesSource::MainnetBoard, true)
+        );
+        assert_eq!(
+            source(&VerifierOnly, "mainnet"),
+            (StagesSource::MainnetBoard, true)
+        );
         // A forge-script upgrade's own script is its choice, on mainnet too.
         assert_eq!(
-            source(&forge(Some(own_script.clone())), Puh, true),
-            StagesSource::Script(own_script.clone())
+            source(&forge(Some(own_script.clone())), "mainnet"),
+            (StagesSource::Script(own_script.clone()), false)
         );
-        assert_eq!(source(&forge(None), Puh, false), StagesSource::Nothing);
+        assert_eq!(
+            source(&forge(None), "stage"),
+            (StagesSource::Nothing, false)
+        );
 
         assert_eq!(
-            source(&PrepareAll, Legacy, true),
-            StagesSource::StageOperations
+            source(&PrepareAll, "adi"),
+            (StagesSource::StageOperations, true)
         );
         assert_eq!(
-            source(&VerifierOnly, Legacy, false),
-            StagesSource::GovernanceOperations
+            source(&VerifierOnly, "stage3"),
+            (StagesSource::GovernanceOperations, true)
         );
         assert_eq!(
-            source(&forge(Some(own_script)), Legacy, false),
-            StagesSource::GovernanceOperations
+            source(&forge(Some(own_script)), "stage3"),
+            (StagesSource::GovernanceOperations, false)
         );
     }
 }

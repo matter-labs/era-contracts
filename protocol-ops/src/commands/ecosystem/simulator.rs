@@ -355,7 +355,9 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
     let manifest_path = match args.include_manifest {
         Some(path) => Some(path),
         None => governance_toml.parent().and_then(|base| {
-            let sim_inputs = base.join("sim-inputs").join("manifest.json");
+            let sim_inputs = base
+                .join(execution_runbook::SIM_INPUTS_DIR)
+                .join("manifest.json");
             let prepare = base.join("prepare").join("manifest.json");
             let candidates = if args.emit_sim_inputs.is_some() {
                 [prepare, sim_inputs]

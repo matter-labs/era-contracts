@@ -30,7 +30,9 @@ use anyhow::Context;
 use crate::common::anvil::set_balance;
 use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
-use crate::common::governance_calls::{decode_calls, GovernanceCall, GOVERNANCE_STAGES};
+use crate::common::governance_calls::{
+    decode_calls, GovernanceCall, ILegacyGovernance, GOVERNANCE_STAGES,
+};
 use crate::common::logger;
 use crate::common::tx_origin;
 
@@ -93,21 +95,15 @@ alloy::sol! {
         function getTotalBatchesExecuted() external view returns (uint256);
     }
 
-    /// The two ways the governance stages are executed by hand.
-    interface IVerifierOnlyExecution {
+    /// How a ProtocolUpgradeHandler env executes the governance stages by hand; a legacy
+    /// `Governance` env sends `ILegacyGovernance.execute`.
+    interface IEmergencyUpgradeBoard {
         struct Call {
             address target;
             uint256 value;
             bytes data;
         }
-        struct Operation {
-            Call[] calls;
-            bytes32 predecessor;
-            bytes32 salt;
-        }
-        /// `Governance.execute`, once per stage.
-        function execute(Operation calldata _operation) external payable;
-        /// `EmergencyUpgradeBoard.executeEmergencyUpgrade`, once per stage.
+        /// Once per stage.
         function executeEmergencyUpgrade(
             Call[] calldata _calls,
             bytes32 _salt,
@@ -762,21 +758,25 @@ pub fn check_execution_matches(source: &Path, ecosystem_toml: &Path) -> anyhow::
     let mut executions = 0;
     for tx in txs {
         let data = hex_bytes(tx["data"].as_str().unwrap_or_default())?;
-        let calls = if let Ok(call) = IVerifierOnlyExecution::executeCall::abi_decode(&data) {
-            call._operation.calls
-        } else if let Ok(call) =
-            IVerifierOnlyExecution::executeEmergencyUpgradeCall::abi_decode(&data)
-        {
-            call._calls
-        } else {
-            continue;
-        };
+        let calls: Vec<GovernanceCall> =
+            if let Ok(call) = ILegacyGovernance::executeCall::abi_decode(&data) {
+                call._operation.calls.into_iter().map(Into::into).collect()
+            } else if let Ok(call) =
+                IEmergencyUpgradeBoard::executeEmergencyUpgradeCall::abi_decode(&data)
+            {
+                call._calls
+                    .into_iter()
+                    .map(|c| GovernanceCall {
+                        target: c.target,
+                        value: c.value,
+                        data: c.data.to_vec(),
+                    })
+                    .collect()
+            } else {
+                continue;
+            };
         executions += 1;
-        executed.extend(calls.into_iter().map(|c| GovernanceCall {
-            target: c.target,
-            value: c.value,
-            data: c.data.to_vec(),
-        }));
+        executed.extend(calls);
     }
     anyhow::ensure!(
         executions > 0,
@@ -877,7 +877,7 @@ fn hex_bytes(hex_str: &str) -> anyhow::Result<Bytes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::governance_calls::encode_calls;
+    use crate::common::governance_calls::{encode_calls, stage_operation};
 
     fn call(target: u8, data: &[u8]) -> GovernanceCall {
         GovernanceCall {
@@ -887,10 +887,10 @@ mod tests {
         }
     }
 
-    fn sol(calls: &[GovernanceCall]) -> Vec<IVerifierOnlyExecution::Call> {
+    fn sol(calls: &[GovernanceCall]) -> Vec<IEmergencyUpgradeBoard::Call> {
         calls
             .iter()
-            .map(|c| IVerifierOnlyExecution::Call {
+            .map(|c| IEmergencyUpgradeBoard::Call {
                 target: c.target,
                 value: c.value,
                 data: c.data.clone().into(),
@@ -953,7 +953,7 @@ mod tests {
             format!(
                 "0x{}",
                 alloy::hex::encode(
-                    IVerifierOnlyExecution::executeEmergencyUpgradeCall {
+                    IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
                         _calls: sol(calls),
                         _salt: B256::ZERO,
                         _guardiansSignatures: Bytes::new(),
@@ -991,19 +991,9 @@ mod tests {
 
         // A Governance env: schedule + execute per stage.
         let execute = |calls: &[GovernanceCall]| {
-            format!(
-                "0x{}",
-                alloy::hex::encode(
-                    IVerifierOnlyExecution::executeCall {
-                        _operation: IVerifierOnlyExecution::Operation {
-                            calls: sol(calls),
-                            predecessor: B256::ZERO,
-                            salt: B256::ZERO,
-                        },
-                    }
-                    .abi_encode()
-                )
-            )
+            let calls = format!("0x{}", alloy::hex::encode(encode_calls(calls)));
+            let operation = stage_operation(&calls, B256::ZERO, 0, U256::ZERO).unwrap();
+            format!("0x{}", alloy::hex::encode(operation.execute))
         };
         let txs: Vec<_> = stages
             .iter()

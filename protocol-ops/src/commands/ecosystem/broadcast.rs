@@ -106,11 +106,17 @@ struct ManifestBundle {
 }
 
 /// The bundles to send, in index order: those whose target is in `only_targets`, or all when it
-/// is empty.
+/// is empty. `Err` says why there are none.
 fn bundles_to_send(
     mut bundles: Vec<ManifestBundle>,
     only_targets: &[Address],
-) -> Vec<ManifestBundle> {
+) -> Result<Vec<ManifestBundle>, String> {
+    // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
+    // after the deployment.
+    if bundles.is_empty() {
+        return Err("manifest.bundles is empty: nothing to broadcast".to_string());
+    }
+    let manifest_bundles = bundles.len();
     // Trust the manifest's index ordering — `prepare-all` writes bundles in
     // execution order, but we sort defensively in case future versions emit
     // them out of order (the index is the source of truth either way).
@@ -118,7 +124,14 @@ fn bundles_to_send(
     if !only_targets.is_empty() {
         bundles.retain(|bundle| only_targets.contains(&bundle.target));
     }
-    bundles
+    if bundles.is_empty() {
+        let targets: Vec<String> = only_targets.iter().map(|t| format!("{t:#x}")).collect();
+        return Err(format!(
+            "none of the manifest's {manifest_bundles} bundle(s) targets --only-target {}: nothing to broadcast",
+            targets.join(", ")
+        ));
+    }
+    Ok(bundles)
 }
 
 pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
@@ -135,13 +148,13 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
         .with_context(|| format!("read {}", manifest_path.display()))?;
     let mut manifest: Manifest = serde_json::from_str(&raw).context("parse manifest.json")?;
 
-    manifest.bundles = bundles_to_send(manifest.bundles, &args.only_targets);
-    // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
-    // after the deployment.
-    if manifest.bundles.is_empty() {
-        logger::info("manifest.bundles is empty: nothing to broadcast");
-        return Ok(());
-    }
+    manifest.bundles = match bundles_to_send(manifest.bundles, &args.only_targets) {
+        Ok(bundles) => bundles,
+        Err(nothing) => {
+            logger::info(nothing);
+            return Ok(());
+        }
+    };
 
     let key_map = if args.unlocked {
         if !args.keys.is_empty() {
@@ -312,14 +325,28 @@ mod tests {
                 bundle(1, GOVERNANCE),
             ]
         };
-        assert_eq!(indices(&bundles_to_send(manifest(), &[])), [0, 1, 2]);
-        assert_eq!(indices(&bundles_to_send(manifest(), &[DEPLOYER])), [0, 2]);
-        assert_eq!(
-            indices(&bundles_to_send(manifest(), &[GOVERNANCE, DEPLOYER])),
-            [0, 1, 2]
-        );
-        // A target with no bundle sends nothing, which `run` reports as an empty manifest.
+        let sent =
+            |only_targets: &[Address]| indices(&bundles_to_send(manifest(), only_targets).unwrap());
+        assert_eq!(sent(&[]), [0, 1, 2]);
+        assert_eq!(sent(&[DEPLOYER]), [0, 2]);
+        assert_eq!(sent(&[GOVERNANCE, DEPLOYER]), [0, 1, 2]);
+    }
+
+    /// A target with no bundle in a non-empty manifest is not reported as an empty manifest.
+    #[test]
+    fn an_unmatched_only_target_is_named() {
         let stranger = address!("3333333333333333333333333333333333333333");
-        assert!(bundles_to_send(manifest(), &[stranger]).is_empty());
+        assert_eq!(
+            bundles_to_send(Vec::new(), &[DEPLOYER]).unwrap_err(),
+            "manifest.bundles is empty: nothing to broadcast"
+        );
+        let manifest = vec![bundle(0, GOVERNANCE), bundle(1, GOVERNANCE)];
+        assert_eq!(
+            bundles_to_send(manifest, &[stranger, DEPLOYER]).unwrap_err(),
+            format!(
+                "none of the manifest's 2 bundle(s) targets --only-target {stranger:#x}, \
+                 {DEPLOYER:#x}: nothing to broadcast"
+            )
+        );
     }
 }
