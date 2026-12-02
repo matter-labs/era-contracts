@@ -14,7 +14,10 @@
 //!
 //! Every other transaction keeps its flag. The simulator skips a marked transaction before
 //! minting its `valueToMint`, so its sender's next transaction left to send mints it on top of its
-//! own amount.
+//! own amount. The top-ups a scenario carries are worked out from its flags alone, so it is expected
+//! as generated or as this command left it: in one flagged otherwise, a transaction that mints its
+//! own amount after a flagged one of the same sender is taken to carry that one's top-up already,
+//! as far as its amount covers it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -288,29 +291,36 @@ async fn stage_status(
             Some((_, record)) => Some(record_done(&provider, record).await?),
             None => None,
         };
-        let done = match (recorded, completed) {
-            (Some(true), _) => true,
-            (_, Some(true)) => {
-                if recorded == Some(false) {
-                    logger::warn(format!(
-                        "stage {stage}: its governance record is not done, but the L1 state shows \
-                         the ceremony completed: the calls ran under another proposal or operation id"
-                    ));
-                }
-                true
-            }
-            (Some(false), _) | (None, Some(false)) => false,
-            (None, None) => {
-                logger::warn(format!(
-                    "stage {stage}: no governance record carries exactly its calls and the ceremony \
-                     state cannot be read from them; its flags are left as they are"
-                ));
-                continue;
-            }
-        };
-        out.push((*stage, done));
+        if let Some(done) = stage_done(*stage, recorded, completed) {
+            out.push((*stage, done));
+        }
     }
     Ok(out)
+}
+
+/// Whether a stage has executed, from whether its governance record is done and whether the whole
+/// ceremony has completed, either of them `None` when unknown. `None` when neither is known.
+fn stage_done(stage: u32, recorded: Option<bool>, completed: Option<bool>) -> Option<bool> {
+    match (recorded, completed) {
+        (Some(true), _) => Some(true),
+        (_, Some(true)) => {
+            if recorded == Some(false) {
+                logger::warn(format!(
+                    "stage {stage}: its governance record is not done, but the L1 state shows \
+                     the ceremony completed: the calls ran under another proposal or operation id"
+                ));
+            }
+            Some(true)
+        }
+        (Some(false), _) | (None, Some(false)) => Some(false),
+        (None, None) => {
+            logger::warn(format!(
+                "stage {stage}: no governance record carries exactly its calls and the ceremony \
+                 state cannot be read from them; its flags are left as they are"
+            ));
+            None
+        }
+    }
 }
 
 async fn record_done(provider: &AlloyProvider, record: &GovernanceRecord) -> anyhow::Result<bool> {
@@ -333,13 +343,31 @@ async fn record_done(provider: &AlloyProvider, record: &GovernanceRecord) -> any
     })
 }
 
-/// Whether the whole ceremony has run on L1: the CTM is on the version the stages register and
-/// chain migrations are unpaused again, which the last stage does. `None` when the stages carry no
-/// version registration or no `unpauseMigration` to read those from.
+/// Whether the whole ceremony has run on L1 (see [`ceremony_done`]). `None` when the stages carry no
+/// version registration or no `unpauseMigration` to read that from.
 async fn ceremony_completed(
     provider: &AlloyProvider,
     stages: &BTreeMap<u32, Vec<InnerCall>>,
 ) -> anyhow::Result<Option<bool>> {
+    let Some((ctm, new_version, chain_asset_handler)) = ceremony_targets(stages) else {
+        return Ok(None);
+    };
+    let version = ISyncCtm::new(ctm, provider.clone())
+        .protocolVersion()
+        .call()
+        .await
+        .with_context(|| format!("protocolVersion on {ctm}"))?;
+    let paused = ISyncChainAssetHandler::new(chain_asset_handler, provider.clone())
+        .migrationPaused()
+        .call()
+        .await
+        .with_context(|| format!("migrationPaused on {chain_asset_handler}"))?;
+    Ok(Some(ceremony_done(version, new_version, paused)))
+}
+
+/// The CTM the stages register a version on, that version, and the ChainAssetHandler they unpause
+/// chain migrations on.
+fn ceremony_targets(stages: &BTreeMap<u32, Vec<InnerCall>>) -> Option<(Address, U256, Address)> {
     let mut registration = None;
     let mut chain_asset_handler = None;
     for call in stages.values().flatten() {
@@ -363,21 +391,14 @@ async fn ceremony_completed(
             _ => {}
         }
     }
-    let (Some((ctm, new_version)), Some(chain_asset_handler)) = (registration, chain_asset_handler)
-    else {
-        return Ok(None);
-    };
-    let version = ISyncCtm::new(ctm, provider.clone())
-        .protocolVersion()
-        .call()
-        .await
-        .with_context(|| format!("protocolVersion on {ctm}"))?;
-    let paused = ISyncChainAssetHandler::new(chain_asset_handler, provider.clone())
-        .migrationPaused()
-        .call()
-        .await
-        .with_context(|| format!("migrationPaused on {chain_asset_handler}"))?;
-    Ok(Some(version >= new_version && !paused))
+    let (ctm, new_version) = registration?;
+    Some((ctm, new_version, chain_asset_handler?))
+}
+
+/// The ceremony has completed when the CTM is on the version the stages register and chain
+/// migrations are unpaused again, which the last stage does.
+fn ceremony_done(version: U256, new_version: U256, paused: bool) -> bool {
+    version >= new_version && !paused
 }
 
 /// `<env out>/execution.json` for a scenario at `<env out>/simulator/<file>`.
@@ -547,7 +568,7 @@ async fn chain_status(
             .call()
             .await
             .with_context(|| format!("chain {chain_id} getProtocolVersion"))?;
-        let upgraded = current > old;
+        let upgraded = chain_upgraded(current, old);
         out.insert(chain_phase_tag(chain_id, EXECUTE_PHASE), upgraded);
         if let Some(notifier) = txs.server_notifier {
             let scheduled = upgraded
@@ -561,6 +582,11 @@ async fn chain_status(
         }
     }
     Ok(out)
+}
+
+/// Whether a chain has taken a cut that upgrades it from `old`: one still on `old` has not.
+fn chain_upgraded(current: U256, old: U256) -> bool {
+    current > old
 }
 
 /// `(chain id, phase)` of a `chain_upgrade_<id>_<phase>` tag.
@@ -683,6 +709,108 @@ mod tests {
             eth(&[Some("1"), Some("3"), Some("10")])
         );
         assert_eq!(sync(&stage1_pending, &[("stage0", false)]), fresh);
+    }
+
+    #[test]
+    fn a_stage_is_done_on_either_sign_and_unknown_without_both() {
+        let cases = [
+            (Some(true), None, Some(true)),
+            (Some(true), Some(false), Some(true)),
+            (Some(true), Some(true), Some(true)),
+            (None, Some(true), Some(true)),
+            // Executed under another proposal or operation id.
+            (Some(false), Some(true), Some(true)),
+            (Some(false), None, Some(false)),
+            (Some(false), Some(false), Some(false)),
+            (None, Some(false), Some(false)),
+            (None, None, None),
+        ];
+        for (recorded, completed, done) in cases {
+            assert_eq!(
+                stage_done(0, recorded, completed),
+                done,
+                "recorded {recorded:?}, completed {completed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ceremony_is_read_from_the_registered_version_and_the_unpause() {
+        alloy::sol! {
+            function createNewVerifierOnlyUpgrade(uint256, uint256, uint256, address);
+            function setNewVersionUpgrade(
+                ((address, uint8, bool, bytes4[])[], address, bytes),
+                uint256,
+                uint256,
+                uint256,
+                address
+            );
+            function unpauseMigration();
+        }
+        let (ctm, handler, verifier) = (
+            Address::repeat_byte(1),
+            Address::repeat_byte(2),
+            Address::repeat_byte(3),
+        );
+        let call = |target, data: Vec<u8>| InnerCall {
+            target,
+            value: U256::ZERO,
+            data,
+        };
+        let registration = call(
+            ctm,
+            createNewVerifierOnlyUpgradeCall {
+                _0: U256::from(10),
+                _1: U256::from(20),
+                _2: U256::from(30),
+                _3: verifier,
+            }
+            .abi_encode(),
+        );
+        let unpause = call(handler, unpauseMigrationCall {}.abi_encode());
+
+        let stages = BTreeMap::from([(1, vec![registration.clone()]), (2, vec![unpause.clone()])]);
+        assert_eq!(
+            ceremony_targets(&stages),
+            Some((ctm, U256::from(30), handler))
+        );
+        assert_eq!(
+            ceremony_targets(&BTreeMap::from([(1, vec![registration])])),
+            None
+        );
+        assert_eq!(
+            ceremony_targets(&BTreeMap::from([(2, vec![unpause.clone()])])),
+            None
+        );
+        let new_version_upgrade = call(
+            ctm,
+            setNewVersionUpgradeCall {
+                _0: (vec![], Address::ZERO, Default::default()),
+                _1: U256::from(10),
+                _2: U256::from(20),
+                _3: U256::from(40),
+                _4: verifier,
+            }
+            .abi_encode(),
+        );
+        assert_eq!(
+            ceremony_targets(&BTreeMap::from([(1, vec![new_version_upgrade, unpause])])),
+            Some((ctm, U256::from(40), handler))
+        );
+
+        let new = U256::from(30);
+        assert!(ceremony_done(new, new, false));
+        assert!(ceremony_done(new + U256::from(1), new, false));
+        assert!(!ceremony_done(new - U256::from(1), new, false));
+        assert!(!ceremony_done(new, new, true));
+    }
+
+    #[test]
+    fn a_chain_on_the_cuts_old_version_has_not_taken_it() {
+        let old = U256::from(33u64 << 32);
+        assert!(!chain_upgraded(old, old));
+        assert!(!chain_upgraded(old - U256::from(1), old));
+        assert!(chain_upgraded(old + U256::from(1), old));
     }
 
     #[test]

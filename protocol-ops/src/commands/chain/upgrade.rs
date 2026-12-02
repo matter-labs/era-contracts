@@ -364,9 +364,10 @@ async fn resolve_da_move(
 /// - committing the log region while delivering nothing does prove, but nothing the chain
 ///   committed can be read back from L1, its interop commitment tree leaves included.
 ///
-/// Both are refused unless the caller acknowledges the second one with
-/// `--acknowledge-unrecommended-noda`. A chain already past that version whose upgrade sets no DA
-/// keeps the setup it runs today; the same flag acknowledges that setup, whichever of the two it is.
+/// Full pubdata is refused whatever the scheme; the log region delivering nothing is refused unless
+/// the caller acknowledges it with `--acknowledge-unrecommended-noda`. A chain already past that
+/// version whose upgrade sets no DA keeps the setup it runs today; the same flag acknowledges that
+/// setup, whatever it is.
 async fn guard_unrecommended_validium_state(
     l1_rpc_url: &str,
     ctm: Address,
@@ -397,16 +398,12 @@ async fn guard_unrecommended_validium_state(
                 .await?
         }
     };
-    // A chain already past the version that introduces the pubdata content runs whatever DA setup
-    // it has; an upgrade that sets none of it leaves that setup exactly as it found it.
     let already_past = crate::common::l1_contracts::resolve_chain_minor_protocol_version(
         l1_rpc_url,
         chain_address,
     )
     .await?
         >= MIN_MINOR_VERSION_WITH_VALIDIUM_DA;
-    let leaves_da_unchanged =
-        already_past && da_move.pair.is_none() && da_move.pubdata_content.is_none();
     let content = match da_move.pubdata_content {
         Some(content) => content,
         None if already_past => {
@@ -414,6 +411,33 @@ async fn guard_unrecommended_validium_state(
         }
         None => PubdataContent::FullPubdata,
     };
+    check_validium_da(
+        chain_id,
+        new_minor,
+        already_past,
+        da_move,
+        scheme,
+        content,
+        args.acknowledge_unrecommended_noda,
+    )
+}
+
+/// The decision of [`guard_unrecommended_validium_state`] on the DA a validium chain runs once the
+/// upgrade to `new_minor` lands: `scheme` and `content`. `already_past`: the chain is already past
+/// the version that introduces the pubdata content.
+fn check_validium_da(
+    chain_id: u64,
+    new_minor: u64,
+    already_past: bool,
+    da_move: &DaMove,
+    scheme: L2DACommitmentScheme,
+    content: PubdataContent,
+    acknowledged: bool,
+) -> anyhow::Result<()> {
+    // A chain already past the version that introduces the pubdata content runs whatever DA setup
+    // it has; an upgrade that sets none of it leaves that setup exactly as it found it.
+    let leaves_da_unchanged =
+        already_past && da_move.pair.is_none() && da_move.pubdata_content.is_none();
     let delivers = !matches!(
         scheme,
         L2DACommitmentScheme::EmptyNoDA | L2DACommitmentScheme::None
@@ -424,7 +448,7 @@ async fn guard_unrecommended_validium_state(
     }
     if leaves_da_unchanged {
         anyhow::ensure!(
-            args.acknowledge_unrecommended_noda,
+            acknowledged,
             "chain {chain_id} already commits {content} with DA scheme {scheme}, which is not the \
              recommended state, and this upgrade leaves it so. Pass `--da-mode logs-only-validium \
              --l1-da-validator <address>` to move it, or `--acknowledge-unrecommended-noda` to \
@@ -444,7 +468,7 @@ async fn guard_unrecommended_validium_state(
          and delivers it"
     );
     anyhow::ensure!(
-        args.acknowledge_unrecommended_noda,
+        acknowledged,
         "this upgrade would take chain {chain_id} to v{new_minor} committing {content} but \
          delivering nothing ({scheme}), so nothing it commits can be read back from L1 — its \
          interop commitment tree leaves included. Give it a delivering scheme (blobs is what \
@@ -452,4 +476,110 @@ async fn guard_unrecommended_validium_state(
          `--acknowledge-unrecommended-noda` to prepare it anyway"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LEFT_AS_IS: DaMove = DaMove {
+        pair: None,
+        pubdata_content: None,
+    };
+
+    fn logs_only_via(scheme: L2DACommitmentScheme) -> DaMove {
+        DaMove {
+            pair: Some(DaPair {
+                l1_da_validator: Address::repeat_byte(1),
+                l2_da_commitment_scheme: scheme,
+            }),
+            pubdata_content: Some(PubdataContent::LogsOnly),
+        }
+    }
+
+    #[test]
+    fn a_validium_is_refused_a_da_state_that_does_not_prove_or_delivers_nothing() {
+        use L2DACommitmentScheme::{BlobsZKSyncOS, EmptyNoDA};
+        use PubdataContent::{FullPubdata, LogsOnly};
+        let full_pubdata = DaMove {
+            pair: None,
+            pubdata_content: Some(FullPubdata),
+        };
+        // An EraVM chain given `--da-mode` gets the pair but no pubdata content.
+        let pair_only = DaMove {
+            pubdata_content: None,
+            ..logs_only_via(EmptyNoDA)
+        };
+        // (already past, the upgrade's DA, the scheme and content it leaves, acknowledged, accepted)
+        let cases = [
+            // Arriving at the version gives it full pubdata, which does not prove on a validium.
+            (false, LEFT_AS_IS, EmptyNoDA, FullPubdata, true, false),
+            (false, LEFT_AS_IS, BlobsZKSyncOS, FullPubdata, true, false),
+            (
+                false,
+                logs_only_via(BlobsZKSyncOS),
+                BlobsZKSyncOS,
+                LogsOnly,
+                false,
+                true,
+            ),
+            (
+                false,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                false,
+                false,
+            ),
+            (
+                false,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                true,
+                true,
+            ),
+            // Already past and left as it is: only the recommended state needs no acknowledgement.
+            (true, LEFT_AS_IS, EmptyNoDA, FullPubdata, false, false),
+            (true, LEFT_AS_IS, EmptyNoDA, FullPubdata, true, true),
+            (true, LEFT_AS_IS, BlobsZKSyncOS, LogsOnly, false, true),
+            (
+                true,
+                LEFT_AS_IS,
+                L2DACommitmentScheme::None,
+                LogsOnly,
+                false,
+                false,
+            ),
+            // Already past, but the upgrade sets its DA: judged as for an arriving chain.
+            (true, full_pubdata, EmptyNoDA, FullPubdata, true, false),
+            (true, pair_only, EmptyNoDA, FullPubdata, true, false),
+            (
+                true,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                false,
+                false,
+            ),
+        ];
+        for (i, (already_past, da_move, scheme, content, acknowledged, accepted)) in
+            cases.into_iter().enumerate()
+        {
+            assert_eq!(
+                check_validium_da(
+                    1,
+                    MIN_MINOR_VERSION_WITH_VALIDIUM_DA,
+                    already_past,
+                    &da_move,
+                    scheme,
+                    content,
+                    acknowledged
+                )
+                .is_ok(),
+                accepted,
+                "case {i}"
+            );
+        }
+    }
 }
