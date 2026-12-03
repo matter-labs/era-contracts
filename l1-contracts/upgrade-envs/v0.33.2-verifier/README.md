@@ -9,11 +9,11 @@ It never took v0.33.1 (#2497), and `createNewVerifierOnlyUpgrade` allows skippin
 | v0.33.0 (live before the upgrade) | `0x29651d5f044e1671ff820f85018ed87b26f57402222eb31dd453206e2379bc9c` |
 | v0.33.2 (`zksync-os/latest.json`) | `0xec24ed291193c0f86d53b242e45490f05e2328817d9decb8cc4188b582682bfa` |
 
-| env                 | ecosystem                                                | governance                                       | details                                                                    |
-| ------------------- | -------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
-| `stage3`            | atomic-interop stage ("stage3"), bridgehub `0xb9415d43…` | `Governance` `0xFF657F25…` (EOA owner)           | [output/stage3/README.md](output/stage3/README.md)                         |
-| `testnet`           | public ZKsync OS testnet, bridgehub `0xc4FD2580…`        | ProtocolUpgradeHandler `0x803e5E7a…` (emergency) | [output/testnet/README.md](output/testnet/README.md)                       |
-| `zksync-os-mainnet` | ZKsync OS mainnet, bridgehub `0xEe293Fd0…`               | `Governance` `0x3d678383…` (Safe owner)          | [output/zksync-os-mainnet/EXECUTE.md](output/zksync-os-mainnet/EXECUTE.md) |
+| env                 | ecosystem                                                | governance                                       | details                                                                            |
+| ------------------- | -------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `stage3`            | atomic-interop stage ("stage3"), bridgehub `0xb9415d43…` | `Governance` `0xFF657F25…` (EOA owner)           | [output/stage3/README.md](output/stage3/README.md)                                 |
+| `testnet`           | public ZKsync OS testnet, bridgehub `0xc4FD2580…`        | ProtocolUpgradeHandler `0x803e5E7a…` (emergency) | [output/testnet/README.md](output/testnet/README.md)                               |
+| `zksync-os-mainnet` | ZKsync OS mainnet, bridgehub `0xEe293Fd0…`               | `Governance` `0x3d678383…` (Safe owner)          | [output/zksync-os-mainnet/ecosystem.toml](output/zksync-os-mainnet/ecosystem.toml) |
 
 The env name is the basename of `../permanent-values/<env>.toml` and `<env>.toml` here, as everywhere in the
 generate / deploy pipeline. `stage3` is not `stage`: `permanent-values/stage.toml` is the older stage ecosystem.
@@ -45,8 +45,8 @@ How the CTM owner sends the stages depends on the ecosystem:
   again first (as the release's stage 1 does); a `Governance` runs the calls as given and needs no repeat.
 
 Either way the pipeline writes the transactions to `output/<env>/execution.json` and renders them as
-`output/<env>/EXECUTE.md`: for a ProtocolUpgradeHandler through `EmergencyUpgradeCalldata.emergencyUpgradeEachStage`, for a
-`Governance` from `[governance_operations]` itself.
+`output/<env>/EXECUTE.md`, both in its run's artifact: for a ProtocolUpgradeHandler through
+`EmergencyUpgradeCalldata.emergencyUpgradeEachStage`, for a `Governance` from `[governance_operations]` itself.
 
 `createNewVerifierOnlyUpgrade` builds the cut itself: no facet cuts, `initAddress` = the stored
 `defaultUpgrade`, `initCalldata` = `upgradeVerifierOnly(0x2100000002)`. It also carries the chain creation
@@ -76,18 +76,18 @@ is a copy of `upgrade.toml` and the `<env>.toml` inputs in a new directory, with
 - `<env>.toml` is the input: bridgehub, CTM, the expected current version, the governance kind, the verifier
   flavour, the timer delay and the CREATE2 salt. The script checks it against the live state.
 - `output/<env>/` holds everything for one environment. A run rewrites what it produces and leaves the rest alone:
-  - written by the generate workflow (`rehearse-upgrade`):
+  - written by the generate workflow (`rehearse-upgrade`) and committed with its `commit_outputs`:
     - `ecosystem.toml`, the artifact. On top of the standard `DefaultCTMUpgrade` output (`[state_transition]`,
       `[deployed_addresses]`, `[contracts_config]`, `chain_upgrade_diamond_cut`, `[governance_calls]`,
       `[test_upgrade_calls]` with `test_create_chain_zkos`), it carries `[verification_key]` (the old and new
       VK hashes), `[deploy_calls]` (the four CREATE2 factory calls) and `[governance_operations]`
       (Governance-owned ecosystems: the `scheduleTransparent` / `execute` calldata);
-    - `execution.json` and `EXECUTE.md`: the governance transactions and their MetaMask runbook;
     - `extra-verification-logs.txt`: the Etherscan commands;
-    - `simulator/…-<env>-1-ecosystem.json`: the ecosystem transaction-simulator scenario (a regenerated one
-      marks nothing `alreadyExecuted`: once the stages have run on L1, set those marks by hand);
-    - not committed: `deploy-bundle/` (the deployer's calls, what the deploy workflow broadcasts), `prepare/`,
-      `fork-rehearsal/`;
+  - written by the generate workflow into its run's artifact, never committed: `execution.json` and
+    `EXECUTE.md` (the governance transactions and their MetaMask runbook) and
+    `simulator/…-<env>-1-ecosystem.json` (the ecosystem transaction-simulator scenario); `deploy-bundle/` (the
+    deployer's calls, what the deploy workflow broadcasts) has an artifact of its own, and `prepare/` and
+    `fork-rehearsal/` are scratch;
   - never committed: the chain workflow's (`generate-chain-upgrade-calldata.yaml`) per-chain bundles
     (`chain-upgrades/<id>/`) and scenarios (`simulator/…-<env>-2-chain-<id>.json`) stay in its run's artifact;
   - by hand: `README.md` (the env's addresses, status and validation) and `transactions.txt` (the Sepolia
@@ -106,7 +106,7 @@ gh workflow run generate-ecosystem-upgrade-calldata.yaml --ref <branch> -f upgra
   -f environment=<env> -f deployer_address=<the EOA that will deploy> [-f fork_block=<n>] [-f commit_outputs=true]
 # 2. the deployments
 gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> -f environment=<env> -f generate_run_id=<run id>
-# 3. governance sends the EXECUTE.md transactions
+# 3. governance sends the transactions of step 1's EXECUTE.md (in its artifact)
 # 4. the chains: every chain still on v0.33.0 (`eligible`), or a list of ids
 gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environment=<env> -f chains=eligible \
   -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 [-f assert_tx_origin=false]

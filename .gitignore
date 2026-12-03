@@ -41,17 +41,15 @@ l1-contracts/script-out/*
 # stays tracked.
 l1-contracts/upgrade-envs/**/output/**/*.safe.json
 l1-contracts/upgrade-envs/**/output/**/manifest.json
-# Exception: the curated, machine-independent `sim-inputs/` set (normalized
-# manifest.json minus metadata[] + the Camp-B *.safe.json bundles) IS tracked.
-# It's what `governance-toml-to-simulator --emit-sim-inputs` writes so the sim
-# can be reproduced from git on any machine (see the fix-calldata-bug skill).
-!l1-contracts/upgrade-envs/**/output/**/sim-inputs/manifest.json
-!l1-contracts/upgrade-envs/**/output/**/sim-inputs/*.safe.json
-# Per-chain upgrade data (`chain-upgrades/<chainId>/` and the `-2-chain-<id>`
-# simulator scenarios) is never committed: generate-chain-upgrade-calldata.yaml
-# regenerates it into its run's artifact.
+# The transactions to execute and the transaction-simulator data are never committed:
+# the generate workflows regenerate them into their runs' artifacts. Ecosystem side:
+# `EXECUTE.md`, `execution.json`, `sim-inputs/` and the `-1-ecosystem` scenario;
+# chain side: `chain-upgrades/<chainId>/` and the `-2-chain-<id>` scenarios.
+l1-contracts/upgrade-envs/**/output/**/EXECUTE.md
+l1-contracts/upgrade-envs/**/output/**/execution.json
+l1-contracts/upgrade-envs/**/output/**/sim-inputs/
+l1-contracts/upgrade-envs/**/output/**/simulator/
 l1-contracts/upgrade-envs/**/output/**/chain-upgrades/
-l1-contracts/upgrade-envs/**/output/**/simulator/*-2-chain-*.json
 # Regen / broadcast scratch artifacts (executed.json, anvil.log, raw forge
 # script outputs). Not the canonical governance.toml.
 l1-contracts/upgrade-envs/**/output/**/regen/
