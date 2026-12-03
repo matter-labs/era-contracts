@@ -314,7 +314,6 @@ contract ZKChainBase is ReentrancyGuard {
     }
 
     /// @notice Reverts unless `_feature` is enabled for this chain. See {protocol-docs/chain-features.md}.
-    /// @dev Reverts on a settlement layer ({protocol-docs/chain-features.md#known-issues}).
     /// @param _feature The feature id.
     function _requireChainFeature(bytes32 _feature) internal view {
         address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();

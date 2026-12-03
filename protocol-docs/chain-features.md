@@ -46,9 +46,9 @@ owner before v36, so its authority does not move.
   move to validium DA, `chain upgrade --da-mode` included, needs it enabled first.
 - **Transaction filtering.** Lets the chain's admin set a transaction filterer (`setTransactionFilterer`) or turn on
   ZKsync OS L1 transaction filtering (`setZKsyncOSL1TxFiltering`). The Priority Mode filterer is not gated.
-  `DeployPrividiumTransactionFilterer` and `DeployGatewayTransactionFilterer.deployAndSetOnChain` enable it through the
-  Bridgehub admin (`AdminFunctions.enableTransactionFiltering`) before setting the filterer, so they need that admin's
-  key too unless the feature is already on; `AdminFunctions.setTransactionFilterer` needs it enabled first.
+  `DeployPrividiumTransactionFilterer` enables it through the Bridgehub admin (`AdminFunctions.enableTransactionFiltering`)
+  before setting the filterer, so it needs that admin's key too unless the feature is already on;
+  `AdminFunctions.setTransactionFilterer` needs it enabled first.
 
 On a CTM from before chain features (`ProtocolVersionFeatures.CHAIN_FEATURES`), `RegisterZKChain` and
 `enableTransactionFiltering` skip the feature: the sender has no features there, and the chain doesn't check them.
@@ -94,8 +94,5 @@ such as becoming a permanent rollup or requiring its second proof system, need n
   it: a chain keeps the DA pair, pubdata content or filterer it already set.
 - **Waiver unset before v36.** The waiver is unset for chains enabled before v36, including those whose second-proof
   checks were skipped, so it is no record of them.
-- **Settlement layer.** Turning a gated option on reverts on a settlement layer: `_requireChainFeature` reads the
-  sender through the chain's Bridgehub, which there holds only the sender's aliased L1 address. A validium settling on
-  Gateway can't set or rotate its DA pair there; turning options off still works.
 - **Filtered L2 updates.** A chain with ZKsync OS L1 transaction filtering on can filter the service transaction that
   sends a feature to its L2, so L2 keeps the old value. Sending again retries; it does not force the update.

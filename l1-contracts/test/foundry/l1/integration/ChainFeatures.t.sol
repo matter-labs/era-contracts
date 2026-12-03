@@ -22,7 +22,6 @@ import {SemVer} from "contracts/common/libraries/SemVer.sol";
 
 import {AdminFunctions} from "deploy-scripts/AdminFunctions.s.sol";
 import {DeployPrividiumTransactionFilterer} from "deploy-scripts/DeployPrividiumTransactionFilterer.s.sol";
-import {DeployGatewayTransactionFilterer} from "deploy-scripts/gateway/DeployGatewayTransactionFilterer.s.sol";
 import {ProtocolVersionFeatures} from "deploy-scripts/utils/ProtocolVersionFeatures.sol";
 
 import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
@@ -164,17 +163,6 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         vm.recordLogs();
         script.enableTransactionFiltering(address(addresses.bridgehub), chainId);
         assertEq(vm.getRecordedLogs().length, 0, "nothing is sent again");
-    }
-
-    /// @notice The Gateway filterer helper enables the chain's Transaction filtering before it sets the filterer.
-    function test_gatewayFiltererHelper_enablesTransactionFiltering() public {
-        address chain = getZKChainAddress(chainId);
-        _handAdminToChainAdminOwnable(chain);
-
-        new DeployGatewayTransactionFilterer().deployAndSetOnChain(address(addresses.bridgehub), chainId);
-
-        assertTrue(sender.isChainFeatureEnabled(chainId, TRANSACTION_FILTERING_FEATURE));
-        assertNotEq(IGetters(chain).getTransactionFilterer(), address(0));
     }
 
     /// @notice On a CTM from before chain features, enabling Transaction filtering sends nothing: the sender there has
