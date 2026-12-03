@@ -50,8 +50,8 @@ use crate::common::execution_runbook;
 use crate::common::governance_calls;
 use crate::common::private_key::pk_to_address;
 use crate::common::upgrade_descriptor::{
-    governance_stages_execution, verifier_only_input, ExecutionScript, ForgeScriptUpgrade,
-    UpgradeDescriptor,
+    governance_stages_execution, verifier_only_input, ExecutionScript, UpgradeDescriptor,
+    EXECUTION_OUTPUT,
 };
 use crate::common::{logger, paths};
 use crate::types::L1Network;
@@ -901,9 +901,9 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
 
     // Remove what the previous run wrote, so nothing stale survives into this one. Only those
     // entries: the env dir also holds committed files no run regenerates (the real-network
-    // `transactions.txt`, READMEs, simulator scenarios).
+    // `transactions.txt`, READMEs).
     fs::create_dir_all(&output_dir)?;
-    for name in pipeline_outputs(&descriptor) {
+    for name in PIPELINE_OUTPUTS {
         let path = output_dir.join(name);
         if path.is_dir() {
             fs::remove_dir_all(&path)?;
@@ -1247,31 +1247,19 @@ async fn write_execution_runbook(
 /// The `output/<env>/` entries a `rehearse-upgrade` run (and the generate workflow's simulator
 /// step after it) writes, and `transaction-simulator.json`, the scenario runs wrote before the
 /// dated `simulator/` ones.
-fn pipeline_outputs(descriptor: &UpgradeDescriptor) -> Vec<&str> {
-    let mut names = vec![
-        "ecosystem.toml",
-        "prepare",
-        "deploy-bundle",
-        "fork-rehearsal",
-        EXTRA_VERIFICATION_LOGS,
-        "gw-verification-logs.txt",
-        execution_runbook::RUNBOOK_FILE,
-        GOVERNANCE_OPERATIONS_EXECUTION,
-        execution_runbook::SIM_INPUTS_DIR,
-        "transaction-simulator.json",
-    ];
-    if let UpgradeDescriptor::ForgeScript(ForgeScriptUpgrade {
-        execution: Some(execution),
-        ..
-    }) = descriptor
-    {
-        names.push(execution.output.as_str());
-    }
-    names
-}
+const PIPELINE_OUTPUTS: [&str; 10] = [
+    "ecosystem.toml",
+    "prepare",
+    "deploy-bundle",
+    "fork-rehearsal",
+    EXTRA_VERIFICATION_LOGS,
+    "gw-verification-logs.txt",
+    execution_runbook::RUNBOOK_FILE,
+    EXECUTION_OUTPUT,
+    execution_runbook::SIM_INPUTS_DIR,
+    "transaction-simulator.json",
+];
 
-/// `output/<env>/` file the transactions of a legacy-`Governance` env are written to.
-const GOVERNANCE_OPERATIONS_EXECUTION: &str = "execution.json";
 /// `EXECUTE.md`'s part titles, when it has both parts.
 const OTHER_SIGNERS_TITLE: &str = "Bundles of the signers other than the deployer";
 const STAGES_TITLE: &str = "Governance stages 0 to 2";
@@ -1444,7 +1432,7 @@ fn write_operations_execution(
         other => anyhow::bail!("no transaction-simulator network for L1 chain id {other:?}"),
     };
     let txs = operations_execution(network, governance, owner, operations, delay)?;
-    let path = output_dir.join(GOVERNANCE_OPERATIONS_EXECUTION);
+    let path = output_dir.join(EXECUTION_OUTPUT);
     fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
         .with_context(|| format!("write {}", path.display()))?;
     Ok(path)
@@ -1720,6 +1708,7 @@ mod tests {
     use alloy::primitives::B256;
 
     use super::*;
+    use crate::common::upgrade_descriptor::ForgeScriptUpgrade;
 
     #[test]
     fn source_provenance_excludes_generated_outputs_but_tracks_inputs() {
@@ -2236,7 +2225,7 @@ mod tests {
         );
 
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(GOVERNANCE_OPERATIONS_EXECUTION);
+        let path = dir.path().join(EXECUTION_OUTPUT);
         fs::write(&path, serde_json::to_string(&txs).unwrap()).unwrap();
         let runbook = execution_runbook::load(
             &path,
@@ -2300,7 +2289,7 @@ mod tests {
         };
         let emergency = governance_stages_execution(DEFAULT_UPGRADE).unwrap();
         let own_script = ExecutionScript {
-            output: "own.json".to_string(),
+            signature: "own()".to_string(),
             ..emergency.clone()
         };
         let source = |descriptor: &UpgradeDescriptor, env: &str| {

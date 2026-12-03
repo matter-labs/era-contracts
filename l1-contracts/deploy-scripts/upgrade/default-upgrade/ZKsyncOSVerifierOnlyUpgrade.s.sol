@@ -18,7 +18,7 @@ import {FixedForceDeploymentsData} from "contracts/state-transition/l2-deps/IL2G
 import {IDefaultUpgrade} from "contracts/upgrades/IDefaultUpgrade.sol";
 
 import {StateTransitionDeployedAddresses} from "../../utils/Types.sol";
-import {Utils} from "../../utils/Utils.sol";
+import {LEGACY_GOVERNANCE_KIND, PUH_GOVERNANCE_KIND, Utils} from "../../utils/Utils.sol";
 import {GetDiamondCutData} from "../../utils/GetDiamondCutData.sol";
 import {CTMContract, DeployCTML1OrGateway} from "../../ctm/DeployCTML1OrGateway.sol";
 import {DefaultCTMUpgrade} from "./DefaultCTMUpgrade.s.sol";
@@ -37,8 +37,6 @@ interface IGovernanceMinDelay {
 /// Entry point: `prepare(permanentValuesPath, inputPath, outputPath)`, all relative to the l1-contracts root.
 contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
     using stdToml for string;
-
-    string internal constant LEGACY_GOVERNANCE_KIND = "legacy";
 
     /// @param _permanentValuesPath The env's `upgrade-envs/permanent-values/<env>.toml`, read for its governance kind.
     function prepare(string memory _permanentValuesPath, string memory _inputPath, string memory _outputPath) public {
@@ -98,9 +96,12 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
 
     function _ownerIsGovernance(string memory _permanentValuesPath) internal view returns (bool) {
         string memory permanentValues = vm.readFile(string.concat(vm.projectRoot(), _permanentValuesPath));
-        return
-            keccak256(bytes(permanentValues.readString("$.core_contracts.governance_kind"))) ==
-            keccak256(bytes(LEGACY_GOVERNANCE_KIND));
+        bytes32 kind = keccak256(bytes(permanentValues.readString("$.core_contracts.governance_kind")));
+        require(
+            kind == keccak256(bytes(LEGACY_GOVERNANCE_KIND)) || kind == keccak256(bytes(PUH_GOVERNANCE_KIND)),
+            "vk-only: unknown governance_kind"
+        );
+        return kind == keccak256(bytes(LEGACY_GOVERNANCE_KIND));
     }
 
     // ======================== Default flow overrides ========================

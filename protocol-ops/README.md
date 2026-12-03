@@ -72,7 +72,12 @@ file per consecutive run of transactions by the same signer, plus a **`manifest.
 
 `chain upgrade` and `chain set-upgrade-timestamp` end every bundle with `assertTxOrigin()` on an env
 that configures a `TxOriginAsserter`, unless `--skip-tx-origin-assertion` is passed: see
-[`upgrade-envs/README.md`](../l1-contracts/upgrade-envs/README.md).
+[`upgrade-envs/README.md`](../l1-contracts/upgrade-envs/README.md). `chain upgrade-bundles` runs both
+for several chains, as `generate-chain-upgrade-calldata.yaml` does, takes `--assert-tx-origin false`
+instead, and fails unless every bundle under `<out>/chain-upgrades/` ends with the call on such an env
+(`dev check-tx-origin-assertion`).
+`chain eligible-chains` previews the chains its `--chains eligible` picks, and
+`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact.
 
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),

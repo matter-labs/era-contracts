@@ -94,7 +94,8 @@ contract EmergencyUpgradeCalldataTest is Test {
     /// @dev approveHash on every approving Guardian and Council member and on the ZK Foundation Safe, then execute.
     uint256 constant TX_COUNT = GUARDIANS_THRESHOLD + COUNCIL_THRESHOLD + 2;
     uint256 constant GOVERNANCE_STAGE_COUNT = 3;
-    /// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler.
+    /// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler. Spelled
+    /// out rather than imported from Utils.sol, so a wrong shared constant fails these tests.
     string constant PUH_GOVERNANCE_KIND = "puh";
 
     /// @dev Inputs and output of the script, in `script-out/` (git-ignored, writable by scripts). Forge runs the

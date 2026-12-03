@@ -92,9 +92,23 @@ fn can_upgrade(version: U256, ctm_version: U256, cut_hash: B256) -> bool {
 }
 
 pub async fn run(args: ChainEligibleChainsArgs) -> anyhow::Result<()> {
-    let requirement = requirement(args.upgrade.as_deref(), args.topology.env.as_deref())?;
-    let provider = get_provider(&args.l1_rpc_url)?;
-    let bridgehub = BridgehubAbi::new(args.topology.resolve()?, provider.clone());
+    let eligible =
+        eligible_chain_ids(&args.topology, &args.l1_rpc_url, args.upgrade.as_deref()).await?;
+    let eligible: Vec<String> = eligible.iter().map(u64::to_string).collect();
+    println!("{}", eligible.join(" "));
+    Ok(())
+}
+
+/// The ids of the chains a chain upgrade applies to, in the bridgehub's order (see
+/// [`ChainEligibleChainsArgs`]).
+pub async fn eligible_chain_ids(
+    topology: &EcosystemArgs,
+    l1_rpc_url: &str,
+    upgrade: Option<&str>,
+) -> anyhow::Result<Vec<u64>> {
+    let requirement = requirement(upgrade, topology.env.as_deref())?;
+    let provider = get_provider(l1_rpc_url)?;
+    let bridgehub = BridgehubAbi::new(topology.resolve()?, provider.clone());
     let chain_ids = bridgehub
         .getAllZKChainChainIDs()
         .call()
@@ -140,11 +154,10 @@ pub async fn run(args: ChainEligibleChainsArgs) -> anyhow::Result<()> {
             if applies { ", eligible" } else { "" }
         ));
         if applies {
-            eligible.push(chain_id.to_string());
+            eligible.push(u64::try_from(chain_id).context("chain ID overflow")?);
         }
     }
-    println!("{}", eligible.join(" "));
-    Ok(())
+    Ok(eligible)
 }
 
 #[cfg(test)]

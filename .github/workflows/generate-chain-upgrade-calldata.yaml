@@ -9,7 +9,7 @@ on:
         type: choice
         options: [stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3]
       protocol_ops_tag:
-        description: "protocol-ops Docker image tag"
+        description: "protocol-ops Docker image tag. Every step runs in it, so it needs `chain upgrade-bundles`."
         required: true
         type: string
       l1_rpc_url:
@@ -28,12 +28,12 @@ on:
         type: string
         default: "0x0000000000000000000000000000000000000000"
       acknowledge_unrecommended_noda:
-        description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already at or past v33, any DA setup this upgrade leaves unchanged (needs a protocol-ops image that has the flag)"
+        description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already at or past v33, any DA setup this upgrade leaves unchanged"
         required: false
         type: boolean
         default: false
       assert_tx_origin:
-        description: "End every bundle with TxOriginAsserter.assertTxOrigin() when the environment configures an asserter (`tx_origin_asserter_addr` in its permanent values; today zksync-os-mainnet), so only an executor the asserter authorizes can send it. Turn off for a chain whose own multisig executes the bundle (e.g. Memento, Xsolla). Needs a protocol-ops image that has the step."
+        description: "End every bundle with TxOriginAsserter.assertTxOrigin() when the environment configures an asserter (`tx_origin_asserter_addr` in its permanent values; today zksync-os-mainnet), so only an executor the asserter authorizes can send it. Turn off for a chain whose own multisig executes the bundle (e.g. Memento, Xsolla)."
         required: false
         type: boolean
         default: true
@@ -62,37 +62,12 @@ jobs:
       # where `--env` reads its config); the work dir is mounted so `--out`
       # inside the container lands where upload-artifact reads it.
       EXTRA_MOUNTS: ${{ github.workspace }}/protocol-ops-workdir:/contracts/work
-      UPGRADE: ${{ inputs.upgrade }}
       ENVIRONMENT: ${{ inputs.environment }}
-      CHAINS: ${{ inputs.chains }}
+      TAG: ${{ inputs.protocol_ops_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Check the inputs
-        run: |
-          set -euo pipefail
-          [[ "$CHAINS" =~ ^(eligible|[0-9]+(,[0-9]+)*)$ ]] \
-            || { echo "::error::chains must be comma-separated chain ids or eligible"; exit 1; }
-          if [ -n "$UPGRADE" ]; then
-            if [[ ! "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ] \
-              || [ ! -d "l1-contracts/upgrade-envs/$UPGRADE" ]; then
-              echo "::error::upgrade '$UPGRADE' is not a directory under l1-contracts/upgrade-envs/"; exit 1
-            fi
-          fi
-
-      # Everything but the bundles themselves runs on protocol_ops built from this checkout rather
-      # than from the image: the chain selection, the bundle check and the scenarios are plain Rust
-      # (no contracts needed), so they always match the branch whatever `protocol_ops_tag` is.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.91.1
-
-      - name: Build protocol_ops
-        working-directory: protocol-ops
-        run: cargo build --release
 
       # The env's L1 picks the secret, as in generate-ecosystem-upgrade-calldata.yaml.
       - name: Select L1 RPC
@@ -102,7 +77,7 @@ jobs:
           RPC_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
         run: |
           set -euo pipefail
-          network="$(./protocol-ops/target/release/protocol_ops dev l1-network --env "$ENVIRONMENT")"
+          network="$(bash protocol-ops.sh --tag "$TAG" dev l1-network --env "$ENVIRONMENT")"
           case "$network" in
             mainnet) rpc="$RPC_MAINNET" ;;
             sepolia) rpc="$RPC_SEPOLIA" ;;
@@ -116,70 +91,33 @@ jobs:
           echo "::add-mask::$rpc"
           echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
 
-      - name: Resolve the chains
-        run: |
-          set -euo pipefail
-          if [ "$CHAINS" = eligible ]; then
-            args=(--env "$ENVIRONMENT" --l1-rpc-url "$L1_RPC_URL")
-            [ -z "$UPGRADE" ] || args+=(--upgrade "$UPGRADE")
-            ids="$(./protocol-ops/target/release/protocol_ops chain eligible-chains "${args[@]}")"
-          else
-            ids="${CHAINS//,/ }"
-          fi
-          if [ -z "$ids" ]; then
-            echo "::notice::No chain to upgrade for $ENVIRONMENT"
-          else
-            echo "Chains: $ids"
-          fi
-          echo "CHAIN_IDS=$ids" >> "$GITHUB_ENV"
-
-      # One manifest per chain, under $WORK_DIR/chain-upgrades/<id>/.
-      - name: Prepare the bundles
-        if: ${{ env.CHAIN_IDS != '' }}
+      # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
+      # or nothing when no chain is eligible.
+      - name: Prepare the bundles and their simulator scenarios
         env:
-          ACKNOWLEDGE_UNRECOMMENDED_NODA: ${{ inputs.acknowledge_unrecommended_noda }}
-          ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
+          CHAINS: ${{ inputs.chains }}
+          UPGRADE: ${{ inputs.upgrade }}
           UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
           ACR: ${{ inputs.access_control_restriction }}
-          TAG: ${{ inputs.protocol_ops_tag }}
+          ACKNOWLEDGE_UNRECOMMENDED_NODA: ${{ inputs.acknowledge_unrecommended_noda }}
+          ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
         run: |
           set -euo pipefail
-          extra=()
-          [ "$ACKNOWLEDGE_UNRECOMMENDED_NODA" != "true" ] || extra+=(--acknowledge-unrecommended-noda)
-          origin=()
-          [ "$ASSERT_TX_ORIGIN" != "false" ] || origin+=(--skip-tx-origin-assertion)
-          for id in $CHAIN_IDS; do
-            mkdir -p "$WORK_DIR/chain-upgrades/$id"
-            if [ -n "$UPGRADE_TIMESTAMP" ]; then
-              bash protocol-ops.sh --tag "$TAG" chain set-upgrade-timestamp \
-                --l1-rpc-url "$L1_RPC_URL" --env "$ENVIRONMENT" --chain-id "$id" \
-                --upgrade-timestamp "$UPGRADE_TIMESTAMP" --access-control-restriction "$ACR" "${origin[@]}" \
-                --out "/contracts/work/chain-upgrades/$id"
-            fi
-            bash protocol-ops.sh --tag "$TAG" chain upgrade \
-              --l1-rpc-url "$L1_RPC_URL" --env "$ENVIRONMENT" --chain-id "$id" \
-              --access-control-restriction "$ACR" "${extra[@]}" "${origin[@]}" \
-              --out "/contracts/work/chain-upgrades/$id"
-          done
-          # An image that predates the step would leave the call out without saying so.
-          if [ "$ASSERT_TX_ORIGIN" != "false" ]; then
-            ./protocol-ops/target/release/protocol_ops dev check-tx-origin-assertion \
-              --env "$ENVIRONMENT" --bundles "$WORK_DIR/chain-upgrades" \
-              || { echo "::error::bundles without assertTxOrigin(): does the protocol-ops image $TAG have the step?"; exit 1; }
-          fi
-
-      # One transaction-simulator scenario per chain, in manifest order.
-      - name: Emit the chains' simulator scenarios
-        if: ${{ env.CHAIN_IDS != '' }}
-        run: |
-          set -euo pipefail
-          args=(--env "$ENVIRONMENT" --chain-upgrades "$WORK_DIR/chain-upgrades" --simulator-dir "$WORK_DIR/simulator")
-          [ -z "$UPGRADE" ] || args+=(--upgrade "$UPGRADE")
-          ./protocol-ops/target/release/protocol_ops ecosystem chain-upgrade-scenarios \
-            "${args[@]}" --l1-rpc-url "$L1_RPC_URL"
+          mkdir -p "$WORK_DIR"
+          bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
+            --env                            "$ENVIRONMENT" \
+            --l1-rpc-url                     "$L1_RPC_URL" \
+            --chains                         "$CHAINS" \
+            --upgrade                        "$UPGRADE" \
+            --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
+            --access-control-restriction     "$ACR" \
+            --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
+            --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
+            --out /contracts/work
+          [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ env.CHAIN_IDS != '' }}
+        if: ${{ hashFiles('protocol-ops-workdir/chain-upgrades/**') != '' }}
         with:
           name: safe-bundles-chain-upgrade-${{ inputs.environment }}-${{ github.run_id }}
           path: |
