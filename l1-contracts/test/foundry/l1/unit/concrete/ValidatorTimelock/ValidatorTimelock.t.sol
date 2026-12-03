@@ -173,9 +173,10 @@ contract ValidatorTimelockTest is Test {
         require(validator.hasRoleForChainId(_chainId, validator.UPGRADER_ROLE(), _addr) == _expected);
     }
 
-    function _chainConfigChanges() internal pure returns (bytes[] memory changes) {
-        changes = new bytes[](1);
+    function _chainConfigChangesHash() internal pure returns (bytes32) {
+        bytes[] memory changes = new bytes[](1);
         changes[0] = abi.encodeCall(IAdmin.setZKsyncOSLargeContractsEnabled, (true));
+        return keccak256(abi.encode(changes));
     }
 
     /// @dev The ServerNotifier holds and applies the update; these tests cover only the forwarding to it, so its
@@ -381,19 +382,19 @@ contract ValidatorTimelockTest is Test {
     function test_applyChainConfigUpdate_PropagatesToServerNotifier() public {
         address serverNotifier = makeAddr("serverNotifier");
         _mockServerNotifier(serverNotifier);
-        bytes[] memory changes = _chainConfigChanges();
-        bytes memory forwarded = abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changes));
+        bytes32 changesHash = _chainConfigChangesHash();
+        bytes memory forwarded = abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changesHash));
         vm.mockCall(serverNotifier, forwarded, "");
         vm.expectCall(serverNotifier, forwarded);
 
         vm.prank(alice);
-        validator.applyChainConfigUpdate(zkSync, changes);
+        validator.applyChainConfigUpdate(zkSync, changesHash);
     }
 
     function test_RevertWhen_applyChainConfigUpdateNotUpgrader() public {
         vm.prank(bob);
         vm.expectRevert(abi.encodeWithSelector(RoleAccessDenied.selector, zkSync, upgraderRole, bob));
-        validator.applyChainConfigUpdate(zkSync, _chainConfigChanges());
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
     }
 
     /// @notice Without a ServerNotifier the forward would succeed without applying anything.
@@ -402,24 +403,24 @@ contract ValidatorTimelockTest is Test {
 
         vm.prank(alice);
         vm.expectRevert(ZeroAddress.selector);
-        validator.applyChainConfigUpdate(zkSync, _chainConfigChanges());
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
     }
 
     /// @notice The ServerNotifier's revert reaches the caller with its data unchanged.
     function test_RevertWhen_applyChainConfigUpdateRevertsInTheServerNotifier() public {
         address serverNotifier = makeAddr("serverNotifier");
         _mockServerNotifier(serverNotifier);
-        bytes[] memory changes = _chainConfigChanges();
+        bytes32 changesHash = _chainConfigChangesHash();
         bytes memory reason = abi.encodeWithSelector(NoPendingChainConfigUpdate.selector);
         vm.mockCallRevert(
             serverNotifier,
-            abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changes)),
+            abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changesHash)),
             reason
         );
 
         vm.prank(alice);
         vm.expectRevert(reason);
-        validator.applyChainConfigUpdate(zkSync, changes);
+        validator.applyChainConfigUpdate(zkSync, changesHash);
     }
 
     function test_executeBatchesSharedBridge() public {

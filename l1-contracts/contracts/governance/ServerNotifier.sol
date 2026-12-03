@@ -47,8 +47,8 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         public
         override upgradePreconditionChecker;
 
-    /// @inheritdoc IServerNotifier
-    mapping(uint256 chainId => ScheduledChainConfigUpdate update) public override chainConfigUpdates;
+    /// @notice Maps each chainId => the configuration update its admin scheduled.
+    mapping(uint256 chainId => ScheduledChainConfigUpdate update) internal scheduledChainConfigUpdates;
 
     /// @notice Modifier to ensure the caller is the administrator of the specified chain.
     /// @param _chainId The ID of the chain that requires the caller to be an admin.
@@ -158,32 +158,41 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         if (_timestamp == 0) {
             revert ZeroUpgradeTimestamp();
         }
-        uint256 scheduledTimestamp = chainConfigUpdates[_chainId].timestamp;
+        ScheduledChainConfigUpdate storage update = scheduledChainConfigUpdates[_chainId];
+        uint256 scheduledTimestamp = update.timestamp;
         if (scheduledTimestamp != 0) {
             revert ChainConfigUpdateAlreadyScheduled(scheduledTimestamp);
         }
         IChainConfig(chainTypeManager.getZKChain(_chainId)).validateChainConfigUpdate(_changes);
 
-        chainConfigUpdates[_chainId] = ScheduledChainConfigUpdate({
-            changesHash: keccak256(abi.encode(_changes)),
-            timestamp: _timestamp
-        });
+        // The legacy code generator cannot copy a nested calldata array to storage at once.
+        uint256 length = _changes.length;
+        for (uint256 i = 0; i < length; ++i) {
+            update.changes.push(_changes[i]);
+        }
+        update.timestamp = _timestamp;
         emit ChainConfigUpdateScheduled(_chainId, _changes, _timestamp);
     }
 
     /// @inheritdoc IServerNotifier
     function cancelChainConfigUpdate(uint256 _chainId) external onlyChainAdmin(_chainId) {
-        if (chainConfigUpdates[_chainId].timestamp == 0) {
+        if (scheduledChainConfigUpdates[_chainId].timestamp == 0) {
             revert NoPendingChainConfigUpdate();
         }
-        delete chainConfigUpdates[_chainId];
+        delete scheduledChainConfigUpdates[_chainId];
         emit ChainConfigUpdateCancelled(_chainId);
+    }
+
+    /// @inheritdoc IServerNotifier
+    function chainConfigUpdates(uint256 _chainId) external view returns (bytes[] memory changes, uint256 timestamp) {
+        ScheduledChainConfigUpdate storage update = scheduledChainConfigUpdates[_chainId];
+        return (update.changes, update.timestamp);
     }
 
     /// @inheritdoc IChainConfigApplier
     /// @dev Only the chain type manager's ValidatorTimelock, which checks the caller's `UPGRADER_ROLE`, or the chain
     /// admin. Calls each change on the chain; the setters accept this contract and check their values again.
-    function applyChainConfigUpdate(address _chainAddress, bytes[] calldata _expectedChanges) external {
+    function applyChainConfigUpdate(address _chainAddress, bytes32 _expectedChangesHash) external {
         uint256 chainId = IGetters(_chainAddress).getChainId();
         if (chainTypeManager.getZKChain(chainId) != _chainAddress) {
             revert NotAZKChain(_chainAddress);
@@ -198,24 +207,24 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
         if (IGetters(_chainAddress).getSettlementLayer() != address(0)) {
             revert NotSettlementLayer();
         }
-        uint256 timestamp = chainConfigUpdates[chainId].timestamp;
+        uint256 timestamp = scheduledChainConfigUpdates[chainId].timestamp;
         if (timestamp == 0) {
             revert NoPendingChainConfigUpdate();
         }
         if (block.timestamp < timestamp) {
             revert UpgradeTimestampNotReached(timestamp, block.timestamp);
         }
-        bytes32 scheduledHash = chainConfigUpdates[chainId].changesHash;
-        bytes32 expectedHash = keccak256(abi.encode(_expectedChanges));
-        if (scheduledHash != expectedHash) {
-            revert ChainConfigUpdateMismatch(expectedHash, scheduledHash);
+        bytes[] memory changes = scheduledChainConfigUpdates[chainId].changes;
+        bytes32 scheduledHash = keccak256(abi.encode(changes));
+        if (scheduledHash != _expectedChangesHash) {
+            revert ChainConfigUpdateMismatch(_expectedChangesHash, scheduledHash);
         }
-        delete chainConfigUpdates[chainId];
+        delete scheduledChainConfigUpdates[chainId];
 
-        uint256 length = _expectedChanges.length;
+        uint256 length = changes.length;
         for (uint256 i = 0; i < length; ++i) {
             // slither-disable-next-line calls-loop
-            (bool success, bytes memory returnData) = _chainAddress.call(_expectedChanges[i]);
+            (bool success, bytes memory returnData) = _chainAddress.call(changes[i]);
             if (!success) {
                 // Propagate an error if the call fails.
                 assembly {
@@ -223,6 +232,6 @@ contract ServerNotifier is Ownable2Step, ReentrancyGuard, Initializable, IServer
                 }
             }
         }
-        emit ChainConfigUpdateApplied(chainId, _expectedChanges);
+        emit ChainConfigUpdateApplied(chainId, changes);
     }
 }

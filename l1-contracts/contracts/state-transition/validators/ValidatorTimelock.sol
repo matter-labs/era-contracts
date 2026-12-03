@@ -360,7 +360,7 @@ contract ValidatorTimelock is
     /// @dev Forwarded to the ServerNotifier of the chain's chain type manager, which holds the update and applies it.
     function applyChainConfigUpdate(
         address _chainAddress,
-        bytes[] calldata // _expectedChanges (checked by the ServerNotifier)
+        bytes32 // _expectedChangesHash (checked by the ServerNotifier)
     ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
         address serverNotifier = IChainTypeManager(IZKChain(_chainAddress).getChainTypeManager())
             .serverNotifierAddress();

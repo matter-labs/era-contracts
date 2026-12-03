@@ -165,19 +165,19 @@ directly.
    `ServerNotifier`, as it schedules a protocol upgrade ([upgrade-scheduling.md](./upgrade-scheduling.md)).
    Each change is an `IAdmin` setter call encoded with `abi.encodeCall`: the calldata of the setter
    of one field, with its new value. The update lists each field it sets once and
-   leaves the others as they are. The notifier keeps one update per chain: it publishes the changes
-   in `ChainConfigUpdateScheduled` and, as `Governance` does for operations, stores only their hash
-   and the timestamp, which `chainConfigUpdates(chainId)` returns.
-2. The node reads the scheduled changes from that event. The first batch it seals after `timestamp` runs under the
-   new configuration, and the node holds committing that batch until the update is applied: the
-   committer accepts it only under the new configuration hash.
+   leaves the others as they are. The notifier keeps one update per chain: it stores the changes and
+   the timestamp, which `chainConfigUpdates(chainId)` returns, and emits `ChainConfigUpdateScheduled`.
+2. The node reads the scheduled changes from `chainConfigUpdates`. The first batch it seals after
+   `timestamp` runs under the new configuration, and the node holds committing that batch until the
+   update is applied: the committer accepts it only under the new configuration hash.
 3. A validator holding the chain's `UPGRADER_ROLE` on the `ValidatorTimelock` (a `MultisigCommitter`)
-   calls `applyChainConfigUpdate(chain, changes)` on it once `timestamp` has passed, with the changes it
-   read. The timelock forwards it to the chain type manager's `ServerNotifier`, which
-   reverts with `ChainConfigUpdateMismatch` unless the changes the caller passed hash to the scheduled
-   ones, removes the update, calls each change on the chain in the order the update lists them and emits
-   `ChainConfigUpdateApplied`. The setters accept the notifier as they accept the chain admin and
-   emit their usual events; a change that reverts reverts them all and leaves the update scheduled.
+   calls `applyChainConfigUpdate(chain, changesHash)` on it once `timestamp` has passed, with
+   `keccak256(abi.encode(changes))` of the changes it read. The timelock forwards it to the chain type
+   manager's `ServerNotifier`, which reverts with `ChainConfigUpdateMismatch` unless the stored changes
+   hash to it. The notifier then removes the update, calls each change on the chain in the order the
+   update lists them and emits `ChainConfigUpdateApplied`. The setters accept the notifier as they
+   accept the chain admin and emit their usual events; a change that reverts reverts them all and
+   leaves the update scheduled.
    The chain admin may call `applyChainConfigUpdate` on the notifier too; the chain type manager and
    a validator whitelisted on the chain itself may not. Applying before the node has committed the
    batches it sealed under the old configuration strands them, as a setter call does.
@@ -211,8 +211,8 @@ at any time, and schedules another: `scheduleChainConfigUpdate` reverts with
 `ChainConfigUpdateAlreadyScheduled` while an update is scheduled, so the node learns of every
 withdrawn update from `ChainConfigUpdateCancelled`. Cancelling a due update strands the blocks the
 node already produced under it: the committer no longer accepts their configuration hash. A validator
-applies only the update it read, so one the admin scheduled after a cancel in the meantime stays
-scheduled until a validator applies it under its own changes.
+applies only the changes it read, so other changes the admin scheduled after a cancel in the meantime
+stay scheduled until a validator applies them under their own hash.
 
 Applying an update sets the fields it lists, so it undoes a setter call the admin made for one of them
 after scheduling it.

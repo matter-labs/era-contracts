@@ -402,7 +402,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
     }
 
     function test_RevertWhen_cancelWithNoPendingUpdate() public {
@@ -532,7 +532,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.expectEmit(true, true, true, true, address(serverNotifier));
         emit IServerNotifier.ChainConfigUpdateApplied(chainId, update);
         vm.prank(validator);
-        multisigCommitter.applyChainConfigUpdate(address(chainConfig), update);
+        multisigCommitter.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(newConfig);
         _assertNoPending();
@@ -591,7 +591,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(block.timestamp + DELAY);
 
         vm.prank(getters.getAdmin());
-        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(_changingConfig());
         _assertNoPending();
@@ -607,7 +607,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -620,7 +620,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(chainTypeManager);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainTypeManager));
-        serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
+        serverNotifier.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -645,7 +645,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         for (uint256 i = 0; i < validators.length; ++i) {
             vm.prank(validators[i]);
             vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, validators[i]));
-            serverNotifier.applyChainConfigUpdate(address(chainConfig), update);
+            serverNotifier.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
         }
 
         _assertPending(update, block.timestamp);
@@ -664,7 +664,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(validatorTimelock)));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -674,7 +674,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NoPendingChainConfigUpdate.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
     }
 
     /// @dev The admin cancelled the update the applier read and scheduled another, which stays scheduled.
@@ -691,11 +691,11 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.expectRevert(
             abi.encodeWithSelector(
                 ChainConfigUpdateMismatch.selector,
-                keccak256(abi.encode(expected)),
-                keccak256(abi.encode(replacement))
+                _changesHash(expected),
+                _changesHash(replacement)
             )
         );
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), expected);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(expected));
 
         _assertConfig(oldConfig);
         _assertPending(replacement, block.timestamp);
@@ -713,14 +713,27 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                ChainConfigUpdateMismatch.selector,
-                keccak256(abi.encode(reordered)),
-                keccak256(abi.encode(update))
-            )
+            abi.encodeWithSelector(ChainConfigUpdateMismatch.selector, _changesHash(reordered), _changesHash(update))
         );
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), reordered);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(reordered));
 
+        _assertPending(update, block.timestamp);
+    }
+
+    function testFuzz_RevertWhen_applyExpectingAnotherHash(bytes32 _expectedChangesHash) public {
+        bytes[] memory update = _changingUpdate();
+        vm.assume(_expectedChangesHash != _changesHash(update));
+        _schedule(update, block.timestamp + DELAY);
+        Config memory oldConfig = _currentConfig();
+        vm.warp(block.timestamp + DELAY);
+
+        vm.prank(validator);
+        vm.expectRevert(
+            abi.encodeWithSelector(ChainConfigUpdateMismatch.selector, _expectedChangesHash, _changesHash(update))
+        );
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _expectedChangesHash);
+
+        _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
     }
 
@@ -737,7 +750,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(address(validatorTimelock));
         vm.expectRevert(abi.encodeWithSelector(NotAZKChain.selector, otherChain));
-        serverNotifier.applyChainConfigUpdate(otherChain, update);
+        serverNotifier.applyChainConfigUpdate(otherChain, _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -793,8 +806,8 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(otherAdmin);
         serverNotifier.scheduleChainConfigUpdate(otherChainId, update, timestamp);
 
-        (bytes32 pendingHash, uint256 pendingTimestamp) = serverNotifier.chainConfigUpdates(otherChainId);
-        assertEq(pendingHash, keccak256(abi.encode(update)));
+        (bytes[] memory pendingChanges, uint256 pendingTimestamp) = serverNotifier.chainConfigUpdates(otherChainId);
+        assertEq(pendingChanges, update);
         assertEq(pendingTimestamp, timestamp);
         _assertNoPending();
     }
@@ -809,7 +822,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.warp(block.timestamp + _elapsed);
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(UpgradeTimestampNotReached.selector, timestamp, block.timestamp));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, timestamp);
     }
@@ -840,7 +853,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
@@ -875,7 +888,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -890,7 +903,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(abi.encodeWithSelector(ZKsyncOSChainConfigUpdateWithUnverifiedBatches.selector, 0, 1));
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         assertEq(uint256(getters.getPubdataContent()), uint256(PubdataContent.FULL_PUBDATA));
         _assertPending(update, block.timestamp);
@@ -942,7 +955,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NotCompatibleWithPriorityMode.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
     }
@@ -955,7 +968,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(PubdataContentLockedForPermanentRollup.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         assertEq(uint256(getters.getPubdataContent()), uint256(PubdataContent.FULL_PUBDATA));
     }
@@ -971,7 +984,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(InvalidDAForPermanentRollup.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
@@ -991,7 +1004,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(InvalidDAForPermanentRollup.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
@@ -1008,7 +1021,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(NotSettlementLayer.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertPending(update, block.timestamp);
     }
@@ -1023,7 +1036,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         vm.prank(validator);
         vm.expectRevert(OnlyNormalMode.selector);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), update);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(update));
 
         _assertConfig(oldConfig);
         _assertPending(update, block.timestamp);
@@ -1142,7 +1155,11 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
     function _applyThroughTimelock(bytes[] memory _expectedChanges) internal {
         vm.prank(validator);
-        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _expectedChanges);
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(_expectedChanges));
+    }
+
+    function _changesHash(bytes[] memory _changes) internal pure returns (bytes32) {
+        return keccak256(abi.encode(_changes));
     }
 
     function _expectHashedFieldEvents(Config memory _oldConfig, Config memory _newConfig) internal {
@@ -1182,14 +1199,14 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     }
 
     function _assertPending(bytes[] memory _changes, uint256 _timestamp) internal view {
-        (bytes32 changesHash, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
-        assertEq(changesHash, keccak256(abi.encode(_changes)));
+        (bytes[] memory changes, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
+        assertEq(changes, _changes);
         assertEq(timestamp, _timestamp);
     }
 
     function _assertNoPending() internal view {
-        (bytes32 changesHash, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
-        assertEq(changesHash, bytes32(0));
+        (bytes[] memory changes, uint256 timestamp) = serverNotifier.chainConfigUpdates(chainId);
+        assertEq(changes.length, 0);
         assertEq(timestamp, 0);
     }
 

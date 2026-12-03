@@ -6,11 +6,10 @@ import {IUpgradePreconditionChecker} from "../upgrades/IUpgradePreconditionCheck
 import {IChainConfigApplier} from "../state-transition/chain-interfaces/IChainConfigApplier.sol";
 
 /// @notice A chain configuration update its admin scheduled.
-/// @param changesHash `keccak256(abi.encode(changes))` of the update's `IAdmin` setter calls, which
-/// `ChainConfigUpdateScheduled` publishes.
+/// @param changes The `IAdmin` setter calls of the update.
 /// @param timestamp The timestamp from which the update can be applied; `0` if none is scheduled.
 struct ScheduledChainConfigUpdate {
-    bytes32 changesHash;
+    bytes[] changes;
     uint256 timestamp;
 }
 
@@ -83,9 +82,9 @@ interface IServerNotifier is IChainConfigApplier {
 
     /// @notice Returns the configuration update scheduled for a chain.
     /// @param _chainId The ID of the chain to query.
-    /// @return changesHash `keccak256(abi.encode(changes))` of the update's `IAdmin` setter calls.
+    /// @return changes The `IAdmin` setter calls of the update.
     /// @return timestamp The timestamp from which the update can be applied; `0` if no update is scheduled.
-    function chainConfigUpdates(uint256 _chainId) external view returns (bytes32 changesHash, uint256 timestamp);
+    function chainConfigUpdates(uint256 _chainId) external view returns (bytes[] memory changes, uint256 timestamp);
 
     /// @notice Schedules a configuration update of a chain that has none scheduled. Only the chain admin.
     /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
