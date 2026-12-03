@@ -8,7 +8,7 @@ import {stdToml} from "forge-std/StdToml.sol";
 import {DefaultCoreUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {DefaultCTMUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol";
 import {UpgradeKind} from "deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
-import {Utils as DeployScriptUtils} from "deploy-scripts/utils/Utils.sol";
+import {IChainAdminMulticall, Utils as DeployScriptUtils} from "deploy-scripts/utils/Utils.sol";
 
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
@@ -29,7 +29,6 @@ import {CTMContract, L1EcosystemContract} from "contracts/upgrades/registry/libr
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {Call} from "contracts/governance/Common.sol";
-import {IChainAdminMulticall} from "deploy-scripts/AdminFunctions.s.sol";
 
 import {UpgradeIntegrationReleaseFixture} from "./UpgradeTest_Local.t.sol";
 import {LiveL2Table} from "./UpgradeTestFresh_Local.t.sol";
