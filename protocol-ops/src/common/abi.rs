@@ -99,15 +99,6 @@ pub mod chain_admin_ownable {
 }
 pub use chain_admin_ownable::ChainAdminOwnableAbi;
 
-pub mod i_chain_admin {
-    alloy::sol!(
-        #[sol(rpc)]
-        IChainAdminAbi,
-        "../l1-contracts/zkstack-out/IChainAdmin.sol/IChainAdmin.json"
-    );
-}
-pub use i_chain_admin::IChainAdminAbi;
-
 pub mod i_register_zk_chain {
     alloy::sol!(
         #[sol(rpc)]
@@ -211,16 +202,6 @@ pub mod testnet_verifier {
 }
 pub use testnet_verifier::ITestnetVerifier;
 
-pub mod access_control_default_admin_rules {
-    alloy::sol!(
-        #[sol(rpc)]
-        interface AccessControlDefaultAdminRulesAbi {
-            function defaultAdmin() external view returns (address);
-        }
-    );
-}
-pub use access_control_default_admin_rules::AccessControlDefaultAdminRulesAbi;
-
 // `zkstack-out` does not export `RollupDAManager`, so only the getter protocol-ops reads is mirrored.
 pub mod rollup_da_manager {
     alloy::sol!(
@@ -259,7 +240,6 @@ pub mod i_finalize_chain_init {
         interface IFinalizeChainInitAbi {
             struct FinalizeChainInitParams {
                 address chainAdmin;
-                address accessControlRestriction;
                 address diamondProxy;
                 address bridgehub;
                 uint256 chainId;

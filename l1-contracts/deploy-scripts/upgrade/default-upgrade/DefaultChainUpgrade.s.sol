@@ -41,7 +41,6 @@ contract DefaultChainUpgrade is Script {
     function _adminExecuteOnChain(bytes memory _callData) private {
         Utils.adminExecute({
             _admin: IZKChain(config.chainDiamondProxyAddress).getAdmin(),
-            _accessControlRestriction: address(0),
             _target: config.chainDiamondProxyAddress,
             _data: _callData,
             _value: 0

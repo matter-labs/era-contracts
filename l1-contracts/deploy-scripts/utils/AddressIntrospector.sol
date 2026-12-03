@@ -230,7 +230,6 @@ library AddressIntrospector {
         info.admin = CTMAdminAddresses({
             transparentProxyAdmin: Utils.getProxyAdminAddress(ctmAddr),
             governance: IOwnable(ctmAddr).owner(),
-            accessControlRestrictionAddress: address(0),
             eip7702Checker: address(0),
             chainTypeManagerAdmin: address(0),
             chainTypeManagerOwner: address(0)
@@ -270,7 +269,6 @@ library AddressIntrospector {
             baseTokenAssetId: baseTokenAssetId,
             baseTokenAddress: baseTokenAddress,
             governance: IOwnable(address(bridgehub)).owner(),
-            accessControlRestrictionAddress: address(0),
             diamondProxy: address(_zkChain),
             chainProxyAdmin: address(0),
             l2LegacySharedBridge: address(0)

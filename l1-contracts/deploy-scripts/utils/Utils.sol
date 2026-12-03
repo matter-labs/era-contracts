@@ -8,8 +8,6 @@ import {Blake2s} from "./bytecode/Blake2s.sol";
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 
-import {IAccessControlDefaultAdminRules} from "@openzeppelin/contracts-v4/access/IAccessControlDefaultAdminRules.sol";
-
 import {
     IL1Bridgehub,
     L2TransactionRequestDirect,
@@ -19,7 +17,6 @@ import {IGovernance} from "contracts/governance/IGovernance.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {Call} from "contracts/governance/Common.sol";
 import {PRIORITY_TX_MAX_GAS_LIMIT, REQUIRED_L2_GAS_PRICE_PER_PUBDATA} from "contracts/common/Config.sol";
-import {IChainAdmin} from "contracts/governance/IChainAdmin.sol";
 
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
@@ -31,6 +28,11 @@ import {IEmergencyUpgrageBoard} from "../interfaces/IEmergencyUpgrageBoard.sol";
 import {ISecurityCouncil} from "../interfaces/ISecurityCouncil.sol";
 import {IMultisig} from "../interfaces/IMultisig.sol";
 import {ISafe} from "../interfaces/ISafe.sol";
+
+/// `ChainAdminOwnable.multicall`, declared with `Common.sol`'s `Call` (same ABI as `IChainAdminOwnable.Call`).
+interface IChainAdminMulticall {
+    function multicall(Call[] calldata calls, bool requireSuccess) external payable;
+}
 
 /// @dev The offset from which the built-in, but user space contracts are located.
 uint160 constant USER_CONTRACTS_OFFSET = 0x10000; // 2^16
@@ -794,7 +796,6 @@ library Utils {
     function runAdminL1L2DirectTransaction(
         uint256 gasPrice,
         address admin,
-        address accessControlRestriction,
         bytes memory l2Calldata,
         uint256 l2GasLimit,
         bytes[] memory factoryDeps,
@@ -823,7 +824,7 @@ library Utils {
         vm.recordLogs();
 
         // 3) Execute the prepared calls in a single multicall
-        adminExecuteCalls(admin, accessControlRestriction, calls);
+        adminExecuteCalls(admin, calls);
 
         // 4) Retrieve logs and parse out the L2 transaction hash
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -839,7 +840,6 @@ library Utils {
     function runAdminL1L2TwoBridgesTransaction(
         uint256 l1GasPrice,
         address admin,
-        address accessControlRestriction,
         uint256 l2GasLimit,
         uint256 chainId,
         address bridgehubAddress,
@@ -867,7 +867,7 @@ library Utils {
         vm.recordLogs();
 
         // 3) Execute
-        adminExecuteCalls(admin, accessControlRestriction, calls);
+        adminExecuteCalls(admin, calls);
 
         // 4) Retrieve logs and parse out the L2 transaction hash
         Vm.Log[] memory logs = vm.getRecordedLogs();
@@ -1176,13 +1176,6 @@ library Utils {
         vm.stopBroadcast();
     }
 
-    function encodeChainAdminMulticall(
-        Call[] memory _calls,
-        bool _requireSuccess
-    ) internal pure returns (bytes memory) {
-        return abi.encodeCall(IChainAdmin.multicall, (_calls, _requireSuccess));
-    }
-
     function getGuardiansEmergencySignatures(
         Vm.Wallet memory _governorWallet,
         IProtocolUpgradeHandler _protocolUpgradeHandler,
@@ -1378,26 +1371,15 @@ library Utils {
         }
     }
 
-    function adminExecute(
-        address _admin,
-        address _accessControlRestriction,
-        address _target,
-        bytes memory _data,
-        uint256 _value
-    ) internal {
+    function adminExecute(address _admin, address _target, bytes memory _data, uint256 _value) internal {
         Call[] memory calls = new Call[](1);
         calls[0] = Call({target: _target, value: _value, data: _data});
 
-        adminExecuteCalls(_admin, _accessControlRestriction, calls);
+        adminExecuteCalls(_admin, calls);
     }
 
-    function adminExecuteCalls(address _admin, address _accessControlRestriction, Call[] memory calls) internal {
-        // If `_accessControlRestriction` is not provided, we assume that `_admin` is IOwnable
-        address adminOwner = _accessControlRestriction == address(0)
-            ? IOwnable(_admin).owner()
-            : IAccessControlDefaultAdminRules(_accessControlRestriction).defaultAdmin();
-
-        vm.startBroadcast(adminOwner);
+    function adminExecuteCalls(address _admin, Call[] memory calls) internal {
+        vm.startBroadcast(IOwnable(_admin).owner());
 
         // ChainAdminOwnable.multicall is `onlyOwner` and executes inner calls
         // as msg.sender = ChainAdmin. External targets (Bridgehub, Diamond, etc.)
@@ -1427,7 +1409,7 @@ library Utils {
             for (uint256 i = 0; i < externalCount; i++) {
                 trimmed[i] = externalCalls[i];
             }
-            IChainAdmin(_admin).multicall{value: externalValue}(trimmed, true);
+            IChainAdminMulticall(_admin).multicall{value: externalValue}(trimmed, true);
         }
 
         vm.stopBroadcast();
