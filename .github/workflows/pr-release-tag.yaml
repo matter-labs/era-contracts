@@ -1,0 +1,36 @@
+# Every PR title starts with the release it ships in: [v36], [v34-era], ..., or [infra] for work into main that isn't
+# tied to a release. When the base, or a head in this repo, is a release branch, a missing tag is added; otherwise the
+# check fails until the author adds one. See .github/scripts/pr_release_tag.js. Linear's queue uses it for the project.
+#
+# pull_request_target, so it can fix fork PRs' titles too. It is safe here because the job never checks out or runs
+# the PR's code: it checks out the default branch only, and reads the PR's title and branch names as data.
+name: PR title release tag
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-release-tag-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-tag:
+    name: PR title release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check or add the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pr_release_tag.js "$GITHUB_EVENT_PATH"
