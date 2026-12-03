@@ -8,6 +8,7 @@ use clap::{ArgAction, Parser};
 use crate::commands::chain::eligible_chains::eligible_chain_ids;
 use crate::commands::chain::set_upgrade_timestamp::{self, ChainSetUpgradeTimestampArgs};
 use crate::commands::chain::upgrade::{self, ChainUpgradeArgs};
+use crate::commands::dev::check_tx_origin_assertion::{self, DevCheckTxOriginAssertionArgs};
 use crate::commands::ecosystem::chain_upgrade_scenarios::{self, ChainUpgradeScenariosArgs};
 use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeScriptArgs;
@@ -23,8 +24,8 @@ const SIMULATOR_DIR: &str = "simulator";
 /// Prepare the upgrade bundles of several chains and their transaction-simulator scenarios, for
 /// `generate-chain-upgrade-calldata.yaml`. Per chain, in `<out>/chain-upgrades/<chain id>/` (one
 /// manifest): the `chain set-upgrade-timestamp` bundle when `--upgrade-timestamp` is set, then the
-/// `chain upgrade` bundle. Then `ecosystem chain-upgrade-scenarios` writes one scenario per chain
-/// to `<out>/simulator/`. A blank value and `true` / `false` stand for an input the workflow
+/// `chain upgrade` bundle. Then the `assertTxOrigin()` check (`--assert-tx-origin`), and
+/// `ecosystem chain-upgrade-scenarios` writes one scenario per chain to `<out>/simulator/`. A blank value and `true` / `false` stand for an input the workflow
 /// leaves empty or a checkbox, so it passes its inputs through as they are.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainUpgradeBundlesArgs {
@@ -58,8 +59,9 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long, action = ArgAction::Set, default_value_t = false)]
     pub acknowledge_unrecommended_noda: bool,
 
-    /// End every bundle with `assertTxOrigin()` when the env configures an asserter; `false`
-    /// passes `--skip-tx-origin-assertion`.
+    /// End every bundle with `assertTxOrigin()` when the env configures an asserter, and fail
+    /// unless every bundle under `<out>/chain-upgrades/` does (`dev check-tx-origin-assertion`);
+    /// `false` passes `--skip-tx-origin-assertion`.
     #[clap(long, action = ArgAction::Set, default_value_t = true)]
     pub assert_tx_origin: bool,
 
@@ -130,7 +132,26 @@ pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
         }
     }
 
-    chain_upgrade_scenarios::run(scenario_args(&args)).await
+    finish(&args).await
+}
+
+/// After the bundles: the `assertTxOrigin()` check, then the scenarios.
+async fn finish(args: &ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
+    check_bundles(args).await?;
+    chain_upgrade_scenarios::run(scenario_args(args)).await
+}
+
+/// Fail unless every bundle under `<out>/chain-upgrades/` ends with `assertTxOrigin()` when the
+/// env configures an asserter, whatever left the call out.
+async fn check_bundles(args: &ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
+    if !args.assert_tx_origin {
+        return Ok(());
+    }
+    check_tx_origin_assertion::run(DevCheckTxOriginAssertionArgs {
+        env: args.env.clone(),
+        bundles: args.out.join(CHAIN_UPGRADES_DIR),
+    })
+    .await
 }
 
 fn non_blank(value: &str) -> Option<&str> {
@@ -346,5 +367,60 @@ mod tests {
         }
         check_upgrade(Some("v0.33.2-verifier")).unwrap();
         assert!(check_upgrade(Some("v0.33.2-missing")).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_missing_upgrade_is_refused_before_any_rpc() {
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let out = tempfile::tempdir().unwrap();
+        for chains in ["5790", "eligible"] {
+            let args = workflow_args(&[
+                ("--chains", chains),
+                ("--upgrade", "v0.33.2-missing"),
+                ("--l1-rpc-url", "http://127.0.0.1:1"),
+                ("--out", out.path().to_str().unwrap()),
+            ]);
+            let err = format!("{:#}", run(args).await.unwrap_err());
+            assert!(
+                err.contains("is not a directory under upgrade-envs/"),
+                "{chains}: {err}"
+            );
+        }
+        assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_bundle_without_the_assertion_fails_unless_it_is_turned_off() {
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let out = tempfile::tempdir().unwrap();
+        let bundle = out
+            .path()
+            .join(CHAIN_UPGRADES_DIR)
+            .join("5790/01_chain.upgrade_0x01.safe.json");
+        std::fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+        let safe_json = serde_json::json!({"transactions": [
+            {"to": ACR, "data": "0x1234", "value": "0"},
+        ]});
+        std::fs::write(&bundle, safe_json.to_string()).unwrap();
+
+        let args = |assert_tx_origin| {
+            workflow_args(&[
+                ("--env", "zksync-os-mainnet"),
+                ("--assert-tx-origin", assert_tx_origin),
+                ("--out", out.path().to_str().unwrap()),
+            ])
+        };
+        let err = format!("{:#}", finish(&args("true")).await.unwrap_err());
+        assert!(err.contains("do not end with assertTxOrigin()"), "{err}");
+        assert!(!out.path().join(SIMULATOR_DIR).exists());
+        check_bundles(&args("false")).await.unwrap();
+        // testnet configures no asserter.
+        check_bundles(&workflow_args(&[("--out", out.path().to_str().unwrap())]))
+            .await
+            .unwrap();
     }
 }
