@@ -71,8 +71,8 @@ calldata.
 | `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address plus the hex-encoded governance calls of stages 0, 1 and 2; what reviewers diff and what every downstream tool reads                                                  |
 | `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                                 |
 | `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                                    |
-| `…/output/<env>/sim-inputs/`, `…/simulator/`                      | the transaction-simulator inputs and scenarios                                                                                                                                                            |
-| `…/output/<env>/execution.json`, `…/EXECUTE.md`                   | the governance stages' transactions, and the runbook of everything sent by hand after the deployer's bundles                                                                                              |
+| `…/output/<env>/EXECUTE.md`, `execution.json`                     | git-ignored: the governance stages' transactions and the MetaMask runbook of what is sent by hand after the deployer; `generate-ecosystem-upgrade-calldata.yaml` writes them into its run's artifact      |
+| `…/output/<env>/sim-inputs/`, `…/simulator/`                      | git-ignored: the transaction-simulator inputs and scenarios; both generate workflows write them into their runs' artifacts                                                                                |
 | `…/output/<env>/chain-upgrades/<chain-id>/`                       | git-ignored: the per-chain bundles `chain upgrade` writes by default; `generate-chain-upgrade-calldata.yaml` builds them and their simulator scenarios into its run's artifact, never into the repository |
 | `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                               |
 
@@ -310,10 +310,11 @@ The cut is published with no deadline on the old version. Once every chain has u
 governance can expire the old version with `ChainTypeManager.setProtocolVersionDeadline(oldVersion,
 timestamp)` (calling `setNewVersionUpgrade` again reverts with `OutdatedProtocolVersion`, since the
 CTM is no longer on the old version), after which a chain still on it cannot commit batches until
-it upgrades. The committed artifacts (`ecosystem.toml`, `transactions.txt`, the ecosystem scenario)
-stay in the release's `output/<env>/` directory as the record of the rollout, and
-`permanent-values/<env>.toml` is updated with any address the release moved. The per-chain bundles
-and scenarios are not committed: the chain workflow's run artifact keeps them for 30 days.
+it upgrades. The committed artifacts (`ecosystem.toml`, `transactions.txt`) stay in the release's
+`output/<env>/` directory as the record of the rollout, and `permanent-values/<env>.toml` is updated
+with any address the release moved. The transactions to execute (`EXECUTE.md`, `execution.json`),
+the per-chain bundles and the simulator scenarios are not committed: the generate workflows' run
+artifacts keep them (30 days).
 
 ## Authoring a release
 

@@ -10,7 +10,7 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # `<env>.toml` input per environment (see upgrade-envs/v0.33.2-verifier/). The pipeline then runs
 # `upgrade-prepare-all --verifier-only` and its built-in checks, and writes the execution
 # transactions (EXECUTE.md; none on Ethereum mainnet's ProtocolUpgradeHandler) and the simulator
-# scenario.
+# scenario into the run's artifact.
 
 # ═════════════════════════════════════════════════════════════════════════════
 # RUNBOOK — from "nothing" to "this chain is upgraded"
@@ -56,24 +56,24 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #
 # Two artifacts come out:
 #
-#   ecosystem-upgrade-calldata-<env>      the env dir output/<env>/ as it should be
-#                                         committed: ecosystem.toml (addresses +
-#                                         governance stage 0/1/2 calldata), EXECUTE.md
-#                                         (the txs whoever executes sends by hand, one
-#                                         copy-into-MetaMask table per sender) next to
-#                                         the list it is rendered from, the Etherscan
-#                                         commands, the dated ecosystem simulator
-#                                         scenario simulator/…-<env>-1-ecosystem.json,
-#                                         and for prepare-all the sim-inputs/ it
-#                                         starts from
+#   ecosystem-upgrade-calldata-<env>      the env dir output/<env>/: ecosystem.toml
+#                                         (addresses + governance stage 0/1/2
+#                                         calldata), EXECUTE.md (the txs whoever
+#                                         executes sends by hand, one copy-into-MetaMask
+#                                         table per sender) next to the list it is
+#                                         rendered from, the Etherscan commands, the
+#                                         dated ecosystem simulator scenario
+#                                         simulator/…-<env>-1-ecosystem.json, and for
+#                                         prepare-all the sim-inputs/ it starts from
 #   ecosystem-upgrade-deploy-inputs-<env> the DEPLOY BUNDLE (see below): the
 #                                         deployer calls + provenance
 #
-# With `commit_outputs`, a third job commits that env dir to the dispatched branch
-# once both jobs pass and if the branch has not moved since the dispatch (the MatterLabs Bots
-# App; unprotected branches of this repository only). The chains' bundles and scenarios
-# come from generate-chain-upgrade-calldata.yaml (step 5) and stay in its run's artifact:
-# nothing chain-specific is committed.
+# With `commit_outputs`, a third job commits ecosystem.toml and the Etherscan commands to the
+# dispatched branch once both jobs pass and if the branch has not moved since the dispatch (the
+# MatterLabs Bots App; unprotected branches of this repository only). The transactions to
+# execute and the simulator data (EXECUTE.md and its list, sim-inputs/, the scenario) are
+# gitignored and stay in the run's artifact, like the chains' bundles and scenarios, which come
+# from generate-chain-upgrade-calldata.yaml (step 5).
 #
 # The `verify-bundle-handoff` job then re-deploys and re-verifies that bundle from
 # scratch with no contract build. If it is green, the bundle is provably enough to
@@ -110,7 +110,7 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #   #  … or --fork-url <l1-rpc> to rehearse the whole thing on a throw-away fork
 #
 # ── 4. Execute the governance ceremony ────────────────────────────────────
-# `ecosystem.toml`'s `[governance_calls]` holds stages 0/1/2;
+# `ecosystem.toml`'s `[governance_calls]` holds stages 0/1/2; the artifact's
 # `simulator/…-<env>-1-ecosystem.json` is the transaction-simulator scenario for a dry
 # run before signing. Stage timing is enforced on-chain by the GovernanceUpgradeTimer.
 # Re-run step 3 afterwards: pre-ceremony PUVT reports the expected exemptions for
@@ -191,8 +191,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -> pack the deploy bundle                       (the transferable handoff)
 #     -> fund + fork-replay the prepare bundles
 #     -> protocol_ops ecosystem verify-upgrade (PUVT)
-#   (for prepare-all, the deployer's bundles, then the git-portable `sim-inputs/` handoff
-#   set of the other signers' bundles, `EXECUTE.md` checked on the fork, then the rest),
+#   (for prepare-all, the deployer's bundles, then the machine-independent `sim-inputs/` set
+#   of the other signers' bundles, `EXECUTE.md` checked on the fork, then the rest),
 #   then the dated ecosystem simulator scenario.
 # Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `execution.json` + `EXECUTE.md` + `simulator/`.
 #
@@ -321,7 +321,7 @@ on:
         default: ""
         type: string
       commit_outputs:
-        description: "Commit the generated files (output/<env>/ minus the deploy bundle and fork scratch: ecosystem.toml, EXECUTE.md, the governance transactions, Etherscan commands, simulator scenario) to the dispatched branch, once both jobs pass. Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
+        description: "Commit ecosystem.toml and the Etherscan commands to the dispatched branch, once both jobs pass (the transactions to execute and the simulator data stay in the run's artifact). Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
         required: false
         default: false
         type: boolean
@@ -538,9 +538,9 @@ jobs:
           ./protocol-ops/target/release/protocol_ops ecosystem rehearse-upgrade "${args[@]}"
 
       # The ecosystem scenario, `<date>-<upgrade>-<env>-1-ecosystem.json`, sorts before the chain
-      # workflow's `-2-chain-<id>` ones (in that run's artifact): the transaction-simulator walks
-      # them alphabetically, so it runs before the chain scenarios of its date and later ones (after
-      # regenerating it, take the chain scenarios from a later chain workflow run).
+      # workflow's `-2-chain-<id>` ones: the transaction-simulator walks them alphabetically, so it
+      # runs before the chain scenarios of its date and later ones (after regenerating it, take the
+      # chain scenarios from a later chain workflow run). Like those, it stays in the run's artifact.
       # The per-chain upgrade is its own scenario, so the ecosystem one acknowledges its checked
       # tag. A prepare-all scenario starts with the Camp-B bundles of sim-inputs/ and sends the
       # stages from the env's `owner_address`; the other kinds' ecosystem.toml names the CTM, so
@@ -559,7 +559,6 @@ jobs:
             [ -z "$FORK_BLOCK" ] || args+=(--block "$FORK_BLOCK")
           fi
           mkdir -p "$OUT/simulator"
-          rm -f "$OUT"/simulator/*-"$UPGRADE-$ENVIRONMENT"-1-ecosystem.json
           SCENARIO="$OUT/simulator/$(date -u +%Y-%m-%d)-$UPGRADE-$ENVIRONMENT-1-ecosystem.json"
           "$BIN" ecosystem governance-toml-to-simulator "${args[@]}" \
             --ack test_upgrade_chain_zkos --out "$SCENARIO"
@@ -572,9 +571,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          # The env dir as it should be committed: everything this run wrote (ecosystem.toml,
-          # EXECUTE.md and the transactions it renders, Etherscan commands, simulator inputs)
-          # next to the committed files it left alone. The deploy bundle has its own artifact.
+          # The env dir: everything this run wrote (ecosystem.toml, EXECUTE.md and the
+          # transactions it renders, Etherscan commands, simulator inputs and scenario) next to
+          # the committed files it left alone. The deploy bundle has its own artifact.
           path: |
             l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/
             !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/deploy-bundle/
@@ -734,7 +733,8 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Opt-in (`commit_outputs`): commit the env dir the regen uploaded to the dispatched
-  # branch, once the bundle hand-off was proven too. Commits with a MatterLabs Bots App token,
+  # branch, once the bundle hand-off was proven too. The gitignore keeps all but ecosystem.toml
+  # and the Etherscan commands out. Commits with a MatterLabs Bots App token,
   # so the branch must live in this repository.
   # ─────────────────────────────────────────────────────────────────────────────
   commit-outputs:
@@ -751,16 +751,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      # The run replaced the dated ecosystem scenario; drop the old one so the download does
-      # not leave both. Everything else in the artifact overwrites its committed copy. The new
-      # scenario marks nothing `alreadyExecuted`: if the stages already ran on L1, set the marks
-      # by hand before merging.
-      - name: Drop the previous ecosystem scenario
-        env:
-          UPGRADE: ${{ inputs.upgrade }}
-          ENVIRONMENT: ${{ inputs.environment }}
-        run: rm -f "l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"/simulator/*-"$UPGRADE-$ENVIRONMENT"-1-ecosystem.json
 
       - name: Download the generated env dir
         uses: actions/download-artifact@v4
@@ -784,7 +774,7 @@ jobs:
         uses: ./.github/actions/commit-and-push
         with:
           token: ${{ steps.app_token.outputs.token }}
-          # Only the env dir; its gitignore keeps any scratch out.
+          # Only the env dir; the gitignore keeps the scratch and the uncommitted outputs out.
           path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
           message: "chore(upgrade): regenerate ${{ inputs.upgrade }} ${{ inputs.environment }} outputs"
           body: Generated from ${{ github.sha }} by ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

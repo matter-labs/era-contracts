@@ -137,7 +137,8 @@ pub struct ExecutionScript {
     pub signature: String,
     /// Entry-point arguments, coerced to the signature's types; `{env}` becomes the env name.
     pub args: Vec<String>,
-    /// The file the script writes, a bare name under `output/<env>/`.
+    /// The file the script writes, a bare name under `output/<env>/`. Name it `execution.json`:
+    /// `.gitignore` keeps only that name out of the repository.
     pub output: String,
 }
 

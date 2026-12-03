@@ -122,11 +122,12 @@ pub struct GovernanceTomlToSimulatorArgs {
     /// (just `bundles[]` — no `metadata[]`, which embeds local paths / the RPC
     /// URL / timestamps) plus the referenced Camp-B `*.safe.json` bundles.
     /// Camp-A (deployer) bundles are dropped, mirroring the sim's own
-    /// classification, so the committed set is exactly what the emit consumes.
+    /// classification, so the copied set is exactly what the emit consumes.
     ///
-    /// This is the VPS handoff artifact: the regen box commits `<dir>` alongside
-    /// `ecosystem.toml`, and a local emit then reproduces the sim purely from
-    /// git. See `.claude/skills/fix-calldata-bug`. Short-circuits sim emission.
+    /// This is the handoff artifact: the v31 regen box commits `<dir>` alongside
+    /// `ecosystem.toml` (the v33 generate workflow keeps it in its run's artifact),
+    /// and a later emit reproduces the sim from that set alone.
+    /// See `.claude/skills/fix-calldata-bug`. Short-circuits sim emission.
     #[clap(long)]
     pub emit_sim_inputs: Option<PathBuf>,
 }
@@ -345,8 +346,8 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
     });
 
     // Resolve manifest path: explicit `--include-manifest` wins; otherwise
-    // auto-discover. Normally prefer the committed `<env-out>/sim-inputs/manifest.json`
-    // (the git-portable handoff set) over the per-run `<env-out>/prepare/manifest.json`.
+    // auto-discover. Normally prefer `<env-out>/sim-inputs/manifest.json` (the
+    // machine-independent handoff set) over the per-run `<env-out>/prepare/manifest.json`.
     // BUT when *producing* sim-inputs (`--emit-sim-inputs`), source from `prepare/`
     // first — reading from `sim-inputs/` while `write_sim_inputs` truncates those same
     // files would self-overwrite the source to 0 bytes.
@@ -385,10 +386,10 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             })?,
     };
 
-    // `--emit-sim-inputs`: write the curated, git-portable sim-inputs set and
-    // stop. This is the handoff step of a regen that ran a bare prepare
-    // (`rehearse-upgrade` writes the set itself); a local emit later reproduces
-    // the sim from the committed set.
+    // `--emit-sim-inputs`: write the curated, machine-independent sim-inputs set
+    // and stop. This is the handoff step of a regen that ran a bare prepare
+    // (`rehearse-upgrade` writes the set itself); a later emit reproduces the sim
+    // from the copied set.
     if let Some(sim_inputs_dir) = args.emit_sim_inputs.as_ref() {
         let manifest = manifest_path.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -519,11 +520,11 @@ fn ack_placeholders(
 /// embeds local paths / the RPC URL / timestamps) plus the referenced Camp-B
 /// `*.safe.json` bundles, copied verbatim. Camp-A (deployer) bundles are
 /// dropped — same classification as [`manifest_to_simulator_transactions`] —
-/// so the committed set is exactly what the emit consumes.
+/// so the copied set is exactly what the emit consumes.
 ///
 /// Bundle `file` fields stay bare filenames resolved relative to the manifest
-/// dir, so the copied set is portable: commit `out_dir` and a local emit
-/// reproduces the sim with no out-of-band copy. See the fix-calldata-bug skill.
+/// dir, so the copied set is portable: hand `out_dir` off (committed or as a run
+/// artifact) and a later emit reproduces the sim from it. See the fix-calldata-bug skill.
 pub(crate) fn write_sim_inputs(
     manifest_path: &Path,
     explicit_camp_a: &[Address],

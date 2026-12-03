@@ -53,9 +53,10 @@ protocol_ops ecosystem governance-toml-to-simulator --env <env> \
 This writes `output/<env>/sim-inputs/` = a normalized `manifest.json` (only
 `bundles[]` — **no `metadata[]`**, which would leak local paths / the RPC URL /
 timestamps) + the Camp-B `*.safe.json` (Camp-A/deployer bundles dropped). Bundle
-`file`s are bare filenames, so the set is machine-independent. `.gitignore`
-tracks exactly this path (the broader `manifest.json` / `*.safe.json` stay
-ignored). A local emit auto-prefers `sim-inputs/manifest.json` over `prepare/`.
+`file`s are bare filenames, so the set is machine-independent. v31's sets are
+committed; `.gitignore` now ignores `sim-inputs/` (the v33 generate workflow keeps
+it in its run's artifact), so stage a regenerated v31 set with `git add -f`. A
+local emit auto-prefers `sim-inputs/manifest.json` over `prepare/`.
 
 ## The loop
 
@@ -97,7 +98,7 @@ The VPS agent (or you, over ssh):
    `governance-toml-to-simulator --env <env> --emit-sim-inputs <…>/sim-inputs`.
 4. Refresh CI-derived artifacts (selectors, zkstack-out, AllContractsHashes.json) per
    `regenerate-upgrade-calldata`'s CI table.
-5. Commit **artifacts only** (`ecosystem.toml`, `sim-inputs/`, the CI-derived files) —
+5. Commit **artifacts only** (`ecosystem.toml`, `sim-inputs/` with `git add -f`, the CI-derived files) —
    **no code** (it came from local). Push.
 
 ### Phase 2b — broadcast the Camp-A deploys to real Sepolia (deployer key)
