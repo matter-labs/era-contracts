@@ -4,7 +4,6 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
 use crate::common::SharedRunArgs;
@@ -12,11 +11,8 @@ use crate::common::SharedRunArgs;
 #[derive(Serialize)]
 struct SetUpgradeTimestampOutput {
     admin_address: Address,
-    /// The ChainAdmin's owner, who sends the bundle; absent when an AccessControlRestriction
-    /// admin sends it instead.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chain_admin_owner: Option<Address>,
-    access_control_restriction: Address,
+    /// The ChainAdmin's owner, who sends the bundle.
+    chain_admin_owner: Address,
     bridgehub: Address,
     chain_id: u64,
     upgrade_timestamp: String,
@@ -24,7 +20,7 @@ struct SetUpgradeTimestampOutput {
 
 /// Set chain-upgrade timestamp, prepare-only.
 ///
-/// Drives `AdminFunctions.s.sol::adminScheduleUpgrade(admin, acr, bridgehub, chainId, ts)`
+/// Drives `AdminFunctions.s.sol::adminScheduleUpgrade(admin, bridgehub, chainId, ts)`
 /// against a forked anvil, emits a Gnosis Safe Transaction Builder JSON bundle
 /// via `--out`, and never broadcasts. Apply the bundle via
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor).
@@ -34,11 +30,6 @@ pub struct ChainSetUpgradeTimestampArgs {
     #[serde(flatten)]
     pub topology: crate::common::EcosystemChainArgs,
 
-    /// AccessControlRestriction contract address. Defaults to `0x0…0` for
-    /// Ownable ChainAdmin deployments (i.e. every local-anvil fixture).
-    /// Pass explicitly when the chain uses an access-control-restriction.
-    #[clap(long, default_value = ZERO_ADDRESS)]
-    pub access_control_restriction: Address,
     /// Upgrade timestamp (unix seconds)
     #[clap(long)]
     pub upgrade_timestamp: String,
@@ -61,16 +52,15 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
             .await
             .context("resolving chain admin from L1")?;
     // The Solidity helper executes through ChainAdmin, but broadcasts from
-    // ChainAdmin.owner() or the AccessControlRestriction default admin inside adminExecuteCalls.
+    // ChainAdmin.owner() inside adminExecuteCalls.
     let sender = runner
-        .prepare_chain_admin_broadcaster(bridgehub, chain_id, args.access_control_restriction)
+        .prepare_chain_admin_owner(bridgehub, chain_id)
         .await?;
     let sender_address = sender.address;
 
     let forge = runner
         .script_call(AdminFunctionsAbi::adminScheduleUpgradeCall {
             _adminAddr: admin_address,
-            _accessControlRestriction: args.access_control_restriction,
             _bridgehub: bridgehub,
             _chainId: U256::from(chain_id),
             _timestamp: upgrade_timestamp,
@@ -85,10 +75,6 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         "Preparing set-upgrade-timestamp Safe bundle via AdminFunctions.s.sol (simulation)",
     );
     logger::info(format!("Admin address: {:#x}", admin_address));
-    logger::info(format!(
-        "Access control restriction: {:#x}",
-        args.access_control_restriction
-    ));
     logger::info(format!("Bridgehub: {:#x}", bridgehub));
     logger::info(format!("Chain ID: {}", chain_id));
     logger::info(format!("Upgrade timestamp: {}", args.upgrade_timestamp));
@@ -105,9 +91,7 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         &serde_json::json!({}),
         &SetUpgradeTimestampOutput {
             admin_address,
-            chain_admin_owner: (args.access_control_restriction == Address::ZERO)
-                .then_some(sender_address),
-            access_control_restriction: args.access_control_restriction,
+            chain_admin_owner: sender_address,
             bridgehub,
             chain_id,
             upgrade_timestamp: args.upgrade_timestamp.clone(),

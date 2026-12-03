@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::abi::admin_functions::IAdminFunctions::ChainUpgradeParams;
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
 use crate::common::SharedRunArgs;
@@ -25,18 +24,15 @@ struct ChainUpgradeOutput {
     chain_id: u64,
     chain_address: Address,
     admin_address: Address,
-    /// The ChainAdmin's owner, who sends the bundle; absent when an AccessControlRestriction
-    /// admin sends it instead. Read by the execution runbook (`EXECUTE.md`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chain_admin_owner: Option<Address>,
-    access_control_restriction: Address,
+    /// The ChainAdmin's owner, who sends the bundle. Read by the execution runbook (`EXECUTE.md`).
+    chain_admin_owner: Address,
     /// What the upgrade changes about the chain's DA setup, if anything.
     da_move: DaMove,
 }
 
-/// The DA half of a chain upgrade: what the same `ChainAdmin.multicall` sets after the cut. The
-/// two axes are independent here too — an upgrade may move where the pubdata goes, how much of it
-/// there is, or both.
+/// The DA half of a chain upgrade: what the same `ChainAdminOwnable.multicall` sets after the cut.
+/// The two axes are independent here too — an upgrade may move where the pubdata goes, how much
+/// of it there is, or both.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 struct DaMove {
     /// `None` leaves the chain's DA validator pair as it is.
@@ -72,7 +68,7 @@ struct DaPair {
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor) to apply
 /// it.
 ///
-/// The bundle is a single `ChainAdmin.multicall`: the diamond cut, and — with
+/// The bundle is a single `ChainAdminOwnable.multicall`: the diamond cut, and — with
 /// `--da-mode` — the DA validator pair and, when it differs from the chain's, the pubdata content
 /// that mode implies. Keeping them in one transaction matters for a validium going to v33:
 /// between the cut and a separate DA transaction the chain would commit batches
@@ -103,12 +99,6 @@ pub struct ChainUpgradeArgs {
     /// the bridgehub.
     #[clap(long)]
     pub chain_id: Option<u64>,
-
-    /// AccessControlRestriction contract address. Defaults to `0x0…0` for
-    /// Ownable ChainAdmin deployments; pass explicitly when the chain uses
-    /// an ACR.
-    #[clap(long, default_value = ZERO_ADDRESS)]
-    pub access_control_restriction: Address,
 
     /// What kind of chain this should be after the upgrade, as far as its pubdata is concerned.
     /// The pubdata content follows from it (and is set only when it differs from the chain's);
@@ -211,7 +201,6 @@ async fn run_one(
     args: &ChainUpgradeArgs,
     shared: &SharedRunArgs,
 ) -> anyhow::Result<()> {
-    let access_control_restriction = args.access_control_restriction;
     let mut runner = ForgeRunner::new(shared)?;
 
     let chain_address =
@@ -227,9 +216,9 @@ async fn run_one(
         .context("resolving the DA setup for the upgrade")?;
 
     // The Solidity helper executes through ChainAdmin, but broadcasts from
-    // ChainAdmin.owner() or the AccessControlRestriction default admin inside adminExecuteCalls.
+    // ChainAdmin.owner() inside adminExecuteCalls.
     let sender = runner
-        .prepare_chain_admin_broadcaster(bridgehub, chain_id, access_control_restriction)
+        .prepare_chain_admin_owner(bridgehub, chain_id)
         .await?;
 
     logger::step(format!(
@@ -237,10 +226,6 @@ async fn run_one(
     ));
     logger::info(format!("Chain address: {:#x}", chain_address));
     logger::info(format!("Admin address: {:#x}", admin_address));
-    logger::info(format!(
-        "Access control restriction: {:#x}",
-        access_control_restriction
-    ));
     logger::info(format!("RPC URL: {}", shared.l1_rpc_url));
     logger::info(format!(
         "DA after the upgrade: pair {}, pubdata content {}",
@@ -267,7 +252,6 @@ async fn run_one(
             _params: ChainUpgradeParams {
                 chainAddress: chain_address,
                 adminAddr: admin_address,
-                accessControlRestriction: access_control_restriction,
                 l1DaValidator: da_move
                     .pair
                     .map(|p| p.l1_da_validator)
@@ -297,9 +281,7 @@ async fn run_one(
             chain_id,
             chain_address,
             admin_address,
-            chain_admin_owner: (access_control_restriction == Address::ZERO)
-                .then_some(sender.address),
-            access_control_restriction,
+            chain_admin_owner: sender.address,
             da_move,
         },
     )

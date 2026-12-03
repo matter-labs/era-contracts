@@ -1026,7 +1026,6 @@ contract DefaultCTMUpgrade is Script, DeployCTMScript {
 
         // Serialize newly deployed upgrade addresses
         vm.serializeAddress("deployed_addresses", "chain_admin", discoveredRepresentativeZkChain.chainAdmin);
-        vm.serializeAddress("deployed_addresses", "access_control_restriction_addr", address(0));
         vm.serializeAddress("deployed_addresses", "transparent_proxy_admin", ctmAddresses.admin.transparentProxyAdmin);
         vm.serializeAddress(
             "deployed_addresses",

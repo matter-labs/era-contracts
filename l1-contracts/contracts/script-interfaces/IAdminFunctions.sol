@@ -2,7 +2,7 @@
 
 pragma solidity 0.8.28;
 
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
+import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {L2DACommitmentScheme, PubdataContent, PubdataPricingMode} from "contracts/common/Config.sol";
 
 /// Per-env list of contracts that can appear as the current owner of a CTM /
@@ -49,16 +49,11 @@ interface IAdminFunctions {
 
     function governanceAcceptAdmin(address governor, address target) external;
 
-    function chainAdminAcceptAdmin(ChainAdmin chainAdmin, address target) external;
+    function chainAdminAcceptAdmin(IChainAdminOwnable chainAdmin, address target) external;
 
-    function chainAdminAcceptOwner(ChainAdmin _chainAdmin, address _target) external;
+    function chainAdminAcceptOwner(IChainAdminOwnable _chainAdmin, address _target) external;
 
-    function chainSetTokenMultiplierSetter(
-        address chainAdmin,
-        address accessControlRestriction,
-        address diamondProxyAddress,
-        address setter
-    ) external;
+    function chainSetTokenMultiplierSetter(address chainAdmin, address setter) external;
 
     function governanceExecuteCalls(bytes calldata callsToExecute, address governanceAddr) external;
 
@@ -68,25 +63,15 @@ interface IAdminFunctions {
 
     function adminEncodeMulticall(bytes calldata callsToExecute) external;
 
-    function adminExecuteUpgrade(
-        address adminAddr,
-        address accessControlRestriction,
-        address chainDiamondProxy
-    ) external;
+    function adminExecuteUpgrade(address adminAddr, address chainDiamondProxy) external;
 
-    function adminScheduleUpgrade(
-        address adminAddr,
-        address accessControlRestriction,
-        address bridgehub,
-        uint256 chainId,
-        uint256 timestamp
-    ) external;
+    function adminScheduleUpgrade(address adminAddr, address bridgehub, uint256 chainId, uint256 timestamp) external;
 
-    /// @dev Everything a chain's upgrade has to do on L1, executed as one `ChainAdmin.multicall`:
-    /// the diamond cut, plus — for a chain whose DA setup the new version changes — the DA
-    /// validator pair and the pubdata content that have to take effect with it. Splitting those
-    /// across transactions leaves a window in which the chain commits batches under a
-    /// configuration the new version cannot prove.
+    /// @dev Everything a chain's upgrade has to do on L1, executed as one
+    /// `ChainAdminOwnable.multicall`: the diamond cut, plus — for a chain whose DA setup the new
+    /// version changes — the DA validator pair and the pubdata content that have to take effect
+    /// with it. Splitting those across transactions leaves a window in which the chain commits
+    /// batches under a configuration the new version cannot prove.
     ///
     /// The two DA fields are `uint8` rather than their enums ({L2DACommitmentScheme},
     /// {PubdataContent}) so this struct stays encodable from the generated ABI: a Solidity enum
@@ -95,7 +80,6 @@ interface IAdminFunctions {
     struct ChainUpgradeParams {
         address chainAddress;
         address adminAddr;
-        address accessControlRestriction;
         /// @dev The L1 DA validator to run after the cut; read only when `shouldSetDaValidatorPair`.
         address l1DaValidator;
         uint8 l2DaCommitmentScheme;
@@ -108,11 +92,10 @@ interface IAdminFunctions {
 
     function upgradeChainFromCTM(ChainUpgradeParams calldata params) external;
 
-    function makePermanentRollup(ChainAdmin chainAdmin, address target) external;
+    function makePermanentRollup(IChainAdminOwnable chainAdmin, address target) external;
 
     function updateValidator(
         address adminAddr,
-        address accessControlRestriction,
         address validatorTimelock,
         uint256 chainId,
         address validatorAddress,
@@ -121,12 +104,16 @@ interface IAdminFunctions {
 
     function addL2WethToStore(
         address storeAddress,
-        ChainAdmin ecosystemAdmin,
+        IChainAdminOwnable ecosystemAdmin,
         uint256 chainId,
         address l2WBaseToken
     ) external;
 
-    function setPubdataPricingMode(ChainAdmin chainAdmin, address target, PubdataPricingMode pricingMode) external;
+    function setPubdataPricingMode(
+        IChainAdminOwnable chainAdmin,
+        address target,
+        PubdataPricingMode pricingMode
+    ) external;
 
     function grantGatewayWhitelist(
         address bridgehub,
@@ -148,7 +135,6 @@ interface IAdminFunctions {
 
     function setDAValidatorPair(
         address bridgehub,
-        address accessControlRestriction,
         uint256 chainId,
         address l1DaValidator,
         L2DACommitmentScheme l2DaCommitmentScheme,
@@ -157,7 +143,6 @@ interface IAdminFunctions {
 
     function setPubdataContent(
         address bridgehub,
-        address accessControlRestriction,
         uint256 chainId,
         PubdataContent pubdataContent,
         bool shouldSend
@@ -165,7 +150,6 @@ interface IAdminFunctions {
 
     function setZKsyncOSMaxTxGasLimit(
         address bridgehub,
-        address accessControlRestriction,
         uint256 chainId,
         uint64 newMaxTxGasLimit,
         bool shouldSend
@@ -173,27 +157,18 @@ interface IAdminFunctions {
 
     /// @notice Prepares or sends the admin transaction for ZKsync OS L1 transaction filtering.
     /// @param _bridgehub Bridgehub on the chain's settlement layer.
-    /// @param _accessControlRestriction Access control restriction used by the chain admin.
     /// @param _chainId Chain to configure.
     /// @param _enabled Whether L1 transaction filtering is enabled.
     /// @param _shouldSend Whether to broadcast the transaction.
-    function setZKsyncOSL1TxFiltering(
-        address _bridgehub,
-        address _accessControlRestriction,
-        uint256 _chainId,
-        bool _enabled,
-        bool _shouldSend
-    ) external;
+    function setZKsyncOSL1TxFiltering(address _bridgehub, uint256 _chainId, bool _enabled, bool _shouldSend) external;
 
     /// @notice Prepares or sends the admin transaction for ZKsync OS large contracts.
     /// @param _bridgehub Bridgehub on the chain's settlement layer.
-    /// @param _accessControlRestriction Access control restriction used by the chain admin.
     /// @param _chainId Chain to configure.
     /// @param _enabled Whether large contracts are enabled.
     /// @param _shouldSend Whether to broadcast the transaction.
     function setZKsyncOSLargeContractsEnabled(
         address _bridgehub,
-        address _accessControlRestriction,
         uint256 _chainId,
         bool _enabled,
         bool _shouldSend
