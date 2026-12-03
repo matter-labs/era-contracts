@@ -66,7 +66,11 @@ import {PriorityTree} from "../../libraries/PriorityTree.sol";
 import {IServerNotifier} from "../../../governance/IServerNotifier.sol";
 import {IOwnable} from "../../../common/interfaces/IOwnable.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
-import {TRANSACTION_FILTERING_FEATURE, VALIDIUM_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
+import {
+    TRANSACTION_FILTERING_FEATURE,
+    VALIDIUM_FEATURE,
+    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
+} from "../../../core/chain-registration/ChainFeatures.sol";
 
 // While formally the following import is not used, it is needed to inherit documentation from it
 import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
@@ -193,7 +197,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
             revert NotCompatibleWithPriorityMode();
         }
         if (_enabled) {
-            _requireChainFeature(TRANSACTION_FILTERING_FEATURE);
+            _requireChainFeature(ZKSYNC_OS_L1_TX_FILTERING_FEATURE);
         }
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 

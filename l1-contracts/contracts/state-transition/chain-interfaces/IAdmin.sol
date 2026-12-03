@@ -39,7 +39,7 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external;
 
     /// @notice Enables or disables operator filtering of ZKsync OS priority transactions. Enabling it needs the
-    /// chain's `TransactionFiltering` feature: see {protocol-docs/chain-features.md#features}.
+    /// chain's `ZKsyncOSL1TxFiltering` feature: see {protocol-docs/chain-features.md#features}.
     /// @param _enabled Whether L1 transaction filtering is enabled.
     function setZKsyncOSL1TxFiltering(bool _enabled) external;
 

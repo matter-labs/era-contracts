@@ -16,9 +16,11 @@ bytes32 constant INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE = keccak256("Interop
 /// the full pubdata. See {protocol-docs/chain-features.md#features}.
 bytes32 constant VALIDIUM_FEATURE = keccak256("Validium");
 
-/// @dev Lets the chain's admin filter L1 transactions: set a transaction filterer, or turn on ZKsync OS L1 transaction
-/// filtering. See {protocol-docs/chain-features.md#features}.
+/// @dev Lets the chain's admin set a transaction filterer. See {protocol-docs/chain-features.md#features}.
 bytes32 constant TRANSACTION_FILTERING_FEATURE = keccak256("TransactionFiltering");
+
+/// @dev Lets the chain's admin turn on ZKsync OS L1 transaction filtering. See {protocol-docs/chain-features.md#features}.
+bytes32 constant ZKSYNC_OS_L1_TX_FILTERING_FEATURE = keccak256("ZKsyncOSL1TxFiltering");
 
 /// @dev Lets the chain's `L2InteropHandler` unbundle bundles. See {protocol-docs/interop.md#unbundling-unbundlebundle}.
 bytes32 constant UNBUNDLING_FEATURE = keccak256("Unbundling");
