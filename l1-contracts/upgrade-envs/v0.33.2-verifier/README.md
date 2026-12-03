@@ -27,13 +27,13 @@ stage 0/1/2 scaffold, the test calls and the standard output. Stage 1 differs: i
 with `createNewVerifierOnlyUpgrade`, and skips the proxy upgrades, `setDefaultUpgrade`,
 `setChainCreationParams` and `setNewVersionUpgrade`.
 
-| step                    | sender                                 | calls                                                                                                                                                                                                             |
-| ----------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| deploy (permissionless) | any EOA                                | CREATE2 factory: `ZKsyncOSVerifierPlonk`, `ZKsyncOSTestnetVerifier(plonk)`, `UpgradeStageValidator(ctm, v0.33.2)`, `GovernanceUpgradeTimer`                                                                       |
-| stage 0                 | the CTM owner                          | `ChainAssetHandler.pauseMigration()`, `GovernanceUpgradeTimer.startTimer()`                                                                                                                                       |
-| stage 1                 | the CTM owner                          | ProtocolUpgradeHandler only: `ChainAssetHandler.pauseMigration()`; then `checkDeadline()`, `checkMigrationsPaused()`, `CTM.createNewVerifierOnlyUpgrade(0x2100000000, type(uint256).max, 0x2100000002, verifier)` |
-| stage 2                 | the CTM owner                          | `checkProtocolUpgradePresence()`, `ChainAssetHandler.unpauseMigration()`, `checkMigrationsUnpaused()`                                                                                                             |
-| per chain               | the chain's ChainAdmin, from its owner | `ServerNotifier.setUpgradeTimestamp(chainId, 1)`, then `upgradeChainFromVersion(chain, 0x2100000000, cut)`                                                                                                        |
+| step                    | sender                                 | calls                                                                                                                                                                           |
+| ----------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| deploy (permissionless) | any EOA                                | CREATE2 factory: `ZKsyncOSVerifierPlonk`, `ZKsyncOSTestnetVerifier(plonk)`, `UpgradeStageValidator(ctm, v0.33.2)`, `GovernanceUpgradeTimer`                                     |
+| stage 0                 | the CTM owner                          | `ChainAssetHandler.pauseMigration()`, `GovernanceUpgradeTimer.startTimer()`                                                                                                     |
+| stage 1                 | the CTM owner                          | `ChainAssetHandler.pauseMigration()`, `checkDeadline()`, `checkMigrationsPaused()`, `CTM.createNewVerifierOnlyUpgrade(0x2100000000, type(uint256).max, 0x2100000002, verifier)` |
+| stage 2                 | the CTM owner                          | `checkProtocolUpgradePresence()`, `ChainAssetHandler.unpauseMigration()`, `checkMigrationsUnpaused()`                                                                           |
+| per chain               | the chain's ChainAdmin, from its owner | `ServerNotifier.setUpgradeTimestamp(chainId, 1)`, then `upgradeChainFromVersion(chain, 0x2100000000, cut)`                                                                      |
 
 How the CTM owner sends the stages depends on the ecosystem:
 
@@ -42,7 +42,11 @@ How the CTM owner sends the stages depends on the ecosystem:
 - a ProtocolUpgradeHandler: one emergency proposal per stage through the Emergency Upgrade Board, each the
   board owner's `approveHash` on each member Safe then `executeEmergencyUpgrade`. `executeEmergencyUpgrade`
   unpauses migrations before it runs a proposal's calls, which undoes stage 0's pause, so stage 1 pauses them
-  again first (as the release's stage 1 does); a `Governance` runs the calls as given and needs no repeat.
+  again first (as the release's stage 1 does).
+
+Under a `Governance` migrations are still paused from stage 0, and the repeated pause changes nothing.
+`stage3` and `zksync-os-mainnet` ran stage 1 before the repeat applied to a `Governance` too: their stage 1
+has three calls, as the committed `zksync-os-mainnet` `ecosystem.toml` records.
 
 Either way the pipeline writes the transactions to `output/<env>/execution.json` and renders them as
 `output/<env>/EXECUTE.md`, both in its run's artifact: for a ProtocolUpgradeHandler through
@@ -73,8 +77,9 @@ is a copy of `upgrade.toml` and the `<env>.toml` inputs in a new directory, with
     chain workflow's `chain upgrade` replays each on its own fork, and its run's artifact carries their
     simulator scenarios;
   - against Sepolia after the deploy workflow's broadcast: the deployments and their wiring, read-only.
-- `<env>.toml` is the input: bridgehub, CTM, the expected current version, the governance kind, the verifier
-  flavour, the timer delay and the CREATE2 salt. The script checks it against the live state.
+- `<env>.toml` is the input: bridgehub, CTM, the expected current version, the verifier flavour, the timer
+  delay and the CREATE2 salt. The script checks it against the live state. Whether the CTM owner is a
+  `Governance` comes from `upgrade-envs/permanent-values/<env>.toml` (`governance_kind`).
 - `output/<env>/` holds everything for one environment. A run rewrites what it produces and leaves the rest alone:
   - written by the generate workflow (`rehearse-upgrade`) and committed with its `commit_outputs`:
     - `ecosystem.toml`, the artifact. On top of the standard `DefaultCTMUpgrade` output (`[state_transition]`,

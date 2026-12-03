@@ -101,25 +101,7 @@ contract EmergencyUpgradeCalldata is Script {
         string memory _outputJson
     ) external {
         EmergencyBoard memory board = _resolveBoard(_permanentValues);
-        EmergencyTx[][] memory stages = new EmergencyTx[][](GOVERNANCE_STAGE_COUNT);
-        uint256 total = 0;
-        for (uint256 stage = 0; stage < GOVERNANCE_STAGE_COUNT; ++stage) {
-            string memory title = string.concat("STAGE ", vm.toString(stage));
-            stages[stage] = _buildProposal(board, _loadCallsFrom(_ecosystemToml, stage));
-            _logProposal(board, stages[stage], title);
-            for (uint256 i = 0; i < stages[stage].length; ++i) {
-                stages[stage][i].label = string.concat(title, " ", stages[stage][i].label);
-            }
-            total += stages[stage].length;
-        }
-        EmergencyTx[] memory txs = new EmergencyTx[](total);
-        uint256 next = 0;
-        for (uint256 stage = 0; stage < GOVERNANCE_STAGE_COUNT; ++stage) {
-            for (uint256 i = 0; i < stages[stage].length; ++i) {
-                txs[next] = stages[stage][i];
-                ++next;
-            }
-        }
+        EmergencyTx[] memory txs = _flatten(_buildStageProposals(board, _ecosystemToml));
         string memory path = string.concat(vm.projectRoot(), _outputJson);
         vm.writeFile(
             path,
@@ -180,6 +162,37 @@ contract EmergencyUpgradeCalldata is Script {
         board.securityCouncil = emergencyBoard.SECURITY_COUNCIL();
         board.zkFoundationSafe = emergencyBoard.ZK_FOUNDATION_SAFE();
         board.owner = ISafeMsg(board.zkFoundationSafe).getOwners()[0];
+    }
+
+    /// @notice One proposal per governance stage of `_ecosystemToml`, each tx label prefixed with its stage.
+    function _buildStageProposals(
+        EmergencyBoard memory _board,
+        string memory _ecosystemToml
+    ) internal view returns (EmergencyTx[][] memory stages) {
+        stages = new EmergencyTx[][](GOVERNANCE_STAGE_COUNT);
+        for (uint256 stage = 0; stage < GOVERNANCE_STAGE_COUNT; ++stage) {
+            string memory title = string.concat("STAGE ", vm.toString(stage));
+            stages[stage] = _buildProposal(_board, _loadCallsFrom(_ecosystemToml, stage));
+            _logProposal(_board, stages[stage], title);
+            for (uint256 i = 0; i < stages[stage].length; ++i) {
+                stages[stage][i].label = string.concat(title, " ", stages[stage][i].label);
+            }
+        }
+    }
+
+    function _flatten(EmergencyTx[][] memory _stages) internal pure returns (EmergencyTx[] memory txs) {
+        uint256 total = 0;
+        for (uint256 stage = 0; stage < _stages.length; ++stage) {
+            total += _stages[stage].length;
+        }
+        txs = new EmergencyTx[](total);
+        uint256 next = 0;
+        for (uint256 stage = 0; stage < _stages.length; ++stage) {
+            for (uint256 i = 0; i < _stages[stage].length; ++i) {
+                txs[next] = _stages[stage][i];
+                ++next;
+            }
+        }
     }
 
     /// @notice The approveHash txs and the final executeEmergencyUpgrade tx for `_calls`, all sent by the owner.
