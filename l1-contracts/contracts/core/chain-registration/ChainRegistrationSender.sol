@@ -37,7 +37,8 @@ import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
     TRANSACTION_FILTERING_FEATURE,
-    VALIDIUM_FEATURE
+    VALIDIUM_FEATURE,
+    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
 } from "./ChainFeatures.sol";
 
 /// @dev The encoding version of `bridgehubDeposit` data that re-sends the registration of an allowed pair.
@@ -248,7 +249,11 @@ contract ChainRegistrationSender is
         if (_feature == INTEROP_FEATURE || _feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
             return ChainFeatureRules({governanceOnly: true, sentToL2: false});
         }
-        if (_feature == VALIDIUM_FEATURE || _feature == TRANSACTION_FILTERING_FEATURE) {
+        if (
+            _feature == VALIDIUM_FEATURE ||
+            _feature == TRANSACTION_FILTERING_FEATURE ||
+            _feature == ZKSYNC_OS_L1_TX_FILTERING_FEATURE
+        ) {
             return ChainFeatureRules({governanceOnly: false, sentToL2: false});
         }
         revert UnknownChainFeature(_feature);

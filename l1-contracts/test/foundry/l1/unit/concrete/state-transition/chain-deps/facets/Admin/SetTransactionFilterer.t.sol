@@ -4,7 +4,10 @@ pragma solidity 0.8.28;
 
 import {AdminTest} from "./_Admin_Shared.t.sol";
 import {NotCompatibleWithPriorityMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
-import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {
+    TRANSACTION_FILTERING_FEATURE,
+    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract SetTransactionFiltererTest is AdminTest {
@@ -37,9 +40,11 @@ contract SetTransactionFiltererTest is AdminTest {
         assertEq(utilsFacet.util_getTransactionFilterer(), f2);
     }
 
+    /// @dev ZKsync OS L1 transaction filtering, a feature of its own, does not stand in for it.
     function test_revertWhen_filteringNotEnabled() public {
         address admin = utilsFacet.util_getAdmin();
         _mockChainFeature(TRANSACTION_FILTERING_FEATURE, false);
+        _mockChainFeature(ZKSYNC_OS_L1_TX_FILTERING_FEATURE, true);
 
         vm.prank(admin);
         vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, TRANSACTION_FILTERING_FEATURE));

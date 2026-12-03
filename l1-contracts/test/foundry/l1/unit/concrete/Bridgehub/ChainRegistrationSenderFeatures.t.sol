@@ -14,7 +14,8 @@ import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
     TRANSACTION_FILTERING_FEATURE,
-    VALIDIUM_FEATURE
+    VALIDIUM_FEATURE,
+    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
@@ -203,14 +204,18 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
-                    Validium and transaction filtering
+                Validium and the two transaction filterings
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice The Bridgehub owner or admin enables and disables each of them per chain. The sender stores them;
-    /// neither is sent to L2, so neither needs the chain's L2 Bridgehub to have the setter.
+    /// @notice The Bridgehub owner or admin enables and disables each of them per chain, independently of the others.
+    /// The sender stores them; none is sent to L2, so none needs the chain's L2 Bridgehub to have the setter.
     function test_chainAdminOptIns_byOwnerOrBridgehubAdmin() public {
         _mockProtocolVersion(CHAIN_FEATURES_MIN_PROTOCOL_VERSION - 1);
-        bytes32[2] memory features = [VALIDIUM_FEATURE, TRANSACTION_FILTERING_FEATURE];
+        bytes32[3] memory features = [
+            VALIDIUM_FEATURE,
+            TRANSACTION_FILTERING_FEATURE,
+            ZKSYNC_OS_L1_TX_FILTERING_FEATURE
+        ];
         _expectNoL2Send();
         for (uint256 i = 0; i < features.length; ++i) {
             vm.expectEmit(true, true, false, true, address(sender));
@@ -219,6 +224,11 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
             sender.setChainFeatureEnabled(CHAIN_ID, features[i], true);
             assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, features[i]));
             assertFalse(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, features[i]));
+            for (uint256 j = 0; j < features.length; ++j) {
+                if (j != i) {
+                    assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, features[j]));
+                }
+            }
 
             vm.expectEmit(true, true, false, true, address(sender));
             emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, features[i], false);
@@ -316,6 +326,7 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
                 _feature != INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE &&
                 _feature != VALIDIUM_FEATURE &&
                 _feature != TRANSACTION_FILTERING_FEATURE &&
+                _feature != ZKSYNC_OS_L1_TX_FILTERING_FEATURE &&
                 _feature != L2_TEST_FEATURE
         );
         vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, _feature));
@@ -337,6 +348,7 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         production.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
         production.setChainFeatureEnabled(CHAIN_ID, VALIDIUM_FEATURE, true);
         production.setChainFeatureEnabled(CHAIN_ID, TRANSACTION_FILTERING_FEATURE, true);
+        production.setChainFeatureEnabled(CHAIN_ID, ZKSYNC_OS_L1_TX_FILTERING_FEATURE, true);
         vm.stopPrank();
     }
 

@@ -34,6 +34,7 @@ owner before v36, so its authority does not move.
 | Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner          | no         | the sender      |
 | Validium                   | `VALIDIUM_FEATURE`                           | owner or admin | no         | the sender      |
 | Transaction filtering      | `TRANSACTION_FILTERING_FEATURE`              | owner or admin | no         | the sender      |
+| ZKsync OS L1 tx filtering  | `ZKSYNC_OS_L1_TX_FILTERING_FEATURE`          | owner or admin | no         | the sender      |
 
 - **Interop.** The sender calls `L1MessageRoot.enableInterop`, which only the sender can call; the message root runs
   the remaining checks and keeps the flag. Interop can't be disabled (`InteropCannotBeDisabled`). See
@@ -44,11 +45,16 @@ owner before v36, so its authority does not move.
   (`setDAValidatorPair`), or a pubdata content other than `FULL_PUBDATA` (`setPubdataContent`). A permanent rollup
   still cannot leave its rollup pairs. `RegisterZKChain` enables it for a chain registered in validium mode; any later
   move to validium DA, `chain upgrade --da-mode` included, needs it enabled first.
-- **Transaction filtering.** Lets the chain's admin set a transaction filterer (`setTransactionFilterer`) or turn on
-  ZKsync OS L1 transaction filtering (`setZKsyncOSL1TxFiltering`). The Priority Mode filterer is not gated.
+- **Transaction filtering.** Lets the chain's admin set a transaction filterer (`setTransactionFilterer`), which
+  rejects L1 → L2 transactions on L1 before they are queued. The Priority Mode filterer is not gated.
   `DeployPrividiumTransactionFilterer` enables it through the Bridgehub admin (`AdminFunctions.enableTransactionFiltering`)
   before setting the filterer, so it needs that admin's key too unless the feature is already on;
   `AdminFunctions.setTransactionFilterer` needs it enabled first.
+- **ZKsync OS L1 tx filtering.** Lets the chain's admin turn on ZKsync OS L1 transaction filtering
+  (`setZKsyncOSL1TxFiltering`), under which the operator may reject priority transactions that are already queued
+  ([L1 transaction filtering](./chain-config.md#l1-transaction-filtering)). It gives the operator a different power
+  than a filterer does, so it is a feature of its own: enabling either one does not enable the other.
+  `AdminFunctions.setZKsyncOSL1TxFiltering` needs it enabled first.
 
 On a CTM from before chain features (`ProtocolVersionFeatures.CHAIN_FEATURES`), `RegisterZKChain` and
 `enableTransactionFiltering` skip the feature: the sender has no features there, and the chain doesn't check them.
@@ -70,7 +76,8 @@ No production feature is sent to L2 yet.
 The v36 core upgrade swaps `ChainRegistrationSender` through its inventory row, and the `L1MessageRoot` the same way.
 From then on `enableInterop` only takes the sender's call. A chain enabled before the upgrade stays enabled with
 nothing migrated, since the message root still stores the flag. No other feature is enabled by the upgrade: a chain
-that already uses validium DA or a transaction filterer keeps it, and needs the feature only to set one again.
+that already uses validium DA, a transaction filterer or ZKsync OS L1 transaction filtering keeps it, and needs the
+feature only to set one again.
 
 ## Adding a feature
 
@@ -90,8 +97,8 @@ such as becoming a permanent rollup or requiring its second proof system, need n
 
 ## Known issues
 
-- **Disabling leaves what is set.** Disabling Validium or Transaction filtering stops only the next change that needs
-  it: a chain keeps the DA pair, pubdata content or filterer it already set.
+- **Disabling leaves what is set.** Disabling Validium or either filtering feature stops only the next change that
+  needs it: a chain keeps the DA pair, pubdata content, filterer or L1 transaction filtering it already set.
 - **Waiver unset before v36.** The waiver is unset for chains enabled before v36, including those whose second-proof
   checks were skipped, so it is no record of them.
 - **Filtered L2 updates.** A chain with ZKsync OS L1 transaction filtering on can filter the service transaction that

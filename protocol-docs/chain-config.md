@@ -77,7 +77,7 @@ are unchanged.
 
 Filtering is disabled by default, including for chains deployed before the storage
 field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering` once the
-ecosystem has enabled the chain's Transaction filtering feature
+ecosystem has enabled the chain's ZKsync OS L1 tx filtering feature
 ([chain features](./chain-features.md#features)); the current value is exposed by
 `isZKsyncOSL1TxFilteringEnabled`.
 
