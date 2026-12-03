@@ -10,6 +10,7 @@ import {TRANSACTION_FILTERING_FEATURE, VALIDIUM_FEATURE} from "contracts/core/ch
 import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
+import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {ETH_TOKEN_ADDRESS, PubdataContent} from "contracts/common/Config.sol";
@@ -199,7 +200,10 @@ contract ChainFeaturesTests is InteropGatingDeployer {
     /// @dev Upgrades the sender to one that also knows the test feature, as an upgrade that ships a feature would.
     function _addTestFeatures() internal {
         address implementation = address(
-            new ChainRegistrationSenderWithTestFeatures(IBridgehubBase(address(addresses.bridgehub)))
+            new ChainRegistrationSenderWithTestFeatures(
+                IBridgehubBase(address(addresses.bridgehub)),
+                IL1MessageRoot(address(addresses.bridgehub.messageRoot()))
+            )
         );
         ProxyAdmin proxyAdmin = ProxyAdmin(ecosystemAddresses.shared.transparentProxyAdmin);
         vm.prank(proxyAdmin.owner());

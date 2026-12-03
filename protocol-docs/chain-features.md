@@ -28,17 +28,17 @@ owner before v36, so its authority does not move.
 
 ## Features
 
-| Feature                    | Id                                           | Set by         | Sent to L2 | Stored by       |
-| -------------------------- | -------------------------------------------- | -------------- | ---------- | --------------- |
-| Interop                    | `INTEROP_FEATURE`                            | owner          | no         | `L1MessageRoot` |
-| Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner          | no         | the sender      |
-| Validium                   | `VALIDIUM_FEATURE`                           | owner or admin | no         | the sender      |
-| Transaction filtering      | `TRANSACTION_FILTERING_FEATURE`              | owner or admin | no         | the sender      |
-| ZKsync OS L1 tx filtering  | `ZKSYNC_OS_L1_TX_FILTERING_FEATURE`          | owner or admin | no         | the sender      |
+| Feature                    | Id                                           | Set by         | Sent to L2 |
+| -------------------------- | -------------------------------------------- | -------------- | ---------- |
+| Interop                    | `INTEROP_FEATURE`                            | owner          | no         |
+| Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner          | no         |
+| Validium                   | `VALIDIUM_FEATURE`                           | owner or admin | no         |
+| Transaction filtering      | `TRANSACTION_FILTERING_FEATURE`              | owner or admin | no         |
+| ZKsync OS L1 tx filtering  | `ZKSYNC_OS_L1_TX_FILTERING_FEATURE`          | owner or admin | no         |
 
-- **Interop.** The sender calls `L1MessageRoot.enableInterop`, which only the sender can call; the message root runs
-  the remaining checks and keeps the flag. Interop can't be disabled (`InteropCannotBeDisabled`). See
-  [Enabling interop](./interop-gating.md#enabling-interop).
+- **Interop.** Enabling it runs the checks in [Enabling interop](./interop-gating.md#enabling-interop). It can't be
+  disabled (`InteropCannotBeDisabled`). `L1MessageRoot.isInteropEnabled` reads it from the sender
+  ([Upgrading to v0.36.0](#upgrading-to-v0360)).
 - **Second proof system waiver.** Lets interop be enabled for a chain that has not permanently required its second
   proof system. It is frozen once interop is enabled (`InteropAlreadyEnabled`).
 - **Validium.** Lets the chain's admin set a DA validator pair that the chain's `RollupDAManager` does not allow
@@ -71,13 +71,21 @@ The service transaction would fail on a chain whose L2 doesn't have the setter y
 
 No production feature is sent to L2 yet.
 
-## Upgrading an ecosystem to v36
+## Upgrading to v0.36.0
 
-The v36 core upgrade swaps `ChainRegistrationSender` through its inventory row, and the `L1MessageRoot` the same way.
-From then on `enableInterop` only takes the sender's call. A chain enabled before the upgrade stays enabled with
-nothing migrated, since the message root still stores the flag. No other feature is enabled by the upgrade: a chain
-that already uses validium DA, a transaction filterer or ZKsync OS L1 transaction filtering keeps it, and needs the
-feature only to set one again.
+Before v0.36.0 the `L1MessageRoot` kept the interop flag. The v36 core upgrade swaps the message root and then the
+sender through their inventory rows, and the sender's row calls its `initializeUpgrade`. It copies the flag of every
+chain the Bridgehub lists (`getAllZKChainChainIDs`) and emits `ChainFeatureSet` for each chain that has it. Only the
+proxy admin can call it. It copies once: a later call, such as a v0.36.x patch replacing the sender through the same
+script, changes nothing. From then on the sender stores interop like any other feature:
+
+- The message root's `enableInterop` is gone, and its old flag stays readable as `legacyInteropEnabled`, which nothing
+  writes.
+- `L1MessageRoot.isInteropEnabled` forwards to the sender, for the `L1NativeTokenVault` and `L1AssetRouter`, which
+  still read it there. v0.37.0 can point them at the sender and remove the forwarder and `legacyInteropEnabled`.
+
+No other feature is enabled by the upgrade: a chain that already uses validium DA, a transaction filterer or ZKsync OS
+L1 transaction filtering keeps it, and needs the feature only to set one again.
 
 ## Adding a feature
 

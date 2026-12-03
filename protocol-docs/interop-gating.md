@@ -53,10 +53,11 @@ out of the chain admin's hands.
 
 The Bridgehub owner enables interop for a chain with
 `ChainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)).
-The sender calls `L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)`, which only the sender can call. It
-requires the chain to be registered and no longer pending its [backfill](#backfill) (`ChainBalanceBackfillPending`).
-It is one-way: there is no way to disable interop again (`InteropCannotBeDisabled`, and `InteropAlreadyEnabled`
-on a second call). The message root keeps the flag, and `isInteropEnabled(chainId)` reads it.
+The sender requires the chain to be registered and no longer pending its [backfill](#backfill)
+(`ChainBalanceBackfillPending`). It is one-way: there is no way to disable interop again (`InteropCannotBeDisabled`,
+and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and `isChainFeatureEnabled(chainId,
+INTEROP_FEATURE)` reads it, as does `L1MessageRoot.isInteropEnabled(chainId)`
+([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
 
 The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
 multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for

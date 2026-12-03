@@ -215,7 +215,10 @@ surface: when set, the apply performs `upgradeAndCall` with the FIXED, argument-
 lives in the new implementation's own audited code — constants, or immutables on L1, both settled
 by the deployment governance reviewed. A manifest cannot route the init call to an arbitrary function or
 smuggle arguments into it; a wrong reinitialization value is a missing line in an audited contract
-diff, never a wrong byte in offchain-authored data.
+diff, never a wrong byte in offchain-authored data. Which rows set the flag is part of the reviewed
+release too: protocol-ops holds every participating row's flag to its slot's
+(`Inventory::reinitializes` in `protocol-ops/src/upgrade_verification/registry/rows.rs`), so a release
+that adds or drops a reinitializing row changes it there with its prepare.
 
 ### Follow-up calls: the pinned upgrade engine
 

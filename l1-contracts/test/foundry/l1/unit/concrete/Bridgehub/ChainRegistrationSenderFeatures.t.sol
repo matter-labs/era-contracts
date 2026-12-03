@@ -3,7 +3,11 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {
+    ITransparentUpgradeableProxy,
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {
     CHAIN_FEATURES_MIN_PROTOCOL_VERSION,
@@ -20,15 +24,21 @@ import {
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
+import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
+import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
+import {ChainBalanceBackfillPending} from "contracts/bridge/L1BridgeContractErrors.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IMailbox} from "contracts/state-transition/chain-interfaces/IMailbox.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
+import {IProxyUpgradeInitializable} from "contracts/upgrades/registry/IUpgradeInit.sol";
 import {L2_BRIDGEHUB_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
+import {ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE, ZKSYNC_OS_PLONK_VERIFICATION_TYPE} from "contracts/common/Config.sol";
+import {NotMultiProofMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {
     ChainFeaturesNotSupported,
     InteropAlreadyEnabled,
     InteropCannotBeDisabled,
+    SecondProofSystemNotRequired,
     UnknownChainFeature,
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
@@ -38,8 +48,8 @@ import {
     L2_TEST_FEATURE
 } from "test/foundry/mocks/ChainRegistrationSenderWithTestFeatures.sol";
 
-/// @notice The chain features of `ChainRegistrationSender` alone. The Bridgehub, the message root and the chain are
-/// mocked to isolate the feature rules; the end-to-end flows with real contracts are in the integration tests
+/// @notice The chain features of `ChainRegistrationSender` alone. The Bridgehub, the message root, the vault and the
+/// chains are mocked to isolate the feature rules; the end-to-end flows with real contracts are in the integration tests
 /// `EnableInterop.t.sol` and `ChainFeatures.t.sol`. No production feature is sent to L2, so that path runs on the test
 /// feature of `ChainRegistrationSenderWithTestFeatures`. See {protocol-docs/chain-features.md}.
 contract ChainRegistrationSenderFeaturesUnitTest is Test {
@@ -48,7 +58,10 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
     address internal bridgehub;
     address internal messageRoot;
+    address internal nativeTokenVault;
     address internal chain;
+    address internal otherChain;
+    address internal proxyAdmin;
     address internal governance;
     address internal ecosystemAdmin;
     ChainRegistrationSender internal sender;
@@ -56,30 +69,34 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     function setUp() public {
         bridgehub = makeAddr("bridgehub");
         messageRoot = makeAddr("messageRoot");
+        nativeTokenVault = makeAddr("nativeTokenVault");
         chain = makeAddr("chain");
+        otherChain = makeAddr("otherChain");
+        proxyAdmin = makeAddr("proxyAdmin");
         governance = makeAddr("governance");
         ecosystemAdmin = makeAddr("ecosystemAdmin");
 
         sender = ChainRegistrationSender(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new ChainRegistrationSenderWithTestFeatures(IBridgehubBase(bridgehub))),
-                    makeAddr("proxyAdmin"),
+                    address(
+                        new ChainRegistrationSenderWithTestFeatures(
+                            IBridgehubBase(bridgehub),
+                            IL1MessageRoot(messageRoot)
+                        )
+                    ),
+                    proxyAdmin,
                     abi.encodeCall(ChainRegistrationSender.initialize, (makeAddr("senderOwner")))
                 )
             )
         );
 
-        // Two registered chains on the current version, without interop; each test breaks one condition.
+        // Two registered chains on the current version, without interop and ready for it; each test breaks one
+        // condition.
         vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.admin, ()), abi.encode(ecosystemAdmin));
-        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.messageRoot, ()), abi.encode(messageRoot));
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (CHAIN_ID)), abi.encode(chain));
-        vm.mockCall(
-            bridgehub,
-            abi.encodeCall(IBridgehubBase.getZKChain, (OTHER_CHAIN_ID)),
-            abi.encode(makeAddr("otherChain"))
-        );
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (OTHER_CHAIN_ID)), abi.encode(otherChain));
         vm.mockCall(
             bridgehub,
             abi.encodeCall(IBridgehubBase.getZKChain, (UNREGISTERED_CHAIN_ID)),
@@ -91,40 +108,36 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
             abi.encodeWithSelector(IMailbox.requestL2ServiceTransaction.selector),
             abi.encode(bytes32(0))
         );
-        _mockInteropEnabled(CHAIN_ID, false);
-        _mockInteropEnabled(OTHER_CHAIN_ID, false);
-        vm.mockCall(messageRoot, abi.encodeWithSelector(IL1MessageRoot.enableInterop.selector), "");
+        address assetRouter = makeAddr("assetRouter");
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.assetRouter, ()), abi.encode(assetRouter));
+        vm.mockCall(assetRouter, abi.encodeCall(IL1AssetRouter.nativeTokenVault, ()), abi.encode(nativeTokenVault));
+        _mockBackfillPending(CHAIN_ID, false);
+        _mockBackfillPending(OTHER_CHAIN_ID, false);
+        _mockSecondProofSystem(chain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
+        _mockSecondProofSystem(otherChain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
     }
 
     /*//////////////////////////////////////////////////////////////
                                 Interop
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Interop is stored by the message root: the sender checks who calls and forwards, requiring the
-    /// second proof system unless the chain has the waiver.
-    function test_interop_enablesOnMessageRoot() public {
-        vm.expectCall(messageRoot, abi.encodeCall(IL1MessageRoot.enableInterop, (CHAIN_ID, true)));
+    function test_interop_enables() public {
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+
         _expectNoL2Send();
         vm.expectEmit(true, true, false, true, address(sender));
         emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, INTEROP_FEATURE, true);
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
-    }
 
-    function test_interop_readsMessageRoot() public {
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
-        _mockInteropEnabled(CHAIN_ID, true);
         assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
         assertFalse(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_FEATURE), "other chains untouched");
     }
 
-    /// @notice The message root's own checks decide: whatever it reverts with reaches the caller, and no event is left.
-    function test_interop_revertWhen_messageRootReverts() public {
-        vm.mockCallRevert(
-            messageRoot,
-            abi.encodeCall(IL1MessageRoot.enableInterop, (CHAIN_ID, true)),
-            abi.encodeWithSelector(InteropAlreadyEnabled.selector, CHAIN_ID)
-        );
+    function test_interop_revertWhen_alreadyEnabled() public {
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
@@ -138,41 +151,75 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
 
     /// @notice Enabling interop puts a chain's escrow into the shared pool, so the Bridgehub admin can't do it.
     function test_interop_revertWhen_bridgehubAdmin() public {
-        vm.expectCall(messageRoot, abi.encodeWithSelector(IL1MessageRoot.enableInterop.selector), 0);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, ecosystemAdmin));
         vm.prank(ecosystemAdmin);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function test_interop_revertWhen_backfillPending() public {
+        _mockBackfillPending(CHAIN_ID, true);
+
+        vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillPending.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function test_interop_revertWhen_secondProofSystemNotRequired() public {
+        _mockSecondProofSystem(chain, false, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
+
+        vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function test_interop_revertWhen_notMultiProofMode() public {
+        _mockSecondProofSystem(chain, true, ZKSYNC_OS_PLONK_VERIFICATION_TYPE);
+
+        vm.expectRevert(abi.encodeWithSelector(NotMultiProofMode.selector, ZKSYNC_OS_PLONK_VERIFICATION_TYPE));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
     }
 
     /*//////////////////////////////////////////////////////////////
                     Second proof system waiver
     //////////////////////////////////////////////////////////////*/
 
+    /// @notice With the waiver, neither the requirement nor the proof mode is read, so a single-proof chain is
+    /// enabled; the waiver is per chain.
     function test_waiver_letsInteropSkipTheSecondProofSystem() public {
+        _mockSecondProofSystem(chain, false, ZKSYNC_OS_PLONK_VERIFICATION_TYPE);
+        _mockSecondProofSystem(otherChain, false, ZKSYNC_OS_PLONK_VERIFICATION_TYPE);
+
         vm.expectEmit(true, true, false, true, address(sender));
         emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE));
 
-        vm.expectCall(messageRoot, abi.encodeCall(IL1MessageRoot.enableInterop, (CHAIN_ID, false)));
+        vm.expectCall(chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), 0);
+        vm.expectCall(chain, abi.encodeCall(IGetters.getProofMode, ()), 0);
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
 
-        // The waiver is per chain.
-        vm.expectCall(messageRoot, abi.encodeCall(IL1MessageRoot.enableInterop, (OTHER_CHAIN_ID, true)));
+        vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, OTHER_CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_FEATURE, true);
     }
 
     function test_waiver_canBeWithdrawnBeforeInterop() public {
+        _mockSecondProofSystem(chain, false, ZKSYNC_OS_PLONK_VERIFICATION_TYPE);
         vm.startPrank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
         vm.stopPrank();
         assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE));
 
-        vm.expectCall(messageRoot, abi.encodeCall(IL1MessageRoot.enableInterop, (CHAIN_ID, true)));
+        vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
     }
@@ -180,15 +227,16 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     /// @notice Once interop is enabled the waiver is frozen, in both directions. For a chain enabled through the
     /// sender, it records whether the second-proof checks were skipped.
     function test_waiver_revertWhen_interopEnabled() public {
-        vm.prank(governance);
+        vm.startPrank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        _mockInteropEnabled(CHAIN_ID, true);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        sender.setChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_FEATURE, true);
+        vm.stopPrank();
 
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, false);
 
-        _mockInteropEnabled(OTHER_CHAIN_ID, true);
         vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, OTHER_CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
@@ -201,6 +249,60 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, ecosystemAdmin));
         vm.prank(ecosystemAdmin);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                    The v0.36.0 upgrade's copy
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice The upgrade copies the interop flag of every chain the Bridgehub lists from the message root, and
+    /// those chains are then enabled like any other. See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    function testFuzz_initializeUpgrade_copiesTheMessageRootsInteropFlags(bool _chain, bool _otherChain) public {
+        _mockLegacyInterop(_chain, _otherChain);
+
+        if (_chain) {
+            vm.expectEmit(true, true, false, true, address(sender));
+            emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, INTEROP_FEATURE, true);
+        }
+        if (_otherChain) {
+            vm.expectEmit(true, true, false, true, address(sender));
+            emit IChainRegistrationSender.ChainFeatureSet(OTHER_CHAIN_ID, INTEROP_FEATURE, true);
+        }
+        _upgradeAndCall(abi.encodeCall(IProxyUpgradeInitializable.initializeUpgrade, ()));
+
+        assertEq(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE), _chain);
+        assertEq(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_FEATURE), _otherChain);
+        if (_chain) {
+            vm.expectRevert(abi.encodeWithSelector(InteropAlreadyEnabled.selector, CHAIN_ID));
+            vm.prank(governance);
+            sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        }
+    }
+
+    /// @notice Only the proxy admin runs the copy.
+    function test_initializeUpgrade_revertWhen_notProxyAdmin() public {
+        _mockLegacyInterop(true, false);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, governance));
+        vm.prank(governance);
+        IProxyUpgradeInitializable(address(sender)).initializeUpgrade();
+    }
+
+    /// @notice The copy runs once: a later upgrade that calls `initializeUpgrade` again, as a v0.36.x prepare replacing
+    /// the sender does, applies and copies nothing.
+    function test_initializeUpgrade_copiesOnlyOnce() public {
+        _mockLegacyInterop(true, false);
+        _upgradeAndCall(abi.encodeCall(IProxyUpgradeInitializable.initializeUpgrade, ()));
+
+        _mockLegacyInterop(true, true);
+        vm.recordLogs();
+        _upgradeAndCall(abi.encodeCall(IProxyUpgradeInitializable.initializeUpgrade, ()));
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != IChainRegistrationSender.ChainFeatureSet.selector, "nothing is copied");
+        }
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, INTEROP_FEATURE));
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -337,7 +439,10 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
 
     /// @notice The production sender knows only the production features.
     function test_productionSender_knowsOnlyProductionFeatures() public {
-        ChainRegistrationSender production = new ChainRegistrationSender(IBridgehubBase(bridgehub));
+        ChainRegistrationSender production = new ChainRegistrationSender(
+            IBridgehubBase(bridgehub),
+            IL1MessageRoot(messageRoot)
+        );
 
         vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, L2_TEST_FEATURE));
         vm.prank(governance);
@@ -356,8 +461,45 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
                                 Helpers
     //////////////////////////////////////////////////////////////*/
 
-    function _mockInteropEnabled(uint256 _chainId, bool _enabled) internal {
-        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.isInteropEnabled, (_chainId)), abi.encode(_enabled));
+    function _mockBackfillPending(uint256 _chainId, bool _pending) internal {
+        vm.mockCall(
+            nativeTokenVault,
+            abi.encodeCall(IL1NativeTokenVault.chainBalanceBackfillPending, (_chainId)),
+            abi.encode(_pending)
+        );
+    }
+
+    function _mockSecondProofSystem(address _chain, bool _required, uint256 _proofMode) internal {
+        vm.mockCall(_chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), abi.encode(_required));
+        vm.mockCall(_chain, abi.encodeCall(IGetters.getProofMode, ()), abi.encode(_proofMode));
+    }
+
+    /// @dev The Bridgehub lists both chains; the message root's flag of each.
+    function _mockLegacyInterop(bool _chain, bool _otherChain) internal {
+        uint256[] memory chainIds = new uint256[](2);
+        chainIds[0] = CHAIN_ID;
+        chainIds[1] = OTHER_CHAIN_ID;
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getAllZKChainChainIDs, ()), abi.encode(chainIds));
+        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.legacyInteropEnabled, (CHAIN_ID)), abi.encode(_chain));
+        vm.mockCall(
+            messageRoot,
+            abi.encodeCall(IL1MessageRoot.legacyInteropEnabled, (OTHER_CHAIN_ID)),
+            abi.encode(_otherChain)
+        );
+    }
+
+    /// @dev Upgrades the sender to a new implementation calling `_data`, as the proxy admin does in an upgrade.
+    function _upgradeAndCall(bytes memory _data) internal {
+        address implementation = _newImplementation();
+        vm.prank(proxyAdmin);
+        ITransparentUpgradeableProxy(payable(address(sender))).upgradeToAndCall(implementation, _data);
+    }
+
+    function _newImplementation() internal returns (address) {
+        return
+            address(
+                new ChainRegistrationSenderWithTestFeatures(IBridgehubBase(bridgehub), IL1MessageRoot(messageRoot))
+            );
     }
 
     function _mockProtocolVersion(uint256 _protocolVersion) internal {

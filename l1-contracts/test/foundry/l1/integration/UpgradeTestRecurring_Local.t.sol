@@ -4,9 +4,11 @@ pragma solidity ^0.8.24;
 // solhint-disable no-console, gas-custom-errors
 
 import {stdToml} from "forge-std/StdToml.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {DefaultCoreUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {DefaultCTMUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol";
+import {CoreUpgrade_v36} from "deploy-scripts/upgrade/v36/CoreUpgrade_v36.s.sol";
 import {UpgradeKind} from "deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
 import {Utils as DeployScriptUtils} from "deploy-scripts/utils/Utils.sol";
 
@@ -15,6 +17,8 @@ import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ICoreUpgradeExecutor} from "contracts/upgrades/registry/executors/ICoreUpgradeExecutor.sol";
 import {ICTMUpgradeExecutor} from "contracts/upgrades/registry/executors/ICTMUpgradeExecutor.sol";
 import {IProxyUpgradeTransition} from "contracts/upgrades/registry/objects/IProxyUpgradeTransition.sol";
@@ -219,6 +223,16 @@ contract CoreUpgradeDeclaredInteropAndRegistration is CoreUpgradeNoEcosystemLeg 
         names = new string[](2);
         names[0] = "L1InteropHandler";
         names[1] = "ChainRegistrationSender";
+    }
+}
+
+/// @notice A v0.36.x patch replacing the `ChainRegistrationSender` through the v0.36.0 core script, whose sender row
+///         calls `initializeUpgrade`.
+// solhint-disable-next-line contract-name-capwords
+contract CoreUpgradeV36PatchOfTheSender is CoreUpgrade_v36 {
+    function changedEcosystemImplementations() internal pure override returns (string[] memory names) {
+        names = new string[](1);
+        names[0] = "ChainRegistrationSender";
     }
 }
 
@@ -664,6 +678,58 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationReleaseFixtur
         _runUpgrade(core, hop);
         for (uint256 i = 0; i < 2; ++i) {
             assertEq(DeployScriptUtils.getImplementation(proxies[i]), implsNew[i], "the core executor swapped it");
+        }
+    }
+
+    /// @notice A v0.36.x patch that replaces the sender after the release edge calls its `initializeUpgrade` again: the
+    ///         swap applies and copies nothing. See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    function test_v36PatchReplacingTheSender_appliesAndCopiesNothing() public {
+        CoreUpgradeV36PatchOfTheSender core = new CoreUpgradeV36PatchOfTheSender();
+        core.initializeWithArgs(
+            inputs.bridgehub,
+            HOP_SALT,
+            SAME_VERSION_INPUT,
+            "/script-out/foundry-upgrade/recurring-v36-patch-sender-core.toml"
+        );
+        core.prepareEcosystemUpgrade();
+
+        IChainRegistrationSender sender = IChainRegistrationSender(
+            IBridgehubBase(inputs.bridgehub).chainRegistrationSender()
+        );
+        ProxyUpgradeRow[] memory rows = core.coreTransition().rows();
+        assertEq(rows.length, 1, "the sender is the only row");
+        assertEq(rows[0].proxy, address(sender), "on the sender's proxy");
+        assertTrue(rows[0].callInitializeUpgrade, "the row calls initializeUpgrade");
+
+        uint256[] memory chainIds = IBridgehubBase(inputs.bridgehub).getAllZKChainChainIDs();
+        bool[] memory enabledBefore = new bool[](chainIds.length);
+        bool anyEnabled = false;
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            enabledBefore[i] = sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE);
+            anyEnabled = anyEnabled || enabledBefore[i];
+        }
+        assertTrue(anyEnabled, "fixture: the release edge copied a chain's interop flag");
+
+        Call[] memory bundle = new Call[](1);
+        bundle[0] = Call({
+            target: address(core.getCoreUpgradeExecutor()),
+            value: 0,
+            data: abi.encodeCall(ICoreUpgradeExecutor.applyL1Upgrade, (core.coreTransition()))
+        });
+        vm.recordLogs();
+        _runBundle(bundle);
+
+        assertEq(DeployScriptUtils.getImplementation(address(sender)), rows[0].implNew, "the core executor swapped it");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertFalse(
+                logs[i].emitter == address(sender) &&
+                    logs[i].topics[0] == IChainRegistrationSender.ChainFeatureSet.selector,
+                "nothing is copied again"
+            );
+        }
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            assertEq(sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE), enabledBefore[i], "flags unchanged");
         }
     }
 

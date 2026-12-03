@@ -281,7 +281,9 @@ and that member's proxy is discovered on chain: the reviewed Bridgehub (below) a
 `serverNotifierAddress()`. A row naming another proxy, a row in a slot that is no proxy of its
 domain, and an inventory whose length is not its enum's each fail the run, and so does a malformed
 inventory, which the objects' constructors refuse too: a row with a zero proxy or a zero `expectedOldImpl`, a
-self-edge (`expectedOldImpl == implNew`, which applies as a no-op) and two rows naming one proxy. A
+self-edge (`expectedOldImpl == implNew`, which applies as a no-op) and two rows naming one proxy. So
+does a row whose `callInitializeUpgrade` is not the reviewed release's for its slot
+(`Inventory::reinitializes`): the flag runs the new implementation's reinitializer. A
 `ProxyUpgradeTransition` with no participating row fails the run too unless its engine is a
 reviewed one with hooks of its own (omit the leg instead), although its constructor accepts one.
 
