@@ -3552,6 +3552,8 @@ IAdminFunctions
 |----------+---------------------------------------------------------------------------------------+------------|
 | Function | ecosystemAdminExecuteCalls(bytes,address)                                             | 0x02ddb1b8 |
 |----------+---------------------------------------------------------------------------------------+------------|
+| Function | enableTransactionFiltering(address,uint256)                                           | 0xb4bebcca |
+|----------+---------------------------------------------------------------------------------------+------------|
 | Function | enableValidator(address,uint256,address,address,bool)                                 | 0xb3bd136c |
 |----------+---------------------------------------------------------------------------------------+------------|
 | Function | ensureCtmsAndProxyAdminsOwnedByGovernance(address,address)                            | 0x60b706f0 |
