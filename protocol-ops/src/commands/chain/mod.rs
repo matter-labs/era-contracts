@@ -6,7 +6,7 @@ use crate::commands::chain::{
     set_da_validator_pair::ChainSetDaValidatorPairArgs,
     set_upgrade_timestamp::ChainSetUpgradeTimestampArgs,
     set_zkos_pre_v31_total_supply::ChainSetZkosPreV31TotalSupplyArgs, upgrade::ChainUpgradeArgs,
-    validator::ChainValidatorArgs,
+    upgrade_bundles::ChainUpgradeBundlesArgs, validator::ChainValidatorArgs,
 };
 
 pub mod eligible_chains;
@@ -17,6 +17,7 @@ pub mod set_da_validator_pair;
 pub mod set_upgrade_timestamp;
 pub mod set_zkos_pre_v31_total_supply;
 pub mod upgrade;
+pub mod upgrade_bundles;
 pub mod validator;
 
 #[derive(Subcommand, Debug)]
@@ -26,6 +27,9 @@ pub enum ChainCommands {
     Init(ChainInitArgs),
     /// Upgrade chain to new protocol version
     Upgrade(ChainUpgradeArgs),
+    /// Prepare several chains' upgrade bundles and their simulator scenarios, as
+    /// generate-chain-upgrade-calldata.yaml does
+    UpgradeBundles(ChainUpgradeBundlesArgs),
     /// Print the ids of the chains a chain upgrade applies to
     EligibleChains(ChainEligibleChainsArgs),
     /// Record the chain's priority-op lower bound — a mandatory prerequisite of the v33 per-chain
@@ -54,6 +58,7 @@ pub async fn run(args: ChainCommands) -> anyhow::Result<()> {
     match args {
         ChainCommands::Init(args) => init::run(args).await,
         ChainCommands::Upgrade(args) => upgrade::run(args).await,
+        ChainCommands::UpgradeBundles(args) => upgrade_bundles::run(args).await,
         ChainCommands::EligibleChains(args) => eligible_chains::run(args).await,
         ChainCommands::RecordPriorityOpLowerBound(args) => {
             record_priority_op_lower_bound::run(args).await
