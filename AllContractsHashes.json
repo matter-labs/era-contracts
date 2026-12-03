@@ -218,10 +218,10 @@
   {
     "contractName": "l1-contracts/ChainRegistrationSender",
     "evmBytecodePath": "/l1-contracts/out/ChainRegistrationSender.sol/ChainRegistrationSender.json",
-    "evmBytecodeHash": "0x4ee77b3c67b2baa92c15ecd1bb9839afcf17e88603ce2ac093c1326afc963705",
-    "evmDeployedBytecodeHash": "0x3121722fd4ba420ce6dfac348d7c8ca96ee8381df6f7622213e03e46fe83f402",
-    "evmDeployedBytecodeBlakeHash": "0x74599f3349fb271771285a1b7930077248af0b4cdc739245dc251749dc6c3b52",
-    "evmDeployedBytecodeLength": 10088
+    "evmBytecodeHash": "0x6cc212ba2878f36e5292eab7c307a08378cfb1979d9c6c9a22d54e9eb0a6e22d",
+    "evmDeployedBytecodeHash": "0x186711a47f6a522e5f3406fbd61626b0896c63edfe648428e0e43ebc8009b362",
+    "evmDeployedBytecodeBlakeHash": "0x894f175e3200121f18659fac8e83a2f2a9ba5897ba0fa9324900ed4ee9206ae2",
+    "evmDeployedBytecodeLength": 11664
   },
   {
     "contractName": "l1-contracts/ChainTypeManager",
@@ -618,10 +618,10 @@
   {
     "contractName": "l1-contracts/L1MessageRoot",
     "evmBytecodePath": "/l1-contracts/out/L1MessageRoot.sol/L1MessageRoot.json",
-    "evmBytecodeHash": "0x997ed94f6007cb8b1e94667b5634c4e9f81d30c57d5923f0ce1c26b2171afa59",
-    "evmDeployedBytecodeHash": "0x0dac3ee23fee9185a37d0c7744d58b3406aeb7357620d7d632bf5dae776d7d8e",
-    "evmDeployedBytecodeBlakeHash": "0x68bc01e5fb89e5913ac8a003be6cd0e1a1f2bb036d2aecc0f35f9fbdbf40e4a7",
-    "evmDeployedBytecodeLength": 16638
+    "evmBytecodeHash": "0x452cd0cb86a34be30c12e839169bd18591ffe7b461dd16f839c644c0174b0945",
+    "evmDeployedBytecodeHash": "0x450a0e8b63ad2a28efb7a2f8e07f02c72bf5c330e34eb91844348bfaed713a28",
+    "evmDeployedBytecodeBlakeHash": "0xa5deee44955324fabbfd076fb1cd47f165f64908a5581b7578c5081970fe7b09",
+    "evmDeployedBytecodeLength": 15426
   },
   {
     "contractName": "l1-contracts/L1Messenger",
