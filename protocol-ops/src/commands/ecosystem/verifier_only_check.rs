@@ -646,7 +646,7 @@ pub fn check_execution_matches(
     }
     anyhow::ensure!(
         scheduled.is_empty() && approved.is_empty(),
-        "{} ends before its last stage is executed",
+        "{} schedules or approves an operation it never executes",
         source.display()
     );
     anyhow::ensure!(
@@ -1097,14 +1097,15 @@ mod tests {
             "a manifest"
         );
         check("board-list.json", simulator(&good), executor).unwrap();
+        let err = check(
+            "board-list.json",
+            simulator(&[good.clone(), vec![good[0].clone()]].concat()),
+            executor,
+        )
+        .unwrap_err();
         assert!(
-            check(
-                "board-list.json",
-                simulator(&[good.clone(), vec![good[0].clone()]].concat()),
-                executor
-            )
-            .is_err(),
-            "an approval left over"
+            format!("{err:#}").contains("never executes"),
+            "an approval left over: {err:#}"
         );
         let mut redirected = good.clone();
         redirected[3]["to"] = owner.to_string().into();
@@ -1159,7 +1160,6 @@ mod tests {
                 [good.clone(), vec![tx(owner, governance, b"other")]].concat(),
             ),
             ("not scheduled", good[1..].to_vec()),
-            ("a schedule left over", [good.clone(), vec![stray]].concat()),
             (
                 "another operation executed",
                 [good[..3].to_vec(), vec![resalted], good[4..].to_vec()].concat(),
@@ -1179,6 +1179,16 @@ mod tests {
         assert!(
             check("gov.json", simulator(&bad), executor).is_err(),
             "out of order"
+        );
+        let err = check(
+            "gov.json",
+            simulator(&[good.clone(), vec![stray]].concat()),
+            executor,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("never executes"),
+            "a schedule left over: {err:#}"
         );
         let mut early = good.clone();
         let schedule = early.remove(2);
