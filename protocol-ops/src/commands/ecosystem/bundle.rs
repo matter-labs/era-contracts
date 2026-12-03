@@ -2134,12 +2134,12 @@ mod tests {
         assert!(msg.contains("--transactions-log"), "{msg}");
     }
 
-    /// The v0.33.2-verifier zksync-os-mainnet output's `execution.json` was written from the
-    /// `[governance_operations]` its script derived from the input's CREATE2 salt. A `prepare-all`
-    /// input records that salt under `[contracts]`, next to the legacy-Governance one: the stage
-    /// operations it gives with no delay are the same transactions.
+    /// The v0.33.2-verifier zksync-os-mainnet output's `[governance_operations]` were derived by its
+    /// script from the input's CREATE2 salt. A `prepare-all` input records that salt under
+    /// `[contracts]`, next to the legacy-Governance one: the stage operations it gives with no
+    /// delay are the same transactions, and they do exactly the output's stages.
     #[test]
-    fn stage_operations_give_the_committed_execution() {
+    fn stage_operations_give_the_solidity_execution() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../l1-contracts/upgrade-envs/v0.33.2-verifier");
         let read = |path: PathBuf| fs::read_to_string(path).unwrap();
@@ -2156,25 +2156,38 @@ mod tests {
             ),
         )
         .unwrap();
-        let output = dir.join("output/zksync-os-mainnet");
-        let ecosystem: toml::Table = toml::from_str(&read(output.join("ecosystem.toml"))).unwrap();
-        let committed = read(output.join(GOVERNANCE_OPERATIONS_EXECUTION));
-        let txs: serde_json::Value = serde_json::from_str(&committed).unwrap();
-        let address = |key: &str| -> Address { txs[0][key].as_str().unwrap().parse().unwrap() };
+        let ecosystem_toml = dir.join("output/zksync-os-mainnet/ecosystem.toml");
+        let ecosystem: toml::Table = toml::from_str(&read(ecosystem_toml.clone())).unwrap();
+        let solidity = ecosystem["governance_operations"].as_table().unwrap();
+        let owner: Address = solidity["governance_owner"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let governance = Address::repeat_byte(1);
+        let solidity_dir = tempfile::tempdir().unwrap();
+        let expected = read(
+            write_operations_table(&env_cfg, governance, owner, solidity, solidity_dir.path())
+                .unwrap(),
+        );
 
         let operations = stage_operations(&env_cfg, &ecosystem, U256::ZERO).unwrap();
-        let execution = operations_execution(
-            "mainnet",
-            address("to"),
-            address("from"),
+        let path = write_operations_execution(
+            &env_cfg,
+            governance,
+            owner,
             &operations,
             U256::ZERO,
+            tmp.path(),
         )
         .unwrap();
-        assert_eq!(
-            serde_json::to_string_pretty(&execution).unwrap() + "\n",
-            committed
-        );
+        assert_eq!(read(path.clone()), expected);
+        verifier_only_check::check_execution_matches(
+            &path,
+            &ecosystem_toml,
+            verifier_only_check::StagesExecutor::Governance { governance, owner },
+        )
+        .unwrap();
     }
 
     /// With a `Governance` delay, each stage is scheduled with it and its `execute` waits it out,

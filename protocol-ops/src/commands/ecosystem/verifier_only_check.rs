@@ -21,10 +21,10 @@ use std::fs;
 use std::path::Path;
 
 use alloy::network::TransactionBuilder;
-use alloy::primitives::{Address, Bytes, B256, U256};
+use alloy::primitives::{keccak256, Address, Bytes, B256, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::TransactionRequest;
-use alloy::sol_types::{SolCall, SolValue};
+use alloy::sol_types::{eip712_domain, SolCall, SolStruct, SolValue};
 use anyhow::Context;
 
 use crate::common::anvil::set_balance;
@@ -103,6 +103,22 @@ alloy::sol! {
             uint256 value;
             bytes data;
         }
+        /// Its `keccak256(abi.encode(..))` is the id each signer group signs, in its EIP-712
+        /// struct below, under the board's domain.
+        struct UpgradeProposal {
+            Call[] calls;
+            address executor;
+            bytes32 salt;
+        }
+        struct ExecuteEmergencyUpgradeGuardians {
+            bytes32 id;
+        }
+        struct ExecuteEmergencyUpgradeSecurityCouncil {
+            bytes32 id;
+        }
+        struct ExecuteEmergencyUpgradeZKFoundation {
+            bytes32 id;
+        }
         /// Once per stage. The guardians' and the security council's signatures are each
         /// `abi.encode(address[] signers, bytes[] signatures)`.
         function executeEmergencyUpgrade(
@@ -117,6 +133,11 @@ alloy::sol! {
 
     /// A member Safe of the Emergency Upgrade Board, approved on by its owner.
     interface IVerifierOnlySafe {
+        /// What it approves for a signature of a digest (Safe v1.3+): this struct, `message`
+        /// being `abi.encode(digest)`, under the domain of its chain id and address.
+        struct SafeMessage {
+            bytes message;
+        }
         function approveHash(bytes32 _hashToApprove) external;
     }
 }
@@ -493,6 +514,7 @@ pub enum StagesExecutor {
     EmergencyBoard {
         board: Address,
         zk_foundation_safe: Address,
+        chain_id: u64,
     },
 }
 
@@ -515,7 +537,7 @@ pub async fn stages_executor(
                 .call()
                 .await
                 .with_context(|| format!("emergencyUpgradeBoard() on {owner}"))?;
-            let zk_foundation_safe = IEmergencyUpgradeBoard::new(board, provider)
+            let zk_foundation_safe = IEmergencyUpgradeBoard::new(board, provider.clone())
                 .ZK_FOUNDATION_SAFE()
                 .call()
                 .await
@@ -523,6 +545,7 @@ pub async fn stages_executor(
             StagesExecutor::EmergencyBoard {
                 board,
                 zk_foundation_safe,
+                chain_id: provider.get_chain_id().await.context("eth_chainId")?,
             }
         }
     })
@@ -530,8 +553,9 @@ pub async fn stages_executor(
 
 /// The transactions whoever executes sends by hand (`source`, as `execution_runbook::load_txs`
 /// reads it) do exactly stages 0-2 of `[governance_calls]` through `executor`, and nothing else:
-/// one `Governance` operation (scheduled, then executed) or one emergency proposal (after one
-/// `approveHash` on each Safe that signs it) per stage, in order, sending no value.
+/// one `Governance` operation (scheduled, then executed) or one emergency proposal (after each
+/// Safe that signs it approves its [`emergency_approvals`] hash) per stage, in order, sending no
+/// value. The fork replay cannot prove those hashes: the fork keeps the Safes' earlier approvals.
 pub fn check_execution_matches(
     source: &Path,
     ecosystem_toml: &Path,
@@ -550,7 +574,7 @@ pub fn check_execution_matches(
     }
     let mut executed: Vec<Vec<GovernanceCall>> = Vec::new();
     // Legacy: the operation scheduled and not yet executed. Board: the Safes approved on since
-    // the last proposal.
+    // the last proposal, with their hashes.
     let mut scheduled = None;
     let mut approved = Vec::new();
     for (i, tx) in execution_runbook::load_txs(source)?.into_iter().enumerate() {
@@ -582,6 +606,7 @@ pub fn check_execution_matches(
             StagesExecutor::EmergencyBoard {
                 board,
                 zk_foundation_safe,
+                chain_id,
             } => {
                 if let Ok(call) =
                     IEmergencyUpgradeBoard::executeEmergencyUpgradeCall::abi_decode(&data)
@@ -590,20 +615,14 @@ pub fn check_execution_matches(
                         to == board,
                         "{what} executes on {to}, not the board {board}"
                     );
-                    let mut signers = vec![zk_foundation_safe];
-                    for signatures in [&call._guardiansSignatures, &call._securityCouncilSignatures]
-                    {
-                        let (members, _) =
-                            <(Vec<Address>, Vec<Bytes>)>::abi_decode_params(signatures)
-                                .with_context(|| format!("{what}: the signatures"))?;
-                        signers.extend(members);
-                    }
-                    // One approval per signature, so the replay proves each approved hash.
-                    signers.sort();
+                    let mut needed =
+                        emergency_approvals(board, zk_foundation_safe, chain_id, &call)
+                            .with_context(|| what.clone())?;
+                    needed.sort();
                     approved.sort();
                     anyhow::ensure!(
-                        approved == signers,
-                        "{what}: the approveHash txs before it go to {approved:?}, not once to each of its signers {signers:?}"
+                        approved == needed,
+                        "{what}: the approveHash txs before it approve {approved:?}, not once each of its signers' hashes {needed:?}"
                     );
                     approved.clear();
                     executed.push(
@@ -616,8 +635,8 @@ pub fn check_execution_matches(
                             })
                             .collect(),
                     );
-                } else if IVerifierOnlySafe::approveHashCall::abi_decode(&data).is_ok() {
-                    approved.push(to);
+                } else if let Ok(call) = IVerifierOnlySafe::approveHashCall::abi_decode(&data) {
+                    approved.push((to, call._hashToApprove));
                 } else {
                     anyhow::bail!("{what} is neither approveHash nor executeEmergencyUpgrade");
                 }
@@ -657,6 +676,68 @@ pub fn check_execution_matches(
         expected.iter().map(Vec::len).sum::<usize>()
     ));
     Ok(())
+}
+
+/// The `(Safe, hash)` approvals `proposal` needs on `board`, as EmergencyUpgradeCalldata.s.sol
+/// derives them: each signer Safe's [`IVerifierOnlySafe::SafeMessage`] of the board's EIP-712
+/// digest of the proposal for its group (guardians, security council, ZK Foundation, in order).
+fn emergency_approvals(
+    board: Address,
+    zk_foundation_safe: Address,
+    chain_id: u64,
+    proposal: &IEmergencyUpgradeBoard::executeEmergencyUpgradeCall,
+) -> anyhow::Result<Vec<(Address, B256)>> {
+    let id = keccak256(
+        IEmergencyUpgradeBoard::UpgradeProposal {
+            calls: proposal._calls.clone(),
+            executor: board,
+            salt: proposal._salt,
+        }
+        .abi_encode(),
+    );
+    let domain = eip712_domain! {
+        name: "EmergencyUpgradeBoard",
+        version: "1",
+        chain_id: chain_id,
+        verifying_contract: board,
+    };
+    let members = |signatures: &Bytes| -> anyhow::Result<Vec<Address>> {
+        Ok(<(Vec<Address>, Vec<Bytes>)>::abi_decode_params(signatures)
+            .context("the signatures")?
+            .0)
+    };
+    let groups = [
+        (
+            members(&proposal._guardiansSignatures)?,
+            IEmergencyUpgradeBoard::ExecuteEmergencyUpgradeGuardians { id }
+                .eip712_signing_hash(&domain),
+        ),
+        (
+            members(&proposal._securityCouncilSignatures)?,
+            IEmergencyUpgradeBoard::ExecuteEmergencyUpgradeSecurityCouncil { id }
+                .eip712_signing_hash(&domain),
+        ),
+        (
+            vec![zk_foundation_safe],
+            IEmergencyUpgradeBoard::ExecuteEmergencyUpgradeZKFoundation { id }
+                .eip712_signing_hash(&domain),
+        ),
+    ];
+    Ok(groups
+        .into_iter()
+        .flat_map(|(safes, digest)| {
+            safes.into_iter().map(move |safe| {
+                let message = IVerifierOnlySafe::SafeMessage {
+                    message: digest.abi_encode().into(),
+                };
+                let domain = eip712_domain! {
+                    chain_id: chain_id,
+                    verifying_contract: safe,
+                };
+                (safe, message.eip712_signing_hash(&domain))
+            })
+        })
+        .collect())
 }
 
 /// Send `data` from `from` (impersonated, funded) and fail on a revert.
@@ -733,6 +814,8 @@ fn hex_bytes(hex_str: &str) -> anyhow::Result<Bytes> {
 mod tests {
     use std::path::PathBuf;
 
+    use alloy::primitives::b256;
+
     use super::*;
     use crate::common::governance_calls::{encode_calls, stage_operation};
 
@@ -753,6 +836,56 @@ mod tests {
                 data: c.data.clone().into(),
             })
             .collect()
+    }
+
+    /// An emergency proposal of `calls`, signed by one guardian and one security council member.
+    fn emergency(
+        calls: &[GovernanceCall],
+        guardian: Address,
+        council: Address,
+    ) -> IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
+        let signed_by = |signer: Address| {
+            (vec![signer], vec![Bytes::new()])
+                .abi_encode_params()
+                .into()
+        };
+        IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
+            _calls: sol(calls),
+            _salt: B256::ZERO,
+            _guardiansSignatures: signed_by(guardian),
+            _securityCouncilSignatures: signed_by(council),
+            _zkFoundationSignatures: Bytes::new(),
+        }
+    }
+
+    /// The hashes EmergencyUpgradeCalldata.s.sol approves for this proposal on Sepolia, computed
+    /// apart from [`emergency_approvals`].
+    #[test]
+    fn emergency_approvals_are_the_safe_message_hashes() {
+        let (board, zk_foundation_safe, guardian, council) = (
+            Address::repeat_byte(2),
+            Address::repeat_byte(3),
+            Address::repeat_byte(4),
+            Address::repeat_byte(5),
+        );
+        let proposal = emergency(&[call(1, b"a")], guardian, council);
+        assert_eq!(
+            emergency_approvals(board, zk_foundation_safe, 11_155_111, &proposal).unwrap(),
+            [
+                (
+                    guardian,
+                    b256!("1714d49b37eb6968a6b805c7d9e51559a78a508db1194f66654858b49c8a24ce")
+                ),
+                (
+                    council,
+                    b256!("bfad61c69d3fbd5511a0d816be9324fd9e23035ba5947cdc40f38807ebee8d63")
+                ),
+                (
+                    zk_foundation_safe,
+                    b256!("da0d0914b889f75a0eef974e294c6416f69b5ca8c0369082add2a2b5d236a0b1")
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -827,8 +960,8 @@ mod tests {
                 .collect()
         };
 
-        // A ProtocolUpgradeHandler env: per stage, approveHash on each Safe that signs the
-        // emergency proposal, then the proposal.
+        // A ProtocolUpgradeHandler env: per stage, each Safe that signs the emergency proposal
+        // approves its hash, then the proposal.
         let (owner, board, zk_foundation_safe, guardian, council, handler) = (
             Address::repeat_byte(1),
             Address::repeat_byte(2),
@@ -837,39 +970,35 @@ mod tests {
             Address::repeat_byte(5),
             Address::repeat_byte(7),
         );
+        let chain_id = 11_155_111;
         let executor = StagesExecutor::EmergencyBoard {
             board,
             zk_foundation_safe,
+            chain_id,
         };
-        let signed_by = |signer: Address| (vec![signer], vec![Bytes::new()]).abi_encode_params();
-        let emergency = |calls: &[GovernanceCall]| {
-            IEmergencyUpgradeBoard::executeEmergencyUpgradeCall {
-                _calls: sol(calls),
-                _salt: B256::ZERO,
-                _guardiansSignatures: signed_by(guardian).into(),
-                _securityCouncilSignatures: signed_by(council).into(),
-                _zkFoundationSignatures: Bytes::new(),
-            }
-            .abi_encode()
-        };
-        let approve = |safe: Address| {
+        let approve = |(safe, hash): (Address, B256)| {
             tx(
                 owner,
                 safe,
                 IVerifierOnlySafe::approveHashCall {
-                    _hashToApprove: B256::ZERO,
+                    _hashToApprove: hash,
                 }
                 .abi_encode(),
             )
         };
+        // Per stage: the guardian's, the council member's and the ZK Foundation's approvals,
+        // then the proposal.
         let proposals = |proposals: &[&[GovernanceCall]]| -> Vec<serde_json::Value> {
             proposals
                 .iter()
                 .flat_map(|calls| {
-                    [guardian, council, zk_foundation_safe]
-                        .map(approve)
+                    let proposal = emergency(calls, guardian, council);
+                    emergency_approvals(board, zk_foundation_safe, chain_id, &proposal)
+                        .unwrap()
                         .into_iter()
-                        .chain([tx(owner, board, emergency(calls))])
+                        .map(approve)
+                        .chain([tx(owner, board, proposal.abi_encode())])
+                        .collect::<Vec<_>>()
                 })
                 .collect()
         };
@@ -907,7 +1036,7 @@ mod tests {
             ),
             (
                 "a Safe approved twice",
-                [vec![approve(zk_foundation_safe)], good.clone()].concat(),
+                [vec![good[2].clone()], good.clone()].concat(),
             ),
             ("an approval missing", good[1..].to_vec()),
         ] {
@@ -921,6 +1050,26 @@ mod tests {
         assert!(
             check("board.json", file(&bad), executor).is_err(),
             "approved on a non-signer"
+        );
+        let mut bad = good.clone();
+        bad[0] = approve((guardian, B256::ZERO));
+        assert!(
+            check("board.json", file(&bad), executor).is_err(),
+            "a changed hash"
+        );
+        let mut bad = good.clone();
+        bad[0] = good[4].clone();
+        assert!(
+            check("board.json", file(&bad), executor).is_err(),
+            "the next stage's hash"
+        );
+        let mut salted = emergency(&stages[0], guardian, council);
+        salted._salt = B256::repeat_byte(1);
+        let mut bad = good.clone();
+        bad[3] = tx(owner, board, salted.abi_encode());
+        assert!(
+            check("board.json", file(&bad), executor).is_err(),
+            "another salt"
         );
         let mut bad = good.clone();
         bad[0]["value"] = "1".into();
@@ -950,11 +1099,23 @@ mod tests {
         assert!(
             check(
                 "board-list.json",
-                simulator(&[good.clone(), vec![approve(guardian)]].concat()),
+                simulator(&[good.clone(), vec![good[0].clone()]].concat()),
                 executor
             )
             .is_err(),
             "an approval left over"
+        );
+        let mut redirected = good.clone();
+        redirected[3]["to"] = owner.to_string().into();
+        assert!(
+            check("board-list.json", simulator(&redirected), executor).is_err(),
+            "executed elsewhere, in a list that names no board"
+        );
+        let mut stray = good.clone();
+        stray.insert(4, tx(owner, handler, b"other"));
+        assert!(
+            check("board-list.json", simulator(&stray), executor).is_err(),
+            "a stray call between stages"
         );
 
         // A Governance env: per stage, the operation scheduled, then executed, by the owner.
@@ -1046,77 +1207,6 @@ mod tests {
             )
             .is_err(),
             "a board file"
-        );
-    }
-
-    /// The committed runbooks of v0.33.2: testnet's emergency proposals, zksync-os-mainnet's
-    /// Governance operations, each checked against its own executor and broken as a reviewer did.
-    #[test]
-    fn committed_executions_do_exactly_their_stages() {
-        let output = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../l1-contracts/upgrade-envs/v0.33.2-verifier/output");
-        let dir = tempfile::tempdir().unwrap();
-        let read = |env: &str| -> serde_json::Value {
-            serde_json::from_str(
-                &fs::read_to_string(output.join(env).join("execution.json")).unwrap(),
-            )
-            .unwrap()
-        };
-        let check = |env: &str, json: serde_json::Value, executor| {
-            check_execution_matches(
-                &write_json(dir.path(), "execution.json", json),
-                &output.join(env).join("ecosystem.toml"),
-                executor,
-            )
-        };
-        let eoa = Address::repeat_byte(1).to_string();
-
-        let testnet = read("testnet");
-        let txs = testnet["transactions"].as_array().unwrap();
-        let address = |value: &serde_json::Value| value.as_str().unwrap().parse().unwrap();
-        let executor = StagesExecutor::EmergencyBoard {
-            board: address(&testnet["emergency_upgrade_board"]),
-            zk_foundation_safe: address(
-                &txs.iter()
-                    .find(|tx| tx["label"] == "STAGE 0 ZK_FOUNDATION")
-                    .unwrap()["to"],
-            ),
-        };
-        check("testnet", testnet.clone(), executor).unwrap();
-        let mut paid = testnet.clone();
-        let mut payment = txs[0].clone();
-        payment["to"] = eoa.clone().into();
-        payment["data"] = "0x".into();
-        payment["value"] = "1".into();
-        paid["transactions"].as_array_mut().unwrap().push(payment);
-        assert!(check("testnet", paid, executor).is_err(), "a payment");
-        let mut redirected = testnet.clone();
-        redirected["emergency_upgrade_board"] = eoa.clone().into();
-        for tx in redirected["transactions"].as_array_mut().unwrap() {
-            if tx["label"].as_str().unwrap().ends_with("EXECUTE") {
-                tx["to"] = eoa.clone().into();
-            }
-        }
-        assert!(
-            check("testnet", redirected, executor).is_err(),
-            "executed elsewhere"
-        );
-
-        let mainnet = read("zksync-os-mainnet");
-        let executor = StagesExecutor::Governance {
-            governance: address(&mainnet[0]["to"]),
-            owner: address(&mainnet[0]["from"]),
-        };
-        check("zksync-os-mainnet", mainnet.clone(), executor).unwrap();
-        let mut paid = mainnet.clone();
-        let mut payment = mainnet[0].clone();
-        payment["to"] = eoa.into();
-        payment["data"] = "0x".into();
-        payment["value"] = "1".into();
-        paid.as_array_mut().unwrap().push(payment);
-        assert!(
-            check("zksync-os-mainnet", paid, executor).is_err(),
-            "a payment"
         );
     }
 }
