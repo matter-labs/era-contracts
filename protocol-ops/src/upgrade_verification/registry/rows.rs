@@ -2,7 +2,7 @@
 //! ecosystem rows or a CTM-domain one's — held against live state,
 //! the same way on every path.
 //!
-//! Each participating row (a non-zero `implNew`) answers three questions:
+//! Each participating row (a non-zero `implNew`) answers these questions:
 //!
 //! 1. Is its proxy the contract its SLOT names? Slot `i` of an inventory is enum member `i`
 //!    (`L1EcosystemContract`, `CTMContract`), and that member's proxy is discovered from live state
@@ -22,6 +22,9 @@
 //!    deployment of the package's own prepare, so each needs a record — as does the
 //!    implementation behind a CTM-domain proxy only the package reports, which a new CTM
 //!    implementation's immutables are held against ([`verify_ctm_immutables`]).
+//! 5. Does it call the new implementation's `initializeUpgrade` exactly when the reviewed release's
+//!    row for its slot does ([`Inventory::reinitializes`])? A missing call leaves out the state the
+//!    release carries over; an extra one runs a reinitializer the release does not intend.
 //!
 //! Before any of that, every participating row must be a real edge ([`row_shape_errors`]). The
 //! row-carrying objects refuse a malformed row at construction too; this reports it before the
@@ -110,6 +113,15 @@ impl Inventory {
             (Self::CtmDomain, "L1InteropFeeManager") => &["L1InteropFeeManager"],
             _ => &[],
         }
+    }
+
+    /// Whether the reviewed release's row in `member`'s slot calls the new implementation's
+    /// `initializeUpgrade` (`callInitializeUpgrade`): the flag belongs to the release like the row's
+    /// code (`docs/registry-driven-upgrades.md#reinitializers-a-fixed-call-no-data`). A release that
+    /// adds or drops a reinitializing row changes this with its prepare.
+    pub(super) fn reinitializes(self, member: &str) -> bool {
+        // `CoreUpgrade_v36`'s sender row (`protocol-docs/chain-features.md#upgrading-to-v0360`).
+        matches!((self, member), (Self::Ecosystem, "ChainRegistrationSender"))
     }
 }
 
@@ -264,6 +276,30 @@ fn row_shape_errors(row: &ProxyUpgradeRow, earlier: &[(Address, usize)]) -> Vec<
     errors
 }
 
+/// Why a participating row in `member`'s slot calls `initializeUpgrade` when the reviewed release's
+/// row does not, or the other way round ([`Inventory::reinitializes`]). `None` when they agree.
+fn reinitialization_error(
+    inventory: Inventory,
+    member: &str,
+    row: &ProxyUpgradeRow,
+) -> Option<String> {
+    match (inventory.reinitializes(member), row.callInitializeUpgrade) {
+        (true, false) => Some(
+            "does not call `initializeUpgrade`, which the reviewed release's row does \
+             (`Inventory::reinitializes`): the swap would leave out the state the new implementation \
+             carries over"
+                .to_string(),
+        ),
+        (false, true) => Some(
+            "calls `initializeUpgrade`, which the reviewed release's row does not \
+             (`Inventory::reinitializes`): the swap would run a reinitializer the release does not \
+             intend"
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 /// One inventory, as a verifier holds it against live state.
 pub(super) struct InventoryReview<'a> {
     pub(super) inventory: Inventory,
@@ -363,6 +399,9 @@ pub(super) async fn verify_inventory<P: Provider>(
                 result.report_error(&format!("{label} {why}"));
             }
             continue;
+        }
+        if let Some(why) = reinitialization_error(inventory, member, row) {
+            result.report_error(&format!("{label} {why}"));
         }
 
         expect_slot_proxy(provider, result, review, &label, member, row.proxy).await;
@@ -1013,6 +1052,48 @@ mod tests {
         assert_eq!((result.errors, result.warnings), (0, 0));
     }
 
+    /// Only the release's reinitializing row may call `initializeUpgrade`, and it must.
+    #[test]
+    fn a_row_calls_initialize_upgrade_exactly_when_the_release_does() {
+        let mut sender = row(NOTIFIER);
+        assert!(
+            reinitialization_error(Inventory::Ecosystem, "ChainRegistrationSender", &sender)
+                .unwrap()
+                .contains("does not call `initializeUpgrade`")
+        );
+        sender.callInitializeUpgrade = true;
+        assert_eq!(
+            reinitialization_error(Inventory::Ecosystem, "ChainRegistrationSender", &sender),
+            None
+        );
+        assert!(
+            reinitialization_error(Inventory::Ecosystem, "L1MessageRoot", &sender)
+                .unwrap()
+                .starts_with("calls `initializeUpgrade`")
+        );
+        assert_eq!(
+            reinitialization_error(Inventory::Ecosystem, "L1MessageRoot", &row(NOTIFIER)),
+            None
+        );
+    }
+
+    /// The flag is reported and the row is still held to its slot, departure and code.
+    #[tokio::test]
+    async fn a_row_calling_initialize_upgrade_the_release_does_not_fails() {
+        let mut rows = inventory("ServerNotifier", NOTIFIER);
+        rows[slot_of("ServerNotifier")].callInitializeUpgrade = true;
+        let result = run(
+            &rows,
+            &[
+                addr(NOTIFIER),
+                addr(OLD),
+                Bytes::from_static(NOTIFIER_RUNTIME),
+            ],
+        )
+        .await;
+        assert_eq!((result.errors, result.warnings), (1, 0));
+    }
+
     /// The slot is the CTM's notifier, the row names another proxy: the implementation would be
     /// installed behind the wrong contract.
     #[tokio::test]
@@ -1618,7 +1699,10 @@ mod tests {
             for (proxy, errors) in [(DISCOVERED, 0), (OTHER, 1)] {
                 let members = inventory.members();
                 let mut rows = vec![inert(); members.len()];
-                rows[members.iter().position(|m| *m == member).unwrap()] = row(proxy);
+                rows[members.iter().position(|m| *m == member).unwrap()] = ProxyUpgradeRow {
+                    callInitializeUpgrade: inventory.reinitializes(member),
+                    ..row(proxy)
+                };
                 let asserter = Asserter::new();
                 for _ in 0..discovery_reads(member) {
                     asserter.push_success(&addr(DISCOVERED));

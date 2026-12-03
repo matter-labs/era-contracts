@@ -487,7 +487,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         return balance > withdrawn ? balance - withdrawn : 0;
     }
 
-    /// @notice Returns the L1 message root, which records the chains with interop.
+    /// @notice Returns the L1 message root, which answers whether a chain has interop.
     function _messageRoot() internal view returns (IL1MessageRoot) {
         return IL1MessageRoot(address(IBridgehubBase(address(L1_NULLIFIER.BRIDGE_HUB())).messageRoot()));
     }

@@ -6,7 +6,7 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {ChainFeatureNotEnabled, NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
@@ -17,6 +17,7 @@ import {
 import {L2_CHAIN_ASSET_HANDLER_ADDR, L2_INTEROP_CENTER_ADDR} from "../../../common/l2-helpers/L2ContractAddresses.sol";
 import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
 import {IBridgehubBase} from "../../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../../core/chain-registration/IChainRegistrationSender.sol";
 import {Math} from "@openzeppelin/contracts-v4/utils/math/Math.sol";
 import {
     L1_GAS_PER_PUBDATA_BYTE,
@@ -310,6 +311,15 @@ contract ZKChainBase is ReentrancyGuard {
 
         s.l1DAValidator = _l1DAValidator;
         s.l2DACommitmentScheme = _l2DACommitmentScheme;
+    }
+
+    /// @notice Reverts unless `_feature` is enabled for this chain. See {protocol-docs/chain-features.md}.
+    /// @param _feature The feature id.
+    function _requireChainFeature(bytes32 _feature) internal view {
+        address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();
+        if (!IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(s.chainId, _feature)) {
+            revert ChainFeatureNotEnabled(_feature);
+        }
     }
 
     /// @notice Reverts committed, unexecuted batches.

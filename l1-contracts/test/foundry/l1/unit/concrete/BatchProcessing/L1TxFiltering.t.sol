@@ -13,6 +13,11 @@ import {
     Unauthorized,
     ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "contracts/common/L1ContractErrors.sol";
+import {
+    TRANSACTION_FILTERING_FEATURE,
+    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract L1TxFilteringTest is ChainConfigTest {
     function test_filteringDisabledByDefault() public view {
@@ -49,6 +54,26 @@ contract L1TxFilteringTest is ChainConfigTest {
         admin.setZKsyncOSL1TxFiltering(true);
 
         assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
+    }
+
+    /// @dev Transaction filtering, the feature of the L1 transaction filterer, does not stand in for it.
+    function test_filteringCannotBeEnabledWithoutTheFeature() public {
+        Utils.mockChainFeature(address(dummyBridgehub), l2ChainId, TRANSACTION_FILTERING_FEATURE, true);
+        Utils.mockChainFeature(address(dummyBridgehub), l2ChainId, ZKSYNC_OS_L1_TX_FILTERING_FEATURE, false);
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, ZKSYNC_OS_L1_TX_FILTERING_FEATURE));
+        admin.setZKsyncOSL1TxFiltering(true);
+
+        assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
+    }
+
+    /// @dev Disabling filtering never needs the feature: the ecosystem may have disabled it since.
+    function test_filteringCanBeDisabledWithoutTheFeature() public {
+        _setFiltering(true);
+        Utils.mockChainFeature(address(dummyBridgehub), l2ChainId, ZKSYNC_OS_L1_TX_FILTERING_FEATURE, false);
+
+        _setFiltering(false);
     }
 
     function test_filteringCannotBeEnabledAfterPriorityModeAllowed() public {

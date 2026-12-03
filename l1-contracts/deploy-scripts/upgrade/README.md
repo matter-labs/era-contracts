@@ -284,7 +284,9 @@ would record. After it executes, the admin of every chain that had scheduled tha
 `--da-mode <mode> --l1-da-validator <address>` names the one it moves to, set in the same multicall;
 `--l2-da-commitment-scheme` overrides the scheme the mode derives and is refused without
 `--da-mode`. The bundle sets the pubdata content only when the mode changes it, so a permanent rollup
-can move its pair in the same multicall. From v33 on, `chain upgrade` refuses to prepare a crossing
+can move its pair in the same multicall. A pair the chain's `RollupDAManager` does not allow, or logs-only
+pubdata, needs the chain's Validium feature enabled first
+([chain features](../../../protocol-docs/chain-features.md#features)). From v33 on, `chain upgrade` refuses to prepare a crossing
 after which the chain (with what the bundle sets, and its live DA pair and `getPubdataContent()` for
 the rest) commits full pubdata and delivers nothing, which does not prove; commits full pubdata
 through an L1 DA validator that does not check its delivery; commits the log region and delivers

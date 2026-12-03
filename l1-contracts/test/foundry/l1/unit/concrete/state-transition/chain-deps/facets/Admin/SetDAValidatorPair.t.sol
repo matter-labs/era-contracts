@@ -6,6 +6,8 @@ import {InvalidL2DACommitmentScheme, Unauthorized} from "contracts/common/L1Cont
 import {L1DAValidatorAddressIsZero} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {L2DACommitmentScheme} from "contracts/common/Config.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
+import {VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract SetDAValidatorPair is AdminTest {
     function test_revertWhen_calledByNonAdmin() public {
@@ -21,6 +23,7 @@ contract SetDAValidatorPair is AdminTest {
 
     function test_SuccessfulSet() public {
         address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, true);
 
         vm.expectEmit(true, true, true, true, address(adminFacet));
         emit IAdmin.NewL1DAValidator(address(0), address(1));
@@ -55,11 +58,33 @@ contract SetDAValidatorPair is AdminTest {
 
     function test_SuccessfulSet_zksyncOSOnlySchemeAllowedOnZKsyncOS() public {
         address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, true);
 
         vm.startPrank(admin);
         adminFacet.setDAValidatorPair(address(1), L2DACommitmentScheme.BLOBS_ZKSYNC_OS);
         vm.stopPrank();
 
         assert(utilsFacet.util_getL2DACommimentScheme() == L2DACommitmentScheme.BLOBS_ZKSYNC_OS);
+    }
+
+    function test_revertWhen_validiumNotEnabled() public {
+        address admin = utilsFacet.util_getAdmin();
+        _mockChainFeature(VALIDIUM_FEATURE, false);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, VALIDIUM_FEATURE));
+        adminFacet.setDAValidatorPair(address(1), L2DACommitmentScheme.EMPTY_NO_DA);
+    }
+
+    /// @dev A pair the `RollupDAManager` allows never needs the feature.
+    function test_SuccessfulSet_rollupPairWhenValidiumNotEnabled() public {
+        address admin = utilsFacet.util_getAdmin();
+        rollupDAManager.updateDAPair(address(1), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256, true);
+        _mockChainFeature(VALIDIUM_FEATURE, false);
+
+        vm.prank(admin);
+        adminFacet.setDAValidatorPair(address(1), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
+
+        assert(utilsFacet.util_getL2DACommimentScheme() == L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
     }
 }

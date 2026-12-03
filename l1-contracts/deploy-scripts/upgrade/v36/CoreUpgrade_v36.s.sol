@@ -3,6 +3,9 @@ pragma solidity 0.8.28;
 
 // solhint-disable gas-custom-errors
 
+import {ProxyUpgradeRow} from "contracts/upgrades/registry/RegistryTypes.sol";
+import {L1EcosystemContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+
 import {DefaultCoreUpgrade} from "../default-upgrade/DefaultCoreUpgrade.s.sol";
 
 /// @notice Core (ecosystem) side of the v36 upgrade — a REGISTRY-DRIVEN edge from v35. It changes the
@@ -25,5 +28,15 @@ contract CoreUpgrade_v36 is DefaultCoreUpgrade {
         names[5] = "L1Nullifier";
         names[6] = "L1AssetRouter";
         names[7] = "L1InteropHandler";
+    }
+
+    /// @inheritdoc DefaultCoreUpgrade
+    /// @dev The sender's swap runs its `initializeUpgrade`, which copies the interop flags from the `L1MessageRoot`
+    ///      ({protocol-docs/chain-features.md#upgrading-to-v0360}). It reads them through the new message root, so it
+    ///      relies on the rows running in `L1EcosystemContract` order, which puts the message root's first.
+    ///      protocol-ops holds the flag to `Inventory::reinitializes`: change both together.
+    function _coreProxyUpgradeRows() internal view virtual override returns (ProxyUpgradeRow[] memory rows) {
+        rows = super._coreProxyUpgradeRows();
+        rows[uint256(L1EcosystemContract.ChainRegistrationSender)].callInitializeUpgrade = true;
     }
 }

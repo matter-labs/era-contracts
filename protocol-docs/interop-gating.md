@@ -12,7 +12,8 @@ Interop is opt-in at two levels:
 | Interop peers     | none can be whitelisted                                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
 | L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction))                 | any                                                                                                        |
 
-Separately, the ecosystem opts single chains into protocol features ([chain features](#chain-features)).
+Enabling a chain is one of the ecosystem's per-chain switches, which all go through `ChainRegistrationSender`
+([Chain features](./chain-features.md)).
 
 ## Safety argument
 
@@ -50,14 +51,19 @@ out of the chain admin's hands.
 
 ## Enabling interop
 
-`L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)` is callable only by the Bridgehub owner. It
-requires the chain to be registered and no longer pending its [backfill](#backfill) (`ChainBalanceBackfillPending`).
-It is one-way: there is no way to disable interop again (`InteropAlreadyEnabled`). `isInteropEnabled(chainId)` reads
-the result.
+The Bridgehub owner enables interop for a chain with
+`ChainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)).
+The sender requires the chain to be registered and no longer pending its [backfill](#backfill)
+(`ChainBalanceBackfillPending`). It is one-way: there is no way to disable interop again (`InteropCannotBeDisabled`,
+and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and `isChainFeatureEnabled(chainId,
+INTEROP_FEATURE)` reads it, as does `L1MessageRoot.isInteropEnabled(chainId)`
+([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
 
-With `requireSecondProofSystem`, the chain must also permanently require its second proof system
-(`SecondProofSystemNotRequired`) and be in multi-proof mode right now, so not during an emergency ZiSK-off
-(`NotMultiProofMode`). Governance enables without it only a chain it trusts for reasons checked offchain.
+The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
+multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
+a chain it trusts for reasons checked offchain, by setting `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` for the chain
+before enabling it. The waiver then stays readable as a record of whether governance skipped those checks; it is
+unset for chains enabled before v36.
 
 These checks are necessary, not sufficient: governance enables a chain only after the checks in
 [Before enabling](#before-enabling).
@@ -201,28 +207,6 @@ chain's batches are as provable as any other. The filter has to cover refunds to
 broken prover could forge "present" toward one chain and "absent" toward another, so that one chain finalizes the
 flow while another refunds it, and a leg is paid twice.
 
-## Chain features
-
-Some protocol features are opt-in per chain, so that the ecosystem knows which chains use them and can change or
-remove a feature that turns out not to be needed. `ChainRegistrationSender` keeps `isChainFeatureEnabled` per chain
-and per feature id, a `bytes32` the feature's consumer defines. Only the owner or the Bridgehub admin sets it, with
-`setChainFeatureEnabled`; a chain that wants a feature asks for it offchain, as for enabling interop.
-
-Each change of `isChainFeatureEnabled` is also sent to the chain's own `L2Bridgehub` as a service transaction
-(`setChainFeatureEnabled`), where the chain's contracts read it with `L2Bridgehub.isChainFeatureEnabled`. A chain
-only ever reads its own features, so nothing is sent to other chains. A feature gates only what the chain itself
-does; a chain never has to know whether its peers enabled one.
-
-The service transaction would fail on a chain whose L2 doesn't have `setChainFeatureEnabled` yet, leaving the
-feature off on L2 while L1 shows it enabled. So `setChainFeatureEnabled` reverts with `ChainFeaturesNotSupported`
-while the chain's diamond reports an older protocol version than `CHAIN_FEATURES_MIN_PROTOCOL_VERSION`. Once it
-reports that version, the chain's L2 runs the upgrade transaction before any later service transaction. Calling
-`setChainFeatureEnabled` again sends the value again.
-
-No feature is gated yet: no contract reads an id. A feature brings its id, by convention the `keccak256` of its name,
-and the check that reads it with the upgrade that ships it, without changing `ChainRegistrationSender` or
-`L2Bridgehub`. Neither checks the id, so setting one that nothing reads has no effect.
-
 ## Governance procedure
 
 ### Legacy registrations
@@ -253,14 +237,14 @@ unbacked.
 
 ### Before enabling
 
-Before `enableInterop(X)`:
+Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
   - the interop X finalized or refunded while it was disabled;
-- set X's backfill for every asset X holds, then mark X backfilled (`enableInterop` refuses X until then).
+- set X's backfill for every asset X holds, then mark X backfilled (X can't be enabled until then).
 
 ### Order per chain
 
@@ -268,7 +252,7 @@ Before `enableInterop(X)`:
 2. Governance deregisters the chain's legacy pairs.
 3. Governance sets the chain's backfill and marks it backfilled.
 4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
-5. Governance calls `enableInterop`.
+5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
 
