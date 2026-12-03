@@ -72,6 +72,7 @@ contract DeployGatewayTransactionFilterer is Script, Create2FactoryUtils, IDeplo
         address transactionFiltererProxy = run(_bridgehub, chainInfo.admin, address(proxyAdmin));
 
         AdminFunctions adminScript = new AdminFunctions();
+        adminScript.enableTransactionFiltering(_bridgehub, _chainId);
         adminScript.setTransactionFilterer(_bridgehub, _chainId, transactionFiltererProxy, true);
     }
 

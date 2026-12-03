@@ -46,9 +46,12 @@ owner before v36, so its authority does not move.
   move to validium DA, `chain upgrade --da-mode` included, needs it enabled first.
 - **Transaction filtering.** Lets the chain's admin set a transaction filterer (`setTransactionFilterer`) or turn on
   ZKsync OS L1 transaction filtering (`setZKsyncOSL1TxFiltering`). The Priority Mode filterer is not gated.
-  `DeployPrividiumTransactionFilterer` enables it through the Bridgehub admin before setting the filterer, so it needs
-  that admin's key too unless the feature is already on; `AdminFunctions.setTransactionFilterer` needs it enabled
-  first.
+  `DeployPrividiumTransactionFilterer` and `DeployGatewayTransactionFilterer.deployAndSetOnChain` enable it through the
+  Bridgehub admin (`AdminFunctions.enableTransactionFiltering`) before setting the filterer, so they need that admin's
+  key too unless the feature is already on; `AdminFunctions.setTransactionFilterer` needs it enabled first.
+
+On a CTM from before chain features (`ProtocolVersionFeatures.CHAIN_FEATURES`), `RegisterZKChain` and
+`enableTransactionFiltering` skip the feature: the sender has no features there, and the chain doesn't check them.
 
 ## Features sent to L2
 

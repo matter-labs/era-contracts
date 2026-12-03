@@ -17,7 +17,13 @@ import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {PrividiumTransactionFilterer} from "contracts/transactionFilterer/PrividiumTransactionFilterer.sol";
 
+import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
+import {SemVer} from "contracts/common/libraries/SemVer.sol";
+
+import {AdminFunctions} from "deploy-scripts/AdminFunctions.s.sol";
 import {DeployPrividiumTransactionFilterer} from "deploy-scripts/DeployPrividiumTransactionFilterer.s.sol";
+import {DeployGatewayTransactionFilterer} from "deploy-scripts/gateway/DeployGatewayTransactionFilterer.s.sol";
+import {ProtocolVersionFeatures} from "deploy-scripts/utils/ProtocolVersionFeatures.sol";
 
 import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
 import {
@@ -116,6 +122,23 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         assertEq(uint8(IGetters(chain).getPubdataContent()), uint8(PubdataContent.LOGS_ONLY));
     }
 
+    /// @notice On a CTM from before chain features, registering a chain in validium mode skips the Validium step: the
+    /// sender there has no feature methods, which the mocked revert stands for.
+    function test_registerZKChain_validiumSkippedBeforeChainFeatures() public {
+        vm.mockCall(
+            address(addresses.chainTypeManager),
+            abi.encodeCall(IChainTypeManager.protocolVersion, ()),
+            abi.encode(SemVer.packSemVer(0, ProtocolVersionFeatures.CHAIN_FEATURES - 1, 0))
+        );
+        vm.mockCallRevert(address(sender), abi.encodeWithSelector(sender.setChainFeatureEnabled.selector), "");
+
+        uint256 validiumChainId = _deployZKChainInner(ETH_TOKEN_ADDRESS, VALIDIUM_CHAIN_ID, true);
+
+        vm.clearMockedCalls();
+        assertNotEq(getZKChainAddress(validiumChainId), address(0));
+        assertFalse(sender.isChainFeatureEnabled(validiumChainId, VALIDIUM_FEATURE));
+    }
+
     /// @notice Prividium onboarding enables the chain's Transaction filtering through the Bridgehub admin before it
     /// sets the filterer, which the chain's admin can't do without the feature; for a chain that already has the
     /// feature, the step sends nothing.
@@ -141,6 +164,36 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         vm.recordLogs();
         script.enableTransactionFiltering(address(addresses.bridgehub), chainId);
         assertEq(vm.getRecordedLogs().length, 0, "nothing is sent again");
+    }
+
+    /// @notice The Gateway filterer helper enables the chain's Transaction filtering before it sets the filterer.
+    function test_gatewayFiltererHelper_enablesTransactionFiltering() public {
+        address chain = getZKChainAddress(chainId);
+        _handAdminToChainAdminOwnable(chain);
+
+        new DeployGatewayTransactionFilterer().deployAndSetOnChain(address(addresses.bridgehub), chainId);
+
+        assertTrue(sender.isChainFeatureEnabled(chainId, TRANSACTION_FILTERING_FEATURE));
+        assertNotEq(IGetters(chain).getTransactionFilterer(), address(0));
+    }
+
+    /// @notice On a CTM from before chain features, enabling Transaction filtering sends nothing: the sender there has
+    /// no feature methods, which the mocked revert stands for.
+    function test_enableTransactionFiltering_skippedBeforeChainFeatures() public {
+        address ctm = addresses.bridgehub.chainTypeManager(chainId);
+        vm.mockCall(
+            ctm,
+            abi.encodeCall(IChainTypeManager.protocolVersion, ()),
+            abi.encode(SemVer.packSemVer(0, ProtocolVersionFeatures.CHAIN_FEATURES - 1, 0))
+        );
+        vm.mockCallRevert(address(sender), abi.encodeWithSelector(sender.isChainFeatureEnabled.selector), "");
+
+        vm.recordLogs();
+        new AdminFunctions().enableTransactionFiltering(address(addresses.bridgehub), chainId);
+        assertEq(vm.getRecordedLogs().length, 0, "nothing is sent");
+
+        vm.clearMockedCalls();
+        assertFalse(sender.isChainFeatureEnabled(chainId, TRANSACTION_FILTERING_FEATURE));
     }
 
     /// @dev `DeployPrividiumTransactionFilterer` sets the filterer through the chain's `ChainAdmin`, while the test

@@ -169,7 +169,7 @@ zero, so the CTM deployment script rejects a zero id up front.
    Bridgehub registers the chain in the message root and, for a ZKsync OS chain only, seeds its
    genesis batch root.
    For a chain in validium mode, the same Bridgehub admin call enables the chain's Validium feature,
-   which its DA setup below needs.
+   which its DA setup below needs, on a CTM with [chain features](./chain-features.md#features).
 4. Grants the operator addresses their `ValidatorTimelock` roles: the commit operator becomes the
    committer; the prove operator becomes the prover and also the precommitter, reverter and
    upgrader; on ZKsync OS a separate execute operator (`--execute-operator`, optional) becomes the

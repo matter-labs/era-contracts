@@ -142,6 +142,12 @@ interface IAdminFunctions {
         bool shouldSend
     ) external;
 
+    /// @notice Enables the chain's Transaction filtering feature through the Bridgehub admin, unless it already is or
+    ///         the chain's CTM predates chain features. See {protocol-docs/chain-features.md#features}.
+    /// @param _bridgehub The L1 Bridgehub.
+    /// @param _chainId Chain to enable the feature for.
+    function enableTransactionFiltering(address _bridgehub, uint256 _chainId) external;
+
     function pauseDepositsBeforeInitiatingMigration(address bridgehub, uint256 chainId, bool shouldSend) external;
 
     function unpauseDeposits(address bridgehub, uint256 chainId, bool shouldSend) external;
