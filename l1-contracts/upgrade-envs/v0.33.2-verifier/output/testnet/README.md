@@ -11,7 +11,7 @@ read from Sepolia on 2026-10-16.
 | ChainAssetHandler           | `0xDfA2193b161d7bd45FC81b4E80225eebDc3CF96C` | holds `pauseMigration` / `unpauseMigration`                                         |
 | ProtocolUpgradeHandler      | `0x803e5E7aF1FDD504F8844E28a249203Cfa7c471D` | owns the CTMs and the ChainAssetHandler                                             |
 | Emergency Upgrade Board     | `0x639B577E6b614971da0B7d50AaA4Bc064c13B872` | 5 Guardians + 6 Security Council + the ZK Foundation Safe approve, all 1-of-1 Safes |
-| board / Safes owner         | `0xD64e136566a9E04eb05B30184fF577F52682D182` | EOA; sends all 13 emergency transactions                                            |
+| board / Safes owner         | `0xD64e136566a9E04eb05B30184fF577F52682D182` | EOA; owns the 12 Safes and sent the three emergency proposals                       |
 | CTM `defaultUpgrade`        | `0xB0747C54B9E8a32cF150e8851bDc259dd26c5990` | the generic `DefaultUpgradeZKsyncOS` v33 stored                                     |
 | verifier for v0.33.0        | `0x48D218eF4FFFDAbB12df32B578edCCF5B9892653` | `ZKsyncOSTestnetVerifier`, VK `0x29651d5f…`                                         |
 | bridgehub admin / CTM admin | `0x7cbdDA00285de05a1353803db38770043e359B6d` | ChainAdmin                                                                          |
@@ -52,9 +52,9 @@ directly; the other three were matched by Etherscan to identical bytecode it had
 2. Governance: **done on 2026-10-19**, one emergency proposal per stage: stage 0 at block 11947773 (tx
    `0x92c76054…`), stage 1 at 11947835 (`0x5db4f943…`, starting with the repeated `pauseMigration`) and
    stage 2 at 11947839 (`0x109a8f3e…`). The CTM is on v0.33.2 and migrations are unpaused.
-   Each proposal was 12 `approveHash` txs then `executeEmergencyUpgrade`, carrying that stage's calls from
-   `ecosystem.toml`. Before stage 1 carried the repeated pause, stage 1 on its own reverted with
-   `MigrationsNotPaused` (reproduced on a fork at block 11947772).
+   Each proposal was one `executeEmergencyUpgrade` from the board / Safes owner, with the 12 Safes' signatures
+   produced off chain, carrying that stage's calls from `ecosystem.toml`. Before stage 1 carried the repeated
+   pause, stage 1 on its own reverted with `MigrationsNotPaused` (reproduced on a fork at block 11947772).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
    executes the chain's bundles from the artifact of a `generate-chain-upgrade-calldata.yaml` run on the
    reviewed commit (`chain-upgrades/<id>/`, not committed): `01_*` (`setUpgradeTimestamp`), then `02_*` (the

@@ -4,7 +4,6 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {ZKsyncOSVerifierOnlyUpgrade} from "deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol";
-import {LEGACY_GOVERNANCE_KIND, PUH_GOVERNANCE_KIND} from "deploy-scripts/utils/Utils.sol";
 
 contract ZKsyncOSVerifierOnlyUpgradeHarness is ZKsyncOSVerifierOnlyUpgrade {
     function ownerIsGovernance(string memory _permanentValuesPath) external view returns (bool) {
@@ -20,11 +19,11 @@ contract ZKsyncOSVerifierOnlyUpgradeTest is Test {
     }
 
     function test_legacyKindIsAGovernanceOwner() public {
-        assertTrue(script.ownerIsGovernance(_writePermanentValues("legacy", LEGACY_GOVERNANCE_KIND)));
+        assertTrue(script.ownerIsGovernance(_writePermanentValues("legacy", "legacy")));
     }
 
     function test_puhKindIsNotAGovernanceOwner() public {
-        assertFalse(script.ownerIsGovernance(_writePermanentValues("puh", PUH_GOVERNANCE_KIND)));
+        assertFalse(script.ownerIsGovernance(_writePermanentValues("puh", "puh")));
     }
 
     function test_revertWhen_governanceKindIsUnknown() public {
