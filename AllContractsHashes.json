@@ -218,10 +218,10 @@
   {
     "contractName": "l1-contracts/ChainRegistrationSender",
     "evmBytecodePath": "/l1-contracts/out/ChainRegistrationSender.sol/ChainRegistrationSender.json",
-    "evmBytecodeHash": "0x8ad4e4455ebe9582a1b3ffc5f0ca853d2597422df67378109d172b45bea27780",
-    "evmDeployedBytecodeHash": "0xd2d57812e3e991a7613f4e6f85be50bde7193e429c2afd907270174e5e0c943b",
-    "evmDeployedBytecodeBlakeHash": "0x82e8818e620aa76c0488793f0ac57f83cb26face8b666f1c7b23e0e9ca4fb665",
-    "evmDeployedBytecodeLength": 10152
+    "evmBytecodeHash": "0x6cc212ba2878f36e5292eab7c307a08378cfb1979d9c6c9a22d54e9eb0a6e22d",
+    "evmDeployedBytecodeHash": "0x186711a47f6a522e5f3406fbd61626b0896c63edfe648428e0e43ebc8009b362",
+    "evmDeployedBytecodeBlakeHash": "0x894f175e3200121f18659fac8e83a2f2a9ba5897ba0fa9324900ed4ee9206ae2",
+    "evmDeployedBytecodeLength": 11664
   },
   {
     "contractName": "l1-contracts/ChainTypeManager",
@@ -602,10 +602,10 @@
   {
     "contractName": "l1-contracts/L1InteropHandler",
     "evmBytecodePath": "/l1-contracts/out/L1InteropHandler.sol/L1InteropHandler.json",
-    "evmBytecodeHash": "0xb68d17cc3993deabcc57ca5a8a462a55e8f4d64df9b564c9b401ec1e61396afd",
-    "evmDeployedBytecodeHash": "0xe2726d5c7f3c87770e7f96c8578cb8f3b7fdb052f9574e3f750bd14da0d39e52",
-    "evmDeployedBytecodeBlakeHash": "0x9d5135c750b3a73971f514df855239ce0d316bdfbd30f9643eb1e32cf73f1a03",
-    "evmDeployedBytecodeLength": 14377
+    "evmBytecodeHash": "0x6cce2853d293d23ea765bb02b80281c49fabbfa7f831ee54ba84a707917c6860",
+    "evmDeployedBytecodeHash": "0x3dae2d7792765f2068e0a04c668ae3696512db2e004d94d0bbf6d137a8096dd4",
+    "evmDeployedBytecodeBlakeHash": "0xecf32a5e8476d39ae8296c47af9fb25928a12c185819ee05d7e60df9e7d7cf16",
+    "evmDeployedBytecodeLength": 14719
   },
   {
     "contractName": "l1-contracts/L1MessageGasLib",
@@ -618,10 +618,10 @@
   {
     "contractName": "l1-contracts/L1MessageRoot",
     "evmBytecodePath": "/l1-contracts/out/L1MessageRoot.sol/L1MessageRoot.json",
-    "evmBytecodeHash": "0x997ed94f6007cb8b1e94667b5634c4e9f81d30c57d5923f0ce1c26b2171afa59",
-    "evmDeployedBytecodeHash": "0x0dac3ee23fee9185a37d0c7744d58b3406aeb7357620d7d632bf5dae776d7d8e",
-    "evmDeployedBytecodeBlakeHash": "0x68bc01e5fb89e5913ac8a003be6cd0e1a1f2bb036d2aecc0f35f9fbdbf40e4a7",
-    "evmDeployedBytecodeLength": 16638
+    "evmBytecodeHash": "0x452cd0cb86a34be30c12e839169bd18591ffe7b461dd16f839c644c0174b0945",
+    "evmDeployedBytecodeHash": "0x450a0e8b63ad2a28efb7a2f8e07f02c72bf5c330e34eb91844348bfaed713a28",
+    "evmDeployedBytecodeBlakeHash": "0xa5deee44955324fabbfd076fb1cd47f165f64908a5581b7578c5081970fe7b09",
+    "evmDeployedBytecodeLength": 15426
   },
   {
     "contractName": "l1-contracts/L1Messenger",
@@ -762,10 +762,10 @@
   {
     "contractName": "l1-contracts/L2InteropHandler",
     "evmBytecodePath": "/l1-contracts/out/L2InteropHandler.sol/L2InteropHandler.json",
-    "evmBytecodeHash": "0x20c0c0ec6c147dab645c2b7d372e8c1c56b291c890c22177ecce9725b5a13597",
-    "evmDeployedBytecodeHash": "0xe6f690900588850f6a7b51b936dac36f0a4ca7006965827d1c5137f01fcad4d8",
-    "evmDeployedBytecodeBlakeHash": "0xf94a74db0f31fa983e4d99357e197df2cf313b8a0aa3be34220ca18b4b813439",
-    "evmDeployedBytecodeLength": 14934
+    "evmBytecodeHash": "0x039bc3b0a939141b0c2761a5a1285081d5984458133b3ab8d0d5d51ce6603690",
+    "evmDeployedBytecodeHash": "0x542504157bd9369a7447833987ae000f3de312959f8ce1329f5928f256290389",
+    "evmDeployedBytecodeBlakeHash": "0x7c718d8aab20da75d94eb8133667b37100cf35584b7b6886a9f50bdd270084be",
+    "evmDeployedBytecodeLength": 14618
   },
   {
     "contractName": "l1-contracts/L2InteropRootStorage",
