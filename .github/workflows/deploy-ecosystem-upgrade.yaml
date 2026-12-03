@@ -51,7 +51,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: "Environment = the same config-pair basename you generated with (stage, testnet, mainnet, adi, testnet3). Which L1 gets broadcast to is NOT derived from this name — it comes from the bundle's own `bundle-metadata.json` `l1.chain_id`."
+        description: "Environment = the same config-pair basename you generated with (stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3). Which L1 gets broadcast to is NOT derived from this name — it comes from the bundle's own `bundle-metadata.json` `l1.chain_id`."
         required: true
         type: string
       generate_run_id:
@@ -197,10 +197,13 @@ jobs:
         with:
           submodules: true
 
+      # v1.8.5, not v1.5.1: a fork must replay Sepolia under the rules Sepolia runs (Glamsterdam since
+      # 2026-10-06; v1.5.1 forks it as Prague and under-prices code deposit). 1.8.5 picks the fork's
+      # hardfork from its chain id and timestamp.
       - name: Install Foundry (cast + forge for verify)
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: v1.5.1
+          version: v1.8.5
 
       - name: Install foundry-zksync (for the verify build)
         if: ${{ inputs.run_verify }}
@@ -275,14 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           UPGRADE="$(jq -r '.upgrade // empty' "$DEPLOY_BUNDLE_DIR/bundle-metadata.json")"
-          if ! printf '%s' "$UPGRADE" | grep -qE '^[A-Za-z0-9._-]+$' || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
-            echo "::error::bundle names an invalid upgrade '$UPGRADE'"; exit 1
-          fi
-          DESCRIPTOR="l1-contracts/upgrade-envs/$UPGRADE/upgrade.toml"
-          if [ ! -f "$DESCRIPTOR" ]; then
-            echo "::error::this checkout has no $DESCRIPTOR for the bundle's upgrade"; exit 1
-          fi
-          KIND="$(sed -nE 's/^[[:space:]]*prepare[[:space:]]*=[[:space:]]*"([a-z-]+)".*/\1/p' "$DESCRIPTOR" | head -1)"
+          KIND="$(./protocol-ops/target/release/protocol_ops dev upgrade-kind --upgrade "$UPGRADE")"
           echo "Bundle upgrade: $UPGRADE (prepare = $KIND)"
           {
             echo "UPGRADE=$UPGRADE"
@@ -481,10 +477,11 @@ jobs:
           echo "=== transactions.txt ==="
           cat "$TXLOG" || true
 
-      # A forge-script upgrade declares a read-only `verify_chain` check, run here against the
-      # real chain. A prepare-all upgrade's post-deploy check is PUVT, which stays a separate step.
-      - name: Check the broadcast on L1 (the upgrade's declared check)
-        if: ${{ !inputs.verify_only && env.UPGRADE_KIND == 'forge-script' }}
+      # A verifier-only upgrade's built-in read-only check, or the `verify_chain` check a
+      # forge-script upgrade declares, run here against the real chain. A prepare-all upgrade's
+      # post-deploy check is PUVT, which stays a separate step.
+      - name: Check the broadcast on L1 (the upgrade's own check)
+        if: ${{ !inputs.verify_only && env.UPGRADE_KIND != 'prepare-all' }}
         run: |
           set -euo pipefail
           ./protocol-ops/target/release/protocol_ops ecosystem replay-bundle \
@@ -521,7 +518,7 @@ jobs:
           LOG="$DEPLOY_BUNDLE_DIR/extra-verification-logs.txt"
           if [ ! -f "$LOG" ]; then
             if [ "${UPGRADE_KIND:-}" = "forge-script" ]; then
-              echo "The bundle logged no contract deployments to verify ($UPGRADE)."; exit 0
+              echo "The bundle logged no contract deployments to verify (${UPGRADE:-})."; exit 0
             fi
             echo "::error::extra-verification-logs.txt not found"; exit 1
           fi

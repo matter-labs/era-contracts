@@ -71,6 +71,11 @@ address constant L2_CREATE2_FACTORY_ADDRESS = address(USER_CONTRACTS_OFFSET);
 
 uint256 constant SECURITY_COUNCIL_SIZE = 12;
 
+/// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a legacy `Governance`, or by a
+/// ProtocolUpgradeHandler.
+string constant LEGACY_GOVERNANCE_KIND = "legacy";
+string constant PUH_GOVERNANCE_KIND = "puh";
+
 /// @dev We need to use a struct instead of list of params to prevent stack too deep error
 struct PrepareL1L2TransactionParams {
     uint256 l1GasPrice;

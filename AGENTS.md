@@ -204,13 +204,14 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
   1. the deployments and factory-dependency publication, verified on chain;
   2. the ecosystem governance transactions;
   3. each chain's upgrade (and its timestamp operation where needed), once the environment runs a node and prover for
-     the new version.
+     the new version. These bundles are not committed: take them from the artifact of a
+     `generate-chain-upgrade-calldata.yaml` run on that commit.
 
   The upgrade's own README lists its prerequisites.
 
 - **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
   the intended transactions. The generate pipeline writes it for prepare-all upgrades and for forge-script upgrades that
-  configure `[execution]` in `upgrade.toml`; the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
+  configure `[execution]` in `upgrade.toml`, into its run's artifact (it is not committed); the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
   into `--out`, but only warn if rendering fails. By hand:
   `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
   must already contain the prerequisite deployments. Don't hand-assemble transactions.
@@ -275,6 +276,12 @@ Tests **MUST** be readable for both humans and AI:
 - Add comments for non-trivial tests, especially edge cases and complex flows. Missing context is easily recovered by a few well-placed comments.
 - Any guideline deviation (use of mocks, missing checks, etc.) should be explicitly explained in the test.
 - Structure tests and the overall codebase to be AI-friendly: keep things clean, avoid complicated structures, and include in-code documentation. AI usage is increasing, and investing effort into clarity pays off.
+
+### CI Workflows and Tooling
+
+- Test workflow logic only where a regression would go unnoticed and be costly: mainly the safety guards of workflows that hold keys or broadcast to real networks.
+- Don't add tests for workflow behaviour whose failure shows up as a red run you can fix by hand.
+- Logic that needs real tests belongs in `protocol_ops`, not in bash inside a workflow file.
 
 ## Debugging Strategies
 

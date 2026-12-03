@@ -39,16 +39,17 @@ reason.
 
 ## What is committed here
 
-| file                          | what it is                                                                                                                                                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ecosystem.toml`              | **The artifact.** Merged `[governance_calls]` (stage 0/1/2 hex) plus every new address. This is what reviewers diff and what every downstream tool reads.                           |
-| `transactions.txt`            | Real-Sepolia tx hashes for the deployer bundle (see "Deployed contracts").                                                                                                          |
-| `extra-verification-logs.txt` | One `forge verify-contract` line per deployed contract, with constructor args.                                                                                                      |
-| `sim-inputs/`                 | Machine-independent inputs the simulator emit consumes: a normalized `manifest.json` plus the Camp-B `*.safe.json` bundles. Camp-A (deployer) bundles are excluded by construction. |
-| `simulator/`                  | The transaction-simulator scenario JSON.                                                                                                                                            |
+| file                          | what it is                                                                                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ecosystem.toml`              | **The artifact.** Merged `[governance_calls]` (stage 0/1/2 hex) plus every new address. This is what reviewers diff and what every downstream tool reads. |
+| `transactions.txt`            | Real-Sepolia tx hashes for the deployer bundle (see "Deployed contracts").                                                                                |
+| `extra-verification-logs.txt` | One `forge verify-contract` line per deployed contract, with constructor args.                                                                            |
 
-Not committed (git-ignored): `prepare/` (per-run Safe bundles + manifest), `fork-rehearsal/`,
-`anvil.log`, `sepolia-deploy-executed.json`, `manifest-deployer-only.json`.
+Not committed (git-ignored): `sim-inputs/` (the machine-independent inputs the simulator emit
+consumes: a normalized `manifest.json` plus the Camp-B `*.safe.json` bundles; Camp-A (deployer)
+bundles are excluded by construction) and `simulator/` (the transaction-simulator scenario JSON),
+whose copies from this run are in this directory at `bb234c9d1`; `prepare/` (per-run Safe bundles +
+manifest), `fork-rehearsal/`, `anvil.log`, `sepolia-deploy-executed.json`, `manifest-deployer-only.json`.
 
 ## The governance ceremony
 
@@ -133,6 +134,9 @@ alphabetical order, so the chain file runs on the state the ecosystem file left 
 the `-1-` / `-2-` prefixes: sorted the other way the chain file would revert, because
 `ServerNotifier.setUpgradeTimestamp` requires `ctm.upgradeCutHash(oldVersion)` to exist and only
 stage 1 puts it there.
+
+The per-chain scenarios and their bundles (`chain-upgrades/<id>/`) are no longer committed; this
+run's copies are in this directory at `bb234c9d1`.
 
 ### Why the per-chain upgrade is not in the artifact
 
@@ -304,13 +308,13 @@ protocol_ops ecosystem upgrade-broadcast \
   --l1-rpc-url https://ethereum-sepolia-rpc.publicnode.com \
   --key "0x<deployer>=0x<key>" --out <out>/sepolia-deploy-executed.json
 
-# 4. Emit the simulator scenario + the committed sim-inputs.
-protocol_ops ecosystem governance-toml-to-simulator --env testnet \
-  --camp-a-signers 0x<deployer> --ack test_upgrade_chain_zkos \
-  --descriptions ../sim-descriptions.toml --include-manifest <out>/sim-inputs/manifest.json \
-  --out <out>/simulator/<date>-v33-atomic-interop-testnet-1-ecosystem.json
+# 4. Emit the sim-inputs, then the simulator scenario from them.
 protocol_ops ecosystem governance-toml-to-simulator --env testnet \
   --camp-a-signers 0x<deployer> --emit-sim-inputs <out>/sim-inputs
+protocol_ops ecosystem governance-toml-to-simulator --env testnet \
+  --camp-a-signers 0x<deployer> --ack test_upgrade_chain_zkos \
+  --include-manifest <out>/sim-inputs/manifest.json \
+  --out <out>/simulator/<date>-v0.33.0-atomic-interop-testnet-1-ecosystem.json
 
 # 5. Rehearse the scenario (forks Sepolia; needs the step-3 deploys to be on chain).
 yarn --cwd <transaction-simulator> simulate --file <scenario.json>

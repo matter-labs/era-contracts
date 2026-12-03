@@ -1,5 +1,6 @@
 //! `EXECUTE.md`: the transactions whoever executes an upgrade sends by hand, as a page they can
-//! open on GitHub and copy from, one tx at a time, into MetaMask.
+//! open on GitHub and copy from, one tx at a time, into MetaMask; Safe bundles holding
+//! `assertTxOrigin()` are executed whole instead, each as one Safe transaction.
 //!
 //! The runbook is rendered from the upgrade's executable transaction list, which stays the
 //! source of truth. Three list formats are read:
@@ -16,7 +17,6 @@
 //! The Markdown is written already formatted the way prettier formats it.
 
 mod check;
-mod decode;
 mod load;
 mod render;
 #[cfg(test)]
