@@ -48,8 +48,8 @@ reason.
 Not committed (git-ignored): `sim-inputs/` (the machine-independent inputs the simulator emit
 consumes: a normalized `manifest.json` plus the Camp-B `*.safe.json` bundles; Camp-A (deployer)
 bundles are excluded by construction) and `simulator/` (the transaction-simulator scenario JSON),
-both in the generate workflow's artifact; `prepare/` (per-run Safe bundles + manifest),
-`fork-rehearsal/`, `anvil.log`, `sepolia-deploy-executed.json`, `manifest-deployer-only.json`.
+whose copies from this run are in this directory at `bb234c9d1`; `prepare/` (per-run Safe bundles +
+manifest), `fork-rehearsal/`, `anvil.log`, `sepolia-deploy-executed.json`, `manifest-deployer-only.json`.
 
 ## The governance ceremony
 
@@ -135,8 +135,8 @@ the `-1-` / `-2-` prefixes: sorted the other way the chain file would revert, be
 `ServerNotifier.setUpgradeTimestamp` requires `ctm.upgradeCutHash(oldVersion)` to exist and only
 stage 1 puts it there.
 
-The per-chain scenarios and their bundles (`chain-upgrades/<id>/`) are no longer committed:
-`generate-chain-upgrade-calldata.yaml` regenerates them into its run's artifact.
+The per-chain scenarios and their bundles (`chain-upgrades/<id>/`) are no longer committed; this
+run's copies are in this directory at `bb234c9d1`.
 
 ### Why the per-chain upgrade is not in the artifact
 

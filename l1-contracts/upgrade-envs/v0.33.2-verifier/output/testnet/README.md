@@ -52,8 +52,8 @@ directly; the other three were matched by Etherscan to identical bytecode it had
 2. Governance: **done on 2026-10-19**, one emergency proposal per stage: stage 0 at block 11947773 (tx
    `0x92c76054…`), stage 1 at 11947835 (`0x5db4f943…`, starting with the repeated `pauseMigration`) and
    stage 2 at 11947839 (`0x109a8f3e…`). The CTM is on v0.33.2 and migrations are unpaused.
-   The generate run's `EXECUTE.md` (in its artifact) lists the three proposals, each 12 `approveHash` txs then
-   `executeEmergencyUpgrade`. Before stage 1 carried the repeated pause, stage 1 on its own reverted with
+   Each proposal was 12 `approveHash` txs then `executeEmergencyUpgrade`, carrying that stage's calls from
+   `ecosystem.toml`. Before stage 1 carried the repeated pause, stage 1 on its own reverted with
    `MigrationsNotPaused` (reproduced on a fork at block 11947772).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
    executes the chain's bundles from the artifact of a `generate-chain-upgrade-calldata.yaml` run on the

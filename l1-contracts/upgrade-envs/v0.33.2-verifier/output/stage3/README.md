@@ -56,10 +56,8 @@ already verified.
 ## Executing it
 
 1. Deploy: done.
-2. Governance: done. As the Governance owner, the six txs of `EXECUTE.md` (in the generate run's artifact, not
-   committed):
-   `stageN_schedule_calldata` then `stageN_execute_calldata` to the Governance for N = 0, 1, 2
-   (`[governance_operations]`).
+2. Governance: done (see "Executed" above). The Governance owner sent six txs to the Governance:
+   `scheduleTransparent` then `execute` for each of stages 0, 1 and 2.
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner
    executes the chain's bundles from the artifact of a `generate-chain-upgrade-calldata.yaml` run on the
    reviewed commit (`chain-upgrades/<id>/`, not committed): `01_*` (`setUpgradeTimestamp`), then `02_*` (the

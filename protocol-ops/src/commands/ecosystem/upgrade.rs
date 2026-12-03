@@ -429,7 +429,8 @@ pub struct UpgradePrepareAllArgs {
 
     /// Prepare an upgrade that only replaces the ZKsync OS verifier (a new VK; facets, L2 and
     /// governance untouched) instead of the release: `ZKsyncOSVerifierOnlyUpgrade` with
-    /// `upgrade-envs/<--upgrade>/<--env>.toml` as its input, which also carries the salt. Writes
+    /// `upgrade-envs/<--upgrade>/<--env>.toml` as its input, which also carries the salt, and
+    /// `upgrade-envs/permanent-values/<--env>.toml` for the env's `governance_kind`. Writes
     /// `upgrade-envs/<--upgrade>/output/<--env>/ecosystem.toml`. What `upgrade.toml`'s
     /// `verifier_only = true` runs.
     #[clap(

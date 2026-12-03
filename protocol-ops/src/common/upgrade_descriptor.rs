@@ -31,6 +31,9 @@ pub const UPGRADE_DESCRIPTOR_FILE: &str = "upgrade.toml";
 
 /// Placeholder in `args` for the environment name.
 const ENV_PLACEHOLDER: &str = "{env}";
+/// The `output/<env>/` file execution transactions are written to, by an `[execution]` script or for a
+/// legacy-`Governance` env. `.gitignore` keeps only this name out of the repository.
+pub const EXECUTION_OUTPUT: &str = "execution.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeDescriptor {
@@ -96,9 +99,9 @@ pub fn verifier_only_execution(upgrade: &str) -> anyhow::Result<ExecutionScript>
         args: vec![
             format!("/upgrade-envs/permanent-values/{ENV_PLACEHOLDER}.toml"),
             format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/ecosystem.toml"),
-            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/execution.json"),
+            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/{EXECUTION_OUTPUT}"),
         ],
-        output: "execution.json".to_string(),
+        output: EXECUTION_OUTPUT.to_string(),
     })
 }
 
@@ -137,8 +140,7 @@ pub struct ExecutionScript {
     pub signature: String,
     /// Entry-point arguments, coerced to the signature's types; `{env}` becomes the env name.
     pub args: Vec<String>,
-    /// The file the script writes, a bare name under `output/<env>/`. Name it `execution.json`:
-    /// `.gitignore` keeps only that name out of the repository.
+    /// The file the script writes under `output/<env>/`; must be [`EXECUTION_OUTPUT`].
     pub output: String,
 }
 
@@ -203,10 +205,8 @@ impl UpgradeDescriptor {
             if let Some(execution) = &upgrade.execution {
                 execution.calldata("env")?;
                 anyhow::ensure!(
-                    Path::new(&execution.output).file_name() == Some(execution.output.as_ref())
-                        && execution.output != ".."
-                        && execution.output != ".",
-                    "execution.output {:?} must be a file name under output/<env>/",
+                    execution.output == EXECUTION_OUTPUT,
+                    "execution.output {:?} must be {EXECUTION_OUTPUT:?}",
                     execution.output
                 );
             }
@@ -420,8 +420,8 @@ output = "execution.json"
     }
 
     #[test]
-    fn rejects_an_execution_output_outside_the_env_dir_and_unknown_keys() {
-        for bad in ["../x.json", "a/b.json", ".."] {
+    fn rejects_an_execution_output_other_than_execution_json_and_unknown_keys() {
+        for bad in ["../execution.json", "out/execution.json", "x.json"] {
             let raw = format!("{FORGE_SCRIPT}{EXECUTION}")
                 .replace("output = \"execution.json\"", &format!("output = {bad:?}"));
             assert!(UpgradeDescriptor::parse(&raw).is_err(), "{bad:?} accepted");

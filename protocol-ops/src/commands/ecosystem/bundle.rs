@@ -46,7 +46,7 @@ use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::private_key::pk_to_address;
 use crate::common::upgrade_descriptor::{
-    verifier_only_execution, verifier_only_input, ForgeScriptUpgrade, UpgradeDescriptor,
+    verifier_only_execution, verifier_only_input, UpgradeDescriptor, EXECUTION_OUTPUT,
 };
 use crate::common::{logger, paths};
 
@@ -886,9 +886,9 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
 
     // Remove what the previous run wrote, so nothing stale survives into this one. Only those
     // entries: the env dir also holds committed files no run regenerates (the real-network
-    // `transactions.txt`, READMEs, simulator scenarios).
+    // `transactions.txt`, READMEs).
     fs::create_dir_all(&output_dir)?;
-    for name in pipeline_outputs(&descriptor) {
+    for name in PIPELINE_OUTPUTS {
         let path = output_dir.join(name);
         if path.is_dir() {
             fs::remove_dir_all(&path)?;
@@ -1093,31 +1093,18 @@ async fn write_execution_runbook(
 /// The `output/<env>/` entries a `rehearse-upgrade` run (and the generate workflow's simulator
 /// step after it) writes, and `transaction-simulator.json`, the scenario runs wrote before the
 /// dated `simulator/` ones.
-fn pipeline_outputs(descriptor: &UpgradeDescriptor) -> Vec<&str> {
-    let mut names = vec![
-        "ecosystem.toml",
-        "prepare",
-        "deploy-bundle",
-        "fork-rehearsal",
-        EXTRA_VERIFICATION_LOGS,
-        "gw-verification-logs.txt",
-        execution_runbook::RUNBOOK_FILE,
-        GOVERNANCE_OPERATIONS_EXECUTION,
-        "sim-inputs",
-        "transaction-simulator.json",
-    ];
-    if let UpgradeDescriptor::ForgeScript(ForgeScriptUpgrade {
-        execution: Some(execution),
-        ..
-    }) = descriptor
-    {
-        names.push(execution.output.as_str());
-    }
-    names
-}
-
-/// `output/<env>/` file the transactions of a legacy-`Governance` env are written to.
-const GOVERNANCE_OPERATIONS_EXECUTION: &str = "execution.json";
+const PIPELINE_OUTPUTS: [&str; 10] = [
+    "ecosystem.toml",
+    "prepare",
+    "deploy-bundle",
+    "fork-rehearsal",
+    EXTRA_VERIFICATION_LOGS,
+    "gw-verification-logs.txt",
+    execution_runbook::RUNBOOK_FILE,
+    EXECUTION_OUTPUT,
+    "sim-inputs",
+    "transaction-simulator.json",
+];
 
 /// One transaction of a transaction-simulator list, the format the runbook loader reads.
 #[derive(Serialize)]
@@ -1196,7 +1183,7 @@ async fn write_governance_operations(
             });
         }
     }
-    let path = output_dir.join(GOVERNANCE_OPERATIONS_EXECUTION);
+    let path = output_dir.join(EXECUTION_OUTPUT);
     fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
         .with_context(|| format!("write {}", path.display()))?;
     Ok(Some(path))

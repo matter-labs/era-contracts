@@ -2,6 +2,7 @@
 pragma solidity ^0.8.21;
 
 import {EIP712Utils} from "../utils/EIP712Utils.sol";
+import {PUH_GOVERNANCE_KIND} from "../utils/Utils.sol";
 import {
     EXECUTE_EMERGENCY_UPGRADE_GUARDIANS_TYPEHASH,
     EXECUTE_EMERGENCY_UPGRADE_SECURITY_COUNCIL_TYPEHASH,
@@ -55,8 +56,6 @@ contract EmergencyUpgradeCalldata is Script {
     string constant STAGE_PERMANENT_VALUES = "/upgrade-envs/permanent-values/stage.toml";
     string constant TOML = "/upgrade-envs/v0.31.0-interopB/output/stage/ecosystem.toml";
     bytes32 constant SALT = bytes32(0);
-    /// @notice `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler.
-    string constant PUH_GOVERNANCE_KIND = "puh";
     /// @notice Governance stages in an `ecosystem.toml` (`governance_calls.stage{0,1,2}_calls`).
     uint256 constant GOVERNANCE_STAGE_COUNT = 3;
 
