@@ -545,6 +545,17 @@
   },
   {
     "type": "error",
+    "name": "ChainFeatureNotEnabled",
+    "inputs": [
+      {
+        "name": "feature",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "EmptyBundle",
     "inputs": []
   },
