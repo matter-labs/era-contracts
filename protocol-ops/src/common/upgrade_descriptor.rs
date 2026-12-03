@@ -66,14 +66,16 @@ pub fn verifier_only_input(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> 
 }
 
 /// The verifier-only prepare as a forge-script run: [`VERIFIER_ONLY_SCRIPT`]'s
-/// `prepare(input, output)` with `upgrade-envs/<upgrade>/<env>.toml` in and
+/// `prepare(permanent_values, input, output)` with `upgrade-envs/permanent-values/<env>.toml`
+/// (for its `governance_kind`) and `upgrade-envs/<upgrade>/<env>.toml` in and
 /// `output/<env>/ecosystem.toml` out. Its checks are built in, so it declares none.
 pub fn verifier_only_prepare(upgrade: &str) -> anyhow::Result<ForgeScriptUpgrade> {
     validate_upgrade_name(upgrade)?;
     Ok(ForgeScriptUpgrade {
         script: VERIFIER_ONLY_SCRIPT.to_string(),
-        signature: "prepare(string,string)".to_string(),
+        signature: "prepare(string,string,string)".to_string(),
         args: vec![
+            format!("/upgrade-envs/permanent-values/{ENV_PLACEHOLDER}.toml"),
             format!("/upgrade-envs/{upgrade}/{ENV_PLACEHOLDER}.toml"),
             format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/ecosystem.toml"),
         ],
@@ -330,6 +332,7 @@ verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-on
         assert_eq!(
             prepare.args_for("testnet"),
             vec![
+                "/upgrade-envs/permanent-values/testnet.toml".to_string(),
                 "/upgrade-envs/v0.33.2-verifier/testnet.toml".to_string(),
                 "/upgrade-envs/v0.33.2-verifier/output/testnet/ecosystem.toml".to_string(),
             ]

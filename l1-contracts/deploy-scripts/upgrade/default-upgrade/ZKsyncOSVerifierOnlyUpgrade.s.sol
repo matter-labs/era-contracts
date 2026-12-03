@@ -23,7 +23,6 @@ import {GetDiamondCutData} from "../../utils/GetDiamondCutData.sol";
 import {CTMContract, DeployCTML1OrGateway} from "../../ctm/DeployCTML1OrGateway.sol";
 import {DefaultCTMUpgrade} from "./DefaultCTMUpgrade.s.sol";
 import {UpgradeHelperLib} from "./UpgradeHelperLib.sol";
-import {UpgradeUtils} from "./UpgradeUtils.sol";
 
 /// @dev `Governance.minDelay()` is not part of {IGovernance}.
 interface IGovernanceMinDelay {
@@ -35,27 +34,16 @@ interface IGovernanceMinDelay {
 /// branch's VK plus the stage validator and governance timer, and registers the new version with
 /// `createNewVerifierOnlyUpgrade`. Facets, chain creation params and L2 code are left as they are.
 /// @dev Never broadcasts: the deployments are recorded as CREATE2 factory calldata in `[deploy_calls]`.
-/// Entry point: `prepare(inputPath, outputPath)`, both relative to the l1-contracts root.
+/// Entry point: `prepare(permanentValuesPath, inputPath, outputPath)`, all relative to the l1-contracts root.
 contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
     using stdToml for string;
 
-    /// @notice Input keys this flow adds to the default ones, see `upgrade-envs/<release>/<env>.toml`.
-    struct VerifierOnlyInput {
-        uint256 expectedOldProtocolVersion;
-        bool ownerIsGovernance;
-    }
+    string internal constant LEGACY_GOVERNANCE_KIND = "legacy";
 
-    VerifierOnlyInput internal verifierOnlyInput;
-    bytes32 internal oldVkHash;
-    bytes32 internal newVkHash;
-    /// @dev abi-encoded `Call[]` per governance stage.
-    bytes[3] internal stageCalls;
-
-    function prepare(string memory _inputPath, string memory _outputPath) public {
+    /// @param _permanentValuesPath The env's `upgrade-envs/permanent-values/<env>.toml`, read for its governance kind.
+    function prepare(string memory _permanentValuesPath, string memory _inputPath, string memory _outputPath) public {
         string memory toml = vm.readFile(string.concat(vm.projectRoot(), _inputPath));
         address ctm = toml.readAddress("$.ctm");
-        verifierOnlyInput.expectedOldProtocolVersion = toml.readUint("$.old_protocol_version");
-        verifierOnlyInput.ownerIsGovernance = toml.readBool("$.owner_is_governance");
         require(IChainTypeManager(ctm).isZKsyncOS(), "vk-only: not a ZKsync OS CTM");
 
         (bytes memory creationCut, bytes memory forceDeployments) = _currentChainCreationParams(ctm, toml);
@@ -74,7 +62,7 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
         });
         require(address(bridgehub) == toml.readAddress("$.bridgehub"), "vk-only: CTM belongs to another bridgehub");
         require(
-            getOldProtocolVersion() == verifierOnlyInput.expectedOldProtocolVersion,
+            getOldProtocolVersion() == toml.readUint("$.old_protocol_version"),
             "vk-only: CTM not on old_protocol_version"
         );
         newlyGeneratedData.diamondCutData = creationCut;
@@ -83,11 +71,8 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
 
         prepareCTMUpgrade();
         (Call[] memory stage0, Call[] memory stage1, Call[] memory stage2) = prepareDefaultGovernanceCalls();
-        stageCalls[0] = abi.encode(stage0);
-        stageCalls[1] = abi.encode(stage1);
-        stageCalls[2] = abi.encode(stage2);
         prepareDefaultTestUpgradeCalls();
-        _saveVerifierOnlyOutput();
+        _saveVerifierOnlyOutput(_ownerIsGovernance(_permanentValuesPath), [stage0, stage1, stage2]);
     }
 
     /// @dev The chain creation params stay as they are, so the CTM's current ones are what new chains (and the
@@ -109,6 +94,13 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
             keccak256(abi.encode(forceDeployments)) == ChainTypeManagerBase(_ctm).initialForceDeploymentHash(),
             "vk-only: force deployments mismatch"
         );
+    }
+
+    function _ownerIsGovernance(string memory _permanentValuesPath) internal view returns (bool) {
+        string memory permanentValues = vm.readFile(string.concat(vm.projectRoot(), _permanentValuesPath));
+        return
+            keccak256(bytes(permanentValues.readString("$.core_contracts.governance_kind"))) ==
+            keccak256(bytes(LEGACY_GOVERNANCE_KIND));
     }
 
     // ======================== Default flow overrides ========================
@@ -154,20 +146,16 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
     }
 
     /// @inheritdoc DefaultCTMUpgrade
-    /// @dev No proxy, default upgrade, creation params or DA changes: only the new version. Under a
-    /// ProtocolUpgradeHandler the stage first pauses migrations again: `executeEmergencyUpgrade` unpauses them
-    /// before its calls, so a stage-1 emergency proposal of its own would otherwise fail
-    /// `checkMigrationsPaused()`. A `Governance` executes the calls as given and needs no repeat.
+    /// @dev No proxy, default upgrade, creation params or DA changes: only the new version. The stage first
+    /// pauses migrations again: under a ProtocolUpgradeHandler `executeEmergencyUpgrade` unpauses them before its
+    /// calls, so a stage-1 emergency proposal of its own would otherwise fail `checkMigrationsPaused()`. Under a
+    /// `Governance` they are still paused from stage 0, and the repeat changes nothing.
     function prepareStage1GovernanceCalls() public override returns (Call[] memory calls) {
-        Call[][] memory allCalls = new Call[][](2);
-        if (!verifierOnlyInput.ownerIsGovernance) {
-            allCalls[0] = preparePauseGatewayMigrationsCall();
-        }
-        allCalls[1] = new Call[](3);
-        allCalls[1][0] = prepareGovernanceUpgradeTimerCheckCall()[0];
-        allCalls[1][1] = prepareCheckMigrationsPausedCalls()[0];
-        allCalls[1][2] = provideSetNewVersionUpgradeCall()[0];
-        calls = UpgradeUtils.mergeCallsArray(allCalls);
+        calls = new Call[](4);
+        calls[0] = preparePauseGatewayMigrationsCall()[0];
+        calls[1] = prepareGovernanceUpgradeTimerCheckCall()[0];
+        calls[2] = prepareCheckMigrationsPausedCalls()[0];
+        calls[3] = provideSetNewVersionUpgradeCall()[0];
     }
 
     /// @inheritdoc DefaultCTMUpgrade
@@ -218,13 +206,7 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
     /// @dev The deployed VK must be the one the genesis config was released with, and must differ from the
     /// one the CTM runs today.
     function _checkVerificationKey() internal {
-        string memory genesis = vm.readFile(Utils.genesisConfigPath(true));
-        newVkHash = vm.parseJsonBytes32(genesis, ".prover.recursion_scheduler_level_vk_hash");
-        oldVkHash = IVerifier(
-            IChainTypeManager(ctmAddresses.stateTransition.proxies.chainTypeManager).protocolVersionVerifier(
-                getOldProtocolVersion()
-            )
-        ).verificationKeyHash();
+        (bytes32 oldVkHash, bytes32 newVkHash) = _verificationKeyHashes();
         require(
             IVerifier(ctmAddresses.stateTransition.verifiers.verifier).verificationKeyHash() == newVkHash,
             "vk-only: deployed VK differs from the genesis config"
@@ -232,15 +214,30 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
         require(oldVkHash != newVkHash, "vk-only: VK unchanged");
     }
 
+    /// @return oldVkHash The VK of the CTM's current version.
+    /// @return newVkHash The VK of the genesis config.
+    function _verificationKeyHashes() internal returns (bytes32 oldVkHash, bytes32 newVkHash) {
+        string memory genesis = vm.readFile(Utils.genesisConfigPath(true));
+        newVkHash = vm.parseJsonBytes32(genesis, ".prover.recursion_scheduler_level_vk_hash");
+        oldVkHash = IVerifier(
+            IChainTypeManager(ctmAddresses.stateTransition.proxies.chainTypeManager).protocolVersionVerifier(
+                getOldProtocolVersion()
+            )
+        ).verificationKeyHash();
+    }
+
     // ======================== Output ========================
 
-    function _saveVerifierOnlyOutput() internal {
+    /// @param _ownerIsGovernance Whether the CTM owner is a `Governance`, whose operations the output then carries.
+    /// @param _stageCalls The calls of governance stages 0, 1 and 2.
+    function _saveVerifierOnlyOutput(bool _ownerIsGovernance, Call[][3] memory _stageCalls) internal {
         string memory path = upgradeConfig.outputPath;
+        (bytes32 oldVkHash, bytes32 newVkHash) = _verificationKeyHashes();
         vm.serializeBytes32("verification_key", "old_vk_hash", oldVkHash);
         vm.writeToml(vm.serializeBytes32("verification_key", "new_vk_hash", newVkHash), path, ".verification_key");
         vm.writeToml(_serializeDeployCalls(), path, ".deploy_calls");
-        if (verifierOnlyInput.ownerIsGovernance) {
-            vm.writeToml(_serializeGovernanceOperations(), path, ".governance_operations");
+        if (_ownerIsGovernance) {
+            vm.writeToml(_serializeGovernanceOperations(_stageCalls), path, ".governance_operations");
         }
     }
 
@@ -279,7 +276,8 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
 
     /// @dev `Governance.scheduleTransparent(op, minDelay)` then `execute(op)`, one operation per stage. The salt
     /// is derived from the CREATE2 salt and the stage, so no two operations share an id.
-    function _serializeGovernanceOperations() internal returns (string memory out) {
+    /// @param _stageCalls The calls of governance stages 0, 1 and 2.
+    function _serializeGovernanceOperations(Call[][3] memory _stageCalls) internal returns (string memory out) {
         address governance = config.ownerAddress;
         uint256 delay = IGovernanceMinDelay(governance).minDelay();
         (, bytes32 salt) = getCreate2FactoryParams();
@@ -288,7 +286,7 @@ contract ZKsyncOSVerifierOnlyUpgrade is Script, DefaultCTMUpgrade {
         vm.serializeUint(o, "delay", delay);
         for (uint256 stage = 0; stage < 3; ++stage) {
             IGovernance.Operation memory op = IGovernance.Operation({
-                calls: abi.decode(stageCalls[stage], (Call[])),
+                calls: _stageCalls[stage],
                 predecessor: bytes32(0),
                 salt: keccak256(abi.encode(salt, "governance stage", stage))
             });

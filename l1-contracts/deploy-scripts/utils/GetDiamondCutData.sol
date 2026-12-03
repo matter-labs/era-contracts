@@ -15,7 +15,9 @@ library GetDiamondCutData {
     error NoLogsFound(bytes32 selector);
     error NoMatchingLogEntry();
 
-    /// @dev The fields of `IChainTypeManager.NewChainCreationParams`, in order.
+    /// @dev The fields of the `IChainTypeManager.NewChainCreationParams` event, in order. Its log data is decoded
+    /// into this struct because decoding it as an eight-field tuple runs out of stack once the compiler inlines the
+    /// cut's decoder.
     struct NewChainCreationParamsData {
         address genesisUpgrade;
         bytes32 genesisBatchHash;
@@ -151,8 +153,7 @@ library GetDiamondCutData {
     function _decodeNewChainCreationParams(
         bytes memory _logData
     ) internal pure returns (bytes memory diamondCutData, bytes memory forceDeploymentsData) {
-        // Read as one struct behind a 32-byte offset: decoding the eight fields as a tuple runs out of stack once
-        // the compiler inlines the cut's decoder into it.
+        // The log data is the struct's encoding without the leading offset `abi.decode` expects for a dynamic struct.
         NewChainCreationParamsData memory params = abi.decode(
             bytes.concat(abi.encode(uint256(32)), _logData),
             (NewChainCreationParamsData)

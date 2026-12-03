@@ -16,10 +16,6 @@ ctm = "0x94d8784d719181EA00f58ab4a85333959FFA5a79"
 # v0.33.0. The CTM never took v0.33.1, and a verifier-only upgrade may skip patch versions.
 old_protocol_version = 0x2100000000
 
-# The CTM owner is a `Governance` contract: the output also carries the scheduleTransparent /
-# execute calldata its owner sends per stage.
-owner_is_governance = true
-
 # Stage runs the testnet verifier flavour (mock proofs accepted), like the verifier it replaces.
 testnet_verifier = true
 

@@ -25,9 +25,6 @@ chain_creation_params_block = 11667464
 # whole ecosystem predates v32 (it then reads no `defaultUpgrade`). The ZKsync OS CTM is on v0.33.0.
 pre_v32_introspection = false
 
-# The owner is a ProtocolUpgradeHandler, not a `Governance`: no scheduleTransparent / execute calldata.
-owner_is_governance = false
-
 # Testnet runs the testnet verifier flavour (mock proofs accepted), like the verifier it replaces.
 testnet_verifier = true
 

@@ -1135,7 +1135,7 @@ async fn governance_execution(
             anyhow::ensure!(
                 source.is_some() || !matches!(descriptor, UpgradeDescriptor::VerifierOnly),
                 "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
-                 in its ecosystem toml: set owner_is_governance = true in its <env>.toml"
+                 in its ecosystem toml, which its prepare writes when governance_kind is legacy"
             );
             source
         }
