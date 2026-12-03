@@ -9,6 +9,7 @@ import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
+import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
 import {ChainBalanceBackfillPending} from "contracts/bridge/L1BridgeContractErrors.sol";
@@ -95,6 +96,7 @@ contract L1MessageRootEnableInteropTest is Test {
     /// the feature's event is emitted.
     function test_enableInterop_revertWhen_notChainRegistrationSender() public {
         address bridgehubOwner = makeAddr("bridgehubOwner");
+        vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(bridgehubOwner));
         vm.prank(bridgehubOwner);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, bridgehubOwner));
         messageRoot.enableInterop(CHAIN_ID, true);
