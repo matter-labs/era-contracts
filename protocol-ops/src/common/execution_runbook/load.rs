@@ -20,7 +20,7 @@ const NETWORKS: [(u64, &str, &str); 2] = [
 
 /// Directory of the Safe-bundle sim inputs under `output/<env>/`; a manifest inside it
 /// puts the runbook next to the directory, among the env's other outputs.
-const SIM_INPUTS_DIR: &str = "sim-inputs";
+pub const SIM_INPUTS_DIR: &str = "sim-inputs";
 const MANIFEST_FILE: &str = "manifest.json";
 
 /// What the caller knows beyond the list itself.
@@ -143,6 +143,22 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
         facts: None,
         notes: options.notes.clone(),
     })
+}
+
+/// The txs `load` reads from `input` when it is a list that names every sender: an
+/// emergency-upgrade-board JSON or a transaction-simulator array.
+pub fn load_txs(input: &Path) -> anyhow::Result<Vec<RunbookTx>> {
+    let raw = fs::read_to_string(input).with_context(|| format!("read {}", input.display()))?;
+    let json: Value =
+        serde_json::from_str(&raw).with_context(|| format!("parse {} as JSON", input.display()))?;
+    let loaded = match detect(&json).with_context(|| input.display().to_string())? {
+        InputFormat::EmergencyBoard => load_emergency_board(json)?,
+        InputFormat::Simulator => load_simulator(json, &[])?,
+        InputFormat::SafeManifest => {
+            anyhow::bail!("{} is a Safe-bundle manifest", input.display())
+        }
+    };
+    Ok(loaded.txs)
 }
 
 /// What a format loader extracts.

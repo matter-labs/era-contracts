@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use alloy::primitives::{address, keccak256, Address, Bytes, FixedBytes, U256};
 use alloy::sol_types::SolCall;
 
+use super::check::{deadline_timers, replayed_after_part, wait_at_least};
 use super::load::relative_link;
 use super::*;
 use crate::common::calldata::{self as decode, protocol_version};
@@ -21,6 +22,7 @@ alloy::sol! {
     function execute(Operation _operation);
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
+    function checkDeadline();
 }
 
 /// The v0.33.0 stage upgrade: the committed emergency proposal and its runbook.
@@ -41,6 +43,7 @@ const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333"
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
 const ASSERTER: Address = address!("6666666666666666666666666666666666666666");
+const TIMER: Address = address!("7777777777777777777777777777777777777777");
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -532,6 +535,133 @@ fn rendering_is_deterministic() {
     assert_eq!(first, second);
 }
 
+/// The other signers' bundles, then a stage replayed after them: two parts of one page, each
+/// numbered from tx 1, with its sender sections a level down.
+fn two_part_page(dir: &Path) -> (Vec<Runbook>, String) {
+    let bundles = multi_sender_fixture(dir);
+    let out = default_runbook_path(&bundles).unwrap();
+    let mut first = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    first.title = "Other signers".to_string();
+    let mut second = first.clone();
+    second.title = "Stages".to_string();
+    second.txs.truncate(2);
+    second.txs[1].time_increase = Some(1200);
+    let parts = vec![first, second];
+    let page = render_parts("Upgrade", &parts);
+    (parts, page)
+}
+
+#[test]
+fn parts_share_one_page_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parts, page) = two_part_page(dir.path());
+    assert!(page.starts_with(
+        "# Upgrade\n\nSend the 2 parts in order: each part runs on the state the parts before it leave.\n\n## Part 1: Other signers\n\n"
+    ));
+    let (first, second) = page.split_once("\n## Part 2: Stages\n").unwrap();
+    assert_round_trips(&parts[0], first);
+    assert_round_trips(&parts[1], second);
+
+    let a = OWNER_A.to_checksum(None);
+    assert!(first.contains(&format!("\n### Txs 1 to 2: send from `{a}`\n")));
+    assert!(first.contains(&format!("\n### Tx 5: send from `{a}`\n")));
+    assert!(!page.contains("\n## Tx"));
+    assert!(!first.contains("advances time"));
+    assert!(second.contains("- **Before tx 2:** a replay advances time by 1200 s here"));
+}
+
+#[test]
+fn each_part_says_what_was_replayed_before_it() {
+    assert_eq!(replayed_after_part(None, 0), None);
+    assert_eq!(replayed_after_part(None, 1).as_deref(), Some("part 1"));
+    assert_eq!(
+        replayed_after_part(None, 2).as_deref(),
+        Some("parts 1 to 2")
+    );
+    assert_eq!(
+        replayed_after_part(Some("the deploy bundle"), 0).as_deref(),
+        Some("the deploy bundle")
+    );
+    assert_eq!(
+        replayed_after_part(Some("the deploy bundle"), 1).as_deref(),
+        Some("the deploy bundle and part 1")
+    );
+    assert_eq!(
+        replayed_after_part(Some("the deploy bundle"), 3).as_deref(),
+        Some("the deploy bundle and parts 1 to 3")
+    );
+}
+
+/// Only a tx that runs a wrapped `checkDeadline()` waits: not the schedule of the same
+/// operation, not an operation without one, not a bare call.
+#[test]
+fn only_executed_deadline_checks_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    let check_deadline = checkDeadlineCall {}.abi_encode();
+    let mut gated = operation();
+    gated.calls.push(Call {
+        target: TIMER,
+        value: U256::ZERO,
+        data: check_deadline.clone().into(),
+    });
+    let schedule = scheduleTransparentCall {
+        _operation: gated.clone(),
+        _delay: U256::ZERO,
+    }
+    .abi_encode();
+    let execute_gated = executeCall { _operation: gated }.abi_encode();
+    let execute_plain = executeCall {
+        _operation: operation(),
+    }
+    .abi_encode();
+    write(
+        &bundles.join("01_a.safe.json"),
+        &safe_file(&[
+            (GOVERNANCE, U256::ZERO, schedule),
+            (GOVERNANCE, U256::ZERO, execute_gated),
+            (GOVERNANCE, U256::ZERO, execute_plain),
+            (TIMER, U256::ZERO, check_deadline),
+        ]),
+    );
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": "01_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": [] },
+            ],
+        })
+        .to_string(),
+    );
+    let out = default_runbook_path(&bundles).unwrap();
+    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    assert_eq!(deadline_timers(&runbook), vec![(1, TIMER)]);
+}
+
+/// A deadline's wait never shortens a longer one the tx already has: its operation's delay.
+#[test]
+fn a_deadline_wait_keeps_a_longer_one() {
+    let tx = |time_increase| RunbookTx {
+        label: String::new(),
+        from: OWNER_A,
+        to: GOVERNANCE,
+        value: U256::ZERO,
+        data: Bytes::new(),
+        safe_file: None,
+        time_increase,
+    };
+    let mut txs = vec![
+        tx(None),
+        tx(None),
+        tx(Some(60)),
+        tx(Some(259_200)),
+        tx(None),
+    ];
+    wait_at_least(&mut txs, &[(0, 0), (1, 1200), (2, 1200), (3, 1200)]);
+    let waits: Vec<_> = txs.iter().map(|tx| tx.time_increase).collect();
+    assert_eq!(waits, [None, Some(1200), Some(1200), Some(259_200), None]);
+}
+
 // ─── transaction-simulator JSON ──────────────────────────────────────────────────
 
 #[test]
@@ -574,7 +704,7 @@ fn simulator_lists_keep_their_descriptions_and_drop_excluded_tags() {
     assert_round_trips(&runbook, &markdown);
     assert!(markdown.contains("| approve it |"));
     assert!(markdown.contains("`acceptOwnership()`"));
-    assert!(markdown.contains("- **Before tx 2:** the simulator advances time by 60 s here"));
+    assert!(markdown.contains("- **Before tx 2:** a replay advances time by 60 s here"));
 }
 
 // ─── errors ──────────────────────────────────────────────────────────────────────
@@ -795,6 +925,7 @@ fn rendered_pages_are_prettier_stable() {
         &load(&bundles, &out, &LoadOptions::default()).unwrap(),
     )];
     pages.extend(v33_stage_runbook().map(|runbook| render(&runbook)));
+    pages.push(two_part_page(dir.path()).1);
     let mut files = Vec::new();
     for (i, page) in pages.iter().enumerate() {
         let path = dir.path().join(format!("page-{i}.md"));

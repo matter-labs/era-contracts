@@ -106,6 +106,7 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
             Some(block) => block,
             None => get_provider(&rpc_url)?.get_block_number().await?,
         };
+        execution_runbook::set_deadline_waits(&rpc_url, &mut runbook).await?;
         logger::step(format!(
             "Replaying {} tx(s) on a fork at block {fork_block}",
             runbook.txs.len()
