@@ -9,9 +9,9 @@
         "internalType": "address"
       },
       {
-        "name": "_expectedChanges",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
+        "name": "_expectedChangesHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [],
@@ -42,9 +42,9 @@
     ],
     "outputs": [
       {
-        "name": "changesHash",
-        "type": "bytes32",
-        "internalType": "bytes32"
+        "name": "changes",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       },
       {
         "name": "timestamp",
