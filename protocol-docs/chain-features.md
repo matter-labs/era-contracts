@@ -34,6 +34,7 @@ owner before v36, so its authority does not move.
 | Second proof system waiver | `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` | owner          | no         | the sender      |
 | Validium                   | `VALIDIUM_FEATURE`                           | owner or admin | no         | the sender      |
 | Transaction filtering      | `TRANSACTION_FILTERING_FEATURE`              | owner or admin | no         | the sender      |
+| Unbundling                 | `UNBUNDLING_FEATURE`                         | owner or admin | yes        | the sender      |
 
 - **Interop.** The sender calls `L1MessageRoot.enableInterop`, which only the sender can call; the message root runs
   the remaining checks and keeps the flag. Interop can't be disabled (`InteropCannotBeDisabled`). See
@@ -49,6 +50,8 @@ owner before v36, so its authority does not move.
   `DeployPrividiumTransactionFilterer` enables it through the Bridgehub admin (`AdminFunctions.enableTransactionFiltering`)
   before setting the filterer, so it needs that admin's key too unless the feature is already on;
   `AdminFunctions.setTransactionFilterer` needs it enabled first.
+- **Unbundling.** Lets the chain's `L2InteropHandler` unbundle the bundles it receives, which it checks through
+  `L2Bridgehub.isChainFeatureEnabled` ([Unbundling](./interop.md#unbundling-unbundlebundle)). L1 never unbundles.
 
 On a CTM from before chain features (`ProtocolVersionFeatures.CHAIN_FEATURES`), `RegisterZKChain` and
 `enableTransactionFiltering` skip the feature: the sender has no features there, and the chain doesn't check them.
@@ -63,14 +66,14 @@ The service transaction would fail on a chain whose L2 doesn't have the setter y
 `ChainFeaturesNotSupported` while the chain reports an older protocol version than
 `CHAIN_FEATURES_MIN_PROTOCOL_VERSION`. A chain that reports it has already run the upgrade transaction on L2.
 
-No production feature is sent to L2 yet.
-
 ## Upgrading an ecosystem to v36
 
 The v36 core upgrade swaps `ChainRegistrationSender` through its inventory row, and the `L1MessageRoot` the same way.
 From then on `enableInterop` only takes the sender's call. A chain enabled before the upgrade stays enabled with
 nothing migrated, since the message root still stores the flag. No other feature is enabled by the upgrade: a chain
 that already uses validium DA or a transaction filterer keeps it, and needs the feature only to set one again.
+Unbundling, which chains had before v36 without a feature, is off once a chain upgrades, and `L1InteropHandler` stops
+unbundling with the upgrade ([known issues](#known-issues)).
 
 ## Adding a feature
 
@@ -94,5 +97,12 @@ such as becoming a permanent rollup or requiring its second proof system, need n
   it: a chain keeps the DA pair, pubdata content or filterer it already set.
 - **Waiver unset before v36.** The waiver is unset for chains enabled before v36, including those whose second-proof
   checks were skipped, so it is no record of them.
+- **Disabling Unbundling holds unbundled bundles.** The calls left in a bundle that was unbundled in part wait until
+  Unbundling is enabled again: `executeAtomicBundle` rejects an `Unbundled` bundle (`BundleAlreadyProcessed`). This
+  includes a bundle unbundled in part before v36, when every chain could unbundle. On L1, which never unbundles from
+  v36, such a withdrawal is held for good. A bundle that was only verified can still be executed in full.
+- **A failing call holds its bundle.** While Unbundling is off a bundle executes only in full, and a finalized flow
+  cannot be refunded, so a call that always reverts holds every other call of its bundle, value included, until
+  Unbundling is enabled for the chain.
 - **Filtered L2 updates.** A chain with ZKsync OS L1 transaction filtering on can filter the service transaction that
   sends a feature to its L2, so L2 keeps the old value. Sending again retries; it does not force the update.

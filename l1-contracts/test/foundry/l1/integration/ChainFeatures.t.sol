@@ -2,13 +2,14 @@
 pragma solidity 0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
-import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
-import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
-import {TRANSACTION_FILTERING_FEATURE, VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {
+    TRANSACTION_FILTERING_FEATURE,
+    UNBUNDLING_FEATURE,
+    VALIDIUM_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
-import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
@@ -25,13 +26,9 @@ import {DeployPrividiumTransactionFilterer} from "deploy-scripts/DeployPrividium
 import {ProtocolVersionFeatures} from "deploy-scripts/utils/ProtocolVersionFeatures.sol";
 
 import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
-import {
-    ChainRegistrationSenderWithTestFeatures,
-    L2_TEST_FEATURE
-} from "test/foundry/mocks/ChainRegistrationSenderWithTestFeatures.sol";
 
-/// @notice The chain features of a deployed ecosystem's `ChainRegistrationSender`, and a feature that is sent to L2
-/// end to end. Enabling interop is in `EnableInterop.t.sol`. See {protocol-docs/chain-features.md}.
+/// @notice The chain features of a deployed ecosystem's `ChainRegistrationSender`, including Unbundling, which is sent
+/// to L2. Enabling interop is in `EnableInterop.t.sol`. See {protocol-docs/chain-features.md}.
 contract ChainFeaturesTests is InteropGatingDeployer {
     /// @dev Not one the shared deployer picks, so the run leaves the committed config of chain 11 alone.
     uint256 internal constant VALIDIUM_CHAIN_ID = 20;
@@ -49,37 +46,36 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         sender = addresses.chainRegistrationSender;
     }
 
-    /// @notice Enabling a feature that is sent to L2 queues a service transaction setting it on the chain's own L2
-    /// Bridgehub, and on no other chain; disabling it sends the new value the same way.
-    function test_l2Feature_sentToOwnChain() public {
-        _addTestFeatures();
+    /// @notice Enabling Unbundling queues a service transaction setting it on the chain's own L2 Bridgehub, and on no
+    /// other chain; disabling it sends the new value the same way.
+    function test_unbundling_sentToOwnChain() public {
         address bridgehubAdmin = addresses.bridgehub.admin();
         uint256 peerPriorityTxs = IGetters(getZKChainAddress(peerChainId)).getTotalPriorityTxs();
 
         vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(chainId, L2_TEST_FEATURE, true);
+        emit IChainRegistrationSender.ChainFeatureSet(chainId, UNBUNDLING_FEATURE, true);
         vm.recordLogs();
         vm.prank(bridgehubAdmin);
-        sender.setChainFeatureEnabled(chainId, L2_TEST_FEATURE, true);
+        sender.setChainFeatureEnabled(chainId, UNBUNDLING_FEATURE, true);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        assertTrue(sender.isChainFeatureEnabled(chainId, L2_TEST_FEATURE));
-        assertFalse(sender.isChainFeatureEnabled(peerChainId, L2_TEST_FEATURE));
+        assertTrue(sender.isChainFeatureEnabled(chainId, UNBUNDLING_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(peerChainId, UNBUNDLING_FEATURE));
         assertEq(
             _priorityTxCalldata(logs, chainId),
-            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (L2_TEST_FEATURE, true))
+            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (UNBUNDLING_FEATURE, true))
         );
         assertEq(IGetters(getZKChainAddress(peerChainId)).getTotalPriorityTxs(), peerPriorityTxs);
 
         vm.recordLogs();
         vm.prank(governance);
-        sender.setChainFeatureEnabled(chainId, L2_TEST_FEATURE, false);
+        sender.setChainFeatureEnabled(chainId, UNBUNDLING_FEATURE, false);
         logs = vm.getRecordedLogs();
 
-        assertFalse(sender.isChainFeatureEnabled(chainId, L2_TEST_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(chainId, UNBUNDLING_FEATURE));
         assertEq(
             _priorityTxCalldata(logs, chainId),
-            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (L2_TEST_FEATURE, false))
+            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (UNBUNDLING_FEATURE, false))
         );
     }
 
@@ -194,16 +190,6 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         calls[0] = IChainAdminOwnable.Call({target: _chain, value: 0, data: abi.encodeCall(IAdmin.acceptAdmin, ())});
         vm.prank(chainAdmin.owner());
         chainAdmin.multicall(calls, true);
-    }
-
-    /// @dev Upgrades the sender to one that also knows the test feature, as an upgrade that ships a feature would.
-    function _addTestFeatures() internal {
-        address implementation = address(
-            new ChainRegistrationSenderWithTestFeatures(IBridgehubBase(address(addresses.bridgehub)))
-        );
-        ProxyAdmin proxyAdmin = ProxyAdmin(ecosystemAddresses.shared.transparentProxyAdmin);
-        vm.prank(proxyAdmin.owner());
-        proxyAdmin.upgrade(ITransparentUpgradeableProxy(address(sender)), implementation);
     }
 
     // add this to be excluded from coverage report

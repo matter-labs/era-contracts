@@ -14,6 +14,7 @@ import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
     TRANSACTION_FILTERING_FEATURE,
+    UNBUNDLING_FEATURE,
     VALIDIUM_FEATURE
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
@@ -32,15 +33,9 @@ import {
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
-import {
-    ChainRegistrationSenderWithTestFeatures,
-    L2_TEST_FEATURE
-} from "test/foundry/mocks/ChainRegistrationSenderWithTestFeatures.sol";
-
 /// @notice The chain features of `ChainRegistrationSender` alone. The Bridgehub, the message root and the chain are
 /// mocked to isolate the feature rules; the end-to-end flows with real contracts are in the integration tests
-/// `EnableInterop.t.sol` and `ChainFeatures.t.sol`. No production feature is sent to L2, so that path runs on the test
-/// feature of `ChainRegistrationSenderWithTestFeatures`. See {protocol-docs/chain-features.md}.
+/// `EnableInterop.t.sol` and `ChainFeatures.t.sol`. See {protocol-docs/chain-features.md}.
 contract ChainRegistrationSenderFeaturesUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant OTHER_CHAIN_ID = 272;
@@ -62,7 +57,7 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         sender = ChainRegistrationSender(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new ChainRegistrationSenderWithTestFeatures(IBridgehubBase(bridgehub))),
+                    address(new ChainRegistrationSender(IBridgehubBase(bridgehub))),
                     makeAddr("proxyAdmin"),
                     abi.encodeCall(ChainRegistrationSender.initialize, (makeAddr("senderOwner")))
                 )
@@ -229,34 +224,34 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
-                            Sent to L2
+                        Unbundling (sent to L2)
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice A feature that is not governance-only can be set by the Bridgehub owner and admin, and one that is
-    /// sent to L2 goes to the chain's L2 Bridgehub on every change.
+    /// @notice The Bridgehub owner or admin sets Unbundling per chain, and every change goes to the chain's L2
+    /// Bridgehub.
     function test_l2Feature_byOwnerOrBridgehubAdmin() public {
         _expectL2Send(true, 1);
         vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, L2_TEST_FEATURE, true);
+        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, UNBUNDLING_FEATURE, true);
         vm.prank(ecosystemAdmin);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
-        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE));
-        assertFalse(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, L2_TEST_FEATURE));
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, true);
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(OTHER_CHAIN_ID, UNBUNDLING_FEATURE));
 
         _expectL2Send(false, 1);
         vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, L2_TEST_FEATURE, false);
+        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, UNBUNDLING_FEATURE, false);
         vm.prank(governance);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, false);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE));
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, false);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE));
     }
 
     /// @notice Setting the same value again sends it again, which is how a failed L2 transaction is retried.
     function test_l2Feature_resends() public {
         _expectL2Send(true, 2);
         vm.startPrank(governance);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, true);
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, true);
         vm.stopPrank();
     }
 
@@ -269,8 +264,8 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         );
         vm.expectRevert("not supported");
         vm.prank(governance);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE));
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE));
     }
 
     /// @notice A chain whose L2 Bridgehub doesn't have the setter yet can't get a feature that is sent to L2: the
@@ -280,8 +275,8 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         _mockProtocolVersion(oldVersion);
         vm.expectRevert(abi.encodeWithSelector(ChainFeaturesNotSupported.selector, CHAIN_ID, oldVersion));
         vm.prank(governance);
-        sender.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE));
+        sender.setChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, UNBUNDLING_FEATURE));
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -316,28 +311,12 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
                 _feature != INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE &&
                 _feature != VALIDIUM_FEATURE &&
                 _feature != TRANSACTION_FILTERING_FEATURE &&
-                _feature != L2_TEST_FEATURE
+                _feature != UNBUNDLING_FEATURE
         );
         vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, _feature));
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, _feature, _enabled);
         assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, _feature));
-    }
-
-    /// @notice The production sender knows only the production features.
-    function test_productionSender_knowsOnlyProductionFeatures() public {
-        ChainRegistrationSender production = new ChainRegistrationSender(IBridgehubBase(bridgehub));
-
-        vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, L2_TEST_FEATURE));
-        vm.prank(governance);
-        production.setChainFeatureEnabled(CHAIN_ID, L2_TEST_FEATURE, true);
-
-        vm.startPrank(governance);
-        production.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        production.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
-        production.setChainFeatureEnabled(CHAIN_ID, VALIDIUM_FEATURE, true);
-        production.setChainFeatureEnabled(CHAIN_ID, TRANSACTION_FILTERING_FEATURE, true);
-        vm.stopPrank();
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -352,13 +331,13 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         vm.mockCall(chain, abi.encodeCall(IGetters.getProtocolVersion, ()), abi.encode(_protocolVersion));
     }
 
-    /// @dev `_count` sends of `L2_TEST_FEATURE` to `CHAIN_ID`'s L2 Bridgehub.
+    /// @dev `_count` sends of `UNBUNDLING_FEATURE` to `CHAIN_ID`'s L2 Bridgehub.
     function _expectL2Send(bool _enabled, uint64 _count) internal {
         vm.expectCall(
             chain,
             abi.encodeCall(
                 IMailbox.requestL2ServiceTransaction,
-                (L2_BRIDGEHUB_ADDR, abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (L2_TEST_FEATURE, _enabled)))
+                (L2_BRIDGEHUB_ADDR, abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (UNBUNDLING_FEATURE, _enabled)))
             ),
             _count
         );

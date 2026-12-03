@@ -2,7 +2,14 @@ import { expect } from "chai";
 import type { providers } from "ethers";
 import { BigNumber, ethers } from "ethers";
 import { DeploymentRunner } from "../../src/deployment-runner";
-import { getInteropChainIds, getL2Chain, createProvider } from "../../src/core/utils";
+import { InteropChainRegistrar } from "../../src/deployers/interop-chain-registrar";
+import {
+  getChainDiamondProxy,
+  getInteropChainIds,
+  getL1RpcUrl,
+  getL2Chain,
+  createProvider,
+} from "../../src/core/utils";
 import { getAbi } from "../../src/core/contracts";
 import {
   getInteropRecipientAddress,
@@ -19,7 +26,9 @@ import {
   FAILING_CALL_CALLDATA,
   FAILING_INTEROP_CALL_REASON,
   L2_ASSET_ROUTER_ADDR,
+  L2_BRIDGEHUB_ADDR,
   L2_INTEROP_HANDLER_ADDR,
+  UNBUNDLING_FEATURE,
 } from "../../src/core/const";
 import { encodeEvmAddress, encodeEvmChainAddress } from "../../src/helpers/erc7930";
 import {
@@ -70,6 +79,9 @@ const ANVIL_INTEROP_PROTOCOL_FEE = BigNumber.from(ANVIL_INTEROP_PROTOCOL_FEE_WEI
  * multiple rounds, and enforced by unbundlerAddress / call-status rules while
  * still delivering successful base-token and ERC20 transfers.
  *
+ * The destination's Unbundling feature starts off and the first two tests turn it on through L1, see
+ * {protocol-docs/chain-features.md#features-sent-to-l2}. Live mode skips them, and the suite when it is off.
+ *
  * Topology: interopChainIds[0] = source, interopChainIds[1] = destination
  */
 describe("09 - Interop Unbundle (failing calls)", function () {
@@ -84,6 +96,8 @@ describe("09 - Interop Unbundle (failing calls)", function () {
   let destChainId: number;
   let sourceProvider: providers.JsonRpcProvider;
   let destProvider: providers.JsonRpcProvider;
+  let destBridgehub: ethers.Contract;
+  let registrar: InteropChainRegistrar;
 
   // Randomized per-test amount ranges
   const BASE_AMOUNT_MIN = ethers.utils.parseUnits("10", "gwei");
@@ -108,7 +122,7 @@ describe("09 - Interop Unbundle (failing calls)", function () {
     return interopFee;
   }
 
-  before(async () => {
+  before(async function () {
     state = runner.loadState();
     if (!state.chains || !state.l1Addresses || !state.chainAddresses || !state.testTokens) {
       throw new Error("Deployment state incomplete. Run setup first.");
@@ -125,6 +139,13 @@ describe("09 - Interop Unbundle (failing calls)", function () {
     const destChain = getL2Chain(state.chains, destChainId);
     sourceProvider = createProvider(sourceChain.rpcUrl);
     destProvider = createProvider(destChain.rpcUrl);
+    destBridgehub = new ethers.Contract(L2_BRIDGEHUB_ADDR, getAbi("L2Bridgehub"), destProvider);
+    registrar = new InteropChainRegistrar(getL1RpcUrl(state), state.l1Addresses);
+
+    if (isLiveInteropMode() && !(await destBridgehub.isChainFeatureEnabled(UNBUNDLING_FEATURE))) {
+      console.warn(`   ⚠️ Unbundling is not enabled for chain ${destChainId}; skipping the unbundle tests`);
+      this.skip();
+    }
 
     if (!isLiveInteropMode()) {
       await setInteropProtocolFee(sourceProvider, ANVIL_INTEROP_PROTOCOL_FEE);
@@ -260,6 +281,48 @@ describe("09 - Interop Unbundle (failing calls)", function () {
     }
     return executeBundle(destProvider, sendResult.bundleData, sourceChainId);
   }
+
+  /** The bundle verified while Unbundling is off, which the next test unbundles once it is on. */
+  let bundleHeldWhileOff: { bundleData: string; bundleHash: string } | undefined;
+
+  it("Cannot unbundle while the destination chain's Unbundling feature is off", async function () {
+    if (isLiveInteropMode()) {
+      this.skip();
+    }
+    expect(await destBridgehub.isChainFeatureEnabled(UNBUNDLING_FEATURE), "Unbundling is off by default").to.be.false;
+
+    const { bundleData, bundleHash } = await sendAndPrepareBundle({ withUnbundlerAddress: true });
+    await verifyBundle(destProvider, bundleData, sourceChainId);
+
+    const callStatuses = [CallStatus.Executed, CallStatus.Cancelled, CallStatus.Executed];
+    await expectRevert(
+      () => simulateUnbundleBundle(destProvider, bundleData, callStatuses, getInteropUnbundlerPrivateKey()),
+      "unbundle while Unbundling is off",
+      customError("L2InteropHandler", "ChainFeatureNotEnabled(bytes32)", [UNBUNDLING_FEATURE]),
+      destProvider
+    );
+    expect(await getBundleStatus(destProvider, bundleHash), "bundle stays verified").to.equal(BundleStatus.Verified);
+    bundleHeldWhileOff = { bundleData, bundleHash };
+  });
+
+  it("Can unbundle once L1 enables Unbundling for the destination chain", async function () {
+    if (isLiveInteropMode()) {
+      this.skip();
+    }
+    await registrar.setL2ChainFeatureEnabled(
+      destChainId,
+      UNBUNDLING_FEATURE,
+      true,
+      getChainDiamondProxy(state.chainAddresses!, destChainId),
+      destProvider
+    );
+
+    const { bundleData, bundleHash } = bundleHeldWhileOff!;
+    const callStatuses = [CallStatus.Executed, CallStatus.Cancelled, CallStatus.Executed];
+    await unbundleBundle(destProvider, bundleData, callStatuses, getInteropUnbundlerPrivateKey());
+    expect(await getBundleStatus(destProvider, bundleHash), "bundle status").to.equal(BundleStatus.Unbundled);
+    await expectCallStatuses(destProvider, bundleHash, callStatuses, "unbundled once enabled");
+  });
 
   it("Cannot unbundle a non-verified bundle", async () => {
     const { bundleData, bundleHash } = await sendAndPrepareBundle({ withUnbundlerAddress: true });

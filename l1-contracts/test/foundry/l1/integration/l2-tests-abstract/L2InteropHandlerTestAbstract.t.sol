@@ -33,10 +33,16 @@ import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {AssetRouterBase} from "contracts/bridge/asset-router/AssetRouterBase.sol";
 
 import {InteropCenter} from "contracts/interop/InteropCenter.sol";
-import {CallStatus} from "contracts/common/Messaging.sol";
+import {BundleStatus, CallStatus} from "contracts/common/Messaging.sol";
 import {IInteropHandlerBase} from "contracts/interop/interop-handler/IInteropHandlerBase.sol";
 
-import {WrongDestinationBaseTokenAssetId, WrongDestinationChainId} from "contracts/interop/InteropErrors.sol";
+import {
+    BundleAlreadyProcessed,
+    WrongDestinationBaseTokenAssetId,
+    WrongDestinationChainId
+} from "contracts/interop/InteropErrors.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {UNBUNDLING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 
 import {AtomicFinalityProof} from "contracts/atomic-interop/IAtomicInterop.sol";
@@ -243,6 +249,7 @@ abstract contract L2InteropHandlerTestAbstract is Test, SharedL2ContractDeployer
         );
         bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
         L2InteropHandler(L2_INTEROP_HANDLER_ADDR).verifyAtomicBundle(bundle, finality);
+        _setUnbundlingEnabled(true);
         CallStatus[] memory callStatuses1 = new CallStatus[](3);
         callStatuses1[0] = CallStatus.Unprocessed;
         callStatuses1[1] = CallStatus.Cancelled;
@@ -304,6 +311,93 @@ abstract contract L2InteropHandlerTestAbstract is Test, SharedL2ContractDeployer
             uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).bundleStatus(bundleHash)),
             3,
             "BundleStatus should be Unbundled"
+        );
+    }
+
+    /// @notice With Unbundling off, its default, a verified bundle can't be unbundled; it stays `Verified` and can
+    /// still be executed as a whole. See {protocol-docs/interop.md#unbundling-unbundlebundle}.
+    function test_unbundleBundle_revertWhen_unbundlingDisabled() public {
+        InteropBundle memory interopBundle = getInteropBundle(3);
+        bytes memory bundle = abi.encode(interopBundle);
+        AtomicFinalityProof memory finality;
+        _mockRequireFlowFinalized();
+        bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).verifyAtomicBundle(bundle, finality);
+        assertFalse(l2Bridgehub.isChainFeatureEnabled(UNBUNDLING_FEATURE), "Unbundling should be off by default");
+
+        CallStatus[] memory callStatuses = new CallStatus[](3);
+        callStatuses[0] = CallStatus.Executed;
+        callStatuses[1] = CallStatus.Cancelled;
+        vm.prank(UNBUNDLER_ADDRESS);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, UNBUNDLING_FEATURE));
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).unbundleBundle(bundle, callStatuses);
+        assertEq(
+            uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).bundleStatus(bundleHash)),
+            uint256(BundleStatus.Verified),
+            "bundle should stay Verified"
+        );
+
+        vm.prank(EXECUTION_ADDRESS);
+        L2_INTEROP_HANDLER.executeAtomicBundle(bundle, finality);
+        assertEq(
+            uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).bundleStatus(bundleHash)),
+            uint256(BundleStatus.FullyExecuted),
+            "bundle should execute as a whole"
+        );
+        for (uint256 i = 0; i < interopBundle.calls.length; ++i) {
+            assertEq(
+                uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).callStatus(bundleHash, i)),
+                uint256(CallStatus.Executed),
+                "every call should be Executed"
+            );
+        }
+    }
+
+    /// @notice Turning Unbundling off stops a bundle that is already `Unbundled`: its unprocessed calls can be
+    /// processed neither by unbundling nor by execution until Unbundling is turned on again. See
+    /// {protocol-docs/chain-features.md#known-issues}.
+    function test_unbundleBundle_revertWhen_unbundlingDisabledMidway() public {
+        InteropBundle memory interopBundle = getInteropBundle(3);
+        bytes memory bundle = abi.encode(interopBundle);
+        AtomicFinalityProof memory finality;
+        _mockRequireFlowFinalized();
+        bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).verifyAtomicBundle(bundle, finality);
+
+        _setUnbundlingEnabled(true);
+        CallStatus[] memory executeLast = new CallStatus[](3);
+        executeLast[2] = CallStatus.Executed;
+        vm.prank(UNBUNDLER_ADDRESS);
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).unbundleBundle(bundle, executeLast);
+
+        _setUnbundlingEnabled(false);
+        CallStatus[] memory processRest = new CallStatus[](3);
+        processRest[0] = CallStatus.Executed;
+        processRest[1] = CallStatus.Cancelled;
+        vm.prank(UNBUNDLER_ADDRESS);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, UNBUNDLING_FEATURE));
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).unbundleBundle(bundle, processRest);
+        vm.prank(EXECUTION_ADDRESS);
+        vm.expectRevert(abi.encodeWithSelector(BundleAlreadyProcessed.selector, bundleHash));
+        L2_INTEROP_HANDLER.executeAtomicBundle(bundle, finality);
+        assertEq(
+            uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).callStatus(bundleHash, 0)),
+            uint256(CallStatus.Unprocessed),
+            "call 0 should stay Unprocessed"
+        );
+
+        _setUnbundlingEnabled(true);
+        vm.prank(UNBUNDLER_ADDRESS);
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).unbundleBundle(bundle, processRest);
+        assertEq(
+            uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).callStatus(bundleHash, 0)),
+            uint256(CallStatus.Executed),
+            "call 0 should be Executed"
+        );
+        assertEq(
+            uint256(L2InteropHandler(L2_INTEROP_HANDLER_ADDR).callStatus(bundleHash, 1)),
+            uint256(CallStatus.Cancelled),
+            "call 1 should be Cancelled"
         );
     }
 

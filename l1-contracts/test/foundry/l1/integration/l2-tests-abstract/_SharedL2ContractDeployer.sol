@@ -28,6 +28,7 @@ import {IAtomicFlowManager} from "contracts/atomic-interop/IAtomicFlowManager.so
 
 import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
+import {UNBUNDLING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {BridgehubMintCTMAssetData, IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 
 import {IL2AssetRouter} from "../../../../../contracts/bridge/asset-router/IL2AssetRouter.sol";
@@ -225,6 +226,13 @@ abstract contract SharedL2ContractDeployer is UtilsCallMockerTest, DeployIntegra
             abi.encodeWithSelector(IERC7786Recipient.receiveMessage.selector),
             abi.encode(IERC7786Recipient.receiveMessage.selector)
         );
+    }
+
+    /// @dev Delivers the service transaction that `ChainRegistrationSender` sends when Unbundling is set for this
+    /// chain, as in `ChainFeatures.t.sol`.
+    function _setUnbundlingEnabled(bool _enabled) internal {
+        vm.prank(SERVICE_TRANSACTION_SENDER);
+        l2Bridgehub.setChainFeatureEnabled(UNBUNDLING_FEATURE, _enabled);
     }
 
     function getExampleChainCommitment() internal {

@@ -13,7 +13,8 @@ Interop is opt-in at two levels:
 | L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction))                 | any                                                                                                        |
 
 Enabling a chain is one of the ecosystem's per-chain switches, which all go through `ChainRegistrationSender`
-([Chain features](./chain-features.md)).
+([Chain features](./chain-features.md)). Unbundling is another, off by default: a chain unbundles the bundles it
+receives only while it is on ([Unbundling](./interop.md#unbundling-unbundlebundle)).
 
 ## Safety argument
 

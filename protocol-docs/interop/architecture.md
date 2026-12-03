@@ -43,7 +43,8 @@ transaction. Three concepts remain, with different wire and execution rules:
    not deploy an aliased or shadow account.
 3. **Bundle.** `InteropBundle` groups calls for one destination and commits to source/destination chain
    IDs, destination base-token asset ID, sender-scoped salt, and permissions. Full execution is
-   transaction-atomic. Verification followed by unbundling permits per-call execution/cancellation.
+   transaction-atomic. Verification followed by unbundling, where a chain allows it, permits per-call
+   execution/cancellation.
 
 The fourth historical level—`InteropTrigger` plus a special account transaction—was removed. Relayers
 submit proofs directly to the appropriate handler. The reserved `InteropCall.shadowAccount` field is
@@ -169,8 +170,9 @@ Another submitter may retry with sufficient gas while the bundle remains executa
 
 ### Verification, unbundling, and cancellation
 
-Verification proves the route-specific commitment and records `Verified` without moving funds. An
-authorized unbundler may then provide one desired status per call:
+Verification proves the route-specific commitment and records `Verified` without moving funds. Where
+the destination allows unbundling ({protocol-docs/interop.md#unbundling-unbundlebundle}), an authorized
+unbundler may then provide one desired status per call:
 
 - `Executed` runs an unprocessed call;
 - `Cancelled` permanently skips a call that has not executed;
@@ -188,8 +190,7 @@ destination handler directly can send another atomic bundle targeting the handle
 `receiveMessage` with an encoded execute/verify/unbundle request. The handler authenticates the
 wrapped cross-chain sender before self-dispatch.
 
-The current restricted L2 -> L1 route cannot carry an arbitrary rescue call. A withdrawal sender that
-needs L1 unbundling must set an explicit L1 or wildcard `unbundlerAddress` when sending.
+The current restricted L2 -> L1 route cannot carry an arbitrary rescue call, and L1 never unbundles.
 
 ## Fees
 

@@ -33,7 +33,7 @@ interface IL2InteropHandler is IInteropHandlerBase {
     /// @param _finality The flow definition (`flowId`, legs, deadline) + one IMT inclusion proof per commitment.
     function executeAtomicBundle(bytes memory _bundle, AtomicFinalityProof calldata _finality) external;
 
-    /// @notice Verifies receipt of an atomic bundle without executing its calls (enables verify->unbundle).
+    /// @notice Verifies receipt of an atomic bundle without executing its calls, to execute or unbundle it later.
     /// @dev Named distinctly from {L1InteropHandler.verifyBundle} (which takes a `MessageInclusionProof`),
     /// matching {executeAtomicBundle}.
     /// @param _bundle ABI-encoded InteropBundle to verify.

@@ -39,6 +39,8 @@ import {
     WrongSourceChainId
 } from "contracts/interop/InteropErrors.sol";
 import {InteropWithdrawalNonZeroValue} from "contracts/bridge/L1BridgeContractErrors.sol";
+import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {UNBUNDLING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 
 /// @notice Minimal `MessageRoot` stub whose inclusion proof always succeeds, so the handler's `executeBundle`
 /// flow can be exercised without a real settlement-layer proof. Isolated on purpose: the proof machinery is
@@ -165,6 +167,46 @@ contract L1InteropHandlerTest is Test {
 
         vm.expectRevert("Pausable: paused");
         handler.unbundleBundle(hex"", new CallStatus[](0));
+    }
+
+    /// @notice Unbundling is off on L1, even for the bundle's own unbundler: a verified bundle stays `Verified` and
+    /// can only be executed in full. See {protocol-docs/interop.md#unbundling-unbundlebundle}.
+    function test_UnbundleBundle_RevertWhen_UnbundlingDisabled() public {
+        address unbundler = makeAddr("unbundler");
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundleWithUnbundler(unbundler);
+        bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
+        handler.verifyBundle(bundle, proof);
+
+        CallStatus[] memory callStatuses = new CallStatus[](1);
+        callStatuses[0] = CallStatus.Executed;
+        vm.prank(unbundler);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, UNBUNDLING_FEATURE));
+        handler.unbundleBundle(bundle, callStatuses);
+        assertTrue(handler.bundleStatus(bundleHash) == BundleStatus.Verified, "bundle should stay Verified");
+        assertEq(recipient.callCount(), 0, "recipient should not be called");
+
+        handler.executeBundle(bundle, proof);
+        assertTrue(handler.bundleStatus(bundleHash) == BundleStatus.FullyExecuted, "bundle should execute in full");
+        assertEq(recipient.callCount(), 1, "recipient should be called exactly once");
+    }
+
+    /// @notice The unbundle branch of `receiveMessage` is off on L1 as well.
+    function test_ReceiveMessage_UnbundleRevertWhen_UnbundlingDisabled() public {
+        address unbundler = makeAddr("unbundler");
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundleWithUnbundler(unbundler);
+        bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
+        handler.verifyBundle(bundle, proof);
+
+        CallStatus[] memory callStatuses = new CallStatus[](1);
+        callStatuses[0] = CallStatus.Cancelled;
+        vm.prank(address(handler));
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, UNBUNDLING_FEATURE));
+        handler.receiveMessage(
+            bytes32(0),
+            InteroperableAddress.formatEvmV1(block.chainid, unbundler),
+            abi.encodeCall(IInteropHandlerBase.unbundleBundle, (bundle, callStatuses))
+        );
+        assertTrue(handler.bundleStatus(bundleHash) == BundleStatus.Verified, "bundle should stay Verified");
     }
 
     /// @notice `verifyBundle` stays usable while paused: it only records message inclusion and moves no assets,
@@ -388,6 +430,16 @@ contract L1InteropHandlerTest is Test {
     /// @dev L1's expected destination base-token asset ID: the NTV ETH asset ID for this chain.
     function _ethAssetId() internal view returns (bytes32) {
         return DataEncoding.encodeNTVAssetId(block.chainid, ETH_TOKEN_ADDRESS);
+    }
+
+    /// @dev `_buildBundle` to the mock recipient, with `_unbundler` on this chain as the bundle's unbundler.
+    function _buildBundleWithUnbundler(
+        address _unbundler
+    ) internal view returns (bytes memory bundle, MessageInclusionProof memory proof) {
+        (bundle, proof) = _buildBundle(address(recipient), 0, _ethAssetId(), hex"");
+        InteropBundle memory interopBundle = abi.decode(bundle, (InteropBundle));
+        interopBundle.bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, _unbundler);
+        bundle = abi.encode(interopBundle);
     }
 
     /// @dev Builds a single-call `InteropBundle` (ABI-encoded) plus a matching `MessageInclusionProof`. The proof's

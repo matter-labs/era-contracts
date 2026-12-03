@@ -260,6 +260,10 @@ after v35, the restriction's default admin sets it for the new one
 (`setRequiredRoleForCall(chainAddress, 0x03129ad9, role)`); until then only the default admin can
 send the crossing.
 
+**Bundles unbundled in part.** A chain stops unbundling when it crosses into v36: a bundle it had unbundled in
+part waits until the Bridgehub owner or admin enables the chain's Unbundling feature
+([known issues](../../../protocol-docs/chain-features.md#known-issues)).
+
 **Node pre-flight.** A node follows a registry-driven edge as
 [Node integration](../../../protocol-docs/node-upgrade-integration.md) requires; a zksync-os-server
 release without it stops on the chain's first `UpgradeTimestampUpdated` of such an edge. Before any

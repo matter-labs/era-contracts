@@ -220,6 +220,9 @@ export const INTEROP_FEATURE = utils.id("Interop");
 // From ChainFeatures.sol: the id of the validium feature of `ChainRegistrationSender`.
 export const VALIDIUM_FEATURE = utils.id("Validium");
 
+// From ChainFeatures.sol: the id of the unbundling feature of `ChainRegistrationSender`.
+export const UNBUNDLING_FEATURE = utils.id("Unbundling");
+
 // Deposit encoding version of the consent-free registration that `ChainRegistrationSender.bridgehubDeposit`
 // accepted before the interop peer whitelist, see {protocol-docs/interop-gating.md#legacy-registrations}.
 export const LEGACY_CHAIN_REGISTRATION_ENCODING_VERSION = "0x01";

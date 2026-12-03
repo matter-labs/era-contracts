@@ -61,12 +61,12 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
         _transferOwnership(_owner);
     }
 
-    /// @notice Pauses bundle execution/unbundling — i.e. halts L2 -> L1 withdrawal finalization.
+    /// @notice Pauses bundle execution — i.e. halts L2 -> L1 withdrawal finalization.
     function pause() external onlyOwner {
         _pause();
     }
 
-    /// @notice Resumes bundle execution/unbundling.
+    /// @notice Resumes bundle execution.
     function unpause() external onlyOwner {
         _unpause();
     }
@@ -167,6 +167,11 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
     /// @dev Blocks `executeBundle`/`unbundleBundle` while paused, halting withdrawal finalization.
     function _ensureNotPaused() internal view override {
         _requireNotPaused();
+    }
+
+    /// @inheritdoc InteropHandlerBase
+    function _isUnbundlingEnabled() internal pure override returns (bool) {
+        return false;
     }
 
     /// @inheritdoc InteropHandlerBase

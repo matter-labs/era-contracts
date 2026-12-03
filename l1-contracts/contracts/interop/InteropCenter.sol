@@ -522,10 +522,7 @@ contract InteropCenter is
 
         (, bundleAttributes) = parseAttributes(_bundleAttributes, AttributeParsingRestrictions.OnlyBundleAttributes);
 
-        // If the unbundler was not set for a bundle, we set the unbundler to be equal to the original sender, so
-        // that it's still possible to unbundle the bundle. If the original sender is the contract, it'll still be
-        // able to unbundle the bundle either via direct call to `unbundleBundle`, or via `sendMessage` to
-        // `L2InteropHandler`, with specific payload. Refer to `L2InteropHandler` for details.
+        // Same default as in `sendMessage`, see {protocol-docs/interop.md#bundle-attributes-bundleattributes}.
         if (bundleAttributes.unbundlerAddress.length == 0) {
             bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
         }

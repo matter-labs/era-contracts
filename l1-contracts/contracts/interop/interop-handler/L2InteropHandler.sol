@@ -3,11 +3,17 @@
 pragma solidity ^0.8.24;
 
 import {L2_BASE_TOKEN_HOLDER, L2_NATIVE_TOKEN_VAULT} from "../../common/l2-helpers/L2ContractInterfaces.sol";
-import {L2_ATOMIC_FLOW_MANAGER_ADDR, L2_COMPLEX_UPGRADER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
+import {
+    L2_ATOMIC_FLOW_MANAGER_ADDR,
+    L2_BRIDGEHUB_ADDR,
+    L2_COMPLEX_UPGRADER_ADDR
+} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {InteropHandlerBase} from "./InteropHandlerBase.sol";
 import {V31_INTEROP_HANDLER_L1_CHAIN_ID_SLOT} from "../InteropConstants.sol";
 import {IL2InteropHandler} from "./IL2InteropHandler.sol";
 import {IAtomicFlowManager} from "../../atomic-interop/IAtomicFlowManager.sol";
+import {IL2Bridgehub} from "../../core/bridgehub/IL2Bridgehub.sol";
+import {UNBUNDLING_FEATURE} from "../../core/chain-registration/ChainFeatures.sol";
 import {AtomicFinalityProof, AtomicFlowPreimage} from "../../atomic-interop/IAtomicInterop.sol";
 import {BundleStatus, InteropBundle} from "../../common/Messaging.sol";
 import {Unauthorized} from "../../common/L1ContractErrors.sol";
@@ -98,7 +104,7 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
         _markFullyExecutedAndRun(bundleHash, interopBundle);
     }
 
-    /// @notice Verifies receipt of an atomic bundle without executing its calls, enabling the verify->unbundle flow.
+    /// @notice Verifies receipt of an atomic bundle without executing its calls, to execute or unbundle it later.
     /// @param _bundle ABI-encoded InteropBundle to verify.
     /// @param _finality The flow definition + one IMT inclusion proof per commitment.
     function verifyAtomicBundle(bytes memory _bundle, AtomicFinalityProof calldata _finality) public override {
@@ -177,6 +183,11 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
     /// @inheritdoc InteropHandlerBase
     function _getExpectedDestinationBaseTokenAssetId() internal view override returns (bytes32) {
         return L2_NATIVE_TOKEN_VAULT.BASE_TOKEN_ASSET_ID();
+    }
+
+    /// @inheritdoc InteropHandlerBase
+    function _isUnbundlingEnabled() internal view override returns (bool) {
+        return IL2Bridgehub(L2_BRIDGEHUB_ADDR).isChainFeatureEnabled(UNBUNDLING_FEATURE);
     }
 
     /// @notice Allows the contract to receive native ETH from L2_BASE_TOKEN_HOLDER.

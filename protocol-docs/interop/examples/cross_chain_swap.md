@@ -30,7 +30,7 @@ committed legs of the flow on each source chain. Finality and timeout proofs are
 so the same flow cannot become executable and refundable.
 
 This guarantee is about permission, not synchronous execution: a finalized bundle may remain
-unexecuted if nobody submits it, and a verified multi-call bundle may be partially executed or have
-individual calls cancelled through unbundling. Applications requiring all destination-side effects to
+unexecuted if nobody submits it, and where the destination allows unbundling, a verified multi-call bundle
+may be partially executed or have individual calls cancelled. Applications requiring all destination-side effects to
 happen must add their own liveness/incentive mechanism and account for the protocol's best-effort
 recovery limits. See {protocol-docs/atomicity/security.md#guarantees}.

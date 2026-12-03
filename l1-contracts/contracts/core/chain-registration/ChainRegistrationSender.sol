@@ -37,6 +37,7 @@ import {
     INTEROP_FEATURE,
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE,
     TRANSACTION_FILTERING_FEATURE,
+    UNBUNDLING_FEATURE,
     VALIDIUM_FEATURE
 } from "./ChainFeatures.sol";
 
@@ -242,14 +243,16 @@ contract ChainRegistrationSender is
     }
 
     /// @notice Returns the rules of `_feature`, and reverts for a feature this contract does not know.
-    /// @dev Virtual only so that tests can add a feature that is sent to L2: no production feature is yet.
     /// @param _feature The feature id.
-    function _chainFeatureRules(bytes32 _feature) internal pure virtual returns (ChainFeatureRules memory) {
+    function _chainFeatureRules(bytes32 _feature) internal pure returns (ChainFeatureRules memory) {
         if (_feature == INTEROP_FEATURE || _feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
             return ChainFeatureRules({governanceOnly: true, sentToL2: false});
         }
         if (_feature == VALIDIUM_FEATURE || _feature == TRANSACTION_FILTERING_FEATURE) {
             return ChainFeatureRules({governanceOnly: false, sentToL2: false});
+        }
+        if (_feature == UNBUNDLING_FEATURE) {
+            return ChainFeatureRules({governanceOnly: false, sentToL2: true});
         }
         revert UnknownChainFeature(_feature);
     }

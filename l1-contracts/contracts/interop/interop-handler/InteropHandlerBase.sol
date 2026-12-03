@@ -33,6 +33,8 @@ import {
     ShadowAccountNotSupported
 } from "../InteropErrors.sol";
 import {InvalidSelector, NonEmptyMsgValue, PayloadTooShort, Unauthorized} from "../../common/L1ContractErrors.sol";
+import {ChainFeatureNotEnabled} from "../../state-transition/L1StateTransitionErrors.sol";
+import {UNBUNDLING_FEATURE} from "../../core/chain-registration/ChainFeatures.sol";
 
 /// @title InteropHandlerBase
 /// @author Matter Labs
@@ -80,6 +82,10 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     /// bundle was proven and moves no assets.
     function _ensureNotPaused() internal view virtual {}
 
+    /// @notice Whether `unbundleBundle` is enabled on this layer.
+    /// See {protocol-docs/interop.md#unbundling-unbundlebundle}.
+    function _isUnbundlingEnabled() internal view virtual returns (bool);
+
     /// @notice Resolves the recipient a bundle call is dispatched to. Default trusts the caller-selected `_to`;
     /// L1 overrides it to pin every call to the canonical AssetRouter.
     function _interopCallTarget(address _to) internal view virtual returns (address) {
@@ -112,6 +118,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     /// @inheritdoc IInteropHandlerBase
     function unbundleBundle(bytes memory _bundle, CallStatus[] calldata _providedCallStatus) public {
         _ensureNotPaused();
+        require(_isUnbundlingEnabled(), ChainFeatureNotEnabled(UNBUNDLING_FEATURE));
 
         (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus status) = _getBundleData(_bundle);
 

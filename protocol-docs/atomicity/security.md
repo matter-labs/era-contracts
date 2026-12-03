@@ -16,9 +16,9 @@ release. The proof-level soundness/completeness arguments live in
   This is deliberately weaker than "every destination call executes". The atomicity gate governs
   **whether execution is permitted**, not whether it happens: `requireFlowFinalized` proves the flow
   met its finality conditions, but each destination is then driven independently by whoever submits
-  `executeAtomicBundle`, and a bundle that only reached `Verified` can still be partially executed or
-  have individual calls `Cancelled` through `unbundleBundle`
-  ({protocol-docs/interop.md#unbundling-unbundlebundle}). What atomicity rules out is the dangerous
+  `executeAtomicBundle`. Where the destination allows unbundling, which is off by default, a bundle that
+  only reached `Verified` can still be partially executed or have individual calls `Cancelled` through
+  `unbundleBundle` ({protocol-docs/interop.md#unbundling-unbundlebundle}). What atomicity rules out is the dangerous
   asymmetry — a leg being burned on one chain while the flow is refunded on another — not
   under-execution by a passive or adversarial destination caller.
 
@@ -122,25 +122,13 @@ The timeout proof relies on three preconditions, each enforced on chain:
    NOT the case: a leg sent towards, or declared from, a chain that never gained atomic-interop
    support can strand its funds.
 
-2. **The "default" unbundler does not work for L2->L1 bundles.** For L2->L2 interop, a sender who
-   sets no `unbundlerAddress` gets a working default: the attribute is pinned to the source chain id
-   and sender, and the sender can always unbundle by making an L2->L2 interop call through the
-   InteropCenter to the destination `L2InteropHandler`'s `receiveMessage` rescue path. For L2->L1
-   bundles (withdrawals) that escape hatch does not exist: generic L2->L1 interop calls are not
-   supported (only asset-router withdrawals are), so the default unbundler — pinned to the source L2
-   chain id — can neither call `L1InteropHandler.unbundleBundle` directly (wrong chain id) nor reach
-   it via `receiveMessage`. Unbundling on L1 is formally supported (an explicit `unbundlerAddress`
-   with the L1 chain id, or the chain-wildcard form, works), but the default is broken.
-   **Recommendation:** forbid unbundling on L1 entirely until normal L2->L1 interop calls are
-   supported.
-
-3. **A refund receiver that rejects the base token blocks its own claim.** On the timeout path, a
+2. **A refund receiver that rejects the base token blocks its own claim.** On the timeout path, a
    direct value leg's refund pushes native base-token value to the call's `from`. A contract that
    (permanently or temporarily) rejects native-token transfers makes `claimRefund` revert until it
    can accept the transfer; the leg stays `Revertable` the whole time. Hard to fix without a
    pull-based escrow, but a potential footgun for contract senders.
 
-4. **Rotating an asset handler strands in-flight atomic burns.** Timeout recovery
+3. **Rotating an asset handler strands in-flight atomic burns.** Timeout recovery
    (`L2AssetRouter.recoverAtomicCall`) resolves the handler for the burned asset through the mutable
    `assetHandlerAddress` mapping at CLAIM time, while the burn used the handler registered at SEND
    time. If the registration is overwritten between the two (`setAssetHandlerAddress` /
