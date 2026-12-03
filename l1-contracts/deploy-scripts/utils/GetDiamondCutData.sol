@@ -15,6 +15,20 @@ library GetDiamondCutData {
     error NoLogsFound(bytes32 selector);
     error NoMatchingLogEntry();
 
+    /// @dev The fields of the `IChainTypeManager.NewChainCreationParams` event, in order. Its log data is decoded
+    /// into this struct because decoding it as an eight-field tuple runs out of stack once the compiler inlines the
+    /// cut's decoder.
+    struct NewChainCreationParamsData {
+        address genesisUpgrade;
+        bytes32 genesisBatchHash;
+        uint64 genesisIndexRepeatedStorageChanges;
+        bytes32 genesisBatchCommitment;
+        Diamond.DiamondCutData newInitialCut;
+        bytes32 newInitialCutHash;
+        bytes forceDeploymentsData;
+        bytes32 forceDeploymentHash;
+    }
+
     /// @notice Fetches logs from a specific block with a given topic selector.
     function _fetchLogsFromBlock(
         uint256 blockNumber,
@@ -112,7 +126,18 @@ library GetDiamondCutData {
     ) internal returns (bytes memory diamondCutData, bytes memory forceDeploymentsData) {
         ChainTypeManagerBase chainTypeManager = ChainTypeManagerBase(ctm);
         uint256 protocolVersion = chainTypeManager.protocolVersion();
-        uint256 blockWithData = chainTypeManager.newChainCreationParamsBlock(protocolVersion);
+        return
+            _getDiamondCutAndForceDeploymentAtBlock(ctm, chainTypeManager.newChainCreationParamsBlock(protocolVersion));
+    }
+
+    /// @notice Read the chain creation params from the CTM's `NewChainCreationParams` event at `blockWithData`.
+    /// @dev For a CTM whose `newChainCreationParamsBlock` for its current version is unset: it is stamped with the
+    /// version current when `setChainCreationParams` runs, so params set before `setNewVersionUpgrade` land under the
+    /// previous version.
+    function _getDiamondCutAndForceDeploymentAtBlock(
+        address ctm,
+        uint256 blockWithData
+    ) internal returns (bytes memory diamondCutData, bytes memory forceDeploymentsData) {
         Vm.EthGetLogs[] memory logs = _fetchLogsFromBlock(
             blockWithData,
             ctm,
@@ -121,28 +146,20 @@ library GetDiamondCutData {
         if (logs.length == 0) {
             revert NoLogsFound(IChainTypeManager.NewChainCreationParams.selector);
         }
+        return _decodeNewChainCreationParams(logs[0].data);
+    }
 
-        // Decode the event data as a tuple of all event parameters
-        // Event: NewChainCreationParams(address, bytes32, uint64, bytes32, Diamond.DiamondCutData, bytes32, bytes, bytes32)
-        (
-            ,
-            ,
-            ,
-            ,
-            // genesisUpgrade
-            // genesisBatchHash
-            // genesisIndexRepeatedStorageChanges
-            // genesisBatchCommitment
-            Diamond.DiamondCutData memory newInitialCut, // newInitialCutHash
-            ,
-            bytes memory forceDeployments, // forceDeploymentHash
+    /// @notice Read the initial cut (ABI-encoded) and the force deployments from a `NewChainCreationParams` log's data.
+    function _decodeNewChainCreationParams(
+        bytes memory _logData
+    ) internal pure returns (bytes memory diamondCutData, bytes memory forceDeploymentsData) {
+        // The log data is the struct's encoding without the leading offset `abi.decode` expects for a dynamic struct.
+        NewChainCreationParamsData memory params = abi.decode(
+            bytes.concat(abi.encode(uint256(32)), _logData),
+            (NewChainCreationParamsData)
+        );
 
-        ) = abi.decode(
-                logs[0].data,
-                (address, bytes32, uint64, bytes32, Diamond.DiamondCutData, bytes32, bytes, bytes32)
-            );
-
-        diamondCutData = abi.encode(newInitialCut);
-        forceDeploymentsData = forceDeployments;
+        diamondCutData = abi.encode(params.newInitialCut);
+        forceDeploymentsData = params.forceDeploymentsData;
     }
 }

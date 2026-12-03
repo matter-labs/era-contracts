@@ -93,7 +93,9 @@ contract EmergencyUpgradeCalldataTest is Test {
     uint256 constant COUNCIL_THRESHOLD = 3;
     /// @dev approveHash on every approving Guardian and Council member and on the ZK Foundation Safe, then execute.
     uint256 constant TX_COUNT = GUARDIANS_THRESHOLD + COUNCIL_THRESHOLD + 2;
-    /// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler.
+    uint256 constant GOVERNANCE_STAGE_COUNT = 3;
+    /// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler. Spelled
+    /// out rather than imported from Utils.sol, so a wrong shared constant fails these tests.
     string constant PUH_GOVERNANCE_KIND = "puh";
 
     /// @dev Inputs and output of the script, in `script-out/` (git-ignored, writable by scripts). Forge runs the
@@ -146,12 +148,11 @@ contract EmergencyUpgradeCalldataTest is Test {
         stage2.push(IProtocolUpgradeHandler.Call({target: makeAddr("assetRouter"), value: 0, data: hex"04"}));
     }
 
-    /// The whole proposal: one approveHash per approving Safe (the first `EIP1271_THRESHOLD` members of each
-    /// multisig, then the ZK Foundation Safe), each of the board digest for that role, and last the execute call
-    /// with the calls of all three stages and an approved-hash marker of the owner per approving Safe.
-    function test_emergencyUpgradeAllStagesWritesTheWholeProposal() public {
-        _writeInputs("whole-proposal", PUH_GOVERNANCE_KIND);
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
+    /// One proposal per stage, back to back. Each has its own id, so its approvals are of that stage alone, and
+    /// its execute call carries only that stage's calls.
+    function test_emergencyUpgradeEachStageWritesOneProposalPerStage() public {
+        _writeInputs("each-stage", PUH_GOVERNANCE_KIND);
+        script.emergencyUpgradeEachStage(permanentValues, ecosystemToml, outputJson);
         string memory json = vm.readFile(string.concat(vm.projectRoot(), outputJson));
         vm.removeFile(string.concat(vm.projectRoot(), outputJson));
         _removeInputs();
@@ -160,66 +161,25 @@ contract EmergencyUpgradeCalldataTest is Test {
         assertEq(vm.parseJsonAddress(json, ".protocol_upgrade_handler"), address(handler));
         assertEq(vm.parseJsonAddress(json, ".owner"), owner);
         assertEq(vm.parseJsonUint(json, ".chain_id"), block.chainid);
-        assertTrue(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(TX_COUNT - 1), "]")));
-        assertFalse(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(TX_COUNT), "]")));
+        uint256 total = GOVERNANCE_STAGE_COUNT * TX_COUNT;
+        assertTrue(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(total - 1), "]")));
+        assertFalse(vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(total), "]")));
 
-        IProtocolUpgradeHandler.Call[] memory calls = _allCalls();
-        bytes32 id = keccak256(
-            abi.encode(IProtocolUpgradeHandler.UpgradeProposal({calls: calls, executor: address(board), salt: 0}))
-        );
-        for (uint256 i = 0; i < GUARDIANS_THRESHOLD; ++i) {
-            _assertApproveHash(
-                json,
-                i,
-                string.concat("GUARDIANS ", vm.toString(i + 1)),
-                guardianSafes[i],
-                EXECUTE_EMERGENCY_UPGRADE_GUARDIANS_TYPEHASH,
-                id
-            );
-        }
-        for (uint256 i = 0; i < COUNCIL_THRESHOLD; ++i) {
-            _assertApproveHash(
-                json,
-                GUARDIANS_THRESHOLD + i,
-                string.concat("SECURITY_COUNCIL ", vm.toString(i + 1)),
-                councilSafes[i],
-                EXECUTE_EMERGENCY_UPGRADE_SECURITY_COUNCIL_TYPEHASH,
-                id
-            );
-        }
-        _assertApproveHash(
-            json,
-            TX_COUNT - 2,
-            "ZK_FOUNDATION",
-            zkFoundationSafe,
-            EXECUTE_EMERGENCY_UPGRADE_ZK_FOUNDATION_TYPEHASH,
-            id
-        );
-
-        bytes memory marker = abi.encodePacked(bytes32(uint256(uint160(owner))), bytes32(0), uint8(1));
-        bytes memory expectedExecute = abi.encodeCall(
-            IEmergencyUpgrageBoard.executeEmergencyUpgrade,
-            (
-                calls,
-                bytes32(0),
-                abi.encode(_first(guardianSafes, GUARDIANS_THRESHOLD), _copies(marker, GUARDIANS_THRESHOLD)),
-                abi.encode(_first(councilSafes, COUNCIL_THRESHOLD), _copies(marker, COUNCIL_THRESHOLD)),
-                marker
-            )
-        );
-        _assertTx(json, TX_COUNT - 1, "EXECUTE", address(board), expectedExecute);
+        _assertProposal(json, 0, "STAGE 0 ", stage0);
+        _assertProposal(json, TX_COUNT, "STAGE 1 ", stage1);
+        _assertProposal(json, 2 * TX_COUNT, "STAGE 2 ", stage2);
     }
 
     function test_revertWhen_envIsNotGovernedByAHandler() public {
         _writeInputs("not-puh", "governance");
         vm.expectRevert(bytes("env is not governed by a ProtocolUpgradeHandler"));
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
+        script.emergencyUpgradeEachStage(permanentValues, ecosystemToml, outputJson);
         _removeInputs();
     }
 
     function test_revertWhen_boardServesAnotherHandler() public {
         board.set(stranger, address(guardians), address(council), address(zkFoundationSafe));
-        _expectAllStagesRevert("other-handler", bytes("board serves another handler"));
+        _expectEachStageRevert("other-handler", bytes("board serves another handler"));
     }
 
     /// The script is written for Safes whose only owner is the owner, and refuses any other Safe among the
@@ -231,13 +191,13 @@ contract EmergencyUpgradeCalldataTest is Test {
         owners[1] = stranger;
         zkFoundationSafe = new SafeStandIn(owners, 1);
         board.set(address(handler), address(guardians), address(council), address(zkFoundationSafe));
-        _expectAllStagesRevert("two-owners", _notOneOfOne(address(zkFoundationSafe)));
+        _expectEachStageRevert("two-owners", _notOneOfOne(address(zkFoundationSafe)));
     }
 
     function test_revertWhen_anApprovingMemberHasAnotherOwner() public {
         SafeStandIn safe = _safeOf(stranger);
         council.setMember(COUNCIL_THRESHOLD - 1, address(safe));
-        _expectAllStagesRevert("other-owner", _notOneOfOne(address(safe)));
+        _expectEachStageRevert("other-owner", _notOneOfOne(address(safe)));
     }
 
     /// `printEmergencyBoard` builds nothing, but checks the same Safes before anyone prepares a proposal. A Safe
@@ -253,6 +213,68 @@ contract EmergencyUpgradeCalldataTest is Test {
         vm.expectRevert(_notOneOfOne(address(zkFoundationSafe)));
         script.printEmergencyBoard(permanentValues);
         _removeInputs();
+    }
+
+    /// @dev The `TX_COUNT` transactions of one proposal of `_calls`, starting at `_offset`: one approveHash per
+    /// approving Safe (the first `EIP1271_THRESHOLD` members of each multisig, then the ZK Foundation Safe), each
+    /// of the board digest for that role, and last the execute call with `_calls` and an approved-hash marker of
+    /// the owner per approving Safe. Every label starts with `_labelPrefix`.
+    function _assertProposal(
+        string memory _json,
+        uint256 _offset,
+        string memory _labelPrefix,
+        IProtocolUpgradeHandler.Call[] memory _calls
+    ) internal view {
+        bytes32 id = keccak256(
+            abi.encode(IProtocolUpgradeHandler.UpgradeProposal({calls: _calls, executor: address(board), salt: 0}))
+        );
+        for (uint256 i = 0; i < GUARDIANS_THRESHOLD; ++i) {
+            _assertApproveHash(
+                _json,
+                _offset + i,
+                string.concat(_labelPrefix, "GUARDIANS ", vm.toString(i + 1)),
+                guardianSafes[i],
+                EXECUTE_EMERGENCY_UPGRADE_GUARDIANS_TYPEHASH,
+                id
+            );
+        }
+        for (uint256 i = 0; i < COUNCIL_THRESHOLD; ++i) {
+            _assertApproveHash(
+                _json,
+                _offset + GUARDIANS_THRESHOLD + i,
+                string.concat(_labelPrefix, "SECURITY_COUNCIL ", vm.toString(i + 1)),
+                councilSafes[i],
+                EXECUTE_EMERGENCY_UPGRADE_SECURITY_COUNCIL_TYPEHASH,
+                id
+            );
+        }
+        _assertApproveHash(
+            _json,
+            _offset + TX_COUNT - 2,
+            string.concat(_labelPrefix, "ZK_FOUNDATION"),
+            zkFoundationSafe,
+            EXECUTE_EMERGENCY_UPGRADE_ZK_FOUNDATION_TYPEHASH,
+            id
+        );
+
+        bytes memory marker = abi.encodePacked(bytes32(uint256(uint160(owner))), bytes32(0), uint8(1));
+        bytes memory expectedExecute = abi.encodeCall(
+            IEmergencyUpgrageBoard.executeEmergencyUpgrade,
+            (
+                _calls,
+                bytes32(0),
+                abi.encode(_first(guardianSafes, GUARDIANS_THRESHOLD), _copies(marker, GUARDIANS_THRESHOLD)),
+                abi.encode(_first(councilSafes, COUNCIL_THRESHOLD), _copies(marker, COUNCIL_THRESHOLD)),
+                marker
+            )
+        );
+        _assertTx(
+            _json,
+            _offset + TX_COUNT - 1,
+            string.concat(_labelPrefix, "EXECUTE"),
+            address(board),
+            expectedExecute
+        );
     }
 
     function _assertApproveHash(
@@ -287,10 +309,10 @@ contract EmergencyUpgradeCalldataTest is Test {
         assertEq(vm.parseJsonBytes(_json, string.concat(prefix, ".data")), _data);
     }
 
-    function _expectAllStagesRevert(string memory _test, bytes memory _reason) internal {
+    function _expectEachStageRevert(string memory _test, bytes memory _reason) internal {
         _writeInputs(_test, PUH_GOVERNANCE_KIND);
         vm.expectRevert(_reason);
-        script.emergencyUpgradeAllStages(permanentValues, ecosystemToml, outputJson);
+        script.emergencyUpgradeEachStage(permanentValues, ecosystemToml, outputJson);
         _removeInputs();
     }
 
@@ -340,21 +362,6 @@ contract EmergencyUpgradeCalldataTest is Test {
         address[] memory owners = new address[](1);
         owners[0] = _owner;
         return new SafeStandIn(owners, 1);
-    }
-
-    /// @dev Stages 0, 1 and 2 back to back.
-    function _allCalls() internal view returns (IProtocolUpgradeHandler.Call[] memory calls) {
-        calls = new IProtocolUpgradeHandler.Call[](stage0.length + stage1.length + stage2.length);
-        uint256 next = 0;
-        for (uint256 i = 0; i < stage0.length; ++i) {
-            calls[next++] = stage0[i];
-        }
-        for (uint256 i = 0; i < stage1.length; ++i) {
-            calls[next++] = stage1[i];
-        }
-        for (uint256 i = 0; i < stage2.length; ++i) {
-            calls[next++] = stage2[i];
-        }
     }
 
     function _addresses(SafeStandIn[] storage _safes) internal view returns (address[] memory) {

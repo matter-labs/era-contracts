@@ -1,0 +1,49 @@
+name: "Commit and push generated outputs"
+description: >
+  Commits one directory to a branch through the GitHub API, so GitHub signs the commit. The commit
+  goes on top of the checked-out HEAD and fails if the branch has moved since: the outputs never
+  land on a tree they were not generated from.
+
+inputs:
+  path:
+    description: "Directory to commit (`git add -A`)."
+    required: true
+  message:
+    description: "Commit subject."
+    required: true
+  body:
+    description: "Commit body."
+    required: true
+  branch:
+    description: "Branch to push to."
+    required: true
+  token:
+    description: "Token with `contents: write` on this repository."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Staged, so `git status` lists each new file rather than its untracked directory, which the
+    # commit action cannot send.
+    - name: Stage the outputs
+      shell: bash
+      env:
+        COMMIT_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        git add -A -- "$COMMIT_PATH"
+        git --no-pager diff --cached --stat
+
+    - name: Commit and push (signed by GitHub)
+      uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
+      with:
+        # Split on the first newline into headline and body.
+        commit_message: |
+          ${{ inputs.message }}
+          ${{ inputs.body }}
+        repo: ${{ github.repository }}
+        branch: ${{ inputs.branch }}
+        file_pattern: ${{ inputs.path }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}

@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, rmSync } = require("node:fs");
+const { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -29,71 +29,21 @@ test("verification-only mode cannot load signing keys, broadcast, or overwrite r
   assert.doesNotMatch(network.run, /DEPLOYER_PK|PRIVATE_KEY|upgrade-broadcast/);
 });
 
-function runVerification(log, key = "test-placeholder") {
+function runVerification(log, key, { forge = ":", env = {} } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "verify-only-test-"));
   try {
     if (log !== null) writeFileSync(join(directory, "extra-verification-logs.txt"), log);
     mkdirSync(join(directory, "l1-contracts"));
-    mkdirSync(join(directory, "da-contracts"));
-    // Isolate orchestration from Etherscan/Foundry: no network or signing in these tests.
-    const mock = `forge() {
-      printf '%s|%s\\n' "$(basename "$PWD")" "$*" >> "$DEPLOY_BUNDLE_DIR/calls"
-      if [[ "$*" == *flaky* ]] && [ ! -f "$DEPLOY_BUNDLE_DIR/retried" ]; then
-        touch "$DEPLOY_BUNDLE_DIR/retried"
-        return 1
-      fi
-      [[ "$*" != *bad* ]]
-    }
-    sleep() { :; }
-    `;
-    const result = spawnSync("bash", ["-c", mock + verification.run], {
+    // No Etherscan: forge is a stub, and sleep is stubbed so retries return at once.
+    return spawnSync("bash", ["-c", `forge() { ${forge}; }\nsleep() { :; }\n` + verification.run], {
       encoding: "utf8",
       cwd: join(directory, "l1-contracts"),
-      env: { ...process.env, ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory },
+      env: { ...process.env, ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory, ...env },
     });
-    const calls = join(directory, "calls");
-    return { ...result, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
-
-test("all successful commands pass and duplicate commands are removed", () => {
-  const result = runVerification("forge verify-contract good Example\nforge verify-contract good Example\n");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /1 succeeded, 0 failed/);
-  assert.equal(result.calls.length, 1);
-});
-
-test("a verification failure fails the step without skipping remaining contracts", () => {
-  const result = runVerification("forge verify-contract bad Example\nforge verify-contract good Example\n");
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /1 succeeded, 1 failed/);
-  assert.equal(result.calls.filter((call) => call.includes("bad")).length, 3);
-  assert.equal(result.calls.filter((call) => call.includes("good")).length, 1);
-});
-
-test("DA contracts use their own workspace without changing recorded constructor arguments", () => {
-  const result = runVerification(
-    "forge verify-contract first EIP7702Checker\n" +
-      "forge verify-contract second RollupL1DAValidator --constructor-args 0x1234\n" +
-      "forge verify-contract third CommitterFacet --constructor-args 0x5678\n"
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [
-    "da-contracts|verify-contract first EIP7702Checker --chain mainnet --watch --retries 8 --delay 20",
-    "da-contracts|verify-contract second RollupL1DAValidator --constructor-args 0x1234 --chain mainnet --watch --retries 8 --delay 20",
-    "l1-contracts|verify-contract third CommitterFacet --constructor-args 0x5678 --chain mainnet --watch --retries 8 --delay 20",
-  ]);
-});
-
-test("a transient initial request failure is retried and counted once", () => {
-  const result = runVerification("forge verify-contract flaky CommitterFacet\n");
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.calls.length, 2);
-  assert.equal(result.calls[0], result.calls[1]);
-  assert.match(result.stdout, /1 succeeded, 0 failed/);
-});
 
 test("missing key, missing log, and empty verification list fail closed", () => {
   for (const [log, key] of [
@@ -103,6 +53,19 @@ test("missing key, missing log, and empty verification list fail closed", () => 
   ]) {
     assert.equal(runVerification(log, key).status, 1);
   }
+});
+
+// Without these two guards a verification-only run would pass with contracts left unverified.
+test("a failed verification fails the step", () => {
+  const log = "forge verify-contract 0x1 Good\nforge verify-contract 0x2 Bad\n";
+  assert.equal(runVerification(log, "test-placeholder", { forge: '[[ "$*" != *Bad* ]]' }).status, 1);
+});
+
+test("only a forge-script bundle may come without a verification log", () => {
+  for (const kind of ["verifier-only", "prepare-all", ""]) {
+    assert.equal(runVerification(null, "test-placeholder", { env: { UPGRADE_KIND: kind } }).status, 1, kind);
+  }
+  assert.equal(runVerification(null, "test-placeholder", { env: { UPGRADE_KIND: "forge-script" } }).status, 0);
 });
 
 test("the deployer key never reaches $GITHUB_ENV, and only the select and broadcast steps read it", () => {

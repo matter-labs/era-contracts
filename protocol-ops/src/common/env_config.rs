@@ -28,6 +28,7 @@ use anyhow::Context;
 use serde::Deserialize;
 
 use crate::common::paths::resolve_l1_contracts_path;
+use crate::types::L1Network;
 
 /// The release's upgrade: the directory under `upgrade-envs/` that `upgrade-prepare-all`,
 /// PUVT and the generate / replay pipeline (`ecosystem rehearse-upgrade`, `replay-bundle`)
@@ -213,6 +214,10 @@ pub struct CtmEntry {
 pub struct PermanentContracts {
     #[serde(default)]
     pub create2_factory_addr: Option<Address>,
+    /// The env's `TxOriginAsserter`, when its chain batches end with `assertTxOrigin()`
+    /// (`common::tx_origin`).
+    #[serde(default)]
+    pub tx_origin_asserter_addr: Option<Address>,
     // NOTE: `create2_factory_salt` deliberately does NOT live here. The salt
     // rotates every regen (the CREATE2 deployer would collide with previously
     // deployed addresses if reused), so it belongs in the v31 input TOML
@@ -302,6 +307,13 @@ impl EnvConfig {
             .and_then(|p| p.create2_factory_addr)
     }
 
+    pub fn tx_origin_asserter(&self) -> Option<Address> {
+        self.permanent
+            .permanent_contracts
+            .as_ref()
+            .and_then(|p| p.tx_origin_asserter_addr)
+    }
+
     /// Per-upgrade-version CREATE2 salt from
     /// `upgrade-envs/v0.33.0-atomic-interop/<env>.toml [contracts]
     /// create2_factory_salt`. Distinct from `create2_factory_salt()` (which
@@ -360,11 +372,11 @@ impl EnvConfig {
         self.upgrade_input.era_chain_id
     }
 
-    /// Whether this is the mainnet ecosystem. Drives testnet-vs-real contract
-    /// selection (e.g. the per-CTM verifier and the PUH redeploy: every
-    /// non-mainnet env gets the zeroed-delay `TestnetProtocolUpgradeHandler`).
+    /// Whether this is one of our mainnet ecosystems (Era or ZKsync OS). Drives testnet-vs-real
+    /// contract selection (e.g. the per-CTM verifier and the PUH redeploy: every non-mainnet env
+    /// gets the zeroed-delay `TestnetProtocolUpgradeHandler`).
     pub fn is_mainnet(&self) -> bool {
-        self.env == "mainnet"
+        matches!(self.env.as_str(), "mainnet" | "zksync-os-mainnet")
     }
 
     pub fn legacy_gateway_chain_id(&self) -> Option<u64> {
@@ -392,6 +404,17 @@ impl EnvConfig {
 
     pub fn l1_chain_id(&self) -> Option<u64> {
         self.permanent.l1_chain_id
+    }
+
+    /// The L1 this env settles on, from its `l1_chain_id`.
+    pub fn l1_network(&self) -> anyhow::Result<L1Network> {
+        let chain_id = self.l1_chain_id().with_context(|| {
+            format!(
+                "{} has no l1_chain_id",
+                self.permanent_values_path.display()
+            )
+        })?;
+        L1Network::from_chain_id(chain_id)
     }
 
     pub fn ownable_proxies(&self) -> &[OwnableProxyEntry] {
@@ -620,6 +643,30 @@ mod tests {
         assert_eq!(ng.chain_id, 2709);
         // GW 2708 is a ZKsync OS chain → CTM source is Atlas (witness 2702).
         assert_eq!(ng.ctm_representative_chain_id, 2702);
+    }
+
+    /// Every env the workflows dispatch names the L1 it settles on, which picks their L1 RPC.
+    #[test]
+    fn every_dispatchable_env_names_its_l1() {
+        let network = |env: &str| EnvConfig::load(env).unwrap().l1_network().unwrap();
+        for env in ["mainnet", "zksync-os-mainnet", "adi"] {
+            assert_eq!(network(env), L1Network::Mainnet, "{env}");
+        }
+        for env in ["stage", "stage3", "testnet", "testnet3"] {
+            assert_eq!(network(env), L1Network::Sepolia, "{env}");
+        }
+    }
+
+    /// Both mainnet ecosystems get the real verifiers and the delayed `ProtocolUpgradeHandler`.
+    #[test]
+    fn only_the_mainnet_ecosystems_are_mainnet() {
+        let is_mainnet = |env: &str| EnvConfig::load(env).unwrap().is_mainnet();
+        for env in ["mainnet", "zksync-os-mainnet"] {
+            assert!(is_mainnet(env), "{env}");
+        }
+        for env in ["adi", "stage", "stage3", "testnet", "testnet3"] {
+            assert!(!is_mainnet(env), "{env}");
+        }
     }
 
     /// The generate / replay pipeline's default upgrade and the directory every release
