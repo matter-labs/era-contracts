@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {
     INTEROP_FEATURE,
@@ -20,8 +19,8 @@ import {
 
 import {InteropGatingDeployer} from "../_SharedInteropGatingDeployer.t.sol";
 
-/// @notice Enabling interop through the `ChainRegistrationSender`, and the preconditions `L1MessageRoot.enableInterop`
-/// checks. See {protocol-docs/interop-gating.md#enabling-interop} and {protocol-docs/chain-features.md}.
+/// @notice Enabling interop through the `ChainRegistrationSender`, and the preconditions it checks.
+/// See {protocol-docs/interop-gating.md#enabling-interop} and {protocol-docs/chain-features.md}.
 contract EnableInteropTest is InteropGatingDeployer {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
 
@@ -42,17 +41,15 @@ contract EnableInteropTest is InteropGatingDeployer {
         _permanentlyRequireSecondProofSystem(chainId);
         assertFalse(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
 
-        vm.expectEmit(true, true, true, true, address(messageRoot));
-        emit IL1MessageRoot.InteropEnabled(chainId);
         vm.expectEmit(true, true, true, true, address(sender));
         emit IChainRegistrationSender.ChainFeatureSet(chainId, INTEROP_FEATURE, true);
         vm.prank(governance);
         sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
 
-        assertTrue(messageRoot.isInteropEnabled(chainId));
-        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE), "the sender reads the message root");
-        assertFalse(messageRoot.isInteropEnabled(zkChainIds[1]), "other chains stay disabled");
-        assertFalse(sender.isChainFeatureEnabled(zkChainIds[1], INTEROP_FEATURE));
+        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
+        assertTrue(messageRoot.isInteropEnabled(chainId), "the message root forwards to the sender");
+        assertFalse(sender.isChainFeatureEnabled(zkChainIds[1], INTEROP_FEATURE), "other chains stay disabled");
+        assertFalse(messageRoot.isInteropEnabled(zkChainIds[1]));
     }
 
     /// @notice Governance may enable a chain it trusts for reasons checked offchain: with the waiver, a chain
@@ -64,12 +61,12 @@ contract EnableInteropTest is InteropGatingDeployer {
 
         vm.startPrank(governance);
         sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        vm.expectEmit(true, true, true, true, address(messageRoot));
-        emit IL1MessageRoot.InteropEnabled(chainId);
+        vm.expectEmit(true, true, true, true, address(sender));
+        emit IChainRegistrationSender.ChainFeatureSet(chainId, INTEROP_FEATURE, true);
         sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
         vm.stopPrank();
 
-        assertTrue(messageRoot.isInteropEnabled(chainId));
+        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
         assertFalse(IGetters(chain).isSecondProofSystemRequired(), "the chain stays without the requirement");
         assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_PLONK_VERIFICATION_TYPE, "the chain stays single-proof");
 
@@ -119,18 +116,6 @@ contract EnableInteropTest is InteropGatingDeployer {
         vm.prank(bridgehubAdmin);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, bridgehubAdmin));
         sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-    }
-
-    /// @notice The message root takes the call only from the sender, so the waiver can't be skipped, by governance
-    /// either.
-    function test_enableInterop_revertWhen_messageRootCalledDirectly() public {
-        _permanentlyRequireSecondProofSystem(chainId);
-
-        vm.prank(governance);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, governance));
-        messageRoot.enableInterop(chainId, true);
-
-        assertFalse(messageRoot.isInteropEnabled(chainId));
     }
 
     function test_enableInterop_revertWhen_chainNotRegistered() public {

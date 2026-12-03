@@ -68,7 +68,7 @@ contract DeployL1CoreUtils is DeployUtils {
         } else if (compareStrings(contractName, "DefaultProxyUpgradeEngine")) {
             return abi.encode();
         } else if (compareStrings(contractName, "ChainRegistrationSender")) {
-            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub);
+            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub, coreAddresses.bridgehub.proxies.messageRoot);
         } else if (compareStrings(contractName, "InteropCenter")) {
             return abi.encode(coreAddresses.bridgehub.proxies.bridgehub, config.l1ChainId, config.ownerAddress);
         } else if (compareStrings(contractName, "BridgedStandardERC20")) {

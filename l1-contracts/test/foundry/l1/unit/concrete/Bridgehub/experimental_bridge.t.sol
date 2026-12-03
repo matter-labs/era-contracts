@@ -39,6 +39,7 @@ import {IEIP7702Checker} from "contracts/state-transition/chain-interfaces/IEIP7
 import {ICTMDeploymentTracker} from "contracts/core/ctm-deployment/ICTMDeploymentTracker.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {
     BRIDGEHUB_MIN_SECOND_BRIDGE_ADDRESS,
     ETH_TOKEN_ADDRESS,
@@ -291,7 +292,16 @@ contract ExperimentalBridgeTest is Test {
             address(0),
             address(0)
         );
+        // Deposits ask the message root whether the chain has interop, which it forwards to the sender. This file does
+        // not cover the sender, so a mock answers that no chain has it.
+        address chainRegistrationSender = makeAddr("chainRegistrationSender");
+        bridgehub.setAddressesV31(chainRegistrationSender);
         vm.stopPrank();
+        vm.mockCall(
+            chainRegistrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.isChainFeatureEnabled.selector),
+            abi.encode(false)
+        );
 
         vm.prank(l1Nullifier.owner());
         l1Nullifier.setL1NativeTokenVault(ntv);

@@ -22,7 +22,6 @@ import {
     INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
-import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {stdToml} from "forge-std/StdToml.sol";
@@ -431,30 +430,41 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         );
     }
 
-    /// @notice A chain that had interop under the previous release keeps it across the edge with nothing migrated:
-    ///         the `L1MessageRoot` still stores the flag and the `ChainRegistrationSender` reads it there. From the
-    ///         edge on, interop is enabled through the sender and only through it.
-    function test_releaseEdge_movesEnablingInteropToTheChainRegistrationSender() public {
+    /// @notice The edge copies every chain's interop flag from the `L1MessageRoot` to the `ChainRegistrationSender`
+    ///         ({protocol-docs/chain-features.md#upgrading-to-v0360}). From the edge on, interop is enabled through the
+    ///         sender, and the message root only forwards to it.
+    function test_releaseEdge_movesInteropToTheChainRegistrationSender() public {
         IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
         IChainRegistrationSender sender = IChainRegistrationSender(bridgehub.chainRegistrationSender());
         IL1MessageRoot messageRoot = IL1MessageRoot(address(bridgehub.messageRoot()));
         address bridgehubOwner = IOwnable(address(bridgehub)).owner();
 
-        assertTrue(messageRoot.isInteropEnabled(UPGRADED_CHAIN_ID), "the fixture chain had interop before the edge");
-        assertTrue(sender.isChainFeatureEnabled(UPGRADED_CHAIN_ID, INTEROP_FEATURE));
-
-        assertFalse(messageRoot.isInteropEnabled(CHAIN_WITHOUT_INTEROP_ID));
-        vm.prank(bridgehubOwner);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, bridgehubOwner));
-        messageRoot.enableInterop(CHAIN_WITHOUT_INTEROP_ID, false);
+        assertTrue(
+            messageRoot.legacyInteropEnabled(UPGRADED_CHAIN_ID),
+            "the fixture chain had interop before the edge"
+        );
+        uint256[] memory chainIds = bridgehub.getAllZKChainChainIDs();
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            assertEq(
+                sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE),
+                messageRoot.legacyInteropEnabled(chainIds[i]),
+                "the edge copied the chain's interop flag"
+            );
+            assertEq(
+                messageRoot.isInteropEnabled(chainIds[i]),
+                sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE),
+                "the message root forwards to the sender"
+            );
+        }
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
 
         vm.startPrank(bridgehubOwner);
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
         vm.stopPrank();
 
-        assertTrue(messageRoot.isInteropEnabled(CHAIN_WITHOUT_INTEROP_ID));
         assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+        assertTrue(messageRoot.isInteropEnabled(CHAIN_WITHOUT_INTEROP_ID));
     }
 
     function test_releaseEdge_Local() public view {

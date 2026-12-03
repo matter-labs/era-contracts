@@ -23,7 +23,6 @@ export class InteropChainRegistrar {
 
   async enableInterop(chainId: number, diamondProxy: string): Promise<void> {
     const zkChain = new ethers.Contract(diamondProxy, getAbi("IZKChain"), this.l1Wallet);
-    const messageRoot = new ethers.Contract(this.l1Addresses.messageRoot, getAbi("L1MessageRoot"), this.l1Wallet);
     const chainRegistrationSender = new ethers.Contract(
       this.l1Addresses.chainRegistrationSender,
       getAbi("ChainRegistrationSender"),
@@ -44,7 +43,10 @@ export class InteropChainRegistrar {
       await (await ntv.moveChainBalanceToInteropPool(chainId, assetId)).wait();
     }
 
-    if (!(await zkChain.isSecondProofSystemRequired()) || !(await messageRoot.isInteropEnabled(chainId))) {
+    if (
+      !(await zkChain.isSecondProofSystemRequired()) ||
+      !(await chainRegistrationSender.isChainFeatureEnabled(chainId, INTEROP_FEATURE))
+    ) {
       throw new Error(
         `Enabling interop for chain ${chainId} did not require the second proof system and enable interop`
       );

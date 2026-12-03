@@ -2913,12 +2913,13 @@ mod tests {
 
     const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
     const ROW_PROXY: Address = Address::repeat_byte(0x9C);
+    const MESSAGE_ROOT: Address = Address::repeat_byte(0x3A);
     const OLD_IMPL: Address = Address::repeat_byte(0x01);
     const ROW_RUNTIME: &[u8] = b"the reviewed runtime of the row's contract";
 
-    /// A participating row of `contract`, built over `bridgehub` (its only constructor argument),
-    /// in `slot` of a `domain` inventory of `slots` slots; with the package calling it through
-    /// `executor` as `kind`, and the build holding `contract` and the transition object.
+    /// A participating row of `contract`, built over its address `arguments`, in `slot` of a
+    /// `domain` inventory of `slots` slots; with the package calling it through `executor` as
+    /// `kind`, and the build holding `contract` and the transition object.
     struct RowFixture {
         package: UpgradePackage,
         build: ReviewedBuild,
@@ -2931,7 +2932,7 @@ mod tests {
             kind: LegKind,
             executor: Address,
             inventory: (u8, usize, usize),
-            constructor: (&'static str, &'static str),
+            constructor: (&'static str, &'static [(&'static str, Address)]),
         ) -> Self {
             Self::naming(kind, executor, inventory, constructor, ROW_PROXY)
         }
@@ -2941,18 +2942,24 @@ mod tests {
             kind: LegKind,
             executor: Address,
             (domain, slots, slot): (u8, usize, usize),
-            (contract, parameter): (&'static str, &'static str),
+            (contract, arguments): (&'static str, &'static [(&'static str, Address)]),
             proxy: Address,
         ) -> Self {
             let creation = format!("the creation code of {contract}").into_bytes();
-            let args = BRIDGEHUB.abi_encode();
+            // Static arguments: their encoding is their words, in order.
+            let args: Vec<u8> = arguments
+                .iter()
+                .flat_map(|(_, value)| value.abi_encode())
+                .collect();
             let implementation = canonical_create2_address(SALT, &creation, &args);
             let mut rows = vec![inert(); slots];
             rows[slot] = ProxyUpgradeRow {
                 proxy,
                 expectedOldImpl: OLD_IMPL,
                 implNew: implementation,
-                callInitializeUpgrade: false,
+                // The reviewed v0.36.0 sender row reinitializes.
+                callInitializeUpgrade: domain == PROXY_UPGRADE_DOMAIN_CORE
+                    && contract == "ChainRegistrationSender",
             };
             let manifest = ProxyUpgradeTransitionManifest {
                 domain,
@@ -2974,7 +2981,13 @@ mod tests {
                     .with_contract("l1-contracts/ProxyUpgradeTransition", TRANSITION_RUNTIME),
                 artifacts,
             )
-            .with_constructor(contract, &[(parameter, "address")]);
+            .with_constructor(
+                contract,
+                &arguments
+                    .iter()
+                    .map(|(parameter, _)| (*parameter, "address"))
+                    .collect::<Vec<_>>(),
+            );
             let records = [(
                 implementation,
                 MemberDeploymentRecord {
@@ -3040,7 +3053,7 @@ mod tests {
             LegKind::Infrastructure,
             CTM_EXECUTOR,
             (PROXY_UPGRADE_DOMAIN_CTM, CTM_CONTRACTS.len(), 6),
-            ("ValidatorTimelock", "_bridgehubAddr"),
+            ("ValidatorTimelock", &[("_bridgehubAddr", BRIDGEHUB)]),
         );
         assert_eq!(CTM_CONTRACTS[6], "ValidatorTimelock");
         let answers = |ctm_bridgehub: Address, recorded: bool| {
@@ -3094,8 +3107,8 @@ mod tests {
     }
 
     /// An ecosystem row of a core-only package: its `ChainRegistrationSender` implementation is
-    /// held to its record, and its `_bridgehub` to the reviewed Bridgehub, which the package's
-    /// `bridgehub_proxy_addr` must name too.
+    /// held to its record, its `_bridgehub` to the reviewed Bridgehub, which the package's
+    /// `bridgehub_proxy_addr` must name too, and its `_messageRoot` to the Bridgehub's.
     #[tokio::test]
     async fn an_ecosystem_rows_implementation_is_held_to_its_record_on_the_upgrade_path() {
         let slot = L1_ECOSYSTEM_CONTRACTS.len() - 1;
@@ -3108,7 +3121,10 @@ mod tests {
                 L1_ECOSYSTEM_CONTRACTS.len(),
                 slot,
             ),
-            ("ChainRegistrationSender", "_bridgehub"),
+            (
+                "ChainRegistrationSender",
+                &[("_bridgehub", BRIDGEHUB), ("_messageRoot", MESSAGE_ROOT)],
+            ),
         );
         fixture.package.reported_ctm_executor = None;
         fixture.package.reported_ctm = None;
@@ -3124,6 +3140,7 @@ mod tests {
             word(ROW_PROXY),             // the reviewed Bridgehub's chainRegistrationSender()
             word(OLD_IMPL),              // the row's live implementation
             Bytes::from_static(ROW_RUNTIME),
+            word(MESSAGE_ROOT), // the reviewed Bridgehub's messageRoot()
         ];
         let control = fixture.verify(true, &answers).await;
         assert!(
@@ -3132,19 +3149,31 @@ mod tests {
             control.error_messages
         );
 
-        let unrecorded = fixture.verify(false, &answers).await;
+        // Without a record, no argument is held, so the message root is not read.
+        let unread_message_root = &answers[..answers.len() - 1];
+        let unrecorded = fixture.verify(false, unread_message_root).await;
         assert_eq!(unrecorded.errors, control.errors + 1);
         assert!(unrecorded.has_error("a row installs only an implementation its prepare deployed"));
+
+        // A sender built over another message root than the Bridgehub's fails its `_messageRoot`.
+        let mut moved = answers.clone();
+        moved[answers.len() - 1] = word(STRANGER);
+        let other_root = fixture.verify(true, &moved).await;
+        assert_eq!(other_root.errors, control.errors + 1);
+        assert!(other_root.has_error("ChainRegistrationSender._messageRoot"));
 
         // A package prepared against another Bridgehub fails its binding, and every argument held
         // against the reviewed Bridgehub then fails too.
         fixture.package.reported_singletons.bridgehub = Some(STRANGER);
-        let elsewhere = fixture.verify(true, &answers).await;
-        assert_eq!(elsewhere.errors, control.errors + 2);
+        let elsewhere = fixture.verify(true, unread_message_root).await;
+        assert_eq!(elsewhere.errors, control.errors + 3);
         assert!(elsewhere.has_error(&format!(
             "the core prepare's bridgehub_proxy_addr {STRANGER} is not the reviewed Bridgehub \
              {BRIDGEHUB}"
         )));
+        for argument in ["_bridgehub", "_messageRoot"] {
+            assert!(elsewhere.has_error(&format!("ChainRegistrationSender.{argument} is")));
+        }
         assert!(elsewhere.has_error(&format!(
             "the package's bridgehub_proxy_addr {STRANGER} is not env test's bridgehub_proxy_addr \
              {BRIDGEHUB}"
@@ -3333,7 +3362,7 @@ mod tests {
                 LegKind::Core,
                 CORE_EXECUTOR,
                 (PROXY_UPGRADE_DOMAIN_CORE, L1_ECOSYSTEM_CONTRACTS.len(), 0),
-                ("L1Bridgehub", "_bridgehub"),
+                ("L1Bridgehub", &[("_bridgehub", BRIDGEHUB)]),
                 bridgehub,
             );
             fixture.package.reported_ctm_executor = None;
