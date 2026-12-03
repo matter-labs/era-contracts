@@ -54,8 +54,8 @@ already verified.
 ## Executing it
 
 1. Deploy: done.
-2. Governance: done. As the Governance owner, the six txs of `EXECUTE.md` (written by the generate run, not
-   committed for this env):
+2. Governance: done. As the Governance owner, the six txs of `EXECUTE.md` (in the generate run's artifact, not
+   committed):
    `stageN_schedule_calldata` then `stageN_execute_calldata` to the Governance for N = 0, 1, 2
    (`[governance_operations]`).
 3. Per chain, once the v0.33.2 prover is live and the chain has no unexecuted batches, the ChainAdmin's owner

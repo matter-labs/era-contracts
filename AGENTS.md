@@ -211,7 +211,7 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 
 - **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
   the intended transactions. The generate pipeline writes it for prepare-all upgrades and for forge-script upgrades that
-  configure `[execution]` in `upgrade.toml`; the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
+  configure `[execution]` in `upgrade.toml`, into its run's artifact (it is not committed); the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
   into `--out`, but only warn if rendering fails. By hand:
   `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
   must already contain the prerequisite deployments. Don't hand-assemble transactions.
