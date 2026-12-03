@@ -507,7 +507,8 @@ async fn check_deployments(
 /// Where the governance stages' transactions go, read from L1 by [`stages_executor`].
 #[derive(Clone, Copy, Debug)]
 pub enum StagesExecutor {
-    /// The legacy `Governance`, sent `scheduleTransparent` then `execute` per stage by its owner.
+    /// The legacy `Governance`, sent by its owner a `scheduleTransparent` and a later `execute` per
+    /// stage.
     Governance { governance: Address, owner: Address },
     /// The ProtocolUpgradeHandler's Emergency Upgrade Board, sent `executeEmergencyUpgrade` per
     /// stage after the member Safes' `approveHash` txs.
@@ -573,9 +574,9 @@ pub fn check_execution_matches(
         );
     }
     let mut executed: Vec<Vec<GovernanceCall>> = Vec::new();
-    // Legacy: the operation scheduled and not yet executed. Board: the Safes approved on since
+    // Legacy: the operations scheduled and not yet executed. Board: the Safes approved on since
     // the last proposal, with their hashes.
-    let mut scheduled = None;
+    let mut scheduled = Vec::new();
     let mut approved = Vec::new();
     for (i, tx) in execution_runbook::load_txs(source)?.into_iter().enumerate() {
         let what = format!("{} tx {}", source.display(), i + 1);
@@ -588,16 +589,16 @@ pub fn check_execution_matches(
                     "{what} goes from {from} to {to}, not from the owner {owner} to the Governance {governance}"
                 );
                 if let Ok(call) = ILegacyGovernance::scheduleTransparentCall::abi_decode(&data) {
-                    anyhow::ensure!(
-                        scheduled.is_none(),
-                        "{what} schedules an operation before the one scheduled last is executed"
-                    );
-                    scheduled = Some(call._operation.abi_encode());
+                    scheduled.push(call._operation.abi_encode());
                 } else if let Ok(call) = ILegacyGovernance::executeCall::abi_decode(&data) {
-                    anyhow::ensure!(
-                        scheduled.take() == Some(call._operation.abi_encode()),
-                        "{what} executes an operation other than the one scheduled before it"
-                    );
+                    let operation = call._operation.abi_encode();
+                    let pending = scheduled
+                        .iter()
+                        .position(|scheduled| *scheduled == operation)
+                        .with_context(|| {
+                            format!("{what} executes an operation no tx before it schedules")
+                        })?;
+                    scheduled.remove(pending);
                     executed.push(call._operation.calls.into_iter().map(Into::into).collect());
                 } else {
                     anyhow::bail!("{what} is neither Governance.scheduleTransparent nor execute");
@@ -644,7 +645,7 @@ pub fn check_execution_matches(
         }
     }
     anyhow::ensure!(
-        scheduled.is_none() && approved.is_empty(),
+        scheduled.is_empty() && approved.is_empty(),
         "{} ends before its last stage is executed",
         source.display()
     );
@@ -1118,27 +1119,30 @@ mod tests {
             "a stray call between stages"
         );
 
-        // A Governance env: per stage, the operation scheduled, then executed, by the owner.
+        // A Governance env: every stage's operation scheduled, then each executed, by the owner.
         let governance = Address::repeat_byte(6);
         let executor = StagesExecutor::Governance { governance, owner };
         let operation = |calls: &[GovernanceCall], salt: B256, stage: usize| {
             stage_operation(&hex(encode_calls(calls)), salt, stage as u64, U256::ZERO).unwrap()
         };
         let operations = |stages: &[&[GovernanceCall]]| -> Vec<serde_json::Value> {
-            stages
+            let operations: Vec<_> = stages
                 .iter()
                 .enumerate()
-                .flat_map(|(stage, calls)| {
-                    let operation = operation(calls, B256::ZERO, stage);
-                    [
-                        tx(owner, governance, operation.schedule),
-                        tx(owner, governance, operation.execute),
-                    ]
-                })
-                .collect()
+                .map(|(stage, calls)| operation(calls, B256::ZERO, stage))
+                .collect();
+            let schedules = operations
+                .iter()
+                .map(|operation| tx(owner, governance, &operation.schedule));
+            let executes = operations
+                .iter()
+                .map(|operation| tx(owner, governance, &operation.execute));
+            schedules.chain(executes).collect()
         };
         let good = operations(&[&stages[0], &stages[1], &stages[2]]);
         check("gov.json", simulator(&good), executor).unwrap();
+        let one_by_one = [0, 3, 1, 4, 2, 5].map(|i| good[i].clone());
+        check("gov.json", simulator(&one_by_one), executor).unwrap();
         let stray = tx(
             owner,
             governance,
@@ -1155,14 +1159,14 @@ mod tests {
                 [good.clone(), vec![tx(owner, governance, b"other")]].concat(),
             ),
             ("not scheduled", good[1..].to_vec()),
-            (
-                "a schedule overwritten",
-                [vec![stray.clone()], good.clone()].concat(),
-            ),
             ("a schedule left over", [good.clone(), vec![stray]].concat()),
             (
                 "another operation executed",
-                [vec![good[0].clone(), resalted], good[2..].to_vec()].concat(),
+                [good[..3].to_vec(), vec![resalted], good[4..].to_vec()].concat(),
+            ),
+            (
+                "a fourth stage",
+                operations(&[&stages[0], &stages[1], &stages[2], &stages[2]]),
             ),
         ] {
             assert!(
@@ -1171,11 +1175,27 @@ mod tests {
             );
         }
         let mut bad = good.clone();
-        bad.swap(1, 2);
+        bad.swap(4, 5);
         assert!(
             check("gov.json", simulator(&bad), executor).is_err(),
             "out of order"
         );
+        let mut early = good.clone();
+        let schedule = early.remove(2);
+        early.push(schedule);
+        for (case, transactions) in [
+            (
+                "an operation executed twice",
+                [good.clone(), vec![good[5].clone()]].concat(),
+            ),
+            ("executed before it is scheduled", early),
+        ] {
+            let err = check("gov.json", simulator(&transactions), executor).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("no tx before it schedules"),
+                "{case}: {err:#}"
+            );
+        }
         let mut bad = good.clone();
         bad[1]["from"] = governance.to_string().into();
         assert!(

@@ -234,13 +234,15 @@ How the calls are executed depends on the governance:
 
 - a fresh ecosystem's `Governance` schedules and executes them as one operation
   (`AdminFunctions.governanceExecuteCalls`);
+- a legacy `Governance` owned by an account (adi, stage3) gets one operation per stage from its
+  owner, all three scheduled with its `minDelay()` first, then executed in order (`execution.json`);
 - the public ecosystems' `ProtocolUpgradeHandler` executes them as a proposal approved by the
   Security Council and Guardians, or through the emergency upgrade board;
   `emergencyUpgradeEachStage` of `l1-contracts/deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol`
   emits the three stages as three emergency proposals, one per stage, so each can be executed on its
   own, when every emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). Every
-  `prepare-all` upgrade, verifier-only or not, uses it outside Ethereum mainnet
-  (`governance_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
+  `prepare-all` upgrade on a `ProtocolUpgradeHandler`, verifier-only or not, uses it outside Ethereum
+  mainnet (`governance_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and

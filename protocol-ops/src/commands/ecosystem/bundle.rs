@@ -1427,8 +1427,8 @@ fn stage_operations(
         .collect()
 }
 
-/// Write `operations` (one per stage: `scheduleTransparent` with `delay`, then `execute` once it
-/// has passed), sent by `owner` to `governance`, as a transaction-simulator list to
+/// Write `operations` (one per stage: all scheduled with `delay` first, then executed in order
+/// once it has passed), sent by `owner` to `governance`, as a transaction-simulator list to
 /// `output/<env>/execution.json`.
 fn write_operations_execution(
     env_cfg: &EnvConfig,
@@ -1450,8 +1450,8 @@ fn write_operations_execution(
     Ok(path)
 }
 
-/// The transactions of [`write_operations_execution`]: each `execute` waits `delay` after its
-/// `scheduleTransparent`.
+/// The transactions of [`write_operations_execution`]: every `scheduleTransparent`, then every
+/// `execute`, the first waiting `delay` after the last schedule, so the delays run at once.
 fn operations_execution(
     network: &'static str,
     governance: Address,
@@ -1461,29 +1461,34 @@ fn operations_execution(
 ) -> anyhow::Result<Vec<ExecutionTx>> {
     let wait = u64::try_from(delay).context("Governance delay does not fit in u64")?;
     let wait = (wait > 0).then_some(wait);
-    let mut txs = Vec::new();
-    for (stage, operation) in operations.iter().enumerate() {
-        let id = operation.id;
-        for (call, data, time_increase) in [
-            (
-                format!("scheduleTransparent({id:#x}, {delay})"),
-                &operation.schedule,
-                None,
-            ),
-            (format!("execute({id:#x})"), &operation.execute, wait),
-        ] {
-            txs.push(ExecutionTx {
-                description: format!("Stage {stage}: Governance.{call}"),
-                network,
-                from: owner.to_checksum(None),
-                to: governance.to_checksum(None),
-                data: format!("0x{}", alloy::hex::encode(data)),
-                value: "0",
-                time_increase,
-            });
-        }
-    }
-    Ok(txs)
+    let schedules = operations.iter().enumerate().map(|(stage, operation)| {
+        (
+            stage,
+            format!("scheduleTransparent({:#x}, {delay})", operation.id),
+            &operation.schedule,
+            None,
+        )
+    });
+    let executes = operations.iter().enumerate().map(|(stage, operation)| {
+        (
+            stage,
+            format!("execute({:#x})", operation.id),
+            &operation.execute,
+            if stage == 0 { wait } else { None },
+        )
+    });
+    Ok(schedules
+        .chain(executes)
+        .map(|(stage, call, data, time_increase)| ExecutionTx {
+            description: format!("Stage {stage}: Governance.{call}"),
+            network,
+            from: owner.to_checksum(None),
+            to: governance.to_checksum(None),
+            data: format!("0x{}", alloy::hex::encode(data)),
+            value: "0",
+            time_increase,
+        })
+        .collect())
 }
 
 // ─── replay-bundle ───────────────────────────────────────────────────────────────
@@ -2190,10 +2195,10 @@ mod tests {
         .unwrap();
     }
 
-    /// With a `Governance` delay, each stage is scheduled with it and its `execute` waits it out,
-    /// which the runbook reads back as that tx's wait.
+    /// With a `Governance` delay, each stage is scheduled with it, and the first `execute`, after
+    /// every schedule, waits it out once, which the runbook reads back as that tx's wait.
     #[test]
-    fn a_governance_delay_is_waited_out_before_each_execute() {
+    fn a_governance_delay_is_waited_out_once_after_every_schedule() {
         let delay = U256::from(259_200);
         let operations: Vec<_> = (0..governance_calls::GOVERNANCE_STAGES)
             .map(|stage| {
@@ -2214,6 +2219,21 @@ mod tests {
             "{}",
             txs[0].description
         );
+        let order: Vec<_> = txs
+            .iter()
+            .map(|tx| tx.description.split('(').next().unwrap())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "Stage 0: Governance.scheduleTransparent",
+                "Stage 1: Governance.scheduleTransparent",
+                "Stage 2: Governance.scheduleTransparent",
+                "Stage 0: Governance.execute",
+                "Stage 1: Governance.execute",
+                "Stage 2: Governance.execute",
+            ]
+        );
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(GOVERNANCE_OPERATIONS_EXECUTION);
@@ -2226,10 +2246,10 @@ mod tests {
         .unwrap();
         let waits: Vec<_> = runbook.txs.iter().map(|tx| tx.time_increase).collect();
         let wait = Some(259_200);
-        assert_eq!(waits, [None, wait, None, wait, None, wait]);
+        assert_eq!(waits, [None, None, None, wait, None, None]);
     }
 
-    /// A `[governance_operations]` table's `delay` is waited out before each `execute`, and a
+    /// A `[governance_operations]` table's `delay` is waited out before the first `execute`, and a
     /// table written for another `Governance` owner is refused.
     #[test]
     fn governance_operations_wait_out_their_delay() {
@@ -2257,7 +2277,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         let waits: Vec<_> = txs.iter().map(|tx| tx["timeIncrease"].as_u64()).collect();
         let wait = Some(259_200);
-        assert_eq!(waits, [None, wait, None, wait, None, wait]);
+        assert_eq!(waits, [None, None, None, wait, None, None]);
 
         let other = Address::repeat_byte(2);
         let err = write_operations_table(&env_cfg, governance, other, &operations, dir.path())

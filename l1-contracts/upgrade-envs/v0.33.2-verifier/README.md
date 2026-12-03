@@ -37,8 +37,8 @@ with `createNewVerifierOnlyUpgrade`, and skips the proxy upgrades, `setDefaultUp
 
 How the CTM owner sends the stages depends on the ecosystem:
 
-- a `Governance` with an EOA owner: one operation per stage, `scheduleTransparent(op, minDelay())` then, once that
-  delay has passed, `execute(op)` (`[governance_operations]` in the output);
+- a `Governance` with an EOA owner: one operation per stage, each `scheduleTransparent(op, minDelay())` first, then,
+  once that delay has passed, each `execute(op)` in stage order (`[governance_operations]` in the output);
 - a ProtocolUpgradeHandler: one emergency proposal per stage through the Emergency Upgrade Board, each the
   board owner's `approveHash` on each member Safe then `executeEmergencyUpgrade`. `executeEmergencyUpgrade`
   unpauses migrations before it runs a proposal's calls, which undoes stage 0's pause, so stage 1 pauses them
