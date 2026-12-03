@@ -1,13 +1,5 @@
 [
   {
-    "contractName": "l1-contracts/AccessControlRestriction",
-    "evmBytecodePath": "/l1-contracts/out/AccessControlRestriction.sol/AccessControlRestriction.json",
-    "evmBytecodeHash": "0xca04d62844197afce85b95f2c3e17fe9cdede8ce40c7a861899f6c9509d3667d",
-    "evmDeployedBytecodeHash": "0x18a17ef849ce7f28b870849610bb6fa01e1f87b070f7bfa44657142462ad1786",
-    "evmDeployedBytecodeBlakeHash": "0xc7763564eea34c828fbddf4f831cb6676b81fc662be6a96c1ec3f8590cbbb26a",
-    "evmDeployedBytecodeLength": 7834
-  },
-  {
     "contractName": "l1-contracts/Address",
     "evmBytecodePath": "/l1-contracts/out/Address.sol/Address.json",
     "evmBytecodeHash": "0x5cd9631ca69861aa6429138a4029a70c88b7d2cc442989e2443f6670494e19b1",
@@ -190,14 +182,6 @@
     "evmDeployedBytecodeHash": "0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b",
     "evmDeployedBytecodeBlakeHash": "0x08c678e79e0390bbaad19b689868a4b4d8d524bbecd4ee5ddf6cab4c484a1393",
     "evmDeployedBytecodeLength": 31
-  },
-  {
-    "contractName": "l1-contracts/ChainAdmin",
-    "evmBytecodePath": "/l1-contracts/out/ChainAdmin.sol/ChainAdmin.json",
-    "evmBytecodeHash": "0xa8cdf7ad863ea60881f1ab9c2a0c7bca7d6e68b54bf93e77eb7fda055836d6e2",
-    "evmDeployedBytecodeHash": "0x7d5195b0f6643a2beaa43abf676608a3b396a6cc6fbfa6866c6239b22aced842",
-    "evmDeployedBytecodeBlakeHash": "0x7161c71ee3d2f4c800e4ea96d7971859c85a07c6650847394a58ccb7cd985d33",
-    "evmDeployedBytecodeLength": 3399
   },
   {
     "contractName": "l1-contracts/ChainAdminOwnable",
@@ -648,14 +632,6 @@
     "evmDeployedBytecodeLength": 7626
   },
   {
-    "contractName": "l1-contracts/L2AdminFactory",
-    "evmBytecodePath": "/l1-contracts/out/L2AdminFactory.sol/L2AdminFactory.json",
-    "evmBytecodeHash": "0xfb9cf7e539f03a5409867e8e411c360433fc2aa4065503ee3733c68b500663d4",
-    "evmDeployedBytecodeHash": "0xb464feeadff7d5d54adc1030683915d5ce3bf6629a4df36d5a42d5921300df23",
-    "evmDeployedBytecodeBlakeHash": "0x92d3f723b6004f31a9993d1276199c8e5633e6556fe01e86f2121f440628fecc",
-    "evmDeployedBytecodeLength": 5791
-  },
-  {
     "contractName": "l1-contracts/L2AssetRouter",
     "evmBytecodePath": "/l1-contracts/out/L2AssetRouter.sol/L2AssetRouter.json",
     "evmBytecodeHash": "0x7b2a31a9af85d33733380bc634e75db65a080005c62a0276b1790224f448d452",
@@ -936,14 +912,6 @@
     "evmDeployedBytecodeLength": 31
   },
   {
-    "contractName": "l1-contracts/PermanentRestriction",
-    "evmBytecodePath": "/l1-contracts/out/PermanentRestriction.sol/PermanentRestriction.json",
-    "evmBytecodeHash": "0x7522e3d40b711bfb09e987f8f5a7cb077f620bbccbbf1ecdc9df424b658ada2b",
-    "evmDeployedBytecodeHash": "0x3474aa090b250c183781e3089c8283d4cd64728eeb1854535e108379d88a4910",
-    "evmDeployedBytecodeBlakeHash": "0x7c6448c1a522456b6c3bdff57bae5cb82a39173400e03ed36f49bf0848c5839f",
-    "evmDeployedBytecodeLength": 8614
-  },
-  {
     "contractName": "l1-contracts/PermissionlessValidator",
     "evmBytecodePath": "/l1-contracts/out/PermissionlessValidator.sol/PermissionlessValidator.json",
     "evmBytecodeHash": "0x4f9c8e7228269790024c84195b22e99f352afd8a3b571eaf4ca5e055abecdc73",
@@ -1018,14 +986,6 @@
   {
     "contractName": "l1-contracts/ReleaseFacetReader",
     "evmBytecodePath": "/l1-contracts/out/ReleaseFacetReader.sol/ReleaseFacetReader.json",
-    "evmBytecodeHash": "0x5cd9631ca69861aa6429138a4029a70c88b7d2cc442989e2443f6670494e19b1",
-    "evmDeployedBytecodeHash": "0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b",
-    "evmDeployedBytecodeBlakeHash": "0x08c678e79e0390bbaad19b689868a4b4d8d524bbecd4ee5ddf6cab4c484a1393",
-    "evmDeployedBytecodeLength": 31
-  },
-  {
-    "contractName": "l1-contracts/RestrictionValidator",
-    "evmBytecodePath": "/l1-contracts/out/RestrictionValidator.sol/RestrictionValidator.json",
     "evmBytecodeHash": "0x5cd9631ca69861aa6429138a4029a70c88b7d2cc442989e2443f6670494e19b1",
     "evmDeployedBytecodeHash": "0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b",
     "evmDeployedBytecodeBlakeHash": "0x08c678e79e0390bbaad19b689868a4b4d8d524bbecd4ee5ddf6cab4c484a1393",
