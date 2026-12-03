@@ -1021,7 +1021,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
             let source = source.as_deref().ok_or_else(|| {
                 anyhow::anyhow!(
                     "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
-                     in its ecosystem toml: set owner_is_governance = true in its <env>.toml"
+                     in its ecosystem toml, which its prepare writes when governance_kind is legacy"
                 )
             })?;
             verifier_only_check::check_execution_matches(source, &paths.ecosystem_toml)?;

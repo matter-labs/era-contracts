@@ -277,6 +277,12 @@ Tests **MUST** be readable for both humans and AI:
 - Any guideline deviation (use of mocks, missing checks, etc.) should be explicitly explained in the test.
 - Structure tests and the overall codebase to be AI-friendly: keep things clean, avoid complicated structures, and include in-code documentation. AI usage is increasing, and investing effort into clarity pays off.
 
+### CI Workflows and Tooling
+
+- Test workflow logic only where a regression would go unnoticed and be costly: mainly the safety guards of workflows that hold keys or broadcast to real networks.
+- Don't add tests for workflow behaviour whose failure shows up as a red run you can fix by hand.
+- Logic that needs real tests belongs in `protocol_ops`, not in bash inside a workflow file.
+
 ## Debugging Strategies
 
 When debugging Solidity compilation or script failures:
