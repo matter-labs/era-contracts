@@ -464,11 +464,17 @@ Whenever an agent makes changes in a PR, it **MUST** update the PR description t
 
 PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's issues that carry the `era-contracts PR` label. When the task an agent works on is a PR in this repo, the agent **MUST** make sure the PR is in that queue:
 
-- If the task already has a Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
-- If it has none, create one in the Protocol (EVM) team with that label.
-- Link the PR on the ticket.
+- If the task already has an open Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
+- If it has none (or only closed ones), create one in the Protocol (EVM) team with that label, before opening the PR.
+- Name the ticket (`EVM-123`) in the branch name or the PR title, and link the PR on the ticket.
+
+The `Linear review queue` workflow does the same for every PR that has no open ticket yet, and fills in the ticket's Area label and release project. It finds the ticket by the PR link or by the `EVM-123` in the branch or title, so an agent that skips that step can end up with a second ticket for the same PR. It changes existing tickets only for PRs whose author can push to the repo; any other PR gets a ticket of its own, unless an open ticket in the queue is already linked to it.
 
 An agent without Linear access **MUST** say so in its report instead of skipping this silently.
+
+## PR Title Release Tag
+
+Every PR title **MUST** start with the release the change ships in: `[v36]`, `[v34-era]`, ..., or `[infra]` for work into main that isn't tied to a release (CI, tooling, docs). For example: `[v36] feat(interop): ...`. A PR into a release branch ships in that release, so it takes that release's tag even for CI or docs; a later release than the base branch's is fine for feature work stacked on that branch (`[v37]` into `draft/v0.36.0`). A release branch merged from this repo takes its own tag. The `PR title release tag` workflow adds the tag when the base branch, or a head branch in this repo (not a fork's), is a release branch, and fails otherwise until the title has one. The Linear review queue uses the tag to pick the ticket's project.
 
 ## Git Best Practices
 
