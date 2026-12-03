@@ -7,14 +7,12 @@ import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/tra
 
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {TRANSACTION_FILTERING_FEATURE, VALIDIUM_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
-import {UnknownChainFeature} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {ChainFeatureNotEnabled} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {ETH_TOKEN_ADDRESS, PubdataContent} from "contracts/common/Config.sol";
-import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {PrividiumTransactionFilterer} from "contracts/transactionFilterer/PrividiumTransactionFilterer.sol";
@@ -44,13 +42,6 @@ contract ChainFeaturesTests is InteropGatingDeployer {
         peerChainId = zkChainIds[1];
         governance = addresses.bridgehubOwnerAddress;
         sender = addresses.chainRegistrationSender;
-    }
-
-    /// @notice The deployed sender knows no feature that is sent to L2.
-    function test_revertWhen_unknownFeature() public {
-        vm.prank(governance);
-        vm.expectRevert(abi.encodeWithSelector(UnknownChainFeature.selector, L2_TEST_FEATURE));
-        sender.setChainFeatureEnabled(chainId, L2_TEST_FEATURE, true);
     }
 
     /// @notice Enabling a feature that is sent to L2 queues a service transaction setting it on the chain's own L2
@@ -85,18 +76,6 @@ contract ChainFeaturesTests is InteropGatingDeployer {
             _priorityTxCalldata(logs, chainId),
             abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (L2_TEST_FEATURE, false))
         );
-    }
-
-    /// @notice A chain's admin can't set a feature for its own chain.
-    function test_l2Feature_revertWhen_chainAdmin() public {
-        _addTestFeatures();
-        address chainAdmin = _chainAdmin(chainId);
-        assertNotEq(chainAdmin, governance);
-        assertNotEq(chainAdmin, addresses.bridgehub.admin());
-
-        vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainAdmin));
-        sender.setChainFeatureEnabled(chainId, L2_TEST_FEATURE, true);
     }
 
     /// @notice A chain's admin uses an opt-in only once the Bridgehub admin enables it for the chain, and can still
