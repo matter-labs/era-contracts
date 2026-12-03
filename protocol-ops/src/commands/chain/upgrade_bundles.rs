@@ -25,8 +25,9 @@ const SIMULATOR_DIR: &str = "simulator";
 /// `generate-chain-upgrade-calldata.yaml`. Per chain, in `<out>/chain-upgrades/<chain id>/` (one
 /// manifest): the `chain set-upgrade-timestamp` bundle when `--upgrade-timestamp` is set, then the
 /// `chain upgrade` bundle. Then the `assertTxOrigin()` check (`--assert-tx-origin`), and
-/// `ecosystem chain-upgrade-scenarios` writes one scenario per chain to `<out>/simulator/`. A blank value and `true` / `false` stand for an input the workflow
-/// leaves empty or a checkbox, so it passes its inputs through as they are.
+/// `ecosystem chain-upgrade-scenarios` writes one scenario per chain to `<out>/simulator/`. A
+/// blank value and `true` / `false` stand for an input the workflow leaves empty or a checkbox, so
+/// it passes its inputs through as they are.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainUpgradeBundlesArgs {
     /// Environment (`upgrade-envs/permanent-values/<env>.toml`).
