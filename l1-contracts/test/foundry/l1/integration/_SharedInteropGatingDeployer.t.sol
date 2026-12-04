@@ -32,6 +32,7 @@ abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, 
         _deployTokens();
         _registerNewTokens(tokens);
 
+        enableZiskForTestChains = true;
         _deployEra();
         _deployZKChain(ETH_TOKEN_ADDRESS);
 
