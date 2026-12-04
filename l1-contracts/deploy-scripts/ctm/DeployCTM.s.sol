@@ -218,9 +218,10 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
     }
 
     function deployVerifiers() internal {
-        (, string memory plonkName) = DeployCTML1OrGateway.resolve(CTMContract.VerifierPlonk);
-
-        ctmAddresses.stateTransition.verifiers.verifierPlonk = deploySimpleContract(plonkName);
+        // L1 checks ZKsync OS proofs with Airbender v3, whose adapter takes the `VerifierPlonk` slot, see
+        // {protocol-docs/airbender-v3-verifier.md}.
+        ctmAddresses.gkrWhirVerifier = deploySimpleContract("GkrWhirVerifier");
+        ctmAddresses.stateTransition.verifiers.verifierPlonk = deploySimpleContract("ZKsyncOSAirbenderV3Verifier");
 
         delete ctmAddresses.multiProof;
         (, string memory verifierName) = DeployCTML1OrGateway.resolveMainVerifier(config.testnetVerifier);
@@ -447,6 +448,7 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmAddresses.stateTransition.proxies.chainTypeManager
         );
         vm.serializeAddress("state_transition", "verifier_addr", ctmAddresses.stateTransition.verifiers.verifier);
+        vm.serializeAddress("state_transition", "gkr_whir_verifier_addr", ctmAddresses.gkrWhirVerifier);
         if (ctmAddresses.multiProof.airbenderVerifier != address(0)) {
             vm.serializeAddress(
                 "state_transition",

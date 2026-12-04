@@ -98,6 +98,8 @@ struct CTMDeployedAddresses {
     CTMAdminAddresses admin;
     address chainAdmin;
     MultiProofAddresses multiProof;
+    /// @notice The vendored Airbender v3 `GkrWhirVerifier` behind the `VerifierPlonk` adapter.
+    address gkrWhirVerifier;
 }
 
 struct ChainCreationParamsConfig {

@@ -488,6 +488,8 @@ error UnallowedImplementation(bytes32 implementationHash);
 error Unauthorized(address caller);
 // 0xe52478c7
 error UndefinedDiamondCutAction();
+// 0x67d763b5
+error UnexpectedVerifierOutputLength(uint256 length);
 // 0xe15dc31a
 error UnknownProofType(uint256 proofType);
 // 0xc352bb73

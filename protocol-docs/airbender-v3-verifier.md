@@ -1,0 +1,40 @@
+# Airbender v3 verifier
+
+ZKsync OS proofs settle on L1 as Airbender v3 (GKR + WHIR) proofs. The proof L1 receives is the
+"L1 wrap" of the last recursion layer, checked by `GkrWhirVerifier`, a contract that zksync-airbender
+generates (`verifier_evm`) and this repository vendors unmodified.
+
+## Contracts
+
+- `GkrWhirVerifier` (`l1-contracts/contracts-vendored/airbender-v3/`) keeps the compiler settings it
+  is generated with (Foundry profile `airbender-v3-verifier`: solc 0.8.38, osaka, via-IR, one
+  optimizer run). Its runtime embeds the wrap program's setup and final PC, so it accepts proofs of
+  that program only. It takes the raw proof as calldata, without an ABI selector, and returns
+  `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
+  It does not check which program the recursion proved. Its runtime exceeds EIP-170, so it needs
+  Glamsterdam's EIP-7954 size limit, and its deployment relies on EIP-8037's state gas.
+- `ZKsyncOSAirbenderV3Verifier` sits in `ZKsyncOSVerifier`'s `PLONK_VERIFIER` slot (the name
+  predates v3). It accepts a proof when `GkrWhirVerifier` accepts it, the reported public input
+  shifted right by `PUBLIC_INPUT_SHIFT` equals the folded batch-range input
+  (`ZKsyncOSVerifier.computeZKsyncOSHash`), and the chain hash is one of four accepted values.
+
+## Accepted chain hashes
+
+The chain hash commits to the proven ZKsync OS program and every recursion program above it. A batch
+takes zero, one, or at least two unrolled recursion layers depending on its size, so a single-batch
+proof carries one of three chains. A multi-batch proof — zksync-airbender's aggregation layer over
+several single-batch proofs — carries one chain, which commits to the three accepted single-batch
+chains and to the aggregation program; its public input is
+`keccak256(abi.encodePacked(batchCommitments))`, the same fold `computeZKsyncOSHash` applies to a
+range. A single-batch proof cannot match a range fold, nor the reverse, without a keccak collision.
+
+The four values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS
+program: compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode
+ethproofs-soundcalc` on the release's program, then ship a new verifier. `verificationKeyHash()`
+commits to the `GkrWhirVerifier` code hash and the four values.
+
+## Review
+
+`GkrWhirVerifier`'s constructor builds its runtime, so no build artifact describes the deployed
+code. `protocol-ops` checks it against the keccak256 pinned in
+`tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml`, which pins the vendored source too.
