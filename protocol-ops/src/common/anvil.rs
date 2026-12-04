@@ -1,4 +1,4 @@
-use alloy::node_bindings::AnvilInstance;
+use alloy::node_bindings::{Anvil, AnvilInstance};
 use alloy::primitives::Address;
 use alloy::providers::Provider;
 use anyhow::Context;
@@ -6,21 +6,21 @@ use serde_json::json;
 
 use crate::common::ethereum::get_provider;
 
-/// Start anvil forking the given RPC URL with auto-impersonation enabled.
-///
-/// Auto-impersonation is on because simulate-mode forge runs always use
-/// `--sender X --unlocked` — the fork must sign for arbitrary addresses.
-///
-/// The fork intentionally inherits the parent chain ID. Several deployment
-/// scripts read `block.chainid` while generating calldata, so overriding it
-/// would produce bundles for the wrong source chain.
-pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
-    alloy::node_bindings::Anvil::new()
-        .fork(fork_url)
+/// Configure an Anvil fork for impersonated Forge simulations.
+pub(crate) fn simulation_fork(fork_url: &str) -> Anvil {
+    Anvil::new()
+        // Deployment scripts can need more gas than the parent block allows.
+        // Disabling the block limit makes eth_call use u64::MAX, which Amsterdam rejects.
+        .arg("--gas-limit")
+        .arg(u32::MAX.to_string())
         .arg("--auto-impersonate")
-        // Scripts like bridgehub multicalls can exceed the 30M default block
-        // gas limit; lift it so simulations don't spuriously OOG.
-        .arg("--disable-block-gas-limit")
+        .fork(fork_url)
+}
+
+/// Start an Anvil simulation fork. It inherits the parent chain ID because deployment scripts
+/// read `block.chainid` when generating calldata.
+pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
+    simulation_fork(fork_url)
         .try_spawn()
         .context("failed to spawn anvil — is it installed?")
 }
