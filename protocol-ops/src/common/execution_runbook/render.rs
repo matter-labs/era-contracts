@@ -316,7 +316,9 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
                 });
                 if let Some((scheduled_at, _, _, delay)) = schedule {
                     let wait = match delay.as_deref() {
-                        Some(delay) if delay != "delay 0 s" => {
+                        Some(delay)
+                            if delay != "delay 0 s" && decode::is_governance_execute(&tx.data) =>
+                        {
                             format!(" and its {delay} has passed")
                         }
                         _ => String::new(),

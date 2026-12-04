@@ -12,7 +12,7 @@ use anyhow::Context;
 
 use super::{timer, CheckFacts, Runbook, RunbookTx};
 use crate::common::anvil::{evm_increase_time_and_mine, evm_revert, evm_snapshot, set_balance};
-use crate::common::calldata::{wrapped, WrapperKind};
+use crate::common::calldata::{is_governance_execute, wrapped};
 use crate::common::ethereum::get_provider;
 use crate::common::tx_origin;
 
@@ -20,7 +20,7 @@ use crate::common::tx_origin;
 /// in order, each from its sender, and fail on the first revert. An `assertTxOrigin()` call is
 /// sent from `tx_origin::authorized_origin` instead. Before a tx, the fork's clock advances by
 /// its `time_increase` or, when longer, the delay of the upgrade timers whose deadline it checks
-/// or of the Governance operation it executes. The fork's state is restored afterwards.
+/// or of the Governance operation it runs with `execute`. The fork's state is restored afterwards.
 /// `fork_block` is the L1 block the fork was taken at; `replayed_after` says what the caller
 /// already replayed on it (e.g. the deploy bundle), for the page.
 pub async fn check_on_fork(
@@ -156,7 +156,8 @@ async fn replay(rpc_url: &str, runbook: &Runbook) -> anyhow::Result<Waits> {
 }
 
 /// How far the fork's clock advances before `txs[i]`: the longest of its `time_increase`, the
-/// delay of the Governance operation it executes and `timer_delay`, that of the timers it checks.
+/// delay of the Governance operation it runs with `execute` and `timer_delay`, that of the timers
+/// it checks.
 fn wait(txs: &[RunbookTx], i: usize, timer_delay: Option<u64>) -> anyhow::Result<u64> {
     Ok(txs[i]
         .time_increase
@@ -166,12 +167,12 @@ fn wait(txs: &[RunbookTx], i: usize, timer_delay: Option<u64>) -> anyhow::Result
 }
 
 /// The delay of the `scheduleTransparent` before `txs[i]` that scheduled the Governance operation
-/// `txs[i]` executes, if any: the `execute` reverts until it has passed.
+/// `txs[i]` executes with `execute`, if any: the `execute` reverts until it has passed.
 fn schedule_delay(txs: &[RunbookTx], i: usize) -> anyhow::Result<u64> {
-    let Some(operation) = wrapped(&txs[i].data)
-        .filter(|execute| execute.kind != WrapperKind::Schedule)
-        .and_then(|execute| execute.operation)
-    else {
+    if !is_governance_execute(&txs[i].data) {
+        return Ok(0);
+    }
+    let Some(operation) = wrapped(&txs[i].data).and_then(|execute| execute.operation) else {
         return Ok(0);
     };
     let delay = txs[..i].iter().rev().find_map(|tx| {
@@ -206,6 +207,7 @@ mod tests {
         }
         function scheduleTransparent(Operation calldata _operation, uint256 _delay) external;
         function execute(Operation calldata _operation) external payable;
+        function executeInstant(Operation calldata _operation) external payable;
     }
 
     #[test]
@@ -256,11 +258,19 @@ mod tests {
             // Another Governance, or an operation nothing scheduled, waits for nothing.
             execute(Address::repeat_byte(0x45), 1),
             execute(governance, 3),
+            // `executeInstant` runs a scheduled operation without waiting for its delay.
+            tx(
+                governance,
+                executeInstantCall {
+                    _operation: operation(1),
+                }
+                .abi_encode(),
+            ),
         ];
         let delays: Vec<u64> = (0..txs.len())
             .map(|i| schedule_delay(&txs, i).unwrap())
             .collect();
-        assert_eq!(delays, [0, 0, 259_200, 0, 0, 0]);
+        assert_eq!(delays, [0, 0, 259_200, 0, 0, 0, 0]);
 
         // The clock advances by the longest wait: the schedule's, the timers' or the tx's own.
         assert_eq!(wait(&txs, 2, Some(1200)).unwrap(), 259_200);

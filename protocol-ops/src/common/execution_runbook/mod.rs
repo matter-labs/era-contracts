@@ -105,7 +105,8 @@ pub struct CheckFacts {
     /// For each tx (by index) that checks an upgrade timer's deadline, the timer's delay.
     pub timer_delays: BTreeMap<usize, u64>,
     /// For each tx (by index) the check advanced the fork's clock before, by how many seconds: the
-    /// longest of its `time_increase`, its timers' delay and its Governance operation's delay.
+    /// longest of its `time_increase`, its timers' delay and the delay of the Governance operation
+    /// it runs with `execute`.
     pub warps: BTreeMap<usize, u64>,
     /// What had already been replayed on the fork before the txs, e.g. `the deploy bundle`.
     pub replayed_after: Option<String>,

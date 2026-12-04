@@ -19,6 +19,7 @@ alloy::sol! {
     function multicall(Call[] _calls, bool _requireSuccess);
     function scheduleTransparent(Operation _operation, uint256 _delay);
     function execute(Operation _operation);
+    function executeInstant(Operation _operation);
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
     function executeEmergencyUpgrade(Call[] _calls, bytes32 _salt, bytes _guardianSignatures, bytes _securityCouncilSignatures, bytes _zkFoundationSignatures);
@@ -458,6 +459,17 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
     assert!(markdown.contains(
         "- **What tx 2 does:** executes, atomically, the operation tx 1 schedules; it reverts unless \
          tx 1 is mined first and its delay 3600 s has passed."
+    ));
+    // `executeInstant` runs the operation without waiting for its delay.
+    let mut instant = runbook.clone();
+    instant.txs[1].data = executeInstantCall {
+        _operation: operation(),
+    }
+    .abi_encode()
+    .into();
+    assert!(render(&instant).contains(
+        "- **What tx 2 does:** executes, atomically, the operation tx 1 schedules; it reverts unless \
+         tx 1 is mined first."
     ));
     assert!(markdown.contains("- **What tx 3 does, atomically:** `upgradeChainFromVersion(...)` (from v0.32.2) on ZK chain"));
     // Nonzero value: a Value column, and MetaMask told to use it.

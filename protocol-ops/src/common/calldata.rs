@@ -319,6 +319,12 @@ fn first_field(value: &DynSolValue) -> Option<&DynSolValue> {
     }
 }
 
+/// Whether `data` is a legacy Governance `execute` (not `executeInstant`).
+pub(crate) fn is_governance_execute(data: &[u8]) -> bool {
+    known(data)
+        .is_some_and(|known| known.contract == "Governance" && known.function.name == "execute")
+}
+
 /// The calls `data` runs if it is a known wrapper (emergency upgrade, handler proposal, legacy
 /// Governance operation, ChainAdmin multicall).
 pub(crate) fn wrapped(data: &[u8]) -> Option<Wrapped> {
