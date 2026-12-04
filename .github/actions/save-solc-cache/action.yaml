@@ -28,3 +28,5 @@ runs:
         path: |
           l1-contracts/cache-forge
           l1-contracts/out
+          l1-contracts/out-airbender-v3
+          l1-contracts/cache-forge-airbender-v3

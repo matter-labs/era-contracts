@@ -31,7 +31,7 @@ runs:
     - name: Build l1-contracts artifacts
       shell: bash
       working-directory: l1-contracts
-      run: forge build
+      run: forge build && yarn build:airbender-v3-verifier
 
     - name: Install anvil-interop dependencies
       shell: bash

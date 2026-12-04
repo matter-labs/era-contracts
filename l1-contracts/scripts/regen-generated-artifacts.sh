@@ -22,6 +22,7 @@ PORT_OFFSET="${ANVIL_INTEROP_PORT_OFFSET:-300}"
 
 echo "==> [1/5] building l1-contracts artifacts"
 forge build
+yarn build:airbender-v3-verifier
 
 echo "==> [2/5] regenerating zkstack-out"
 yarn copy-to-zkstack-out

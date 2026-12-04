@@ -55,6 +55,8 @@ jobs:
           path: |
             l1-contracts/cache-forge
             l1-contracts/out
+            l1-contracts/out-airbender-v3
+            l1-contracts/cache-forge-airbender-v3
 
   contract-size:
     runs-on: ubuntu-latest
@@ -85,6 +87,8 @@ jobs:
           path: |
             l1-contracts/cache-forge
             l1-contracts/out
+            l1-contracts/out-airbender-v3
+            l1-contracts/cache-forge-airbender-v3
 
       - name: Check contract sizes (EIP-170)
         working-directory: ./l1-contracts
@@ -136,6 +140,8 @@ jobs:
           path: |
             l1-contracts/cache-forge
             l1-contracts/out
+            l1-contracts/out-airbender-v3
+            l1-contracts/cache-forge-airbender-v3
 
       - name: Use Foundry
         uses: ./.github/actions/install-foundry
