@@ -208,11 +208,14 @@ cancels it.
 
 To change a scheduled update, the admin cancels it with `cancelChainConfigUpdate`, which it may call
 at any time, and schedules another: `scheduleChainConfigUpdate` reverts with
-`ChainConfigUpdateAlreadyScheduled` while an update is scheduled, so the node learns of every
-withdrawn update from `ChainConfigUpdateCancelled`. Cancelling a due update strands the blocks the
-node already produced under it: the committer no longer accepts their configuration hash. A validator
-applies only the changes it read, so other changes the admin scheduled after a cancel in the meantime
-stay scheduled until a validator applies them under their own hash.
+`ChainConfigUpdateAlreadyScheduled` while an update is scheduled, so the node learns of every update
+the admin cancels from `ChainConfigUpdateCancelled`. An update can also become inapplicable without
+that event: when the chain type manager's owner replaces the notifier (`NewServerNotifier`), the
+setters no longer accept the old one, so the node tracks the notifier too. Cancelling a due update
+strands the blocks the node already produced under it: the committer no longer accepts their
+configuration hash. A validator applies only the changes it read, so other changes the admin
+scheduled after a cancel in the meantime stay scheduled until a validator applies them under their
+own hash.
 
 Applying an update sets the fields it lists, so it undoes a setter call the admin made for one of them
 after scheduling it.
