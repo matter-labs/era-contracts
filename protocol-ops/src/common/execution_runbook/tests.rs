@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,8 +19,12 @@ alloy::sol! {
     function multicall(Call[] _calls, bool _requireSuccess);
     function scheduleTransparent(Operation _operation, uint256 _delay);
     function execute(Operation _operation);
+    function executeInstant(Operation _operation);
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
+    function executeEmergencyUpgrade(Call[] _calls, bytes32 _salt, bytes _guardianSignatures, bytes _securityCouncilSignatures, bytes _zkFoundationSignatures);
+    function startTimer();
+    function checkDeadline();
 }
 
 /// The v0.33.0 stage upgrade: the committed emergency proposal and its runbook.
@@ -38,6 +42,7 @@ const STAGE_OWNER: Address = address!("d669494442609879b209CcA8eba2BdC904D2E69D"
 const OWNER_A: Address = address!("1111111111111111111111111111111111111111");
 const OWNER_B: Address = address!("2222222222222222222222222222222222222222");
 const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333");
+const TIMER: Address = address!("7777777777777777777777777777777777777777");
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
 const ASSERTER: Address = address!("6666666666666666666666666666666666666666");
@@ -145,6 +150,8 @@ fn v33_stage_runbook() -> Option<Runbook> {
         date: "2026-09-30".to_string(),
         nonces: vec![(STAGE_OWNER, 843)],
         eoa_senders: BTreeSet::from([STAGE_OWNER]),
+        timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
         replayed_after: None,
     });
     Some(runbook)
@@ -289,6 +296,8 @@ fn chain_499_facts(markdown: &str) -> Option<CheckFacts> {
         } else {
             BTreeSet::new()
         },
+        timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
         replayed_after: None,
     })
 }
@@ -451,6 +460,17 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
         "- **What tx 2 does:** executes, atomically, the operation tx 1 schedules; it reverts unless \
          tx 1 is mined first and its delay 3600 s has passed."
     ));
+    // `executeInstant` runs the operation without waiting for its delay.
+    let mut instant = runbook.clone();
+    instant.txs[1].data = executeInstantCall {
+        _operation: operation(),
+    }
+    .abi_encode()
+    .into();
+    assert!(render(&instant).contains(
+        "- **What tx 2 does:** executes, atomically, the operation tx 1 schedules; it reverts unless \
+         tx 1 is mined first."
+    ));
     assert!(markdown.contains("- **What tx 3 does, atomically:** `upgradeChainFromVersion(...)` (from v0.32.2) on ZK chain"));
     // Nonzero value: a Value column, and MetaMask told to use it.
     assert!(markdown.contains("| #   | Label"));
@@ -464,6 +484,21 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
     assert!(markdown.contains("| fixture.a: bundle 1 tx 1 |"));
     assert!(markdown.contains("`0xdeadbeef` (unknown function)"));
     assert!(!markdown.contains("assertTxOrigin()"));
+
+    // Each sender's nonce names the tx it comes before.
+    let mut checked = runbook.clone();
+    checked.facts = Some(CheckFacts {
+        fork_block: 1,
+        date: "2026-01-01".to_string(),
+        nonces: vec![(OWNER_A, 3), (OWNER_B, 9)],
+        eoa_senders: BTreeSet::new(),
+        timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
+        replayed_after: None,
+    });
+    assert!(render(&checked).contains(&format!(
+        "sender nonces before their first tx: `{a}` 3 (tx 1), `{b}` 9 (tx 3)"
+    )));
 }
 
 #[test]
@@ -838,6 +873,9 @@ fn emergency_lists_take_one_proposal_after_another() {
         page.contains("2 emergency proposals, one after the other: txs 1 to 12 approve, tx 13 executes; txs 14 to 25 approve, tx 26 executes"),
         "{page}"
     );
+    // Both proposals approve on the same 12 Safes.
+    assert!(page.contains("It owns the 12 member Safes of the Emergency Upgrade Board."));
+    assert_eq!(page.matches("(member Safe)").count(), 24);
 
     // An execute must follow approvals of its own.
     let path = emergency_fixture(dir.path(), |json| {
@@ -848,4 +886,135 @@ fn emergency_lists_take_one_proposal_after_another() {
         json["transactions"] = serde_json::Value::Array(txs);
     });
     assert!(load_error(&path, &sepolia).contains("must follow its proposal's approveHash txs"));
+}
+
+// ─── upgrade timers ──────────────────────────────────────────────────────────────
+
+/// `executeEmergencyUpgrade` of `calls`, without signatures.
+fn emergency_execute(calls: Vec<Call>) -> Bytes {
+    executeEmergencyUpgradeCall {
+        _calls: calls,
+        _salt: FixedBytes::ZERO,
+        _guardianSignatures: Bytes::new(),
+        _securityCouncilSignatures: Bytes::new(),
+        _zkFoundationSignatures: Bytes::new(),
+    }
+    .abi_encode()
+    .into()
+}
+
+fn timer_call(data: Vec<u8>) -> Call {
+    Call {
+        target: TIMER,
+        value: U256::ZERO,
+        data: data.into(),
+    }
+}
+
+/// Two emergency proposals: the first starts the timer (tx 13), the second checks its deadline
+/// (tx 26).
+fn timer_proposals(dir: &Path) -> Runbook {
+    let path = emergency_fixture(dir, |json| {
+        let mut txs = json["transactions"].as_array().unwrap().clone();
+        txs.extend(txs.clone());
+        for (i, tx) in txs.iter_mut().enumerate() {
+            tx["step"] = serde_json::json!(i + 1);
+        }
+        json["transactions"] = serde_json::Value::Array(txs);
+    });
+    let sepolia = LoadOptions {
+        chain_id: Some(11_155_111),
+        ..Default::default()
+    };
+    let mut runbook = load(&path, &dir.join(RUNBOOK_FILE), &sepolia).unwrap();
+    runbook.txs[12].data = emergency_execute(vec![timer_call(startTimerCall {}.abi_encode())]);
+    runbook.txs[25].data = emergency_execute(vec![timer_call(checkDeadlineCall {}.abi_encode())]);
+    runbook
+}
+
+#[test]
+fn timer_waits_count_from_the_tx_that_started_the_timer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runbook = timer_proposals(dir.path());
+
+    // Without a check, the page names the timer's delay but cannot give it.
+    let unchecked = render(&runbook);
+    assert!(
+        unchecked.contains(
+            "- **Before tx 26:** wait until the timer's `INITIAL_DELAY()` has passed since tx 13 \
+             started the upgrade timer; its `checkDeadline()` reverts before then."
+        ),
+        "{unchecked}"
+    );
+    assert_eq!(unchecked.matches("- **Before tx").count(), 1);
+
+    let facts = |delay, warp: Option<u64>| CheckFacts {
+        fork_block: 100,
+        date: "2026-12-01".to_string(),
+        nonces: vec![(STAGE_OWNER, 843)],
+        eoa_senders: BTreeSet::from([STAGE_OWNER]),
+        timer_delays: BTreeMap::from([(25, delay)]),
+        warps: BTreeMap::from_iter(warp.map(|warp| (25, warp))),
+        replayed_after: None,
+    };
+    runbook.facts = Some(facts(1200, Some(1200)));
+    let checked = render(&runbook);
+    assert!(
+        checked.contains(
+            "- **Before tx 26:** wait until 1200 s after tx 13 started the upgrade timer; its \
+             `checkDeadline()` reverts before then. The fork check advances time by 1200 s here."
+        ),
+        "{checked}"
+    );
+    assert_round_trips(&runbook, &checked);
+
+    // The check may advance the clock further, e.g. for a Governance operation's longer delay.
+    runbook.facts = Some(facts(1200, Some(3600)));
+    assert!(render(&runbook).contains(
+        "- **Before tx 26:** wait until 1200 s after tx 13 started the upgrade timer; its \
+         `checkDeadline()` reverts before then. The fork check advances time by 3600 s here."
+    ));
+
+    // A timer without a delay is past its deadline once started.
+    runbook.facts = Some(facts(0, None));
+    assert!(!render(&runbook).contains("- **Before tx"));
+}
+
+#[test]
+fn only_txs_that_run_a_deadline_check_wait_for_it() {
+    let tx = |to: Address, data: Vec<u8>| RunbookTx {
+        label: String::new(),
+        from: OWNER_A,
+        to,
+        value: U256::ZERO,
+        data: data.into(),
+        safe_file: None,
+        time_increase: None,
+    };
+    let operation = Operation {
+        calls: vec![timer_call(checkDeadlineCall {}.abi_encode())],
+        predecessor: FixedBytes::ZERO,
+        salt: FixedBytes::ZERO,
+    };
+    let schedule = scheduleTransparentCall {
+        _operation: operation.clone(),
+        _delay: U256::ZERO,
+    };
+    let execute = executeCall {
+        _operation: operation,
+    };
+
+    // Scheduling an operation runs none of its calls; executing it runs them.
+    assert!(timer::deadline_checks(&tx(GOVERNANCE, schedule.abi_encode())).is_empty());
+    assert_eq!(
+        timer::deadline_checks(&tx(GOVERNANCE, execute.abi_encode())),
+        vec![TIMER]
+    );
+    assert_eq!(
+        timer::deadline_checks(&tx(TIMER, checkDeadlineCall {}.abi_encode())),
+        vec![TIMER]
+    );
+    let start = tx(TIMER, startTimerCall {}.abi_encode());
+    assert!(timer::deadline_checks(&start).is_empty());
+    assert_eq!(timer::timer_starts(&start), vec![TIMER]);
 }
