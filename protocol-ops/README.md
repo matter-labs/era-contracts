@@ -146,6 +146,12 @@ Every command that generates Safe bundles runs **exclusively against a temporary
 of `--l1-rpc-url`. The real L1 is **never modified** by the CLI. The fork exists only for
 the duration of the command and stops when it exits.
 
+The fork keeps the forked network's contract code size limit, and forge keeps its EIP-170 check, so
+a rehearsal fails where the real broadcast would. `PROTOCOL_OPS_EIP7954_CODE_SIZE_LIMIT=1` opts a
+run into Glamsterdam's 64 KiB limit (EIP-7954), which the Airbender v3 `GkrWhirVerifier` needs; the
+anvil-interop harness sets it for its local L1s
+([protocol-docs/airbender-v3-verifier.md](../protocol-docs/airbender-v3-verifier.md)).
+
 To apply the generated Safe bundles to a real chain, use `ecosystem upgrade-broadcast --manifest
 <out>/manifest.json` (one `--key` per signer in the manifest), `dev execute-safe` per bundle, or
 any Safe-bundle-aware executor.

@@ -27,7 +27,16 @@ after Glamsterdam is enough. CI checks both on anvil v1.9.0 (`--hardfork amsterd
 the deployment fails under a 60M block limit and succeeds under 200M
 (`l1-contracts/scripts/check-airbender-v3-verifier-deployment.sh`). The Amsterdam anvil nightly
 pinned for the upgrade tests (2026-10-17) predates Foundry #17719, the state-gas reservoir fix, and
-rejects the deployment; v1.9.0 has the fix.
+rejects the deployment with the cap on; v1.9.0 has the fix. The Glamsterdam upgrade test runs its L1
+at 200M for the same reason.
+
+## Code size
+
+The runtime is 49,999 bytes: above EIP-170's 24 KiB, within EIP-7954's 64 KiB. By default
+`protocol-ops` keeps the target network's limit: its forge scripts keep forge's EIP-170 check and
+its L1 forks the forked network's limit, so a rehearsal against a pre-Glamsterdam network fails the
+way its broadcast would. `PROTOCOL_OPS_EIP7954_CODE_SIZE_LIMIT=1` opts a run into EIP-7954; CI's
+anvil-interop harness sets it for its local L1s, which run with a 64 KiB limit.
 
 ## Accepted chain hashes
 

@@ -4,7 +4,7 @@ use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 
-use crate::common::anvil::ANVIL_CODE_SIZE_LIMIT;
+use crate::common::anvil::fork_code_size_args;
 use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook::{self, LoadOptions};
@@ -89,7 +89,7 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
             .fork(fork_url)
             .arg("--auto-impersonate")
             .arg("--disable-block-gas-limit")
-            .args(["--code-size-limit", ANVIL_CODE_SIZE_LIMIT])
+            .args(fork_code_size_args())
             .timeout(ANVIL_STARTUP_TIMEOUT_MS);
         if let Some(block) = args.check_fork_block {
             anvil = anvil.fork_block_number(block);
