@@ -15,7 +15,7 @@ permissions:
   contents: read
   actions: read
 env:
-  BENCHMARK_SOURCE_SHA: ${{ inputs.variant == 'optimized' && '5341218304d07399952795b4ac0478c0cf34054c' || '0977fabf855f43513558bab53e9850291ecd66a7' }}
+  BENCHMARK_SOURCE_SHA: ${{ inputs.variant == 'optimized' && 'fee36e7702bae1358bd984b09dd306a29cfa604e' || '0977fabf855f43513558bab53e9850291ecd66a7' }}
   BENCHMARK_BASE_SHA: 5482246f8471a34da013bfdc548d006b49caac00
   BENCHMARK_RECIPE_SHA: 09cd585b82c3e764f48bbead31917b51280667a6
   BENCHMARK_FOUNDRY: v1.10.1
@@ -320,6 +320,10 @@ jobs:
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
+      - name: Unit-test the interop harness
+        if: inputs.variant == 'optimized' && matrix.group == 'group-1'
+        working-directory: l1-contracts/test/anvil-interop
+        run: yarn test:unit
       - name: Run Anvil interop coverage (${{ matrix.group }})
         working-directory: l1-contracts/test/anvil-interop
         env:
@@ -378,6 +382,7 @@ jobs:
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
       - name: Unit-test the interop harness
+        if: inputs.variant == 'baseline'
         working-directory: l1-contracts/test/anvil-interop
         run: yarn test:unit
       - name: Download Foundry coverage
