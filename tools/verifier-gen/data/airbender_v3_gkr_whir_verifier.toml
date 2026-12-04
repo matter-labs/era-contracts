@@ -1,0 +1,13 @@
+# The Airbender v3 `GkrWhirVerifier` that `ZKsyncOSAirbenderV3Verifier.GKR_WHIR_VERIFIER()` must run, pinned by the
+# keccak256 of its deployed runtime (its constructor builds the runtime, so no artifact describes it).
+# `protocol-ops ecosystem verify-package` / `verify-bootstrap` require the code at that address to hash to a pin below.
+# How to recompute: l1-contracts/contracts/state-transition/verifiers/README.md, "Airbender v3 verifier".
+# Re-pin in the same change as the vendored source.
+
+[[verifier]]
+runtime_keccak256 = "0x43ed109472f52d0c535903c26b76d700ea4ca4b296455a53cad05e8e6637af3a"
+runtime_length = 49999
+source = "l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol"
+source_sha256 = "77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46"
+upstream = "matter-labs/zksync-airbender#606 (6cef556b4) verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol"
+compiler = "solc 0.8.38, evm osaka, via_ir, optimizer 1 run, cbor_metadata false, bytecode_hash none (forge v1.9.0, profile airbender-v3-verifier)"

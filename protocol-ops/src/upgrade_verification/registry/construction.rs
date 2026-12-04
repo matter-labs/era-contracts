@@ -69,7 +69,7 @@ use crate::upgrade_verification::constants::ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
-use super::external_backends::ZiskBackendPins;
+use super::external_backends::{GkrWhirVerifierPins, ZiskBackendPins};
 use super::members;
 use super::provenance::CodeIdentity;
 
@@ -166,10 +166,16 @@ pub(crate) struct ReviewedBuild {
     /// The pinned `ZiskVerifier` Plonk backends ([`super::external_backends`]), or why they could
     /// not be read — reported only when a backend is reached.
     zisk_backends: Result<ZiskBackendPins, String>,
+    /// The pinned Airbender v3 `GkrWhirVerifier` runtimes ([`super::external_backends`]), or why they
+    /// could not be read — reported only when such a verifier is reached.
+    gkr_whir_verifiers: Result<GkrWhirVerifierPins, String>,
 }
 
 /// What [`ReviewedBuild::zisk_backends`] holds until [`ReviewedBuild::with_zisk_backends`] sets it.
 const NO_ZISK_BACKEND_PINS: &str = "no ZiSK backend pins were loaded for this run";
+
+/// What [`ReviewedBuild::gkr_whir_verifiers`] holds until [`ReviewedBuild::with_gkr_whir_verifiers`] sets it.
+const NO_GKR_WHIR_VERIFIER_PINS: &str = "no Airbender v3 verifier pins were loaded for this run";
 
 impl ReviewedBuild {
     /// Loads the artifact of every object type a registry package can name, of every member
@@ -188,6 +194,7 @@ impl ReviewedBuild {
             identity,
             loaded,
             zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
+            gkr_whir_verifiers: Err(NO_GKR_WHIR_VERIFIER_PINS.to_string()),
         }
     }
 
@@ -200,6 +207,20 @@ impl ReviewedBuild {
     /// The pinned ZiSK Plonk backends, or why none can be consulted.
     pub(crate) fn zisk_backends(&self) -> Result<&ZiskBackendPins, &str> {
         self.zisk_backends.as_ref().map_err(String::as_str)
+    }
+
+    /// The build with the Airbender v3 verifier pins `pins` (or why they could not be read).
+    pub(crate) fn with_gkr_whir_verifiers(
+        mut self,
+        pins: Result<GkrWhirVerifierPins, String>,
+    ) -> Self {
+        self.gkr_whir_verifiers = pins;
+        self
+    }
+
+    /// The pinned Airbender v3 `GkrWhirVerifier` runtimes, or why none can be consulted.
+    pub(crate) fn gkr_whir_verifiers(&self) -> Result<&GkrWhirVerifierPins, &str> {
+        self.gkr_whir_verifiers.as_ref().map_err(String::as_str)
     }
 
     /// A build holding exactly the given creation code (and no runtime), for tests that drive the
@@ -235,6 +256,7 @@ impl ReviewedBuild {
             identity,
             loaded,
             zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
+            gkr_whir_verifiers: Err(NO_GKR_WHIR_VERIFIER_PINS.to_string()),
         }
     }
 

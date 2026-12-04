@@ -135,6 +135,10 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ),
     ("ZKsyncOSVerifierPlonk", &[]),
     (
+        "ZKsyncOSAirbenderV3Verifier",
+        &[("_gkrWhirVerifier", SubVerifier(SubVerifierGetter::GkrWhir))],
+    ),
+    (
         "ZiskTestnetVerifier",
         &[("_innerVerifier", SubVerifier(SubVerifierGetter::Inner))],
     ),

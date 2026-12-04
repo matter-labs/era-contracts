@@ -57,7 +57,7 @@ use crate::upgrade_verification::constants::L2_ECOSYSTEM_CONTRACTS;
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::ReviewedBuild;
-use super::external_backends::judge_zisk_backend;
+use super::external_backends::{judge_gkr_whir_verifier, judge_zisk_backend};
 use super::member_construction::{expect_member_construction, ArgContext, Member, MemberReview};
 use super::provenance::{
     classify_code, expect_code_identity, tolerate, BytecodeInfoKey, CodeVerdict,
@@ -122,6 +122,10 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
     ("ZKsyncOSTestnetVerifier.sol", "ZKsyncOSTestnetVerifier"),
     ("ZKsyncOSVerifier.sol", "ZKsyncOSVerifier"),
     ("ZKsyncOSVerifierPlonk.sol", "ZKsyncOSVerifierPlonk"),
+    (
+        "ZKsyncOSAirbenderV3Verifier.sol",
+        "ZKsyncOSAirbenderV3Verifier",
+    ),
     ("ZiskTestnetVerifier.sol", "ZiskTestnetVerifier"),
     ("ZiskVerifier.sol", "ZiskVerifier"),
     ("DefaultUpgrade.sol", "DefaultUpgrade"),
@@ -157,6 +161,7 @@ pub(crate) enum SubVerifierGetter {
     Airbender,
     ZiskRange,
     Plonk,
+    GkrWhir,
 }
 
 impl SubVerifierGetter {
@@ -166,6 +171,7 @@ impl SubVerifierGetter {
             Self::Airbender => "AIRBENDER_VERIFIER",
             Self::ZiskRange => "ZISK_RANGE_VERIFIER",
             Self::Plonk => "PLONK_VERIFIER",
+            Self::GkrWhir => "GKR_WHIR_VERIFIER",
         }
     }
 }
@@ -176,6 +182,8 @@ impl SubVerifierGetter {
 pub(crate) enum SubVerifierKind {
     Reviewed(&'static [&'static str]),
     PinnedBackend,
+    /// The vendored Airbender v3 `GkrWhirVerifier`, pinned by its runtime ([`super::external_backends`]).
+    PinnedGkrWhirVerifier,
 }
 
 /// The sub-verifiers the reviewed `verifier` contract names through its immutables, by getter.
@@ -195,9 +203,11 @@ pub(crate) fn sub_verifiers(verifier: &str) -> &'static [(SubVerifierGetter, Sub
                 Reviewed(&["ZiskVerifier", "ZiskTestnetVerifier"]),
             ),
         ],
-        "ZKsyncOSVerifier" | "ZKsyncOSTestnetVerifier" => {
-            &[(Plonk, Reviewed(&["ZKsyncOSVerifierPlonk"]))]
-        }
+        "ZKsyncOSVerifier" | "ZKsyncOSTestnetVerifier" => &[(
+            Plonk,
+            Reviewed(&["ZKsyncOSAirbenderV3Verifier", "ZKsyncOSVerifierPlonk"]),
+        )],
+        "ZKsyncOSAirbenderV3Verifier" => &[(GkrWhir, PinnedGkrWhirVerifier)],
         "ZiskTestnetVerifier" => &[(Inner, Reviewed(&["ZiskVerifier"]))],
         "ZiskVerifier" => &[(Plonk, PinnedBackend)],
         _ => &[],
@@ -331,6 +341,7 @@ async fn read_sub_verifier<P: Provider>(
         SubVerifierGetter::Airbender => view.AIRBENDER_VERIFIER().call().await,
         SubVerifierGetter::ZiskRange => view.ZISK_RANGE_VERIFIER().call().await,
         SubVerifierGetter::Plonk => view.PLONK_VERIFIER().call().await,
+        SubVerifierGetter::GkrWhir => view.GKR_WHIR_VERIFIER().call().await,
     }
 }
 
@@ -511,6 +522,9 @@ pub(super) async fn verify_verifier_tree<P: Provider>(
                 )),
                 SubVerifierKind::PinnedBackend => {
                     judge_zisk_backend(provider, build, result, &sub_label, sub).await?
+                }
+                SubVerifierKind::PinnedGkrWhirVerifier => {
+                    judge_gkr_whir_verifier(provider, build, result, &sub_label, sub).await?
                 }
             }
         }
@@ -884,6 +898,7 @@ mod tests {
         .concat();
         for verifier in VERIFIERS.iter().chain(&[
             "ZKsyncOSVerifierPlonk",
+            "ZKsyncOSAirbenderV3Verifier",
             "ZiskVerifier",
             "ZiskTestnetVerifier",
         ]) {

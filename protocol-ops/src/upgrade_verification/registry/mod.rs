@@ -92,7 +92,7 @@ pub(crate) mod upgrade;
 pub(crate) mod views;
 
 use construction::ReviewedBuild;
-use external_backends::ZiskBackendPins;
+use external_backends::{GkrWhirVerifierPins, ZiskBackendPins};
 use genesis::{ExpectedForceDeployments, ReviewedGenesis};
 use member_construction::ReviewedEnv;
 use package::RegistryPackage;
@@ -141,7 +141,9 @@ pub(crate) async fn verify(
             hashes_path.display()
         ));
     }
-    let build = ReviewedBuild::load(identity).with_zisk_backends(ZiskBackendPins::load(env));
+    let build = ReviewedBuild::load(identity)
+        .with_zisk_backends(ZiskBackendPins::load(env))
+        .with_gkr_whir_verifiers(GkrWhirVerifierPins::load(env));
     let genesis_root = genesis::reviewed_genesis_root();
     let genesis_image = genesis::reviewed_genesis_image();
     let env_config = env.map(EnvConfig::load).transpose()?;
