@@ -855,6 +855,9 @@ fn emergency_lists_take_one_proposal_after_another() {
         page.contains("2 emergency proposals, one after the other: txs 1 to 12 approve, tx 13 executes; txs 14 to 25 approve, tx 26 executes"),
         "{page}"
     );
+    // Both proposals approve on the same 12 Safes.
+    assert!(page.contains("It owns the 12 member Safes of the Emergency Upgrade Board."));
+    assert_eq!(page.matches("(member Safe)").count(), 24);
 
     // An execute must follow approvals of its own.
     let path = emergency_fixture(dir.path(), |json| {
@@ -956,6 +959,7 @@ fn pages_number_txs_on_across_their_parts() {
     ));
     assert!(markdown.contains("tx 18 reverts if any approval is missing."));
     assert!(markdown.contains("It owns the 12 member Safes of the Emergency Upgrade Board."));
+    assert_eq!(markdown.matches("(member Safe)").count(), 12);
     assert!(markdown.contains(
         "- **Checked on 2026-12-01:** owner nonce 843 before tx 6; all 13 txs succeed on a \
          Sepolia fork at block 100, after the deploy bundle and part 1."

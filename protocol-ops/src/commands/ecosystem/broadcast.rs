@@ -124,6 +124,19 @@ struct ManifestBundle {
     target: Address,
 }
 
+/// The bundles of the manifest `raw` that `filter` lets through, in execution order.
+fn bundles_to_send(raw: &str, filter: BundleFilter) -> anyhow::Result<Vec<ManifestBundle>> {
+    let mut manifest: Manifest = serde_json::from_str(raw).context("parse manifest.json")?;
+    // Trust the manifest's index ordering — `prepare-all` writes bundles in
+    // execution order, but we sort defensively in case future versions emit
+    // them out of order (the index is the source of truth either way).
+    manifest.bundles.sort_by_key(|b| b.index);
+    manifest
+        .bundles
+        .retain(|bundle| filter.includes(bundle.target));
+    Ok(manifest.bundles)
+}
+
 pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     let manifest_path = args
         .manifest
@@ -136,19 +149,11 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
 
     let raw = fs::read_to_string(&manifest_path)
         .with_context(|| format!("read {}", manifest_path.display()))?;
-    let mut manifest: Manifest = serde_json::from_str(&raw).context("parse manifest.json")?;
-
-    // Trust the manifest's index ordering — `prepare-all` writes bundles in
-    // execution order, but we sort defensively in case future versions emit
-    // them out of order (the index is the source of truth either way).
-    manifest.bundles.sort_by_key(|b| b.index);
-    manifest
-        .bundles
-        .retain(|bundle| args.bundles.includes(bundle.target));
+    let bundles = bundles_to_send(&raw, args.bundles)?;
     // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
     // after the deployment.
-    if manifest.bundles.is_empty() {
-        logger::info("manifest.bundles is empty: nothing to broadcast");
+    if bundles.is_empty() {
+        logger::info("no bundles to broadcast");
         return Ok(());
     }
 
@@ -168,7 +173,7 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     // outcome.
     if !args.unlocked && !args.skip_unkeyed {
         let mut missing: Vec<Address> = Vec::new();
-        for bundle in &manifest.bundles {
+        for bundle in &bundles {
             if !key_map.contains_key(&bundle.target) && !missing.contains(&bundle.target) {
                 missing.push(bundle.target);
             }
@@ -187,7 +192,7 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
 
     logger::step(format!(
         "Broadcasting {} bundle(s) from {} to {} ({})",
-        manifest.bundles.len(),
+        bundles.len(),
         manifest_path.display(),
         args.l1_rpc_url,
         if args.unlocked {
@@ -204,7 +209,7 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     let max_gas_price_wei = args.max_gas_price_wei;
     let mut broadcast = 0usize;
     let mut skipped = 0usize;
-    for bundle in &manifest.bundles {
+    for (sent, bundle) in bundles.iter().enumerate() {
         // In keyed mode with --skip-unkeyed, skip bundles we hold no key for.
         if !args.unlocked && args.skip_unkeyed && !key_map.contains_key(&bundle.target) {
             logger::info(format!(
@@ -216,9 +221,10 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
         }
         let bundle_path = manifest_dir.join(&bundle.file);
         logger::info(format!(
-            "Bundle {} / {} (target {:#x}, file {})",
+            "Bundle {} ({} / {}, target {:#x}, file {})",
             bundle.index,
-            manifest.bundles.len(),
+            sent + 1,
+            bundles.len(),
             bundle.target,
             bundle.file,
         ));
@@ -297,14 +303,21 @@ mod tests {
     #[test]
     fn a_filter_splits_the_bundles_by_target() {
         let (deployer, owner) = (Address::repeat_byte(1), Address::repeat_byte(2));
+        let manifest = serde_json::json!({ "bundles": [
+            { "file": "c.json", "index": 2, "target": deployer },
+            { "file": "a.json", "index": 0, "target": deployer },
+            { "file": "b.json", "index": 1, "target": owner },
+        ]})
+        .to_string();
         let sent = |filter: BundleFilter| {
-            [deployer, owner, deployer]
+            bundles_to_send(&manifest, filter)
+                .unwrap()
                 .into_iter()
-                .filter(|target| filter.includes(*target))
+                .map(|bundle| bundle.file)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(sent(BundleFilter::All), [deployer, owner, deployer]);
-        assert_eq!(sent(BundleFilter::Only(deployer)), [deployer, deployer]);
-        assert_eq!(sent(BundleFilter::Except(deployer)), [owner]);
+        assert_eq!(sent(BundleFilter::All), ["a.json", "b.json", "c.json"]);
+        assert_eq!(sent(BundleFilter::Only(deployer)), ["a.json", "c.json"]);
+        assert_eq!(sent(BundleFilter::Except(deployer)), ["b.json"]);
     }
 }

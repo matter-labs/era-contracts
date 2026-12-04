@@ -238,8 +238,8 @@ fn operation_from_toml(
 
 /// A prepare-all upgrade: `[governance_calls]` stages 0-2 of `ecosystem_toml`, one `Governance`
 /// operation per stage scheduled with the `Governance`'s `minDelay()`, written to
-/// `output_dir/execution.json`. The operations' salts derive from the upgrade's CREATE2 salt, which
-/// every regeneration rotates, so no id repeats an earlier one.
+/// `output_dir/execution.json`. The operations' salts derive from the upgrade's CREATE2 salt, as
+/// a verifier-only upgrade's do.
 pub async fn write_governance_stages(
     env_cfg: &EnvConfig,
     rpc_url: &str,
@@ -259,7 +259,17 @@ pub async fn write_governance_stages(
         .call()
         .await
         .with_context(|| format!("Governance({:#x}).minDelay()", target.governance))?;
-    let ecosystem = read_toml(ecosystem_toml)?;
+    let txs = governance_stages(&target, salt, delay, &read_toml(ecosystem_toml)?)?;
+    write_execution(&txs, output_dir)
+}
+
+/// Each `[governance_calls]` stage of `ecosystem` as one operation, scheduled with `delay`.
+fn governance_stages(
+    target: &Target,
+    salt: B256,
+    delay: U256,
+    ecosystem: &toml::Table,
+) -> anyhow::Result<Vec<ExecutionTx>> {
     let mut txs = Vec::new();
     for stage in 0..STAGE_COUNT {
         let key = format!("stage{stage}_calls");
@@ -270,13 +280,13 @@ pub async fn write_governance_stages(
             .with_context(|| format!("governance_calls.{key} missing"))?;
         let calls = decode_calls(calls).with_context(|| format!("governance_calls.{key}"))?;
         txs.extend(stage_txs(
-            &target,
+            target,
             stage,
             &stage_operation(&calls, salt, stage),
             delay,
         ));
     }
-    write_execution(&txs, output_dir)
+    Ok(txs)
 }
 
 #[cfg(test)]
@@ -384,21 +394,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stages = [calls(), Vec::new(), calls()[..1].to_vec()];
         let mut toml = String::from("[governance_calls]\n");
-        let mut txs = Vec::new();
         for (stage, calls) in stages.iter().enumerate() {
             toml += &format!(
                 "stage{stage}_calls = \"0x{}\"\n",
                 alloy::hex::encode(crate::common::governance_calls::encode_calls(calls))
             );
-            txs.extend(stage_txs(
-                &target(),
-                stage,
-                &stage_operation(calls, SALT, stage),
-                U256::ZERO,
-            ));
         }
         let ecosystem = dir.path().join("ecosystem.toml");
         fs::write(&ecosystem, toml).unwrap();
+        let delay = U256::from(60);
+        let txs =
+            governance_stages(&target(), SALT, delay, &read_toml(&ecosystem).unwrap()).unwrap();
+        // Stage s is txs 2s and 2s + 1, scheduled with the Governance's delay and this salt.
+        assert_eq!(txs.len(), 2 * stages.len());
+        for (stage, calls) in stages.iter().enumerate() {
+            let expected = stage_txs(
+                &target(),
+                stage,
+                &stage_operation(calls, SALT, stage),
+                delay,
+            );
+            assert_eq!(txs[2 * stage].data, expected[0].data);
+            assert_eq!(txs[2 * stage + 1].data, expected[1].data);
+        }
         let execution = write_execution(&txs, dir.path()).unwrap();
         crate::commands::ecosystem::verifier_only_check::check_execution_matches(
             &execution, &ecosystem,

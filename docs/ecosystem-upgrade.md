@@ -230,7 +230,8 @@ stages; stage 1 reverts until it has elapsed. Stages 0 and 1 are therefore two s
 ceremonies, and `ecosystem upgrade-governance`, which replays all three stages on one fork and
 emits them as one bundle, only works where that delay is zero. Where it is not, the governance
 executes the stages one by one; the generate workflow's rehearsal replays them on its fork, waiting
-out the delay before stage 1, and the simulator scenario replays them too.
+out the delay before stage 1 (except mainnet's, see below), and the simulator scenario replays them
+too.
 
 How the calls are executed depends on the governance:
 
@@ -246,9 +247,10 @@ How the calls are executed depends on the governance:
   generate workflow uses it for every `prepare-all` upgrade but mainnet's
   (`emergency_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
 
-The generate workflow writes these transactions to `output/<env>/execution.json` and renders them in
-`output/<env>/EXECUTE.md`, after the owners' Safe bundles a `prepare-all` upgrade also needs, and
-replays the whole page on its fork after the deployer's bundles.
+The generate workflow writes these transactions to `output/<env>/execution.json`, replays them on its
+fork after the deployer's bundles and the owners' Safe bundles a `prepare-all` upgrade also needs,
+and, once the upgrade's checks pass, renders both in `output/<env>/EXECUTE.md`. On mainnet the page
+has only the Safe bundles.
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and
