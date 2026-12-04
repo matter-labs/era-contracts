@@ -77,7 +77,8 @@ From now, not only the whitelisted operator can commit/verify/execute batches. I
 A permissionless settler proves a batch against the chain config hash ({protocol-docs/chain-config.md}) and
 the chain's proof mode, and settles it through the chain's DA pair. If the admin could change any of these
 between the proof and the settlement, it could make every prepared settlement revert and keep Priority Mode
-from processing anything. So while Priority Mode is active, the chain config setters and `setDAValidatorPair`
+from processing anything. So while Priority Mode is active, the chain config setters, `setDAValidatorPair`, and
+scheduling or applying a [scheduled configuration update](../../../chain-config.md#scheduled-configuration-updates)
 revert with `OnlyNormalMode`, and only the Bridgehub owner can change a proof system's status
 (`setProofSystemStatus`).
 
