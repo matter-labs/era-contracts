@@ -32,7 +32,9 @@ export async function runForgeScript(params: {
     commandArgs.push("--unlocked", "--sender", senderAddress!);
   }
 
-  commandArgs.push("--broadcast", "--legacy", "--ffi", "--sig", sig || "runForTest()");
+  // CTM deployments include the Airbender v3 `GkrWhirVerifier`, whose runtime exceeds EIP-170; the anvils
+  // apply Glamsterdam's EIP-7954 limit instead.
+  commandArgs.push("--broadcast", "--legacy", "--ffi", "--disable-code-size-limit", "--sig", sig || "runForTest()");
 
   if (params.extraForgeArgs) {
     commandArgs.push(...params.extraForgeArgs);

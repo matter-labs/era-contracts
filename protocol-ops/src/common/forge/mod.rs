@@ -28,7 +28,10 @@ impl Forge {
     ///
     /// The script path can be passed as a relative path to the base path
     /// or as an absolute path.
-    pub fn script(&self, path: &Path, args: ForgeScriptArgs) -> ForgeScript {
+    pub fn script(&self, path: &Path, mut args: ForgeScriptArgs) -> ForgeScript {
+        // CTM deployments include the Airbender v3 `GkrWhirVerifier`, whose runtime exceeds EIP-170;
+        // the L1 enforces Glamsterdam's EIP-7954 limit itself.
+        args.add_arg(ForgeScriptArg::DisableCodeSizeLimit);
         ForgeScript {
             base_path: self.path.clone(),
             script_path: path.to_path_buf(),

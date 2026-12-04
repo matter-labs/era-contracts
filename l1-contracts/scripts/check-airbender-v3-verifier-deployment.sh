@@ -26,8 +26,9 @@ INIT_CODE="$(node -e 'console.log(require("./'"$ARTIFACT"'").bytecode.object)')"
 FROM="$(cast rpc --rpc-url "$RPC" eth_accounts | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0]))')"
 
 deploy() {
-  cast send --rpc-url "$RPC" --unlocked --from "$FROM" --gas-limit "$1" --json --create "$INIT_CODE" 2>/dev/null || true
+  cast send --rpc-url "$RPC" --unlocked --from "$FROM" --gas-limit "$1" --json --create "$INIT_CODE" 2>"$ERRORS" || true
 }
+ERRORS="$(mktemp)"
 field() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=s?JSON.parse(s):{};console.log(r["'"$1"'"]??"")})'
 }
@@ -40,7 +41,7 @@ fi
 
 RECEIPT="$(deploy 100000000)"
 if [[ "$(echo "$RECEIPT" | field status)" != "0x1" ]]; then
-  echo "GkrWhirVerifier deployment failed with the transaction gas cap enabled" >&2
+  echo "GkrWhirVerifier deployment failed with the transaction gas cap enabled: ${RECEIPT} $(cat "$ERRORS")" >&2
   exit 1
 fi
 ADDRESS="$(echo "$RECEIPT" | field contractAddress)"

@@ -172,6 +172,7 @@ pub enum ForgeScriptArg {
     },
     Offline,
     Unlocked,
+    DisableCodeSizeLimit,
 }
 
 /// ForgeScriptArgs is a set of arguments that can be passed to the forge script command.
