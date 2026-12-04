@@ -26,3 +26,20 @@ runs:
       uses: foundry-rs/foundry-toolchain@v1
       with:
         version: ${{ steps.resolve.outputs.version }}
+
+    # The vendored Airbender v3 verifier alone builds with its own forge (.github/airbender-v3-verifier-forge.env).
+    - name: Restore the Airbender v3 verifier forge
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/airbender-v3-verifier-forge
+        key: airbender-v3-verifier-forge-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/airbender-v3-verifier-forge.env') }}
+
+    - name: Install the Airbender v3 verifier forge
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        forge_bin="$(bash "${ACTION_PATH}/../../../l1-contracts/scripts/install-airbender-v3-verifier-forge.sh" "${RUNNER_TEMP}/airbender-v3-verifier-forge")"
+        "$forge_bin" --version
+        echo "AIRBENDER_V3_VERIFIER_FORGE=${forge_bin}" >> "$GITHUB_ENV"

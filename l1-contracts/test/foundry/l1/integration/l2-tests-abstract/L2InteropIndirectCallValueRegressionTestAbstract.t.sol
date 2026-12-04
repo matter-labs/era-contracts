@@ -128,11 +128,9 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
         );
 
-        // Too little value. The interop center holds enough for the starter's value transfer, which runs before the
-        // mock answers, so the explicit msg.value check is what rejects the bundle.
+        // Too little value.
         uint256 tooLittle = indirectCallMessageValue - 10;
         vm.deal(address(this), tooLittle);
-        vm.deal(address(L2_INTEROP_CENTER), indirectCallMessageValue);
         vm.expectRevert(abi.encodeWithSelector(MsgValueMismatch.selector, indirectCallMessageValue, tooLittle));
         _send(calls, tooLittle);
 
