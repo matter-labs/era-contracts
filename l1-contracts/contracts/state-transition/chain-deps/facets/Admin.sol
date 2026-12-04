@@ -16,8 +16,6 @@ import {
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
-    ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
-    ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../../common/Config.sol";
 import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
@@ -25,7 +23,6 @@ import {ZKChainBase} from "./ZKChainBase.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
 import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
 import {
-    L1DAValidatorAddressIsZero,
     NotL1,
     PriorityModeAlreadyAllowed,
     SecondProofSystemAlreadyRequired,
@@ -34,14 +31,12 @@ import {
 } from "../../L1StateTransitionErrors.sol";
 import {
     AlreadyPermanentRollup,
-    PubdataContentLockedForPermanentRollup,
     DenominatorIsZero,
     DiamondAlreadyFrozen,
     DiamondNotFrozen,
     FeeParamsChangeTooLarge,
     InvalidDAForPermanentRollup,
     InvalidProofSystem,
-    InvalidL2DACommitmentScheme,
     InvalidPubdataPricingMode,
     NonFullPubdataContentForPermanentRollup,
     NotMultiProofMode,
@@ -57,20 +52,14 @@ import {
     Unauthorized,
     UpgradeTimestampNotReached,
     NotCompatibleWithPriorityMode,
-    ZKsyncOSChainConfigUpdateWithUnverifiedBatches,
-    ZKsyncOSMaxTxGasLimitTooHigh,
-    ZKsyncOSMaxTxGasLimitTooLow
+    ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "../../../common/L1ContractErrors.sol";
 import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
 import {IServerNotifier} from "../../../governance/IServerNotifier.sol";
 import {IOwnable} from "../../../common/interfaces/IOwnable.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
-import {
-    TRANSACTION_FILTERING_FEATURE,
-    VALIDIUM_FEATURE,
-    ZKSYNC_OS_L1_TX_FILTERING_FEATURE
-} from "../../../core/chain-registration/ChainFeatures.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
 
 // While formally the following import is not used, it is needed to inherit documentation from it
 import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
@@ -175,15 +164,10 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external onlyAdmin onlySettlementLayer notPriorityMode {
-        // The cap may only be raised above Ethereum's EIP-7825 single-tx gas limit, never below.
-        if (_newMaxTxGasLimit < ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT) {
-            revert ZKsyncOSMaxTxGasLimitTooLow();
-        }
-        // The cap must not exceed the ZKsync OS block gas limit: a higher value will halt the block production.
-        if (_newMaxTxGasLimit > ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT) {
-            revert ZKsyncOSMaxTxGasLimitTooHigh();
-        }
+    function setZKsyncOSMaxTxGasLimit(
+        uint64 _newMaxTxGasLimit
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
+        _validateZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         uint64 oldMaxTxGasLimit = _getZKsyncOSMaxTxGasLimit();
@@ -192,13 +176,10 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSL1TxFiltering(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
-        if (_enabled && s.priorityModeInfo.canBeActivated) {
-            revert NotCompatibleWithPriorityMode();
-        }
-        if (_enabled) {
-            _requireChainFeature(ZKSYNC_OS_L1_TX_FILTERING_FEATURE);
-        }
+    function setZKsyncOSL1TxFiltering(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
+        _validateZKsyncOSL1TxFiltering(_enabled);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSL1TxFilteringEnabled;
@@ -207,7 +188,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSLargeContractsEnabled(bool _enabled) external onlyAdmin onlySettlementLayer notPriorityMode {
+    function setZKsyncOSLargeContractsEnabled(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSLargeContractsEnabled;
@@ -395,35 +378,14 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function setDAValidatorPair(
         address _l1DAValidator,
         L2DACommitmentScheme _l2DACommitmentScheme
-    ) external onlyAdmin notPriorityMode {
-        if (_l1DAValidator == address(0)) {
-            revert L1DAValidatorAddressIsZero();
-        }
-
-        if (_l2DACommitmentScheme == L2DACommitmentScheme.NONE) {
-            revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
-        }
-
-        if (!ROLLUP_DA_MANAGER.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            if (s.isPermanentRollup) {
-                revert InvalidDAForPermanentRollup();
-            }
-            _requireChainFeature(VALIDIUM_FEATURE);
-        }
-
+    ) external onlyAdminOrServerNotifier notPriorityMode {
+        _validateDAValidatorPair(ROLLUP_DA_MANAGER, _l1DAValidator, _l2DACommitmentScheme);
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
     }
 
     /// @inheritdoc IAdmin
-    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdmin notPriorityMode {
-        // A permanent rollup is locked to `FULL_PUBDATA` — its pubdata content can never be changed (in particular it
-        // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.
-        if (s.isPermanentRollup) {
-            revert PubdataContentLockedForPermanentRollup();
-        }
-        if (_pubdataContent != PubdataContent.FULL_PUBDATA) {
-            _requireChainFeature(VALIDIUM_FEATURE);
-        }
+    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdminOrServerNotifier notPriorityMode {
+        _validatePubdataContentChange(_pubdataContent);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         emit NewPubdataContent(s.pubdataContent, _pubdataContent);
         s.pubdataContent = _pubdataContent;

@@ -56,6 +56,9 @@ owner before v36, so its authority does not move.
   than a filterer does, so it is a feature of its own: enabling either one does not enable the other.
   `AdminFunctions.setZKsyncOSL1TxFiltering` needs it enabled first.
 
+The DA, pubdata and L1 tx filtering checks also apply to
+[scheduled configuration updates](./chain-config.md#scheduled-configuration-updates).
+
 On a CTM from before chain features (`ProtocolVersionFeatures.CHAIN_FEATURES`), `RegisterZKChain` and
 `enableTransactionFiltering` skip the feature: the sender has no features there, and the chain doesn't check them.
 

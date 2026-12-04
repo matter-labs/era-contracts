@@ -75,6 +75,7 @@ contract AdminTest is UtilsCallMockerTest {
         dummyBridgehub = new DummyBridgehub();
         mockDiamondInitInteropCenterCallsWithAddress(address(dummyBridgehub), address(0), bytes32(0));
         mockChainTypeManagerVerifier(testnetVerifier);
+        mockServerNotifier(Utils.TEST_CHAIN_TYPE_MANAGER, address(0));
         address diamondProxy = Utils.makeDiamondProxy(diamondRouting(), address(dummyBridgehub));
         adminFacet = IAdmin(diamondProxy);
         utilsFacet = UtilsFacet(diamondProxy);
