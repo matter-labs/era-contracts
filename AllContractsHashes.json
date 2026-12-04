@@ -226,10 +226,10 @@
   {
     "contractName": "l1-contracts/ChainRegistrationSender",
     "evmBytecodePath": "/l1-contracts/out/ChainRegistrationSender.sol/ChainRegistrationSender.json",
-    "evmBytecodeHash": "0xecbf14b4703c04d6f669dc2cb787336f0af65f3dd2486544dc94661de6d52d2e",
-    "evmDeployedBytecodeHash": "0xc439bcd405d2afde22f79ac6bef3742bbe2b1fa47ee272b946f975c4b0a7b8c2",
-    "evmDeployedBytecodeBlakeHash": "0x77e5a9b1b2a3966de102d216d9dcc833dbcc201efc6b8bf6e5c927cf76b3a41b",
-    "evmDeployedBytecodeLength": 12288
+    "evmBytecodeHash": "0x4c48c6683ea2e98a7a9d9fdd166c9ae0ef8da8e82cfcf4fd5a6b229b6b38bbc7",
+    "evmDeployedBytecodeHash": "0x3179e0212e902dd15c4a00a89e4ad2562c80e3a05e64e3c333a08fcce171bc5c",
+    "evmDeployedBytecodeBlakeHash": "0x0595bf074da6f9a736d4d95495a5975fb05af94feb9c3958e5506df54f591b90",
+    "evmDeployedBytecodeLength": 11401
   },
   {
     "contractName": "l1-contracts/ChainTypeManager",
