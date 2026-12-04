@@ -1,4 +1,5 @@
 import { readStateVersion } from "./core/anvil-config";
+import { upgradeAnvilStateDump } from "./core/state-dump-compat";
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
@@ -650,24 +651,27 @@ export class DeploymentRunner {
    * 0x1f 0x8b) — see dumpAllStates() for why. We gunzip on the fly. The other
    * branches are backward-compat for older dumps: a hex-encoded gzip string
    * ("0x1f8b08...") as produced directly by anvil --dump-state, or plain native
-   * JSON. --load-state expects the native SerializableState struct.
+   * JSON. --load-state expects the native SerializableState struct, so dumps
+   * written by anvil v1.5.1 have their transactions rewritten to the current
+   * encoding (see upgradeAnvilStateDump).
    */
   private decompressStateFile(stateFile: string, outputFile: string): void {
     const rawBuf = fs.readFileSync(stateFile);
-    // Binary gzip (current format): decompress raw bytes → native JSON.
+    let nativeJson: string;
     if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
-      fs.writeFileSync(outputFile, zlib.gunzipSync(rawBuf));
-      return;
-    }
-    const raw = JSON.parse(rawBuf.toString("utf-8"));
-    if (typeof raw === "string" && raw.startsWith("0x1f8b")) {
-      // Hex-encoded gzip string: decode hex → decompress gzip → native JSON.
-      const gzipBuf = Buffer.from(raw.slice(2), "hex");
-      fs.writeFileSync(outputFile, zlib.gunzipSync(gzipBuf));
+      // Binary gzip (current format).
+      nativeJson = zlib.gunzipSync(rawBuf).toString("utf-8");
     } else {
-      // Already native JSON — copy as-is.
-      fs.writeFileSync(outputFile, rawBuf);
+      const raw = JSON.parse(rawBuf.toString("utf-8"));
+      nativeJson =
+        typeof raw === "string" && raw.startsWith("0x1f8b")
+          ? // Hex-encoded gzip string: decode hex → decompress gzip.
+            zlib.gunzipSync(Buffer.from(raw.slice(2), "hex")).toString("utf-8")
+          : // Already native JSON.
+            rawBuf.toString("utf-8");
     }
+    const dump = JSON.parse(nativeJson) as Record<string, unknown>;
+    fs.writeFileSync(outputFile, upgradeAnvilStateDump(dump) > 0 ? JSON.stringify(dump) : nativeJson);
   }
 
   /**

@@ -106,14 +106,6 @@ jobs:
           # Nested libraries are part of the build's remapping set.
           submodules: recursive
 
-      # The committed chain states need a state-compatible Anvil, while the
-      # release bytecode is reproduced with the `build` Forge pin.
-      - name: Install Anvil toolchain (state-compatible with committed states)
-        uses: ./.github/actions/install-foundry
-
-      - name: Preserve the pinned Anvil before switching to the build toolchain
-        run: cp "$(command -v anvil)" "$RUNNER_TEMP/anvil-pinned"
-
       - name: Install foundry
         uses: ./.github/actions/install-foundry
 
@@ -141,8 +133,6 @@ jobs:
 
       - name: Run the latest upgrade test
         working-directory: l1-contracts/test/anvil-interop
-        env:
-          ANVIL_BIN: ${{ runner.temp }}/anvil-pinned
         run: |
           yarn test:upgrade
 
@@ -164,14 +154,6 @@ jobs:
         with:
           # Nested libraries are part of the build's remapping set.
           submodules: recursive
-
-      # The committed chain states need a state-compatible Anvil, while the
-      # release bytecode is reproduced with the `build` Forge pin.
-      - name: Install Anvil toolchain (state-compatible with committed states)
-        uses: ./.github/actions/install-foundry
-
-      - name: Preserve the pinned Anvil before switching to the build toolchain
-        run: cp "$(command -v anvil)" "$RUNNER_TEMP/anvil-pinned"
 
       - name: Install foundry
         uses: ./.github/actions/install-foundry
@@ -201,7 +183,6 @@ jobs:
       - name: Run the latest upgrade test under Glamsterdam gas rules
         working-directory: l1-contracts/test/anvil-interop
         env:
-          ANVIL_BIN: ${{ runner.temp }}/anvil-pinned
           L1_GAS_RULES: amsterdam
         run: |
           yarn test:upgrade

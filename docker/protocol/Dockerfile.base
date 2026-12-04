@@ -5,7 +5,7 @@
 #   - Debian + apt build deps
 #   - Node + Yarn
 #   - upstream foundry (forge + cast) for ordinary-EVM builds
-#   - foundry vanilla anvil, state-compatible with committed chain states
+#   - foundry anvil, from the same pin
 #   - Rust toolchain (rustup + target + cargo-chef)
 #
 # Rebuilt on `Dockerfile.base` change, weekly cron, or manual dispatch

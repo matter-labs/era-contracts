@@ -360,8 +360,10 @@ Never bump the pin in a workflow directly — change it in `.github/foundry-vers
 regenerate whatever it invalidates. The build carries no CBOR metadata, so a bump changes bytecode
 only if it changes the solc version or the settings Foundry passes to it; run the hash check and
 regenerate `AllContractsHashes.json` if it fails (`zkstack-out` and `selectors` are ABI-derived and
-unaffected — measured, not assumed). Anvil's trace schema must stay compatible with the
-committed anvil-interop chain states; regenerate those too if a bump changes it.
+unaffected — measured, not assumed). Anvil must still load the committed anvil-interop chain
+states: regenerate the current release's if a bump changes the dump format, and teach
+`test/anvil-interop/src/core/state-dump-compat.ts` the old format for the frozen ones it cannot
+regenerate.
 
 One anvil is pinned separately: [`.github/amsterdam-anvil.env`](.github/amsterdam-anvil.env), for
 the L1 of the Glamsterdam gas check only. Its header says what it covers and when to bump it.

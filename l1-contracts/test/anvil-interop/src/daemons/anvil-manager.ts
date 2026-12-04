@@ -215,6 +215,11 @@ export class AnvilManager {
     if (amsterdamStatePath) {
       fs.rmSync(amsterdamStatePath);
     }
+    if (loadStatePath) {
+      // Anvil resumes a loaded chain's clock at its last block, minutes after 1970 in the fixtures
+      // (setup-and-dump-state.ts), and committing a batch subtracts 30 days from the L1's (`Committer`).
+      await createProvider(rpcUrl).send("anvil_setTime", [Math.floor(Date.now() / 1000)]);
+    }
     if (amsterdamL1) {
       await assertAmsterdamL1(createProvider(rpcUrl), anvilBinary);
     }

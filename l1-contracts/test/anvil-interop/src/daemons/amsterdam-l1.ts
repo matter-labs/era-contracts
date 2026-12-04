@@ -30,9 +30,9 @@ export function resolveAmsterdamAnvilBinary(): string {
 
 /**
  * An anvil state dump without its block history, at the Amsterdam L1's block gas limit and with its clock at
- * `timestamp`. The pinned anvil's `blocks` section does not parse in the Amsterdam build, the dump's own
- * `block.gas_limit` would override `--gas-limit`, and the pinned anvil resumes its clock at `block.timestamp`:
- * the dump's is minutes after 1970, and committing a batch subtracts 30 days from it (`Committer`).
+ * `timestamp`. The Amsterdam L1 starts from the head state alone, the dump's own `block.gas_limit` would
+ * override `--gas-limit`, and anvil resumes its clock at `block.timestamp`: the dump's is minutes after 1970,
+ * and committing a batch subtracts 30 days from it (`Committer`).
  */
 export function toAmsterdamStateDump(dump: Record<string, unknown>, timestamp: number): Record<string, unknown> {
   const state = { ...dump };
