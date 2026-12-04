@@ -17,6 +17,7 @@ permissions:
 env:
   BENCHMARK_SOURCE_SHA: ${{ inputs.variant == 'optimized' && 'f5c02bf3b72610ee964ba26b5057117e0e72a23e' || '09cd585b82c3e764f48bbead31917b51280667a6' }}
   BENCHMARK_BASE_SHA: 5482246f8471a34da013bfdc548d006b49caac00
+  BENCHMARK_RECIPE_SHA: 09cd585b82c3e764f48bbead31917b51280667a6
   BENCHMARK_FOUNDRY: v1.10.1
   FOUNDRY_FUZZ_SEED: "0x0000000000000000000000000000000000000000000000000000000000000001"
 jobs:
@@ -48,6 +49,8 @@ jobs:
         run: |-
           event_file="$(mktemp)"
           plan_file="$(mktemp)"
+          # Use the same retained Atlas base report in both variants.
+          git show "$BENCHMARK_RECIPE_SHA:.github/workflows/l1-contracts-ci.yaml" > .github/workflows/l1-contracts-ci.yaml
           printf '{"pull_request":{"base":{"sha":"%s"}}}\n' "$BENCHMARK_BASE_SHA" > "$event_file"
           GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$event_file" GITHUB_SHA="$BENCHMARK_SOURCE_SHA" GITHUB_OUTPUT="$plan_file" node .github/scripts/coverage/plan.js
           node - "$plan_file" <<'JS'
