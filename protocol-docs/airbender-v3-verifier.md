@@ -18,6 +18,17 @@ generates (`verifier_evm`) and this repository vendors unmodified.
   shifted right by `PUBLIC_INPUT_SHIFT` equals the folded batch-range input
   (`ZKsyncOSVerifier.computeZKsyncOSHash`), and the chain hash is one of four accepted values.
 
+## Deployment gas
+
+Deploying `GkrWhirVerifier` costs about 77.7M gas, ~76.8M of it EIP-8037 state gas. EIP-7825 caps
+only a transaction's execution gas, but the whole `tx.gas` must still fit in the block gas limit, so
+the deployment needs a block limit of roughly 78M: mainnet's 60M today is too low, its 200M target
+after Glamsterdam is enough. CI checks both on anvil v1.9.0 (`--hardfork amsterdam`, tx gas cap on):
+the deployment fails under a 60M block limit and succeeds under 200M
+(`l1-contracts/scripts/check-airbender-v3-verifier-deployment.sh`). The Amsterdam anvil nightly
+pinned for the upgrade tests (2026-10-17) predates Foundry #17719, the state-gas reservoir fix, and
+rejects the deployment; v1.9.0 has the fix.
+
 ## Accepted chain hashes
 
 The chain hash commits to the proven ZKsync OS program and every recursion program above it. A batch
