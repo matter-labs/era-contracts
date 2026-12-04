@@ -15,7 +15,7 @@ permissions:
   contents: read
   actions: read
 env:
-  BENCHMARK_SOURCE_SHA: ${{ inputs.variant == 'optimized' && 'fee36e7702bae1358bd984b09dd306a29cfa604e' || '0977fabf855f43513558bab53e9850291ecd66a7' }}
+  BENCHMARK_SOURCE_SHA: ${{ inputs.variant == 'optimized' && '7140dec7026467309301d84ab617ce33b8b6a0d4' || '0977fabf855f43513558bab53e9850291ecd66a7' }}
   BENCHMARK_BASE_SHA: 5482246f8471a34da013bfdc548d006b49caac00
   BENCHMARK_RECIPE_SHA: 09cd585b82c3e764f48bbead31917b51280667a6
   BENCHMARK_FOUNDRY: v1.10.1
@@ -144,11 +144,10 @@ jobs:
             l1-contracts/cache-forge
             l1-contracts/out
   test-foundry:
-    needs:
-      - build
-      - check-verifier-generator-l1
+    if: inputs.variant == 'baseline'
+    needs: [build, check-verifier-generator-l1]
     runs-on: ubuntu-latest
-    steps:
+    steps: &foundry-test-steps
       - name: Checkout the repository
         uses: actions/checkout@v4
         with:
@@ -176,6 +175,26 @@ jobs:
       - name: Run DA tests
         working-directory: ./da-contracts
         run: yarn test:foundry
+  foundry-tests:
+    if: inputs.variant == 'optimized'
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps: *foundry-test-steps
+  test-foundry-gate:
+    name: test-foundry gate
+    if: always() && inputs.variant == 'optimized'
+    needs: [foundry-tests, check-verifier-generator-l1]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Foundry tests and verifier generation to pass
+        env:
+          TESTS_RESULT: ${{ needs.foundry-tests.result }}
+          VERIFIER_RESULT: ${{ needs.check-verifier-generator-l1.result }}
+        run: |
+          echo "Foundry tests: $TESTS_RESULT"
+          echo "Verifier generation: $VERIFIER_RESULT"
+          test "$TESTS_RESULT" = success && test "$VERIFIER_RESULT" = success
+
   check-verifier-generator-l1:
     runs-on: ubuntu-latest
     steps:
