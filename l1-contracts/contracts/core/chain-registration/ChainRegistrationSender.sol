@@ -13,8 +13,8 @@ import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {IGetters} from "../../state-transition/chain-interfaces/IGetters.sol";
 import {IL1MessageRoot} from "../message-root/IL1MessageRoot.sol";
 
-import {L2_BRIDGEHUB_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
-import {TWO_BRIDGES_MAGIC_VALUE} from "../../common/Config.sol";
+import {L2_BRIDGEHUB_ADDR, L2_INTEROP_ROOT_STORAGE_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
+import {INTEROP_ROOT_WRITERS_FEATURE, TWO_BRIDGES_MAGIC_VALUE} from "../../common/Config.sol";
 import {SEMVER_MINOR_OFFSET} from "../../common/libraries/SemVer.sol";
 
 import {Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
@@ -29,6 +29,15 @@ import {
     ZKChainNotRegistered
 } from "../bridgehub/L1BridgehubErrors.sol";
 import {IL2Bridgehub} from "../bridgehub/IL2Bridgehub.sol";
+import {IL2InteropRootStorage} from "../../interop/IL2InteropRootStorage.sol";
+import {
+    InteropRootSourceAlreadyAssigned,
+    InteropRootSourceNotAssigned,
+    InteropRootWritersCannotBeDisabled,
+    InteropRootWritersNotEnabled,
+    InteropRootWritersNotSupported,
+    InvalidInteropRootSource
+} from "../../interop/InteropErrors.sol";
 
 /// @dev The encoding version of `bridgehubDeposit` data that re-sends the registration of an allowed pair.
 /// The retired version `0x01` registered any pair without consent.
@@ -37,11 +46,15 @@ bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 /// @dev The first protocol version, v0.36.0, whose `L2Bridgehub` has `setChainFeatureEnabled`.
 uint256 constant CHAIN_FEATURES_MIN_PROTOCOL_VERSION = 36 << SEMVER_MINOR_OFFSET;
 
+/// @dev The first protocol version, v0.36.0, whose `L2InteropRootStorage` has the interop root writers.
+uint256 constant INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION = 36 << SEMVER_MINOR_OFFSET;
+
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
-/// the chain admins whitelisted, and pushes each chain's features to its own L2 Bridgehub. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/interop-gating.md#chain-features}.
+/// the chain admins whitelisted, pushes each chain's features to its own L2 Bridgehub and its interop root writers to
+/// its own `L2InteropRootStorage`. See {protocol-docs/interop-gating.md#interop-peer-whitelist},
+/// {protocol-docs/interop-gating.md#chain-features} and {protocol-docs/interop.md#interop-root-writers}.
 contract ChainRegistrationSender is
     IChainRegistrationSender,
     IL1CrossChainSender,
@@ -59,6 +72,12 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IChainRegistrationSender
     mapping(uint256 chainId => mapping(bytes32 feature => bool enabled)) public isChainFeatureEnabled;
+
+    /// @inheritdoc IChainRegistrationSender
+    mapping(uint256 chainId => mapping(uint256 sourceChainId => address writer)) public interopRootWriter;
+
+    /// @inheritdoc IChainRegistrationSender
+    mapping(uint256 sourceChainId => uint256 chainId) public interopRootSourceChain;
 
     /// @notice Checks that the message sender is the bridgehub.
     modifier onlyBridgehub() {
@@ -103,7 +122,8 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IChainRegistrationSender
     function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
-        require(msg.sender == owner() || msg.sender == BRIDGE_HUB.admin(), Unauthorized(msg.sender));
+        _requireEcosystemAuthority();
+        require(_feature != INTEROP_ROOT_WRITERS_FEATURE || _enabled, InteropRootWritersCannotBeDisabled());
         address zkChain = BRIDGE_HUB.getZKChain(_chainId);
         require(zkChain != address(0), ZKChainNotRegistered());
         // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that
@@ -122,6 +142,53 @@ contract ChainRegistrationSender is
             L2_BRIDGEHUB_ADDR,
             abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (_feature, _enabled))
         );
+    }
+
+    /// @inheritdoc IChainRegistrationSender
+    function setInteropRootWriter(uint256 _chainId, uint256 _sourceChainId, address _writer) external nonReentrant {
+        address zkChain = BRIDGE_HUB.getZKChain(_chainId);
+        require(zkChain != address(0), ZKChainNotRegistered());
+        // The L2 refuses the chain as its own source, so the service transaction would always fail.
+        require(_sourceChainId != _chainId, InvalidInteropRootSource(_sourceChainId));
+        require(msg.sender == IGetters(zkChain).getAdmin(), Unauthorized(msg.sender));
+        require(isChainFeatureEnabled[_chainId][INTEROP_ROOT_WRITERS_FEATURE], InteropRootWritersNotEnabled());
+        require(
+            interopRootSourceChain[_sourceChainId] == _chainId,
+            InteropRootSourceNotAssigned(_chainId, _sourceChainId)
+        );
+        // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that reports the
+        // version already has the setter on L2.
+        uint256 protocolVersion = IGetters(zkChain).getProtocolVersion();
+        require(
+            protocolVersion >= INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION,
+            InteropRootWritersNotSupported(_chainId, protocolVersion)
+        );
+
+        interopRootWriter[_chainId][_sourceChainId] = _writer;
+        emit InteropRootWriterSet(_chainId, _sourceChainId, _writer);
+
+        // slither-disable-next-line unused-return
+        IMailbox(zkChain).requestL2ServiceTransaction(
+            L2_INTEROP_ROOT_STORAGE_ADDR,
+            abi.encodeCall(IL2InteropRootStorage.setInteropRootWriter, (_sourceChainId, _writer))
+        );
+    }
+
+    /// @inheritdoc IChainRegistrationSender
+    function assignInteropRootSource(uint256 _sourceChainId, uint256 _chainId) external {
+        _requireEcosystemAuthority();
+        require(BRIDGE_HUB.getZKChain(_chainId) != address(0), ZKChainNotRegistered());
+        // The roots of L1 and of every ZK chain reach a chain through its settlement layer, never through a writer.
+        // The Bridgehub registers no chain under an assigned source id afterwards.
+        require(
+            _sourceChainId != block.chainid && BRIDGE_HUB.getZKChain(_sourceChainId) == address(0),
+            InvalidInteropRootSource(_sourceChainId)
+        );
+        uint256 assignedTo = interopRootSourceChain[_sourceChainId];
+        require(assignedTo == 0, InteropRootSourceAlreadyAssigned(_sourceChainId, assignedTo));
+
+        interopRootSourceChain[_sourceChainId] = _chainId;
+        emit InteropRootSourceAssigned(_sourceChainId, _chainId);
     }
 
     /// @inheritdoc IChainRegistrationSender
@@ -211,6 +278,11 @@ contract ChainRegistrationSender is
         ) {
             revert InvalidInteropPeer(_chainId, _peerChainId);
         }
+    }
+
+    /// @dev Only the owner and the Bridgehub admin decide what the ecosystem as a whole depends on.
+    function _requireEcosystemAuthority() internal view {
+        require(msg.sender == owner() || msg.sender == BRIDGE_HUB.admin(), Unauthorized(msg.sender));
     }
 
     /// @inheritdoc IL1CrossChainSender
