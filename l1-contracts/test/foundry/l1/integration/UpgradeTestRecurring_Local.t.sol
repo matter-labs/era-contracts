@@ -33,7 +33,8 @@ import {
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {Call} from "contracts/governance/Common.sol";
-import {IChainAdminMulticall} from "deploy-scripts/AdminFunctions.s.sol";
+import {IAdminFunctions} from "contracts/script-interfaces/IAdminFunctions.sol";
+import {AdminFunctions, IChainAdminMulticall} from "deploy-scripts/AdminFunctions.s.sol";
 
 import {UpgradeIntegrationBootstrapFixture} from "./UpgradeTest_Local.t.sol";
 
@@ -410,6 +411,16 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
         RecurringCTMUpgradeForTests hop = new CTMUpgradeVerifierRelease();
         _prepareHop(core, hop, NEXT_VERSION_INPUT, "recurring-release");
 
+        string memory ctmOutput = vm.readFile(
+            string.concat(vm.projectRoot(), "/script-out/foundry-upgrade/recurring-release-ctm.toml")
+        );
+        assertNotEq(ctmOutput.readAddress("$.state_transition.airbender_verifier_addr"), address(0));
+        assertNotEq(ctmOutput.readAddress("$.state_transition.zisk_verifier_addr"), address(0));
+        assertEq(
+            ctmOutput.readAddress("$.state_transition.multi_proof_verifier_addr"),
+            hop.getAddresses().multiProof.multiProofVerifier
+        );
+
         address transition = hop.preparedTransition();
         assertTrue(transition != address(0), "a chain-release hop deploys a transition");
         assertTrue(hop.preparedChainUpgradeEngine() != address(0), "a chain-release hop deploys an upgrade engine");
@@ -442,6 +453,25 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
             hop.boundCTMUpgradeExecutor()
         );
         _assertNotifierHeldBy(IChainTypeManager(inputs.ctm), hop.boundCTMUpgradeExecutor());
+    }
+
+    function test_chainReleaseEdge_enablesL1TxFilteringThroughAdminScript() public {
+        CoreUpgradeNoEcosystemLeg core = new CoreUpgradeNoEcosystemLeg();
+        RecurringCTMUpgradeForTests hop = new CTMUpgradeVersionOnly();
+        _prepareHop(core, hop, NEXT_VERSION_INPUT, "recurring-filtering");
+        _runUpgrade(core, hop);
+
+        IGetters chain = IGetters(_upgradedChainDiamond);
+        assertFalse(chain.isZKsyncOSL1TxFilteringEnabled(), "the chain has not enabled filtering");
+
+        IAdminFunctions.ChainUpgradeParams memory params;
+        params.chainAddress = _upgradedChainDiamond;
+        params.adminAddr = chain.getAdmin();
+        params.enableL1TxFiltering = true;
+        new AdminFunctions().upgradeChainFromCTM(params);
+
+        assertEq(chain.getProtocolVersion(), _nextVersion(), "the chain crossed the edge");
+        assertTrue(chain.isZKsyncOSL1TxFilteringEnabled(), "the chain enabled filtering in the upgrade");
     }
 
     /// @notice A validator holding `UPGRADER_ROLE` crosses a registry-driven edge through the
@@ -548,6 +578,10 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
         RecurringCTMUpgradeForTests secondHop = new CTMUpgradeVersionOnly();
         CoreUpgradeNoEcosystemLeg secondCore = new CoreUpgradeNoEcosystemLeg();
         _prepareHopWithSalt(secondCore, secondHop, LAGGING_CHAINS_INPUT, "recurring-lagging-second", SECOND_HOP_SALT);
+        _assertVerifierReuseOutput(
+            "/script-out/foundry-upgrade/recurring-lagging-second-ctm.toml",
+            liveRelease.verifier()
+        );
 
         // ── Every member of the new release is the live release's ──
         ICTMRelease newRelease = ICTMRelease(secondHop.getAddresses().stateTransition.currentRelease);
