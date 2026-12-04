@@ -56,6 +56,25 @@
   },
   {
     "type": "function",
+    "name": "__DEPRECATED_interopEnabled",
+    "inputs": [
+      {
+        "name": "chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "enabled",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "addChainBatchRoot",
     "inputs": [
       {
@@ -526,25 +545,6 @@
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "legacyInteropEnabled",
-    "inputs": [
-      {
-        "name": "chainId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "enabled",
-        "type": "bool",
-        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
