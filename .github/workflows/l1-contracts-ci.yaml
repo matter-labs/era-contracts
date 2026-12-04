@@ -251,8 +251,17 @@ jobs:
       # Installing the specific version of `lcov` because of
       # the `genhtml: ERROR: line ... of ... has branchcov but no linecov data` error.
       # https://github.com/zgosalvez/github-actions-report-lcov/issues/282
-      - name: Install LCOV
-        uses: ./.github/actions/install-lcov
+      - &install-lcov
+        name: Install LCOV
+        shell: bash
+        run: |
+          # LCOV 1.16 uses core Perl modules for the reporting commands in CI.
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          git clone --quiet --depth 1 --branch v1.16 https://github.com/linux-test-project/lcov.git "$source_dir"
+          test "$(git -C "$source_dir" rev-parse HEAD)" = dfeb7505ef372f806ddb280b52a90f41cd8169cd
+          sudo make -s -C "$source_dir" install
+          lcov --version
 
       # To ignore coverage for certain directories modify the paths in this step as needed. The
       # below default ignores coverage results for the test and script directories. Alternatively,
@@ -425,8 +434,7 @@ jobs:
       # Installing the specific version of `lcov` because of
       # the `genhtml: ERROR: line ... of ... has branchcov but no linecov data` error.
       # https://github.com/zgosalvez/github-actions-report-lcov/issues/282
-      - name: Install LCOV
-        uses: ./.github/actions/install-lcov
+      - *install-lcov
 
       # Merge produces two outputs:
       #   coverage/merged-lcov.info        — Foundry hits + Anvil hits
