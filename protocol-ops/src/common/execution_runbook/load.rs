@@ -142,7 +142,6 @@ pub fn load(input: &Path, runbook_path: &Path, options: &LoadOptions) -> anyhow:
         names,
         facts: None,
         notes: options.notes.clone(),
-        tx_offset: 0,
     })
 }
 

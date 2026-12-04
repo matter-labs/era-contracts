@@ -15,9 +15,6 @@
 //! txs from the same sender, no clock reads. The only facts that do not come from the list are
 //! the ones a fork check measured ([`check::check_on_fork`]); without a check they are left out.
 //! The Markdown is written already formatted the way prettier formats it.
-//!
-//! A [`Page`] puts several lists on one page, as parts sent one after the other, with tx numbers
-//! running on across them.
 
 mod check;
 mod load;
@@ -35,9 +32,9 @@ use anyhow::Context;
 
 use crate::common::env_config::{EnvConfig, OwnableProxyKind};
 
-pub use check::{check_on_fork, check_page_on_fork};
+pub use check::{check_all_on_fork, check_on_fork};
 pub use load::{default_runbook_path, load, LoadOptions};
-pub use render::{render, render_page};
+pub use render::render;
 
 /// File name of the runbook, written next to the upgrade's outputs.
 pub const RUNBOOK_FILE: &str = "EXECUTE.md";
@@ -63,48 +60,6 @@ pub struct Runbook {
     pub facts: Option<CheckFacts>,
     /// Extra bullets supplied by the caller, rendered verbatim.
     pub notes: Vec<String>,
-    /// Txs listed before this one's on its page: the earlier parts of a [`Page`].
-    tx_offset: usize,
-}
-
-impl Runbook {
-    /// The number the page gives `txs[i]`.
-    fn number(&self, i: usize) -> usize {
-        self.tx_offset + i + 1
-    }
-}
-
-/// Runbooks sent one after the other, as the parts of one page.
-#[derive(Debug, Clone)]
-pub struct Page {
-    pub title: String,
-    parts: Vec<Runbook>,
-}
-
-impl Page {
-    /// Fails unless there is a part and every part is for the same chain.
-    pub fn new(title: String, mut parts: Vec<Runbook>) -> anyhow::Result<Self> {
-        let chain_id = parts
-            .first()
-            .context("a runbook page needs at least one part")?
-            .chain_id;
-        let mut offset = 0;
-        for part in &mut parts {
-            anyhow::ensure!(
-                part.chain_id == chain_id,
-                "runbook part {:?} is for chain {}, the page for chain {chain_id}",
-                part.title,
-                part.chain_id
-            );
-            part.tx_offset = offset;
-            offset += part.txs.len();
-        }
-        Ok(Self { title, parts })
-    }
-
-    pub fn parts(&self) -> &[Runbook] {
-        &self.parts
-    }
 }
 
 /// Which format the transactions came from; the page's wording depends on it.
@@ -181,17 +136,8 @@ pub fn env_names(env_cfg: &EnvConfig) -> BTreeMap<Address, String> {
 
 /// Render `runbook` and write it to `path`.
 pub fn write(runbook: &Runbook, path: &Path) -> anyhow::Result<()> {
-    write_markdown(&render(runbook), path)
-}
-
-/// Render `page` and write it to `path`.
-pub fn write_page(page: &Page, path: &Path) -> anyhow::Result<()> {
-    write_markdown(&render_page(page), path)
-}
-
-fn write_markdown(markdown: &str, path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    fs::write(path, markdown).with_context(|| format!("write {}", path.display()))
+    fs::write(path, render(runbook)).with_context(|| format!("write {}", path.display()))
 }

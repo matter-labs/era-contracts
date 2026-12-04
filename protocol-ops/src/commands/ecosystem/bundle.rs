@@ -13,13 +13,13 @@
 //!   "checks" mean comes from `upgrade-envs/<upgrade>/upgrade.toml`: `prepare-all` is the
 //!   release's `upgrade-prepare-all` + PUVT (only for [`DEFAULT_UPGRADE`]), a `forge-script`
 //!   upgrade runs one script and its own checks.
-//!   The run also writes `EXECUTE.md`, the runbook of the txs whoever executes sends by hand,
-//!   checked on the same fork after the deployer's bundles. Its governance stages come from the
-//!   Emergency Upgrade Board script on a ProtocolUpgradeHandler env (a `forge-script` upgrade's
-//!   own `[execution]` script), and are `Governance` operations on a legacy-`Governance` env
-//!   ([`governance_execution`]). A `prepare-all` upgrade's page also has the owners' Safe
-//!   bundles, before the stages; mainnet's has no stages, since its board members are not
-//!   1-of-1 Safes whose owner could send them.
+//!   The run also replays on the same fork the txs whoever executes sends by hand, after the
+//!   deployer's bundles. Their governance stages come from the Emergency Upgrade Board script on
+//!   a ProtocolUpgradeHandler env (a `forge-script` upgrade's own `[execution]` script), and are
+//!   `Governance` operations on a legacy-`Governance` env ([`governance_execution`]). A
+//!   `prepare-all` upgrade's owners also send their Safe bundles, before the stages; mainnet's
+//!   gets no stages, since its board members are not 1-of-1 Safes whose owner could send them.
+//!   A verifier-only or `forge-script` upgrade also gets `EXECUTE.md`, the runbook of those txs.
 //! - `replay-bundle` (CONSUME): rehearse a packed bundle on a fresh fork, broadcast the
 //!   deployer's bundles for real, or only run PUVT against an already-upgraded chain.
 //! - `verify-bundle`: the integrity check on its own.
@@ -1010,26 +1010,24 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     .await?;
     let runbook = match &descriptor {
         UpgradeDescriptor::PrepareAll => {
-            let mut runbook = None;
             for step in prepare_all_steps(args.deployer_address) {
                 match step {
                     PrepareAllStep::Broadcast(bundles) => {
                         broadcast_impersonated(&rpc_url, &paths, bundles).await?
                     }
-                    PrepareAllStep::CheckRunbook => {
-                        runbook = checked_prepare_all_runbook(
+                    PrepareAllStep::CheckExecution => {
+                        check_prepare_all_execution(
                             &env_cfg,
                             &rpc_url,
                             args.deployer_address,
                             &paths,
                             &output_dir,
-                            forked_at_block,
                         )
                         .await?
                     }
                 }
             }
-            runbook
+            None
         }
         UpgradeDescriptor::VerifierOnly | UpgradeDescriptor::ForgeScript(_) => {
             broadcast_impersonated(&rpc_url, &paths, BundleFilter::All).await?;
@@ -1093,9 +1091,9 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     .await?;
     // Only once the upgrade's checks pass, so a failed rehearsal leaves no runbook that reads as
     // checked.
-    if let Some(page) = runbook {
+    if let Some(runbook) = runbook {
         let path = output_dir.join(execution_runbook::RUNBOOK_FILE);
-        execution_runbook::write_page(&page, &path)?;
+        execution_runbook::write(&runbook, &path)?;
         logger::success(format!("Execution runbook: {}", path.display()));
     }
     drop(anvil);
@@ -1110,7 +1108,7 @@ fn run_execution_script(
     rpc_url: &str,
     output_dir: &Path,
 ) -> anyhow::Result<PathBuf> {
-    logger::step("execution runbook");
+    logger::step("execution transactions");
     upgrade::run_execution_script(execution, &env_cfg.env, rpc_url)?;
     let source = output_dir.join(&execution.output);
     anyhow::ensure!(
@@ -1127,44 +1125,41 @@ fn run_execution_script(
 enum PrepareAllStep {
     /// Send the manifest's bundles the filter keeps, each from its target.
     Broadcast(BundleFilter),
-    /// Build the `EXECUTE.md` page and replay it on the fork: [`checked_prepare_all_runbook`].
-    CheckRunbook,
+    /// Replay what the owners send by hand on the fork: [`check_prepare_all_execution`].
+    CheckExecution,
 }
 
-/// The order of a real deployment: the deployer's bundles, then the page of what the owners send
-/// by hand after them (replayed on a snapshot of the fork, so its part 1 meets each owner's real
-/// nonce), then the owners' bundles, whose state PUVT checks.
+/// The order of a real deployment: the deployer's bundles, then what the owners send by hand after
+/// them (replayed on the state those bundles leave, then rolled back), then the owners' bundles,
+/// whose state PUVT checks.
 fn prepare_all_steps(deployer: Address) -> [PrepareAllStep; 3] {
     [
         PrepareAllStep::Broadcast(BundleFilter::Only(deployer)),
-        PrepareAllStep::CheckRunbook,
+        PrepareAllStep::CheckExecution,
         PrepareAllStep::Broadcast(BundleFilter::Except(deployer)),
     ]
 }
 
-/// The `EXECUTE.md` page of a `prepare-all` upgrade, on the fork where the deployer's bundles were
-/// just replayed: part 1 the owners' Safe bundles (written to `sim-inputs/`), part 2 governance
-/// stages 0-2 (written to `execution.json` and checked against `[governance_calls]`), each tx
-/// replayed from its sender (the fork is restored afterwards). Mainnet's ProtocolUpgradeHandler
-/// gets no stages: its board members are not 1-of-1 Safes whose owner could send them. `None`
-/// when there is nothing to send by hand.
-async fn checked_prepare_all_runbook(
+/// Replay what the owners of a `prepare-all` upgrade send by hand on the fork where the deployer's
+/// bundles were just replayed, each tx from its sender (the fork is restored afterwards): their
+/// Safe bundles (written to `sim-inputs/`), then governance stages 0-2 (written to
+/// `execution.json` and checked against `[governance_calls]`). Mainnet's ProtocolUpgradeHandler
+/// gets no stages: its board members are not 1-of-1 Safes whose owner could send them.
+async fn check_prepare_all_execution(
     env_cfg: &EnvConfig,
     rpc_url: &str,
     deployer: Address,
     paths: &BundlePaths,
     output_dir: &Path,
-    forked_at_block: u64,
-) -> anyhow::Result<Option<execution_runbook::Page>> {
-    let path = output_dir.join(execution_runbook::RUNBOOK_FILE);
+) -> anyhow::Result<()> {
     let sim_inputs = output_dir.join("sim-inputs");
     simulator::write_sim_inputs(&paths.manifest, &[deployer], &sim_inputs)?;
-    let mut parts = Vec::new();
-    if let Some(bundles) =
-        simulator::camp_b_runbook(&sim_inputs, env_cfg, &paths.ecosystem_toml, &path)?
-    {
-        parts.push(bundles);
-    }
+    let mut runbooks = Vec::new();
+    runbooks.extend(simulator::camp_b_runbook(
+        &sim_inputs,
+        env_cfg,
+        &paths.ecosystem_toml,
+    )?);
     let stages = match env_cfg.governance_kind() {
         GovernanceKind::Legacy => Some(
             governance_execution::write_governance_stages(
@@ -1177,8 +1172,8 @@ async fn checked_prepare_all_runbook(
         ),
         GovernanceKind::Puh if env_cfg.l1_network()? == L1Network::Mainnet => {
             logger::warn(
-                "No governance stages in the execution runbook: mainnet's Emergency Upgrade Board \
-                 members are not 1-of-1 Safes",
+                "No governance stages to replay: mainnet's Emergency Upgrade Board members are \
+                 not 1-of-1 Safes",
             );
             None
         }
@@ -1193,38 +1188,24 @@ async fn checked_prepare_all_runbook(
         verifier_only_check::check_execution_matches(&stages, &paths.ecosystem_toml)?;
         let options = execution_runbook::LoadOptions {
             chain_id: env_cfg.l1_chain_id(),
-            upgrade: Some(DEFAULT_UPGRADE.to_string()),
-            env: Some(env_cfg.env.clone()),
-            names: execution_runbook::env_names(env_cfg),
             ..Default::default()
         };
-        parts.push(execution_runbook::load(&stages, &path, &options)?);
+        let path = execution_runbook::default_runbook_path(&stages)?;
+        runbooks.push(execution_runbook::load(&stages, &path, &options)?);
     }
-    let Some(first) = parts.first_mut() else {
-        logger::info("Nothing for the owners to send by hand, so no execution runbook");
-        return Ok(None);
-    };
-    let title = first.title.clone();
-    if let [bundles, stages] = parts.as_mut_slice() {
-        bundles.title = "the owners' Safe bundles".to_string();
-        stages.title = "governance stages 0, 1 and 2".to_string();
+    if runbooks.is_empty() {
+        logger::info("Nothing for the owners to send by hand");
+        return Ok(());
     }
-    let mut page = execution_runbook::Page::new(title, parts)?;
-    execution_runbook::check_page_on_fork(
-        rpc_url,
-        &mut page,
-        forked_at_block,
-        Some("the deployer's bundles"),
-    )
-    .await?;
-    Ok(Some(page))
+    logger::step("replay the owners' txs");
+    execution_runbook::check_all_on_fork(rpc_url, &runbooks).await
 }
 
 /// Replay the transactions of `source` (written by the upgrade's `[execution]` script, or
 /// by [`governance_execution::write_governance_operations`]) on the fork, where the deploy
 /// bundle was just replayed, each from its sender (the fork is restored afterwards, so the
 /// upgrade's own checks still start from the pre-governance state); and return the `EXECUTE.md`
-/// page of them with what the replay measured.
+/// runbook of them with what the replay measured.
 async fn checked_execution_runbook(
     upgrade_name: &str,
     source: &Path,
@@ -1232,7 +1213,7 @@ async fn checked_execution_runbook(
     rpc_url: &str,
     output_dir: &Path,
     forked_at_block: u64,
-) -> anyhow::Result<execution_runbook::Page> {
+) -> anyhow::Result<execution_runbook::Runbook> {
     let path = output_dir.join(execution_runbook::RUNBOOK_FILE);
     let options = execution_runbook::LoadOptions {
         chain_id: env_cfg.l1_chain_id(),
@@ -1251,7 +1232,7 @@ async fn checked_execution_runbook(
         )
         .await?,
     );
-    execution_runbook::Page::new(runbook.title.clone(), vec![runbook])
+    Ok(runbook)
 }
 
 /// The `output/<env>/` entries a `rehearse-upgrade` run (and the generate workflow's simulator
@@ -1916,17 +1897,18 @@ mod tests {
         assert!(msg.contains("--transactions-log"), "{msg}");
     }
 
-    /// The page's part 1 replays the owners' bundles: on a fork that already had them it would
-    /// state each owner's nonce one too high, or revert. PUVT, after the steps, checks the state
-    /// every bundle leaves.
+    /// The owners' txs start with their Safe bundles, so they replay on the state the deployer's
+    /// bundles leave, as on L1, not on one that already has the owners' bundles. PUVT, after the
+    /// steps, checks the state every bundle leaves.
     #[test]
-    fn a_prepare_all_rehearsal_checks_the_page_between_the_deployers_and_the_owners_bundles() {
+    fn a_prepare_all_rehearsal_checks_the_owners_txs_between_the_deployers_and_the_owners_bundles()
+    {
         let deployer = Address::repeat_byte(0xd);
         assert_eq!(
             prepare_all_steps(deployer),
             [
                 PrepareAllStep::Broadcast(BundleFilter::Only(deployer)),
-                PrepareAllStep::CheckRunbook,
+                PrepareAllStep::CheckExecution,
                 PrepareAllStep::Broadcast(BundleFilter::Except(deployer)),
             ]
         );

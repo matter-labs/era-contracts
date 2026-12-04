@@ -71,7 +71,7 @@ calldata.
 | `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address plus the hex-encoded governance calls of stages 0, 1 and 2; what reviewers diff and what every downstream tool reads                                                  |
 | `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                                 |
 | `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                                    |
-| `…/output/<env>/EXECUTE.md`, `execution.json`                     | git-ignored: the transactions to execute and their MetaMask runbook; `generate-ecosystem-upgrade-calldata.yaml` writes them into its run's artifact                                                       |
+| `…/output/<env>/EXECUTE.md`, `execution.json`                     | git-ignored: the transactions to execute and, except for the release's `prepare-all` upgrade, their MetaMask runbook; `generate-ecosystem-upgrade-calldata.yaml` writes them into its run's artifact      |
 | `…/output/<env>/sim-inputs/`, `…/simulator/`                      | git-ignored: the transaction-simulator inputs and scenarios; both generate workflows write them into their runs' artifacts                                                                                |
 | `…/output/<env>/chain-upgrades/<chain-id>/`                       | git-ignored: the per-chain bundles `chain upgrade` writes by default; `generate-chain-upgrade-calldata.yaml` builds them and their simulator scenarios into its run's artifact, never into the repository |
 | `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                               |
@@ -247,10 +247,9 @@ How the calls are executed depends on the governance:
   generate workflow uses it for every `prepare-all` upgrade but mainnet's
   (`emergency_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
 
-The generate workflow writes these transactions to `output/<env>/execution.json`, replays them on its
-fork after the deployer's bundles and the owners' Safe bundles a `prepare-all` upgrade also needs,
-and, once the upgrade's checks pass, renders both in `output/<env>/EXECUTE.md`. On mainnet the page
-has only the Safe bundles.
+The generate workflow writes these transactions to `output/<env>/execution.json` and replays them on
+its fork after the deployer's bundles and the owners' Safe bundles a `prepare-all` upgrade also needs.
+A verifier-only upgrade also gets them as `output/<env>/EXECUTE.md`, once its checks pass.
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and

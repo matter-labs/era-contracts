@@ -861,14 +861,12 @@ fn bundle_phases(
         .collect())
 }
 
-/// The runbook of the Camp-B bundles in `sim_inputs_dir`, which their signers send by hand, each tx
-/// labelled with what it does, for a page written to `runbook_path`. `None` when no Camp-B bundle
-/// is left.
+/// The Camp-B bundles in `sim_inputs_dir`, which their signers send by hand, as a runbook, each tx
+/// labelled with what it does. `None` when no Camp-B bundle is left.
 pub(crate) fn camp_b_runbook(
     sim_inputs_dir: &Path,
     env_cfg: &crate::common::env_config::EnvConfig,
     ecosystem_toml: &Path,
-    runbook_path: &Path,
 ) -> anyhow::Result<Option<execution_runbook::Runbook>> {
     let manifest_path = sim_inputs_dir.join("manifest.json");
     let manifest: PrepareManifest = serde_json::from_str(
@@ -877,7 +875,7 @@ pub(crate) fn camp_b_runbook(
     )
     .with_context(|| format!("failed to parse {}", manifest_path.display()))?;
     if manifest.bundles.is_empty() {
-        logger::info("No Camp-B bundles to put in the execution runbook");
+        logger::info("No Camp-B bundles to replay");
         return Ok(None);
     }
     let ecosystem: toml::Table = toml::from_str(
@@ -890,11 +888,10 @@ pub(crate) fn camp_b_runbook(
     let mut describer = Describer::new(names, Some(env_cfg.governance_kind()));
     let options = execution_runbook::LoadOptions {
         chain_id: env_cfg.l1_chain_id(),
-        env: Some(env_cfg.env.clone()),
-        names: describer.names().as_map().clone(),
         ..Default::default()
     };
-    let mut runbook = execution_runbook::load(sim_inputs_dir, runbook_path, &options)?;
+    let path = execution_runbook::default_runbook_path(sim_inputs_dir)?;
+    let mut runbook = execution_runbook::load(sim_inputs_dir, &path, &options)?;
     for tx in &mut runbook.txs {
         tx.label = describer.describe_call(tx.to, &tx.data)?;
     }

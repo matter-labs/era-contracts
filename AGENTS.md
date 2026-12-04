@@ -209,13 +209,16 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 
   The upgrade's own README lists its prerequisites.
 
-- **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
-  the intended transactions. The generate pipeline writes it for prepare-all upgrades (the owners' Safe bundles, then the
-  governance stages, except under mainnet's ProtocolUpgradeHandler) and for forge-script upgrades that configure
-  `[execution]` in `upgrade.toml`, into its run's artifact (it is not committed); the chain commands (`chain upgrade`,
-  `chain set-upgrade-timestamp`) write it into `--out`, but only warn if rendering fails. By hand:
-  `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
-  must already contain the prerequisite deployments. Don't hand-assemble transactions.
+- **Runbook.** Before sending anything, have the generated transactions of each phase and check that they match the
+  intended transactions; take a workflow's only from a green run. The generate pipeline replays them on its fork and
+  writes them into its run's artifact (they are not committed): for the release's prepare-all upgrade, the owners' Safe
+  bundles in `sim-inputs/`, then the governance stages in `execution.json` (none under mainnet's
+  ProtocolUpgradeHandler); for verifier-only upgrades and for forge-script upgrades that configure `[execution]` in
+  `upgrade.toml`, the stages and `EXECUTE.md`, their MetaMask runbook. The chain commands (`chain upgrade`,
+  `chain set-upgrade-timestamp`) write `EXECUTE.md` into `--out`, but only warn if rendering fails. By hand:
+  `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc> --out <path>`;
+  the fork must already contain the prerequisite deployments (for prepare-all's stages, the owners' Safe bundles too).
+  Don't hand-assemble transactions.
 - **Sending.** Send from the owning EOA in MetaMask, with the key from a restricted 1Password vault; never paste keys
   into a terminal. Before signing, check the network and that the runbook's sender still holds the authority on chain.
   Require a successful receipt before the next tx. Afterwards verify the ecosystem state (e.g. the CTM's

@@ -168,7 +168,7 @@ pub async fn write_governance_operations(
         logger::info("No [governance_operations] in the ecosystem toml, so no execution runbook");
         return Ok(None);
     };
-    logger::step("execution runbook ([governance_operations])");
+    logger::step("execution transactions ([governance_operations])");
     let field = |key: &str| -> anyhow::Result<&str> {
         operations
             .get(key)
@@ -246,7 +246,7 @@ pub async fn write_governance_stages(
     ecosystem_toml: &Path,
     output_dir: &Path,
 ) -> anyhow::Result<PathBuf> {
-    logger::step("execution runbook (Governance stages)");
+    logger::step("Governance stage operations");
     let salt = env_cfg.create2_factory_salt_for_upgrade()?.with_context(|| {
         format!(
             "env {} has no create2_factory_salt for the upgrade, which the stage operations' salts derive from",

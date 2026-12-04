@@ -57,21 +57,21 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #
 #   ecosystem-upgrade-calldata-<env>      the env dir output/<env>/: ecosystem.toml
 #                                         (addresses + governance stage 0/1/2
-#                                         calldata), EXECUTE.md (the txs whoever
-#                                         executes sends by hand, one copy-into-MetaMask
-#                                         table per sender) next to the lists it is
-#                                         rendered from (execution.json, the governance
-#                                         stages, and for prepare-all the owners' Safe
-#                                         bundles in sim-inputs/), the Etherscan
-#                                         commands, and the dated ecosystem simulator
-#                                         scenario simulator/…-<env>-1-ecosystem.json
+#                                         calldata), the txs whoever executes sends
+#                                         by hand (execution.json, the governance
+#                                         stages; for prepare-all also the owners'
+#                                         Safe bundles in sim-inputs/; for the other
+#                                         kinds also EXECUTE.md, one copy-into-MetaMask
+#                                         table per sender), the Etherscan commands,
+#                                         and the dated ecosystem simulator scenario
+#                                         simulator/…-<env>-1-ecosystem.json
 #   ecosystem-upgrade-deploy-inputs-<env> the DEPLOY BUNDLE (see below): the
 #                                         deployer calls + provenance
 #
 # With `commit_outputs`, a third job commits ecosystem.toml and the Etherscan commands to the
 # dispatched branch once both jobs pass and if the branch has not moved since the dispatch (the
 # MatterLabs Bots App; unprotected branches of this repository only). The transactions to
-# execute and the simulator data (EXECUTE.md and its list, sim-inputs/, the scenario) are
+# execute and the simulator data (execution.json, EXECUTE.md, sim-inputs/, the scenario) are
 # gitignored and stay in the run's artifact, like the chains' bundles and scenarios, which come
 # from generate-chain-upgrade-calldata.yaml (step 5).
 #
@@ -190,15 +190,13 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -> protocol_ops ecosystem upgrade-prepare-all   (writes ecosystem.toml)
 #     -> pack the deploy bundle                       (the transferable handoff)
 #     -> fund + fork-replay the deployer's bundles
-#     -> fork-replay the `EXECUTE.md` page: for prepare-all the owners' bundles
-#        (the machine-independent `sim-inputs/` set) and the governance stages
-#        (`execution.json`)
+#     -> fork-replay what the owners send by hand: their bundles (the
+#        machine-independent `sim-inputs/` set), then the governance stages
+#        (`execution.json`; none on mainnet)
 #     -> fork-replay the owners' bundles
 #     -> protocol_ops ecosystem verify-upgrade (PUVT)
-#     -> write `EXECUTE.md` (only once PUVT passes)
 #   then emit the dated ecosystem simulator scenario.
-# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md` +
-# `execution.json`.
+# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `execution.json`.
 #
 # ─── WHY THE DEPLOY BUNDLE IS THE POINT ───
 # Solidity output is not byte-stable across build environments (the default
@@ -575,9 +573,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          # The env dir: everything this run wrote (ecosystem.toml, EXECUTE.md and the
-          # transactions it renders, Etherscan commands, simulator inputs and scenario) next to
-          # the committed files it left alone. The deploy bundle has its own artifact.
+          # The env dir: everything this run wrote (ecosystem.toml, the transactions to execute
+          # and their EXECUTE.md, Etherscan commands, simulator inputs and scenario) next to the
+          # committed files it left alone. The deploy bundle has its own artifact. A red run uploads
+          # what it wrote before it failed too: execute only from a green run's.
           path: |
             l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/
             !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/deploy-bundle/
