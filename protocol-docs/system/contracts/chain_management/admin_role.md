@@ -30,9 +30,12 @@ guarantee to validium, but also permanently limits the chain to the approved rol
 ## Restricted administration
 
 The repository includes `ChainAdmin` plus modular restrictions. `AccessControlRestriction` assigns
-selectors to roles. `PermanentRestriction` constrains selected calls and prevents a future admin from
-removing the restriction. Restrictions are part of the chain's governance design and must be reviewed
-against the exact protocol version and intended emergency procedures.
+selectors to roles. `PermanentRestriction` constrains selected calls to the chain and prevents a future
+admin from removing the restriction. It does not see a
+[scheduled configuration update](../../../chain-config.md#scheduled-configuration-updates): the admin
+schedules it on the CTM's `ServerNotifier`, and the chain checks it only against its own rules.
+Restrictions are part of the chain's governance design and must be reviewed against the exact protocol
+version and intended emergency procedures.
 
 This is distinct from the legacy validator allowlist stored in the chain diamond: calls to
 `AdminFacet.setValidator` are forwarded by the CTM and controlled by the CTM owner.

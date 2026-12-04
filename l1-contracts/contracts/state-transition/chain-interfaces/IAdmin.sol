@@ -34,15 +34,21 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @notice Change the ZKsync OS single-transaction gas limit (EIP-7825).
     /// @dev Callable on the active settlement layer instance after all committed batches are verified.
     /// See {protocol-docs/chain-config.md} for the configuration-update policy.
+    /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _newMaxTxGasLimit The new single-transaction gas limit; must not be below
     /// `ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT`
     function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external;
 
     /// @notice Enables or disables operator filtering of ZKsync OS priority transactions.
+    /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _enabled Whether L1 transaction filtering is enabled.
     function setZKsyncOSL1TxFiltering(bool _enabled) external;
 
     /// @notice Enables or disables the larger ZKsync OS contract size limits.
+    /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _enabled Whether to enable large contracts.
     function setZKsyncOSLargeContractsEnabled(bool _enabled) external;
 
@@ -108,6 +114,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @dev While in principle it is possible that updating only one of the values is needed,
     /// usually these should work in pair and L1 validator typically expects a specific input from the L2 Validator.
     /// That's why we change those together to prevent admins of chains from shooting themselves in the foot.
+    /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _l1DAValidator The address of the L1 DA validator
     /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment
     function setDAValidatorPair(address _l1DAValidator, L2DACommitmentScheme _l2DACommitmentScheme) external;
@@ -116,6 +124,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// the whole pubdata (`FULL_PUBDATA`) or only the mandatory L2->L1 log region (`LOGS_ONLY`) is
     /// committed. Committed into the batch public input via the chain config hash, so it is enforced by
     /// the batch proof.
+    /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
+    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _pubdataContent The new pubdata content.
     function setPubdataContent(PubdataContent _pubdataContent) external;
 
