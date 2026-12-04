@@ -79,11 +79,13 @@ chain the Bridgehub lists (`getAllZKChainChainIDs`) and emits `ChainFeatureSet` 
 proxy admin can call it. It copies once: a later call, such as a v0.36.x patch replacing the sender through the same
 script, changes nothing. From then on the sender stores interop like any other feature:
 
-- The message root's `enableInterop` is gone, and its old flag stays readable as `legacyInteropEnabled`, which nothing
-  writes.
-- `L1MessageRoot.isInteropEnabled` forwards to the sender, for the `L1NativeTokenVault` and `L1AssetRouter`, which
-  still read it there. v0.37.0 can point them at the sender and remove the forwarder and `legacyInteropEnabled`,
-  with the sender's copy (`initializeUpgrade`) and protocol-ops' `Inventory::reinitializes` rule for its row.
+- The message root's `enableInterop` is gone, and its old flag stays readable as `__DEPRECATED_interopEnabled`,
+  which nothing writes.
+- `L1MessageRoot.isInteropEnabled` forwards to the sender, for its readers: the `L1NativeTokenVault`, which v0.36.0
+  does not replace, and the `L1AssetRouter`, which reads it only for assets with a handler of their own. Each read
+  costs them a Bridgehub read and a call into the sender. v0.37.0 can point both at the sender and remove the
+  forwarder and `__DEPRECATED_interopEnabled`, with the sender's copy (`initializeUpgrade`) and protocol-ops'
+  `Inventory::reinitializes` rule for its row.
 
 No other feature is enabled by the upgrade: a chain that already uses validium DA, a transaction filterer or ZKsync OS
 L1 transaction filtering keeps it, and needs the feature only to set one again.

@@ -37,7 +37,7 @@ contract L1MessageRoot is MessageRootBase, IL1MessageRoot {
     mapping(uint256 chainId => uint256 batchNumber) public v31UpgradeChainBatchNumber;
 
     /// @inheritdoc IL1MessageRoot
-    mapping(uint256 chainId => bool enabled) public legacyInteropEnabled;
+    mapping(uint256 chainId => bool enabled) public __DEPRECATED_interopEnabled;
 
     /// @dev This contract is expected to be used as a proxy implementation on L1.
     /// @param _bridgehub Address of the Bridgehub.
@@ -60,6 +60,7 @@ contract L1MessageRoot is MessageRootBase, IL1MessageRoot {
     }
 
     /// @inheritdoc IL1MessageRoot
+    /// @dev Temporary: v0.37.0 can remove it, see {protocol-docs/chain-features.md#upgrading-to-v0360}.
     function isInteropEnabled(uint256 _chainId) external view returns (bool) {
         return
             IChainRegistrationSender(IBridgehubBase(BRIDGE_HUB).chainRegistrationSender()).isChainFeatureEnabled(

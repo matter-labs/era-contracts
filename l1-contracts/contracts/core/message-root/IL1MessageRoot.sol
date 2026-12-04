@@ -14,7 +14,8 @@ interface IL1MessageRoot {
     /// `ChainRegistrationSender`. Nothing writes it any more; the sender's v0.36.0 upgrade copies it.
     /// See {protocol-docs/chain-features.md#upgrading-to-v0360}.
     /// @param _chainId The chain to query.
-    function legacyInteropEnabled(uint256 _chainId) external view returns (bool);
+    // solhint-disable-next-line func-name-mixedcase
+    function __DEPRECATED_interopEnabled(uint256 _chainId) external view returns (bool);
 
     /// @notice Returns whether interop is enabled for the chain, as the `ChainRegistrationSender` records it; false for
     /// unknown chains. Kept for the callers that read it here. See {protocol-docs/chain-features.md#upgrading-to-v0360}.

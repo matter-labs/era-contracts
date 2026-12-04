@@ -480,10 +480,14 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         chainIds[0] = CHAIN_ID;
         chainIds[1] = OTHER_CHAIN_ID;
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getAllZKChainChainIDs, ()), abi.encode(chainIds));
-        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.legacyInteropEnabled, (CHAIN_ID)), abi.encode(_chain));
         vm.mockCall(
             messageRoot,
-            abi.encodeCall(IL1MessageRoot.legacyInteropEnabled, (OTHER_CHAIN_ID)),
+            abi.encodeCall(IL1MessageRoot.__DEPRECATED_interopEnabled, (CHAIN_ID)),
+            abi.encode(_chain)
+        );
+        vm.mockCall(
+            messageRoot,
+            abi.encodeCall(IL1MessageRoot.__DEPRECATED_interopEnabled, (OTHER_CHAIN_ID)),
             abi.encode(_otherChain)
         );
     }

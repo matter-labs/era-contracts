@@ -132,7 +132,7 @@ contract ChainRegistrationSender is
         uint256 chainIdsLength = chainIds.length;
         for (uint256 i = 0; i < chainIdsLength; ++i) {
             uint256 chainId = chainIds[i];
-            if (MESSAGE_ROOT.legacyInteropEnabled(chainId)) {
+            if (MESSAGE_ROOT.__DEPRECATED_interopEnabled(chainId)) {
                 isChainFeatureEnabled[chainId][INTEROP_FEATURE] = true;
                 emit ChainFeatureSet(chainId, INTEROP_FEATURE, true);
             }

@@ -440,14 +440,14 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         address bridgehubOwner = IOwnable(address(bridgehub)).owner();
 
         assertTrue(
-            messageRoot.legacyInteropEnabled(UPGRADED_CHAIN_ID),
+            messageRoot.__DEPRECATED_interopEnabled(UPGRADED_CHAIN_ID),
             "the fixture chain had interop before the edge"
         );
         uint256[] memory chainIds = bridgehub.getAllZKChainChainIDs();
         for (uint256 i = 0; i < chainIds.length; ++i) {
             assertEq(
                 sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE),
-                messageRoot.legacyInteropEnabled(chainIds[i]),
+                messageRoot.__DEPRECATED_interopEnabled(chainIds[i]),
                 "the edge copied the chain's interop flag"
             );
             assertEq(
