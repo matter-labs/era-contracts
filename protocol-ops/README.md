@@ -70,6 +70,15 @@ file per consecutive run of transactions by the same signer, plus a **`manifest.
 | **`bundles`**  | One entry per bundle file, in execution order: `index`, `file`, `target` (the signer), `steps`, `tx_count`.                         |
 | **`metadata`** | One entry per command run into this directory: `command` (CLI path id, e.g. `chain.init`), `input` and `output` (both may be `{}`). |
 
+`chain upgrade` and `chain set-upgrade-timestamp` end every bundle with `assertTxOrigin()` on an env
+that configures a `TxOriginAsserter`, unless `--skip-tx-origin-assertion` is passed: see
+[`upgrade-envs/README.md`](../l1-contracts/upgrade-envs/README.md). `chain upgrade-bundles` runs both
+for several chains, as `generate-chain-upgrade-calldata.yaml` does, takes `--assert-tx-origin false`
+instead, and fails unless every bundle under `<out>/chain-upgrades/` ends with the call on such an env
+(`dev check-tx-origin-assertion`).
+`chain eligible-chains` previews the chains its `--chains eligible` picks, and
+`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact.
+
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),
 `upgrade-governance`, `stage3` and `chain upgrade` do.
@@ -107,8 +116,7 @@ cargo run --release --bin protocol_ops -- ecosystem upgrade-prepare-all \
   --deployer-address 0x343Ee72DdD8CCD80cd43D6Adbc6c463a2DE433a7 \
   --out ../l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/stage/prepare \
   --additional-args=--memory-limit=536870912 \
-  --additional-args=--offline \
-  --additional-args=--skip-simulation
+  --additional-args=--offline
 ```
 
 This writes the canonical merged calldata to `l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/stage/ecosystem.toml`. The `prepare/` subdirectory contains `manifest.json` and replayable `*.safe.json` bundles.

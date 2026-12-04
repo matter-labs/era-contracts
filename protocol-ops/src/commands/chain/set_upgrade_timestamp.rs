@@ -11,6 +11,7 @@ use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::env_config::default_protocol_ops_out_dir;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::common::SharedRunArgs;
 
 #[derive(Serialize)]
@@ -24,6 +25,9 @@ struct SetUpgradeTimestampOutput {
     bridgehub: Address,
     chain_id: u64,
     upgrade_timestamp: String,
+    /// The `TxOriginAsserter` whose `assertTxOrigin()` ends the bundle, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tx_origin_asserter: Option<Address>,
 }
 
 /// Set chain-upgrade timestamp, prepare-only.
@@ -57,6 +61,14 @@ pub struct ChainSetUpgradeTimestampArgs {
     /// CTM's `defaultUpgrade` so that later verifier-only upgrades can reuse it.
     #[clap(long)]
     pub priority_op_lower_bound: Option<Address>,
+
+    /// Leave `TxOriginAsserter.assertTxOrigin()` out of the bundle on an env that configures an
+    /// asserter (`[permanent_contracts] tx_origin_asserter_addr`), where every bundle ends with
+    /// it by default. For a chain whose own multisig executes the bundle through an executor
+    /// the asserter does not authorize.
+    #[clap(long, default_value_t = false)]
+    #[serde(default)]
+    pub skip_tx_origin_assertion: bool,
 
     #[clap(flatten)]
     #[serde(flatten)]
@@ -201,6 +213,10 @@ async fn ensure_priority_op_bound_ready(
 
 pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
     let (bridgehub, chain_id) = args.topology.resolve()?;
+    let tx_origin_asserter = tx_origin::batch_asserter(
+        args.topology.ecosystem.env_config()?.as_ref(),
+        args.skip_tx_origin_assertion,
+    );
     let mut runner = ForgeRunner::new(&args.shared)?;
     let upgrade_timestamp = args
         .upgrade_timestamp
@@ -255,12 +271,15 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
     logger::info(format!("Chain ID: {}", chain_id));
     logger::info(format!("Upgrade timestamp: {}", args.upgrade_timestamp));
     logger::info(format!("RPC URL: {}", args.shared.l1_rpc_url));
+    if let Some(asserter) = tx_origin_asserter {
+        logger::info(format!("Ends with assertTxOrigin() on: {asserter:#x}"));
+    }
 
     runner
         .run(forge)
         .context("Failed to prepare set-upgrade-timestamp")?;
 
-    crate::common::output::write_output_if_requested(
+    crate::common::output::write_chain_output_if_requested(
         "chain.set-upgrade-timestamp",
         &args.shared,
         &runner,
@@ -273,7 +292,9 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
             bridgehub,
             chain_id,
             upgrade_timestamp: args.upgrade_timestamp.clone(),
+            tx_origin_asserter,
         },
+        tx_origin_asserter,
     )
     .await?;
 
