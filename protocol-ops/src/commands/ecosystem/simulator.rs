@@ -123,8 +123,9 @@ pub struct GovernanceTomlToSimulatorArgs {
     /// classification, so the copied set is exactly what the emit consumes.
     ///
     /// This is the handoff artifact: the v31 regen box commits `<dir>` alongside
-    /// `ecosystem.toml` (the v33 generate workflow keeps it in its run's artifact),
-    /// and a later emit reproduces the sim from that set alone.
+    /// `ecosystem.toml`, and a later emit reproduces the sim from that set alone.
+    /// On the v33 line `ecosystem rehearse-upgrade` writes the same set itself for a
+    /// `prepare-all` upgrade, which the generate workflow keeps in its run's artifact.
     /// See `.claude/skills/fix-calldata-bug`. Short-circuits sim emission.
     #[clap(long)]
     pub emit_sim_inputs: Option<PathBuf>,

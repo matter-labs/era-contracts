@@ -1009,21 +1009,26 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     )
     .await?;
     let runbook = match &descriptor {
-        // The deployer's bundles, the runbook of what the owners send by hand after them, then
-        // the owners' bundles, in the order of a real deployment.
         UpgradeDescriptor::PrepareAll => {
-            let deployer = args.deployer_address;
-            broadcast_impersonated(&rpc_url, &paths, BundleFilter::Only(deployer)).await?;
-            let runbook = checked_prepare_all_runbook(
-                &env_cfg,
-                &rpc_url,
-                deployer,
-                &paths,
-                &output_dir,
-                forked_at_block,
-            )
-            .await?;
-            broadcast_impersonated(&rpc_url, &paths, BundleFilter::Except(deployer)).await?;
+            let mut runbook = None;
+            for step in prepare_all_steps(args.deployer_address) {
+                match step {
+                    PrepareAllStep::Broadcast(bundles) => {
+                        broadcast_impersonated(&rpc_url, &paths, bundles).await?
+                    }
+                    PrepareAllStep::CheckRunbook => {
+                        runbook = checked_prepare_all_runbook(
+                            &env_cfg,
+                            &rpc_url,
+                            args.deployer_address,
+                            &paths,
+                            &output_dir,
+                            forked_at_block,
+                        )
+                        .await?
+                    }
+                }
+            }
             runbook
         }
         UpgradeDescriptor::VerifierOnly | UpgradeDescriptor::ForgeScript(_) => {
@@ -1115,6 +1120,26 @@ fn run_execution_script(
         source.display()
     );
     Ok(source)
+}
+
+/// A step of a `prepare-all` rehearsal before PUVT.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrepareAllStep {
+    /// Send the manifest's bundles the filter keeps, each from its target.
+    Broadcast(BundleFilter),
+    /// Build the `EXECUTE.md` page and replay it on the fork: [`checked_prepare_all_runbook`].
+    CheckRunbook,
+}
+
+/// The order of a real deployment: the deployer's bundles, then the page of what the owners send
+/// by hand after them (replayed on a snapshot of the fork, so its part 1 meets each owner's real
+/// nonce), then the owners' bundles, whose state PUVT checks.
+fn prepare_all_steps(deployer: Address) -> [PrepareAllStep; 3] {
+    [
+        PrepareAllStep::Broadcast(BundleFilter::Only(deployer)),
+        PrepareAllStep::CheckRunbook,
+        PrepareAllStep::Broadcast(BundleFilter::Except(deployer)),
+    ]
 }
 
 /// The `EXECUTE.md` page of a `prepare-all` upgrade, on the fork where the deployer's bundles were
@@ -1889,5 +1914,21 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("deploy-result/transactions.txt"), "{msg}");
         assert!(msg.contains("--transactions-log"), "{msg}");
+    }
+
+    /// The page's part 1 replays the owners' bundles: on a fork that already had them it would
+    /// state each owner's nonce one too high, or revert. PUVT, after the steps, checks the state
+    /// every bundle leaves.
+    #[test]
+    fn a_prepare_all_rehearsal_checks_the_page_between_the_deployers_and_the_owners_bundles() {
+        let deployer = Address::repeat_byte(0xd);
+        assert_eq!(
+            prepare_all_steps(deployer),
+            [
+                PrepareAllStep::Broadcast(BundleFilter::Only(deployer)),
+                PrepareAllStep::CheckRunbook,
+                PrepareAllStep::Broadcast(BundleFilter::Except(deployer)),
+            ]
+        );
     }
 }

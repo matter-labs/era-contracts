@@ -147,9 +147,11 @@ pub struct CheckFacts {
     pub nonces: Vec<(Address, u64)>,
     /// Senders that had no code at the fork block.
     pub eoa_senders: BTreeSet<Address>,
-    /// For each tx (by index) that checks an upgrade timer's deadline, the timer's delay: how far
-    /// the check advanced the fork's clock before it.
+    /// For each tx (by index) that checks an upgrade timer's deadline, the timer's delay.
     pub timer_delays: BTreeMap<usize, u64>,
+    /// For each tx (by index) the check advanced the fork's clock before, by how many seconds: the
+    /// longest of its `time_increase`, its timers' delay and its Governance operation's delay.
+    pub warps: BTreeMap<usize, u64>,
     /// What had already been replayed on the fork before the txs, e.g. `the deploy bundle`.
     pub replayed_after: Option<String>,
 }

@@ -80,28 +80,38 @@ async fn check_parts(
     Ok(replayed?
         .into_iter()
         .enumerate()
-        .map(|(k, (nonces, eoa_senders, timer_delays))| CheckFacts {
+        .map(|(k, (nonces, eoa_senders, waits))| CheckFacts {
             fork_block,
             date: date.clone(),
             nonces,
             eoa_senders,
-            timer_delays,
+            timer_delays: waits.timer_delays,
+            warps: waits.warps,
             replayed_after: replayed_after_parts(replayed_after, k),
         })
         .collect())
 }
 
+/// What [`replay`] waited for, by tx index.
+#[derive(Default)]
+struct Waits {
+    /// The delay of the timers each tx checks the deadline of.
+    timer_delays: BTreeMap<usize, u64>,
+    /// The seconds the fork's clock advanced before each tx it advanced before.
+    warps: BTreeMap<usize, u64>,
+}
+
 /// What [`replay_parts`] measures for a part.
-type PartFacts = (Vec<(Address, u64)>, BTreeSet<Address>, BTreeMap<usize, u64>);
+type PartFacts = (Vec<(Address, u64)>, BTreeSet<Address>, Waits);
 
 /// Replay the parts in order; per part, its senders as [`measure_senders`] finds them just before,
-/// and the timer delays [`replay`] waited for.
+/// and what [`replay`] waited for.
 async fn replay_parts(rpc_url: &str, parts: &[Runbook]) -> anyhow::Result<Vec<PartFacts>> {
     let mut measured = Vec::new();
     for part in parts {
         let (nonces, eoa_senders) = measure_senders(rpc_url, part).await?;
-        let timer_delays = replay(rpc_url, part).await?;
-        measured.push((nonces, eoa_senders, timer_delays));
+        let waits = replay(rpc_url, part).await?;
+        measured.push((nonces, eoa_senders, waits));
     }
     Ok(measured)
 }
@@ -148,10 +158,11 @@ async fn measure_senders(
     Ok((nonces, eoa_senders))
 }
 
-/// Returns the delay of the timers each tx checks the deadline of, by the tx's index.
-async fn replay(rpc_url: &str, runbook: &Runbook) -> anyhow::Result<BTreeMap<usize, u64>> {
+/// Send `runbook`'s txs, advancing the fork's clock before each as [`check_on_fork`] says, and
+/// return what it waited for.
+async fn replay(rpc_url: &str, runbook: &Runbook) -> anyhow::Result<Waits> {
     let provider = get_provider(rpc_url)?;
-    let mut timer_delays = BTreeMap::new();
+    let mut waits = Waits::default();
     let senders: BTreeSet<_> = runbook.txs.iter().map(|tx| tx.from).collect();
     for sender in senders {
         set_balance(rpc_url, sender).await?;
@@ -163,20 +174,20 @@ async fn replay(rpc_url: &str, runbook: &Runbook) -> anyhow::Result<BTreeMap<usi
             tx.label,
             tx.from
         );
-        let mut seconds = tx
-            .time_increase
-            .unwrap_or_default()
-            .max(schedule_delay(&runbook.txs, i).with_context(|| what.clone())?);
         let timers = timer::deadline_checks(tx);
-        if !timers.is_empty() {
+        let timer_delay = if timers.is_empty() {
+            None
+        } else {
             let delay = timer::longest_delay(rpc_url, &timers)
                 .await
                 .with_context(|| what.clone())?;
-            timer_delays.insert(i, delay);
-            seconds = seconds.max(delay);
-        }
+            waits.timer_delays.insert(i, delay);
+            Some(delay)
+        };
+        let seconds = wait(&runbook.txs, i, timer_delay).with_context(|| what.clone())?;
         if seconds > 0 {
             evm_increase_time_and_mine(rpc_url, seconds).await?;
+            waits.warps.insert(i, seconds);
         }
         let from = if tx_origin::is_assertion(&tx.data) {
             let origin = tx_origin::authorized_origin(rpc_url, tx.to).await?;
@@ -199,7 +210,17 @@ async fn replay(rpc_url: &str, runbook: &Runbook) -> anyhow::Result<BTreeMap<usi
             .with_context(|| format!("{what}: no receipt"))?;
         anyhow::ensure!(receipt.status(), "{what} reverted on the fork");
     }
-    Ok(timer_delays)
+    Ok(waits)
+}
+
+/// How far the fork's clock advances before `txs[i]`: the longest of its `time_increase`, the
+/// delay of the Governance operation it executes and `timer_delay`, that of the timers it checks.
+fn wait(txs: &[RunbookTx], i: usize, timer_delay: Option<u64>) -> anyhow::Result<u64> {
+    Ok(txs[i]
+        .time_increase
+        .unwrap_or_default()
+        .max(schedule_delay(txs, i)?)
+        .max(timer_delay.unwrap_or_default()))
 }
 
 /// The delay of the `scheduleTransparent` before `txs[i]` that scheduled the Governance operation
@@ -225,7 +246,7 @@ fn schedule_delay(txs: &[RunbookTx], i: usize) -> anyhow::Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{replayed_after_parts, schedule_delay};
+    use super::{replayed_after_parts, schedule_delay, wait};
     use crate::common::execution_runbook::RunbookTx;
     use alloy::primitives::{Address, Bytes, B256, U256};
     use alloy::sol_types::SolCall;
@@ -298,6 +319,17 @@ mod tests {
             .map(|i| schedule_delay(&txs, i).unwrap())
             .collect();
         assert_eq!(delays, [0, 0, 259_200, 0, 0, 0]);
+
+        // The clock advances by the longest wait: the schedule's, the timers' or the tx's own.
+        assert_eq!(wait(&txs, 2, Some(1200)).unwrap(), 259_200);
+        assert_eq!(wait(&txs, 3, Some(1200)).unwrap(), 1200);
+        assert_eq!(wait(&txs, 4, None).unwrap(), 0);
+        let mut late = txs[2].clone();
+        late.time_increase = Some(300_000);
+        assert_eq!(
+            wait(&[txs[0].clone(), late], 1, Some(1200)).unwrap(),
+            300_000
+        );
     }
 
     #[test]

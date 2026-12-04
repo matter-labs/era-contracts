@@ -160,6 +160,7 @@ fn v33_stage_runbook() -> Option<Runbook> {
         nonces: vec![(STAGE_OWNER, 843)],
         eoa_senders: BTreeSet::from([STAGE_OWNER]),
         timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
         replayed_after: None,
     });
     Some(runbook)
@@ -305,6 +306,7 @@ fn chain_499_facts(markdown: &str) -> Option<CheckFacts> {
             BTreeSet::new()
         },
         timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
         replayed_after: None,
     })
 }
@@ -482,10 +484,9 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
     assert!(!markdown.contains("assertTxOrigin()"));
 }
 
-#[test]
-fn assertions_say_who_may_send_them() {
-    let dir = tempfile::tempdir().unwrap();
-    let bundles = dir.path().join("sim-inputs");
+/// Two Safe files of one owner, each with an `assertTxOrigin()` as its second tx.
+fn assertion_fixture(dir: &Path) -> PathBuf {
+    let bundles = dir.join("sim-inputs");
     let assertion = crate::common::tx_origin::assertion_calldata().to_vec();
     for file in ["01_a.safe.json", "02_a.safe.json"] {
         write(
@@ -512,6 +513,13 @@ fn assertions_say_who_may_send_them() {
         })
         .to_string(),
     );
+    bundles
+}
+
+#[test]
+fn assertions_say_who_may_send_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = assertion_fixture(dir.path());
     let out = default_runbook_path(&bundles).unwrap();
     let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
     let markdown = render(&runbook);
@@ -906,6 +914,7 @@ fn two_part_page(dir: &Path) -> Page {
         nonces: vec![(OWNER_A, 3), (OWNER_B, 9)],
         eoa_senders: BTreeSet::from([OWNER_A, OWNER_B]),
         timer_delays: BTreeMap::new(),
+        warps: BTreeMap::new(),
         replayed_after: Some("the deploy bundle".to_string()),
     });
     let sepolia = LoadOptions {
@@ -923,6 +932,7 @@ fn two_part_page(dir: &Path) -> Page {
         nonces: vec![(STAGE_OWNER, 843)],
         eoa_senders: BTreeSet::from([STAGE_OWNER]),
         timer_delays: BTreeMap::from([(12, 1200)]),
+        warps: BTreeMap::from([(12, 1200)]),
         replayed_after: Some("the deploy bundle and part 1".to_string()),
     });
     Page::new(
@@ -974,6 +984,45 @@ fn pages_number_txs_on_across_their_parts() {
         "sender nonces before their first tx: `{a}` 3 (tx 1), `{}` 9 (tx 3)",
         OWNER_B.to_checksum(None)
     )));
+}
+
+/// A later part's bullets name its txs by their numbers on the page: what a wrapper tx runs, the
+/// tx that started a timer and the one that checks it, and the `assertTxOrigin()` txs.
+#[test]
+fn a_later_parts_bullets_count_on_from_the_parts_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = multi_sender_fixture(&dir.path().join("owners"));
+    let out = default_runbook_path(&bundles).unwrap();
+    let bundles = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    let mut timers = timer_proposals(&dir.path().join("stages"));
+    timers.facts = Some(CheckFacts {
+        fork_block: 100,
+        date: "2026-12-01".to_string(),
+        nonces: vec![(STAGE_OWNER, 843)],
+        eoa_senders: BTreeSet::from([STAGE_OWNER]),
+        timer_delays: BTreeMap::from([(25, 1200)]),
+        warps: BTreeMap::from([(25, 1200)]),
+        replayed_after: Some("part 1".to_string()),
+    });
+    let assertions = assertion_fixture(&dir.path().join("assertions"));
+    let out = default_runbook_path(&assertions).unwrap();
+    let assertions = load(&assertions, &out, &LoadOptions::default()).unwrap();
+    let page = Page::new("title".to_string(), vec![bundles, timers, assertions]).unwrap();
+    let markdown = render_page(&page);
+    assert_page_round_trips(&page, &markdown);
+
+    // Part 2 holds txs 6 to 31: its 13th starts the timer, its 26th checks it.
+    assert!(markdown.contains(
+        "2 emergency proposals, one after the other: txs 6 to 17 approve, tx 18 executes; txs 19 \
+         to 30 approve, tx 31 executes."
+    ));
+    assert!(markdown.contains("- **What tx 18 does, atomically:** `startTimer()`"));
+    assert!(markdown.contains(
+        "- **Before tx 31:** wait until 1200 s after tx 18 started the upgrade timer; its \
+         `checkDeadline()` reverts before then. The fork check advances time by 1200 s here."
+    ));
+    // Part 3 holds txs 32 to 35.
+    assert!(markdown.contains("- **`assertTxOrigin()` (txs 33 and 35):**"));
 }
 
 #[test]
@@ -1037,15 +1086,16 @@ fn timer_waits_count_from_the_tx_that_started_the_timer() {
     );
     assert_eq!(unchecked.matches("- **Before tx").count(), 1);
 
-    let facts = |timer_delays| CheckFacts {
+    let facts = |delay, warp: Option<u64>| CheckFacts {
         fork_block: 100,
         date: "2026-12-01".to_string(),
         nonces: vec![(STAGE_OWNER, 843)],
         eoa_senders: BTreeSet::from([STAGE_OWNER]),
-        timer_delays,
+        timer_delays: BTreeMap::from([(25, delay)]),
+        warps: BTreeMap::from_iter(warp.map(|warp| (25, warp))),
         replayed_after: None,
     };
-    runbook.facts = Some(facts(BTreeMap::from([(25, 1200)])));
+    runbook.facts = Some(facts(1200, Some(1200)));
     let checked = render(&runbook);
     assert!(
         checked.contains(
@@ -1056,8 +1106,15 @@ fn timer_waits_count_from_the_tx_that_started_the_timer() {
     );
     assert_round_trips(&runbook, &checked);
 
+    // The check may advance the clock further, e.g. for a Governance operation's longer delay.
+    runbook.facts = Some(facts(1200, Some(3600)));
+    assert!(render(&runbook).contains(
+        "- **Before tx 26:** wait until 1200 s after tx 13 started the upgrade timer; its \
+         `checkDeadline()` reverts before then. The fork check advances time by 3600 s here."
+    ));
+
     // A timer without a delay is past its deadline once started.
-    runbook.facts = Some(facts(BTreeMap::from([(25, 0)])));
+    runbook.facts = Some(facts(0, None));
     assert!(!render(&runbook).contains("- **Before tx"));
 }
 

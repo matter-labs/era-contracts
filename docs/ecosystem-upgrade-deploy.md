@@ -6,7 +6,10 @@
 > `prepare = "prepare-all"`), outputs land under `upgrade-envs/v0.33.0-atomic-interop/output/<env>/`,
 > and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the v33 PUVT has no Gateway checks). The
 > workflow writes the dated `simulator/<date>-<upgrade>-<env>-1-ecosystem.json` scenario in place of
-> `transaction-simulator.json`, for every kind of upgrade.
+> `transaction-simulator.json`, for every kind of upgrade. For a `prepare-all` upgrade, step 1a's
+> `rehearse-upgrade` also writes `sim-inputs/`, the governance stages' `execution.json` (none on
+> mainnet) and, once its checks pass, `EXECUTE.md`, so step 1b is only the scenario, without
+> `--emit-sim-inputs`.
 
 The v31 ecosystem upgrade is produced and shipped in **two steps**, each runnable
 locally and in CI:

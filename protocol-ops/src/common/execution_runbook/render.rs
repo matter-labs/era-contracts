@@ -354,10 +354,8 @@ fn timer_bullet(runbook: &Runbook, i: usize) -> Option<String> {
     if timers.is_empty() {
         return None;
     }
-    let delay = runbook
-        .facts
-        .as_ref()
-        .and_then(|facts| facts.timer_delays.get(&i).copied());
+    let facts = runbook.facts.as_ref();
+    let delay = facts.and_then(|facts| facts.timer_delays.get(&i).copied());
     if delay == Some(0) {
         return None;
     }
@@ -371,11 +369,14 @@ fn timer_bullet(runbook: &Runbook, i: usize) -> Option<String> {
         .map(|j| format!("tx {} started the upgrade timer", runbook.number(j)))
         .unwrap_or_else(|| "the upgrade timer was started".to_string());
     let number = runbook.number(i);
+    let warp = facts
+        .and_then(|facts| facts.warps.get(&i))
+        .map(|warp| format!(" The fork check advances time by {warp} s here."))
+        .unwrap_or_default();
     Some(match delay {
         Some(seconds) => format!(
             "- **Before tx {number}:** wait until {seconds} s after {started}; its \
-             `checkDeadline()` reverts before then. The fork check advances time by {seconds} s \
-             here."
+             `checkDeadline()` reverts before then.{warp}"
         ),
         None => format!(
             "- **Before tx {number}:** wait until the timer's `INITIAL_DELAY()` has passed since \
