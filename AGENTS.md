@@ -477,6 +477,8 @@ PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's iss
 
 The `Linear review queue` workflow does the same for every PR that has no open ticket yet, and fills in the ticket's Area label and release project. It finds the ticket by the PR link or by the `EVM-123` in the branch or title, so an agent that skips that step can end up with a second ticket for the same PR. It changes existing tickets only for PRs whose author can push to the repo; any other PR gets a ticket of its own, unless an open ticket in the queue is already linked to it.
 
+The workflow runs on PR open, reopen and ready-for-review events, with an hourly sweep as a fallback. It adds a native GitHub PR attachment in Linear. The Linear integration can then show the issue link on GitHub. The author controls the PR title. The repository's Actions event policy for `.github/workflows/linear-review-queue.yaml` allows `pull_request_target`, `schedule` and `workflow_dispatch`.
+
 An agent without Linear access **MUST** say so in its report instead of skipping this silently.
 
 ## PR Title Release Tag

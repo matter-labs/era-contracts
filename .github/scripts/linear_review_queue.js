@@ -60,7 +60,7 @@ const WRITE_PERMISSIONS = new Set(["admin", "write"]);
 const permissionCache = new Map();
 
 const ISSUE_FIELDS = `id identifier team { key } state { type } project { name }
-  labels { nodes { name parent { name } } } attachments { nodes { url } }`;
+  labels { nodes { name parent { name } } } attachments { nodes { url sourceType } }`;
 const TEAM = `query ($key: String!, $label: String!, $group: String!) {
   teams(filter: { key: { eq: $key } }) {
     nodes {
@@ -320,10 +320,17 @@ async function linkPr(issueId, url) {
     await mutate(LINK_PR, { id: issueId, url });
   } catch (error) {
     // A concurrent run may have linked it first.
-    if (!(error instanceof LinearError) || !(await attachedIssues(url)).some(({ id }) => id === issueId)) {
+    if (
+      !(error instanceof LinearError) ||
+      !(await attachedIssues(url)).some((issue) => issue.id === issueId && hasGitHubAttachment(issue, url))
+    ) {
       throw error;
     }
   }
+}
+
+function hasGitHubAttachment(issue, url) {
+  return issue.attachments.nodes.some((attachment) => attachment.url === url && attachment.sourceType === "github");
 }
 
 async function endOfState(team, stateId) {
@@ -403,7 +410,7 @@ async function queue(pr, team, dryRun) {
   for (const issue of ours) {
     const labels = issue.labels.nodes;
     const needsLabel = !labels.some(({ name }) => name === LABEL);
-    const needsLink = !issue.attachments.nodes.some(({ url }) => url === pr.url);
+    const needsLink = !hasGitHubAttachment(issue, pr.url);
     let areaLabel;
     if (!labels.some(({ parent }) => parent?.name === AREA_GROUP)) {
       if (prArea === undefined) {
