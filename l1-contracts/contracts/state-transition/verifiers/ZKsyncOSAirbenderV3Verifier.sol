@@ -91,7 +91,8 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     /// @notice Whether `_chainHash` is one of the accepted recursion chain hashes.
     function _isAcceptedChainHash(bytes32 _chainHash) internal view returns (bool) {
         bytes32[4] memory accepted = _acceptedChainHashes();
-        for (uint256 i = 0; i < accepted.length; ++i) {
+        uint256 count = accepted.length;
+        for (uint256 i = 0; i < count; ++i) {
             if (_chainHash == accepted[i]) {
                 return true;
             }
