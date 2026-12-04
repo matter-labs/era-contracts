@@ -1422,6 +1422,8 @@ ChainConfigFacet
 |----------+------------------------------------------+------------|
 | Function | validateChainConfigUpdate(bytes[])       | 0xa781bca8 |
 |----------+------------------------------------------+------------|
+| Error    | ChainFeatureNotEnabled(bytes32)          | 0x99be92a3 |
+|----------+------------------------------------------+------------|
 | Error    | DuplicateChainConfigChange(bytes4)       | 0x214cc4a1 |
 |----------+------------------------------------------+------------|
 | Error    | EmptyChainConfigUpdate()                 | 0xf830be76 |
