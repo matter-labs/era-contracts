@@ -334,6 +334,12 @@ jobs:
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
 
+      # Run the harness checks once per revision while the workspace dependencies are installed.
+      - name: Unit-test the interop harness
+        if: matrix.group == 'group-1'
+        working-directory: l1-contracts/test/anvil-interop
+        run: yarn test:unit
+
       # A multi-spec --spec list still shards in-process, so this group's specs run
       # concurrently on this runner and their reports are unioned into
       # coverage/anvil/anvil-lcov.info. Same cap and reasoning as the integration-test job in
@@ -405,12 +411,6 @@ jobs:
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
-
-      # Guards the union below. Pure string/map logic, no chains involved, runs in seconds.
-      # The merge and the completeness check both live here, so this job runs the harness suites.
-      - name: Unit-test the interop harness
-        working-directory: l1-contracts/test/anvil-interop
-        run: yarn test:unit
 
       - name: Download Foundry coverage
         uses: actions/download-artifact@v4
