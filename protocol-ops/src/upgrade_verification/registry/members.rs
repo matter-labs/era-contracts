@@ -58,7 +58,10 @@ use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::ReviewedBuild;
 use super::external_backends::{judge_gkr_whir_verifier, judge_zisk_backend};
-use super::member_construction::{expect_member_construction, ArgContext, Member, MemberReview};
+use super::member_construction::{
+    expect_gkr_whir_verifier_construction, expect_member_construction, ArgContext, Member,
+    MemberReview,
+};
 use super::provenance::{
     classify_code, expect_code_identity, tolerate, BytecodeInfoKey, CodeVerdict,
 };
@@ -524,7 +527,8 @@ pub(super) async fn verify_verifier_tree<P: Provider>(
                     judge_zisk_backend(provider, build, result, &sub_label, sub).await?
                 }
                 SubVerifierKind::PinnedGkrWhirVerifier => {
-                    judge_gkr_whir_verifier(provider, build, result, &sub_label, sub).await?
+                    judge_gkr_whir_verifier(provider, build, result, &sub_label, sub).await?;
+                    expect_gkr_whir_verifier_construction(build, result, members, &sub_label, sub);
                 }
             }
         }

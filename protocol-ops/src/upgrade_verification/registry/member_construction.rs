@@ -37,7 +37,7 @@ use crate::common::forge::scripts::member_deployments::{
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{
-    canonical_create2_address, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY,
+    canonical_create2_address, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY, GKR_WHIR_VERIFIER,
 };
 use super::ecosystem_binding::ReviewedBridgehub;
 use super::members::SubVerifierGetter;
@@ -731,6 +731,25 @@ pub(super) async fn expect_member_construction<P: Provider>(
     .await
 }
 
+/// Holds the vendored `GkrWhirVerifier` at `address`, whose runtime its pin judges, to its
+/// construction record when the package records one: the record must derive `address` from the
+/// pinned creation code. Without a record nothing more is needed, as the verifier takes no
+/// constructor arguments and its runtime is pinned.
+pub(super) fn expect_gkr_whir_verifier_construction(
+    build: &ReviewedBuild,
+    result: &mut VerificationResult,
+    review: &MemberReview<'_>,
+    label: &str,
+    address: Address,
+) {
+    let Some(record) = review.records.get(&address) else {
+        return;
+    };
+    review.consulted.borrow_mut().insert(address);
+    let contract = GKR_WHIR_VERIFIER.1;
+    derive(build, result, label, address, &[contract], contract, record);
+}
+
 /// The record's factory, contract and arguments, and the address they derive: the decoded
 /// arguments with their parameter names when the record describes this deployment, `None` with
 /// the failure reported otherwise.
@@ -1064,6 +1083,34 @@ mod tests {
             carried_over: None,
             new_because: "the test installs it",
             context: ArgContext::None,
+        }
+    }
+
+    /// The pinned `GkrWhirVerifier` is held to its record when the package records one (and the
+    /// record is then consulted); without a record its runtime pin is all it needs.
+    #[test]
+    fn a_recorded_gkr_whir_verifier_is_held_to_its_creation_code() {
+        let (file, name) = GKR_WHIR_VERIFIER;
+        let build = ReviewedBuild::from_artifacts(
+            CodeIdentity::empty(),
+            vec![(file, name, creation(name), Vec::new(), Vec::new())],
+        );
+        let env = env(None, None, &[]);
+        let recorded = record(name, Vec::new());
+        let lands_at = landing(&recorded);
+        for (records, address, errors) in [
+            (at(lands_at, recorded.clone()), lands_at, 0),
+            (at(OTHER, recorded.clone()), OTHER, 1),
+            (MemberDeployments::default(), OTHER, 0),
+        ] {
+            let review = MemberReview::new(&records, &env, None, None);
+            let mut result = VerificationResult::default();
+            expect_gkr_whir_verifier_construction(&build, &mut result, &review, "it", address);
+            assert_eq!(result.errors, errors, "{address}");
+            assert_eq!(
+                review.consulted.borrow().contains(&address),
+                records.contains_key(&address)
+            );
         }
     }
 
