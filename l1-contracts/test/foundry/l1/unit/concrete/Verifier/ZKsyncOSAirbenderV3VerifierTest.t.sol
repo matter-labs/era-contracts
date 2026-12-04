@@ -69,6 +69,15 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertEq(gkrWhirVerifier.code.length, vm.parseTomlUint(pin, ".verifier[0].runtime_length"));
     }
 
+    /// protocol-ops' deployer plan admits a GkrWhirVerifier deployment only with this creation code.
+    function test_CreationCodeMatchesTheReviewPin() public view {
+        string memory pin = vm.readFile(VERIFIER_PIN);
+        assertEq(
+            keccak256(vm.getCode(VERIFIER_ARTIFACT)),
+            vm.parseTomlBytes32(pin, ".verifier[0].creation_code_keccak256")
+        );
+    }
+
     function test_AcceptsTheFixtureProof() public {
         ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
         assertTrue(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(proofBytes)));

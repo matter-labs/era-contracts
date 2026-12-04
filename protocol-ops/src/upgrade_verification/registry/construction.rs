@@ -65,7 +65,9 @@ use alloy::json_abi::Param;
 use alloy::primitives::{keccak256, Address, Bytes, B256};
 use alloy::sol_types::SolValue;
 
-use crate::upgrade_verification::constants::ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR;
+use crate::upgrade_verification::constants::{
+    AIRBENDER_V3_VERIFIER_ARTIFACT_PATH, ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR,
+};
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
@@ -101,7 +103,7 @@ pub(crate) const REVIEWED_PROXY: (&str, &str) = (
 
 /// One contract as the reviewed commit builds it.
 pub(crate) struct ReviewedArtifact {
-    /// `<File>.sol` under `l1-contracts/out`.
+    /// `<File>.sol` under `l1-contracts/out` (`out-airbender-v3` for [`GKR_WHIR_VERIFIER`]).
     artifact_file: &'static str,
     creation_code: Bytes,
     /// The deployed bytecode, with every constructor-set immutable slot zeroed.
@@ -209,11 +211,14 @@ impl ReviewedBuild {
         self.zisk_backends.as_ref().map_err(String::as_str)
     }
 
-    /// The build with the Airbender v3 verifier pins `pins` (or why they could not be read).
+    /// The build with the Airbender v3 verifier pins `pins` (or why they could not be read), and
+    /// with the vendored `GkrWhirVerifier`'s creation code where a pin records it.
     pub(crate) fn with_gkr_whir_verifiers(
         mut self,
         pins: Result<GkrWhirVerifierPins, String>,
     ) -> Self {
+        self.loaded
+            .insert(GKR_WHIR_VERIFIER.1, load_gkr_whir_verifier(pins.as_ref()));
         self.gkr_whir_verifiers = pins;
         self
     }
@@ -288,6 +293,77 @@ impl ReviewedBuild {
     }
 }
 
+/// The vendored Airbender v3 verifier's artifact, which its own Foundry profile builds outside
+/// `l1-contracts/out` and `AllContractsHashes.json`.
+pub(crate) const GKR_WHIR_VERIFIER: (&str, &str) = ("GkrWhirVerifier.sol", "GkrWhirVerifier");
+
+/// `GkrWhirVerifier`'s creation code, held to the pinned creation-code hash rather than to the
+/// hashes file. Only the creation code is loaded: the deployed runtime is not the artifact's (its
+/// constructor builds it), and [`super::external_backends`] judges it by its own pin.
+fn load_gkr_whir_verifier(
+    pins: Result<&GkrWhirVerifierPins, &String>,
+) -> Result<ReviewedArtifact, String> {
+    let pins =
+        pins.map_err(|why| format!("the Airbender v3 verifier pins cannot be read ({why})"))?;
+    let path = repo_relative_path(AIRBENDER_V3_VERIFIER_ARTIFACT_PATH);
+    let raw = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "cannot read {} ({e}): build it first (`cd l1-contracts && yarn \
+             build:airbender-v3-verifier`)",
+            path.display()
+        )
+    })?;
+    let json: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("{} is not valid JSON ({e})", path.display()))?;
+    gkr_whir_verifier_artifact(&json, &path, pins)
+}
+
+/// The `GkrWhirVerifier` artifact `json` read from `path`, if `pins` records its creation code.
+fn gkr_whir_verifier_artifact(
+    json: &serde_json::Value,
+    path: &std::path::Path,
+    pins: &GkrWhirVerifierPins,
+) -> Result<ReviewedArtifact, String> {
+    let creation_code = bytecode_object(json, "bytecode", path)?;
+    if !pins.pins_creation_code(&creation_code) {
+        return Err(format!(
+            "the local build {} has creation code {}, which {} does not pin: the working tree is \
+             not the reviewed commit, or it was built with a different compiler setup",
+            path.display(),
+            keccak256(&creation_code),
+            pins.path().display()
+        ));
+    }
+    Ok(ReviewedArtifact {
+        artifact_file: GKR_WHIR_VERIFIER.0,
+        creation_code,
+        runtime: Bytes::new(),
+        immutables: Vec::new(),
+        constructor_inputs: constructor_inputs(json)
+            .map_err(|e| format!("{}: {e}", path.display()))?,
+    })
+}
+
+/// The hex `<key>.object` of a Foundry artifact, which must not be empty.
+fn bytecode_object(
+    json: &serde_json::Value,
+    key: &str,
+    path: &std::path::Path,
+) -> Result<Bytes, String> {
+    let hex = json
+        .get(key)
+        .and_then(|b| b.get("object"))
+        .and_then(|o| o.as_str())
+        .ok_or_else(|| format!("{} has no {key}.object", path.display()))?;
+    let code: Bytes = hex
+        .parse()
+        .map_err(|e| format!("{} has an unparsable {key}.object ({e})", path.display()))?;
+    if code.is_empty() {
+        return Err(format!("{} has an empty {key}.object", path.display()));
+    }
+    Ok(code)
+}
+
 fn load_one(
     identity: &CodeIdentity,
     file: &'static str,
@@ -305,22 +381,8 @@ fn load_one(
     })?;
     let json: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| format!("{} is not valid JSON ({e})", path.display()))?;
-    let bytes_at = |key: &str| -> Result<Bytes, String> {
-        let hex = json
-            .get(key)
-            .and_then(|b| b.get("object"))
-            .and_then(|o| o.as_str())
-            .ok_or_else(|| format!("{} has no {key}.object", path.display()))?;
-        let code: Bytes = hex
-            .parse()
-            .map_err(|e| format!("{} has an unparsable {key}.object ({e})", path.display()))?;
-        if code.is_empty() {
-            return Err(format!("{} has an empty {key}.object", path.display()));
-        }
-        Ok(code)
-    };
-    let creation_code = bytes_at("bytecode")?;
-    let runtime = bytes_at("deployedBytecode")?;
+    let creation_code = bytecode_object(&json, "bytecode", &path)?;
+    let runtime = bytecode_object(&json, "deployedBytecode", &path)?;
     let immutables =
         immutable_ranges(&json, runtime.len()).map_err(|e| format!("{}: {e}", path.display()))?;
     let constructor_inputs =
@@ -596,6 +658,40 @@ pub(crate) mod constructor_args {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gkr_whir_json(creation_code: &str) -> serde_json::Value {
+        serde_json::json!({
+            "abi": [{"type": "constructor", "inputs": [], "stateMutability": "nonpayable"}],
+            "bytecode": {"object": creation_code},
+        })
+    }
+
+    /// The vendored verifier's creation code is reviewed when a pin records its hash, and only then.
+    #[test]
+    fn the_gkr_whir_verifier_creation_code_is_held_to_its_pin() {
+        let pins = GkrWhirVerifierPins::of_creation_code(&[0x60, 0x01]);
+        let path = std::path::Path::new("GkrWhirVerifier.json");
+        let artifact = gkr_whir_verifier_artifact(&gkr_whir_json("0x6001"), path, &pins).unwrap();
+        assert_eq!(artifact.creation_code().as_ref(), &[0x60, 0x01]);
+        assert!(artifact.constructor_inputs().is_empty());
+        assert!(!artifact.is_runtime_of(&[0x60, 0x01]));
+
+        let Err(why) = gkr_whir_verifier_artifact(&gkr_whir_json("0x6002"), path, &pins) else {
+            panic!("an unpinned creation code was admitted");
+        };
+        assert!(why.contains("does not pin"), "{why}");
+    }
+
+    /// Without readable pins no deployment of the verifier can be reviewed.
+    #[test]
+    fn unreadable_gkr_whir_pins_leave_the_verifier_unreviewed() {
+        let build = ReviewedBuild::from_parts(&[])
+            .with_gkr_whir_verifiers(Err("cannot read the pins".to_string()));
+        let Err(why) = build.get(GKR_WHIR_VERIFIER.1) else {
+            panic!("the verifier was reviewed without pins");
+        };
+        assert!(why.contains("cannot read the pins"), "{why}");
+    }
 
     const SALT_A: B256 = B256::repeat_byte(0xA1);
     const SALT_B: B256 = B256::repeat_byte(0xB2);

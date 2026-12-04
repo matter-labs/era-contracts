@@ -186,6 +186,9 @@ pub(super) async fn judge_zisk_backend<P: Provider>(
 #[serde(deny_unknown_fields)]
 pub(crate) struct GkrWhirVerifierPin {
     pub(crate) runtime_keccak256: B256,
+    /// The keccak256 of the creation code the vendored source compiles to: the init code a
+    /// deployer plan may sign for `GkrWhirVerifier`, which takes no constructor arguments.
+    pub(crate) creation_code_keccak256: B256,
     /// Bytes; informational.
     pub(crate) runtime_length: u64,
     /// The vendored source, from the repository root.
@@ -251,6 +254,7 @@ impl GkrWhirVerifierPins {
                 .iter()
                 .map(|runtime| GkrWhirVerifierPin {
                     runtime_keccak256: keccak256(runtime),
+                    creation_code_keccak256: B256::ZERO,
                     runtime_length: runtime.len() as u64,
                     source: "test".to_string(),
                     source_sha256: "test".to_string(),
@@ -262,10 +266,31 @@ impl GkrWhirVerifierPins {
         }
     }
 
+    /// One pin recording `creation_code`, for tests.
+    #[cfg(test)]
+    pub(crate) fn of_creation_code(creation_code: &[u8]) -> Self {
+        let mut pins = Self::of(&[b"runtime"]);
+        pins.pins[0].creation_code_keccak256 = keccak256(creation_code);
+        pins
+    }
+
     fn pinned(&self, runtime_keccak256: B256) -> Option<&GkrWhirVerifierPin> {
         self.pins
             .iter()
             .find(|pin| pin.runtime_keccak256 == runtime_keccak256)
+    }
+
+    /// Whether a pin that applies records `creation_code` as the verifier's creation code.
+    pub(crate) fn pins_creation_code(&self, creation_code: &[u8]) -> bool {
+        let hash = keccak256(creation_code);
+        self.pins
+            .iter()
+            .any(|pin| pin.creation_code_keccak256 == hash)
+    }
+
+    /// The pin file these pins were read from.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
     }
 }
 
@@ -500,6 +525,7 @@ mod tests {
         for pin in &pins.pins {
             assert!(pin.envs.is_none(), "the committed pin applies to every env");
             assert_ne!(pin.runtime_keccak256, B256::ZERO);
+            assert_ne!(pin.creation_code_keccak256, B256::ZERO);
             let source = std::fs::read(root.join(&pin.source)).unwrap();
             assert_eq!(
                 pin.source_sha256,

@@ -166,8 +166,9 @@ To update it:
 1. Copy the file unmodified from the zksync-airbender commit and record the commit and sha256 above
    and in `tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml`.
 2. `yarn build:airbender-v3-verifier`, then run
-   `forge test --match-test test_DeployedRuntimeMatchesTheReviewPin`: its failure reports the new
-   runtime's keccak256 and length for the pin file.
+   `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test ReviewPin`: its failures
+   report the new runtime's keccak256 and length and the new creation code's keccak256 for the pin
+   file.
 3. Replace the real-proof fixture under `test/foundry/l1/integration/fixtures/airbender-v3/` with the
    commit's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its statement
    (`verified_mark.hex`) in `ZKsyncOSAirbenderV3VerifierTest`.

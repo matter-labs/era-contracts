@@ -1,11 +1,14 @@
 # The Airbender v3 `GkrWhirVerifier` that `ZKsyncOSAirbenderV3Verifier.GKR_WHIR_VERIFIER()` must run, pinned by the
 # keccak256 of its deployed runtime (its constructor builds the runtime, so no artifact describes it).
-# `protocol-ops ecosystem verify-package` / `verify-bootstrap` require the code at that address to hash to a pin below.
+# `protocol-ops ecosystem verify-package` / `verify-bootstrap` require the code at that address to hash to a pin below,
+# and `protocol-ops ecosystem check-deployer-plan` admits a deployment of it only with a pinned creation code (the
+# `bytecode` of l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json; no constructor arguments).
 # How to recompute: l1-contracts/contracts/state-transition/verifiers/README.md, "Airbender v3 verifier".
 # Re-pin in the same change as the vendored source.
 
 [[verifier]]
 runtime_keccak256 = "0x43ed109472f52d0c535903c26b76d700ea4ca4b296455a53cad05e8e6637af3a"
+creation_code_keccak256 = "0x9a7f014c1d4edfaeb42488b5d905d0c54809af365888f3b0aa08677b5ed800c8"
 runtime_length = 49999
 source = "l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol"
 source_sha256 = "77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46"

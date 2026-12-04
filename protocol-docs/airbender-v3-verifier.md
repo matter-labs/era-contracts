@@ -49,3 +49,6 @@ commits to the `GkrWhirVerifier` code hash and the four values.
 `GkrWhirVerifier`'s constructor builds its runtime, so no build artifact describes the deployed
 code. `protocol-ops` checks it against the keccak256 pinned in
 `tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml`, which pins the vendored source too.
+The same file pins the keccak256 of its creation code: the verifier is built outside `l1-contracts/out`
+and `AllContractsHashes.json`, so the deployer-plan check admits a `GkrWhirVerifier` deployment only
+when its init code hashes to that pin.

@@ -74,6 +74,11 @@ pub const ZISK_PLONK_BACKEND_PIN_PATH: &str = "tools/verifier-gen/data/ZiSK_plon
 pub const AIRBENDER_V3_VERIFIER_PIN_PATH: &str =
     "tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml";
 
+/// Where the `airbender-v3-verifier` Foundry profile writes the vendored `GkrWhirVerifier`'s
+/// artifact, from the repository root.
+pub const AIRBENDER_V3_VERIFIER_ARTIFACT_PATH: &str =
+    "l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json";
+
 /// `ProxyUpgradeDomain.Core` — the domain tag of a `ProxyUpgradeTransition` whose inventory is
 /// indexed by `L1EcosystemContract` and applied by the `CoreUpgradeExecutor`. The source-sync test
 /// below fails the build if the append-only enum moves it.
