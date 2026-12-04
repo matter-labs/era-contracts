@@ -274,6 +274,24 @@
   },
   {
     "type": "function",
+    "name": "applyChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_chainAddress",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_expectedChangesHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "chainExecutionDelay",
     "inputs": [
       {
