@@ -300,11 +300,8 @@ jobs:
           path: l1-contracts/lcov.info
           if-no-files-found: error
 
-  # A group of specs per runner, sharded in-process within the job. A runner costs the same
-  # whether it uses one core or four, so the parallelism inside a job is free while extra jobs
-  # are not: measured, one spec per runner spent roughly three times the runner minutes to save
-  # well under a minute of wall clock, because each job pays its own fixed setup and the leg cannot
-  # beat its longest single spec.
+  # Three groups fit the current ten specs into one wave of up to four workers per runner,
+  # with shared setup for the specs in each group.
   coverage-anvil:
     # Without an explicit name, GitHub builds the job name from every matrix value, so the
     # spec list would end up in the check name and required-check names would shift whenever
@@ -398,10 +395,12 @@ jobs:
         with:
           ref: ${{ matrix.sha }}
 
-      - *coverage-node-setup
-
-      - name: Install dependencies
-        run: yarn
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ needs.plan.outputs.node_version }}
+          cache: yarn
+          cache-dependency-path: l1-contracts/test/anvil-interop/yarn.lock
 
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
@@ -441,7 +440,8 @@ jobs:
       #   coverage/anvil-rebased-lcov.info — Foundry's files/lines/functions, Anvil hits only
       # Both use Foundry as the baseline so all three reports share the same denominator.
       - name: Merge Foundry + Anvil coverage
-        run: yarn coverage:merge
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json scripts/merge-coverage.ts
 
       - name: Filter Anvil rebased coverage
         run: |
@@ -458,7 +458,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate Anvil untested lines report
-        run: npx ts-node scripts/generate-untested-lines-report.ts coverage/anvil-rebased-lcov.info coverage/ANVIL_UNTESTED_LINES_REPORT.md
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json \
+            scripts/generate-untested-lines-report.ts coverage/anvil-rebased-lcov.info coverage/ANVIL_UNTESTED_LINES_REPORT.md
 
       - name: Filter merged coverage
         run: |
@@ -475,7 +477,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate merged untested lines report
-        run: npx ts-node scripts/generate-untested-lines-report.ts coverage/merged-lcov.info coverage/MERGED_UNTESTED_LINES_REPORT.md
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json \
+            scripts/generate-untested-lines-report.ts coverage/merged-lcov.info coverage/MERGED_UNTESTED_LINES_REPORT.md
 
       - name: Verify the measured revision
         env:
