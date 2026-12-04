@@ -181,9 +181,8 @@ contract ZiskVerifierRealProofTest is Test {
         );
     }
 
-    /// @dev A range that differs in one batch reconstructs a different digest,
-    ///      hence a different signal, and the real pairing rejects it. This is
-    ///      the cross-proof binding enforced by real crypto.
+    /// @dev A range that differs in one batch reconstructs a different digest
+    ///      and signal, so the verifier rejects the proof for that range.
     function test_realAggregatedProof_tamperedRange_rejected() public view {
         uint256[] memory pis = _rangePublicInputs();
         pis[2] ^= 1;
@@ -200,8 +199,16 @@ contract ZiskVerifierRealProofTest is Test {
         );
     }
 
-    /// @dev Corrupting a proof scalar (an opening evaluation, still a valid
-    ///      field element) makes the pairing fail.
+    function test_realProof_pairingFailure_rejected() public {
+        // Keep the real fixture and isolate the verifier's handling of a failed pairing.
+        address pairingPrecompile = address(0x08);
+        vm.expectCall(pairingPrecompile, bytes(""), uint64(1));
+        vm.mockCall(pairingPrecompile, bytes(""), abi.encode(false));
+        assertFalse(ziskVerifier.SNARK_VERIFIER().verifyProof(_proof69(BATCH_PROOF), [_signal(BATCH_PUBLIC_VALUES)]));
+    }
+
+    /// @dev An altered opening evaluation invalidates the proof even if the
+    ///      replacement is a valid field element.
     function test_realProof_tamperedSnark_rejected() public view {
         bytes32[ZISK_SNARK_PROOF_LENGTH] memory words = _proof69(BATCH_PROOF);
         words[FIRST_EVALUATION_WORD] ^= bytes32(uint256(1));

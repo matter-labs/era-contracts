@@ -155,8 +155,8 @@ it was constructed over — under the salts each prepare leg records in its outp
 deployed them, without which an executor is unverified), that every object and every member it
 names runs the reviewed build's code for its role, that every member the package newly installs
 re-derives from its `[member_deployments]` record with each constructor argument equal to the live or
-env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s Plonk
-backend runs the pinned runtime, that every proxy row names its slot's proxy,
+env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s
+`SNARK_VERIFIER()` runs the reviewed `PilfflonkVerifier` build, that every proxy row names its slot's proxy,
 the bound authority and the owner the upgrade is driven by, every row's departing implementation,
 that chains crossing the edge keep the system-proxy logic new chains get, readiness,
 and that the calldata governance signs invokes the reviewed upgrade, in canonical order, and
