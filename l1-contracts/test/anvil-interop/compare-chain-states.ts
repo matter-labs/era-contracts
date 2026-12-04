@@ -4,7 +4,7 @@
  * The build carries no CBOR metadata, so bytecode and CREATE2 addresses are fully
  * deterministic. The remaining non-deterministic fields include:
  *   - Block-level: timestamp, basefee, prevrandao, difficulty
- *   - Account balances: minor variations from basefee-dependent gas costs
+ *   - Account balances: variations from gas costs and beneficiary fees
  *   - Priority-operation timestamps and gas-sensitive priority-tree hashes
  *   - blocks/transactions arrays: contain hashes derived from the above
  *
@@ -19,7 +19,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
-import { utils } from "ethers";
+import { constants, utils } from "ethers";
 
 // Read a chain-state file, transparently gunzipping the compressed `.json.gz`
 // dumps (see deployment-runner.ts). `addresses.json` stays plain text.
@@ -53,14 +53,9 @@ const BALANCE_TOLERANCE_WEI = BigInt("10000000000000000"); // 10^16
 // EOA, not contract state, so this is safe to ignore.
 const GAS_PAYER_BALANCE_ACCOUNTS = new Set(["0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"]);
 
-// The interop harness runs Anvil with interval mining (`--block-time 1`, needed
-// so the relayers/TBM keep progressing), so the number of L2 blocks produced is
-// wall-clock-dependent. Two identical runs therefore differ ONLY in state that
-// records the current L2 block/batch number. That drift is confined to the
-// specific account and slots below (verified by diffing two fresh Linux
-// generations); everything else is byte-for-byte deterministic. We ignore
-// exactly these by explicit identity — NOT by value magnitude, since many real
-// slots legitimately hold small integers (0/1/2).
+// Interval mining (`--block-time 1`) keeps the relayers and TBM progressing, so
+// the number of L2 blocks produced is wall-clock-dependent. Match the affected
+// storage accounts and slots by identity, since many real slots hold small integers.
 
 // MessageRoot storage is a block/batch-indexed accumulator, so ~all of it legitimately drifts
 // run-to-run. Chain diamonds are handled separately: their deterministic fixed-layout state and
@@ -251,6 +246,10 @@ export function compareChainState(
   const accs2 = data2.accounts || {};
   const addrs1 = new Set(Object.keys(accs1));
   const addrs2 = new Set(Object.keys(accs2));
+  // Transaction tips accumulate at Anvil's default beneficiary. Their total can drift
+  // beyond the balance tolerance across interval-mined deployments.
+  const usesDefaultBeneficiary =
+    data1.block?.beneficiary === constants.AddressZero && data2.block?.beneficiary === constants.AddressZero;
 
   for (const addr of [...addrs1].filter((a) => !addrs2.has(a)).sort()) {
     diffs.push(`  ${name}: account ${addr} missing in generated`);
@@ -316,7 +315,9 @@ export function compareChainState(
 
     const b1Str: string = a1.balance || "0x0";
     const b2Str: string = a2.balance || "0x0";
-    if (b1Str !== b2Str && !GAS_PAYER_BALANCE_ACCOUNTS.has(addr.toLowerCase())) {
+    const gasDependentBalance =
+      GAS_PAYER_BALANCE_ACCOUNTS.has(addr.toLowerCase()) || (usesDefaultBeneficiary && addr === constants.AddressZero);
+    if (b1Str !== b2Str && !gasDependentBalance) {
       try {
         const b1 = BigInt(b1Str);
         const b2 = BigInt(b2Str);
