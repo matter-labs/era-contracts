@@ -112,23 +112,6 @@ jobs:
       - name: Preserve the pinned Anvil before switching to the build toolchain
         run: cp "$(command -v anvil)" "$RUNNER_TEMP/anvil-pinned"
 
-      - name: Install the protocol-ops Rust toolchain
-        id: protocol-ops-toolchain
-        working-directory: protocol-ops
-        run: |
-          rustup toolchain install
-          read -r toolchain _ <<< "$(rustup show active-toolchain)"
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-
-      - name: Cache protocol-ops build dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.protocol-ops-toolchain.outputs.toolchain }}
-        with:
-          workspaces: protocol-ops
-          cache-bin: false
-          cache-workspace-crates: false
-
       - name: Install foundry
         uses: ./.github/actions/install-foundry
 
@@ -157,15 +140,10 @@ jobs:
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
 
-      - name: Build protocol-ops
-        working-directory: protocol-ops
-        run: cargo build --locked --release
-
       - name: Run the latest upgrade test
         working-directory: l1-contracts/test/anvil-interop
         env:
           ANVIL_BIN: ${{ runner.temp }}/anvil-pinned
-          PROTOCOL_OPS_BIN: ${{ github.workspace }}/protocol-ops/target/release/protocol_ops
         run: |
           yarn ts-node run-upgrade-test.ts
 
