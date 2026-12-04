@@ -117,11 +117,10 @@ deploys one CTM for one VM type (`--vm-type zksyncos|eravm`):
 - **Data availability.** `RollupDAManager` and the L1 DA validators a chain can pick from:
   `RollupL1DAValidator`, `BlobsL1DAValidatorZKsyncOS` (ZKsync OS only), `ValidiumL1DAValidator`,
   and an Avail validator (a real one when `avail_l1_da_validator` is configured, a dummy
-  otherwise). The rollup pairs are whitelisted in the DA manager, which is what
-  `makePermanentRollup` later restricts a chain to. They are whitelisted with the
-  `BLOBS_AND_PUBDATA_KECCAK256` commitment scheme only, also on ZKsync OS, while a ZKsync OS chain
-  in rollup mode commits with `BlobsZKSyncOS`. A ZKsync OS chain created with the default flags
-  therefore cannot become a permanent rollup (see "Chain" below).
+  otherwise). The rollup pairs are whitelisted in the DA manager: `RollupL1DAValidator` with
+  `BLOBS_AND_PUBDATA_KECCAK256` and `BlobsL1DAValidatorZKsyncOS` with `BLOBS_ZKSYNC_OS`.
+  `makePermanentRollup` restricts a chain to them, and any other pair needs the chain's Validium
+  feature ([Chain features](./chain-features.md#features)).
 
 The chain creation parameters the CTM stores (`setChainCreationParams`: genesis upgrade, genesis
 root, initial diamond cut, force deployment data) are built from `configs/genesis/<vm>/latest.json`
@@ -169,6 +168,8 @@ zero, so the CTM deployment script rejects a zero id up front.
    deploys the diamond, runs `DiamondInit`, records the genesis upgrade transaction, and the
    Bridgehub registers the chain in the message root and, for a ZKsync OS chain only, seeds its
    genesis batch root.
+   For a chain in validium mode, the same Bridgehub admin call enables the chain's Validium feature,
+   which its DA setup below needs, on a CTM with [chain features](./chain-features.md#features).
 4. Grants the operator addresses their `ValidatorTimelock` roles: the commit operator becomes the
    committer; the prove operator becomes the prover and also the precommitter, reverter and
    upgrader; on ZKsync OS a separate execute operator (`--execute-operator`, optional) becomes the
@@ -183,9 +184,8 @@ role and configures what only the chain admin can set: it unpauses deposits (unl
 pair (`--l1-da-validator`, one of the validators the CTM deployed, plus the L2 commitment scheme
 derived from `--da-mode`), sets the pubdata content when the mode implies a non-default one, and
 optionally makes the chain a permanent rollup (`--make-permanent-rollup`, irreversible; incompatible
-with logs-only pubdata). On ZKsync OS, `--make-permanent-rollup` with the default `--da-mode rollup`
-currently reverts with `InvalidDAForPermanentRollup`: the chain commits with `BlobsZKSyncOS`, a
-scheme the CTM's `RollupDAManager` has not whitelisted (see "CTM" above). See
+with logs-only pubdata). A rollup's `--l1-da-validator` must make a whitelisted rollup pair with the
+derived scheme (on ZKsync OS, `BlobsL1DAValidatorZKsyncOS`; see "CTM" above). See
 [Data availability](./system/contracts/settlement_contracts/data_availability/README.md) for what the
 DA choices mean and [Chain administration](./system/contracts/chain_management/admin_role.md) for the
 admin role.
@@ -202,7 +202,8 @@ Creating a chain does not make it reachable for interop, and no deployment comma
 chains of a production ecosystem may talk to each other is a decision, not a side effect of creating
 one. A chain joins interop through the steps in
 [Order per chain](./interop-gating.md#order-per-chain): its admin permanently requires the second proof system,
-governance enables interop for it on `L1MessageRoot`, and its admin allows each peer on
+governance enables interop for it through `ChainRegistrationSender`
+([Chain features](./chain-features.md)), and its admin allows each peer on
 `ChainRegistrationSender`. The checks the sender applies are described in
 [Interop registration](./chain-lifecycle.md#interop-registration-chainregistrationsender).
 

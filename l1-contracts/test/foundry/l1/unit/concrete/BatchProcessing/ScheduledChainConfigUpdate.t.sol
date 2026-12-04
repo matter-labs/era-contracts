@@ -19,7 +19,12 @@ import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainCo
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {MultisigCommitter} from "contracts/state-transition/validators/MultisigCommitter.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {
+    ChainFeatureNotEnabled,
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer
+} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {VALIDIUM_FEATURE, ZKSYNC_OS_L1_TX_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {
     ChainConfigHashMismatch,
     ChainConfigUpdateAlreadyScheduled,
@@ -290,6 +295,55 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         vm.prank(getters.getAdmin());
         vm.expectRevert(abi.encodeWithSelector(InvalidL2DACommitmentScheme.selector, L2DACommitmentScheme.NONE));
         serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+    }
+
+    function test_scheduleDAOverrideRequiresValidiumFeature() public {
+        _expectMissingFeatureAtSchedule(
+            VALIDIUM_FEATURE,
+            _list(_daPairChange(makeAddr("disallowedL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS))
+        );
+    }
+
+    function test_scheduleLogsOnlyRequiresValidiumFeature() public {
+        _expectMissingFeatureAtSchedule(VALIDIUM_FEATURE, _list(_pubdataContentChange(PubdataContent.LOGS_ONLY)));
+    }
+
+    function test_scheduleL1TxFilteringRequiresItsFeature() public {
+        _expectMissingFeatureAtSchedule(ZKSYNC_OS_L1_TX_FILTERING_FEATURE, _list(_filteringChange(true)));
+    }
+
+    function test_applyDAOverrideRechecksValidiumFeature() public {
+        _expectMissingFeatureAtApply(
+            VALIDIUM_FEATURE,
+            _list(_daPairChange(makeAddr("disallowedL1DAValidator"), L2DACommitmentScheme.BLOBS_ZKSYNC_OS))
+        );
+    }
+
+    function test_applyLogsOnlyRechecksValidiumFeature() public {
+        _expectMissingFeatureAtApply(VALIDIUM_FEATURE, _list(_pubdataContentChange(PubdataContent.LOGS_ONLY)));
+    }
+
+    function test_applyL1TxFilteringRechecksItsFeature() public {
+        _expectMissingFeatureAtApply(ZKSYNC_OS_L1_TX_FILTERING_FEATURE, _list(_filteringChange(true)));
+    }
+
+    function test_scheduleAndApplyDefaultsWithoutFeatures() public {
+        vm.startPrank(getters.getAdmin());
+        admin.setPubdataContent(PubdataContent.LOGS_ONLY);
+        admin.setZKsyncOSL1TxFiltering(true);
+        vm.stopPrank();
+        Utils.mockChainFeature(address(dummyBridgehub), chainId, VALIDIUM_FEATURE, false);
+        Utils.mockChainFeature(address(dummyBridgehub), chainId, ZKSYNC_OS_L1_TX_FILTERING_FEATURE, false);
+
+        bytes[] memory update = _list(_pubdataContentChange(PubdataContent.FULL_PUBDATA));
+        update = _append(update, _filteringChange(false));
+        uint256 timestamp = block.timestamp + DELAY;
+        _schedule(update, timestamp);
+        vm.warp(timestamp);
+        _applyThroughTimelock(update);
+
+        assertEq(uint8(getters.getPubdataContent()), uint8(PubdataContent.FULL_PUBDATA));
+        assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
     }
 
     function test_RevertWhen_scheduleFilteringWithPriorityModeAllowed() public {
@@ -1144,6 +1198,25 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         emit IServerNotifier.ChainConfigUpdateScheduled(chainId, _changes, _timestamp);
         vm.prank(getters.getAdmin());
         serverNotifier.scheduleChainConfigUpdate(chainId, _changes, _timestamp);
+    }
+
+    function _expectMissingFeatureAtSchedule(bytes32 _feature, bytes[] memory _update) internal {
+        Utils.mockChainFeature(address(dummyBridgehub), chainId, _feature, false);
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, _feature));
+        serverNotifier.scheduleChainConfigUpdate(chainId, _update, block.timestamp + DELAY);
+        _assertNoPending();
+    }
+
+    function _expectMissingFeatureAtApply(bytes32 _feature, bytes[] memory _update) internal {
+        uint256 timestamp = block.timestamp + DELAY;
+        _schedule(_update, timestamp);
+        Utils.mockChainFeature(address(dummyBridgehub), chainId, _feature, false);
+        vm.warp(timestamp);
+        vm.prank(validator);
+        vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, _feature));
+        validatorTimelock.applyChainConfigUpdate(address(chainConfig), _changesHash(_update));
+        _assertPending(_update, timestamp);
     }
 
     function _cancel() internal {

@@ -15,7 +15,7 @@ import {SharedL2ContractL1Deployer} from "./_SharedL2ContractL1Deployer.sol";
 /// @dev Tests that the modifier correctly compares msg.sender directly against chainRegistrationSender
 ///      instead of applying undoL1ToL2Alias to chainRegistrationSender
 contract L2BridgehubAliasRegressionL1Test is Test, SharedL2ContractL1Deployer {
-    /// @dev No production feature exists yet; the gate takes any id.
+    /// @dev No production feature is sent to L2 yet; the L2 Bridgehub takes any id.
     bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     // The L1 address that will be the chain registration sender
@@ -192,7 +192,7 @@ contract L2BridgehubAliasRegressionL1Test is Test, SharedL2ContractL1Deployer {
     }
 
     /// @notice The L1 `ChainRegistrationSender` pushes a chain's features to its own L2 Bridgehub
-    /// ({protocol-docs/interop-gating.md#chain-features}); the aliased sender can set them and turn them off again.
+    /// ({protocol-docs/chain-features.md#features-sent-to-l2}); the aliased sender can set them and turn them off again.
     function test_setChainFeatureEnabled_byAliasedSender() public {
         L2Bridgehub l2Bridgehub = L2Bridgehub(L2_BRIDGEHUB_ADDR);
         assertFalse(l2Bridgehub.isChainFeatureEnabled(TEST_FEATURE), "features start disabled");

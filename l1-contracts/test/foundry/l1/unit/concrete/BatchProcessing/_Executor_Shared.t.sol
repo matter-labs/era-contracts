@@ -53,6 +53,7 @@ import {IBridgehubBase, L2TransactionRequestDirect} from "contracts/core/bridgeh
 
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {VALIDIUM_FEATURE, ZKSYNC_OS_L1_TX_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {UtilsCallMockerTest} from "foundry-test/l1/unit/concrete/Utils/UtilsCallMocker.t.sol";
 import {PermissionlessValidator} from "contracts/state-transition/validators/PermissionlessValidator.sol";
 
@@ -446,6 +447,10 @@ contract ExecutorTest is UtilsCallMockerTest {
         admin.setTokenMultiplier(1, 1);
         vm.prank(address(owner));
         admin.setDAValidatorPair(address(rollupL1DAValidator), L2_DA_COMMITMENT_SCHEME);
+        // Enables the chain's gated opt-ins through a mocked `ChainRegistrationSender`, to isolate these tests from it.
+        // A test of a feature check overrides the mock.
+        Utils.mockChainFeature(address(dummyBridgehub), l2ChainId, VALIDIUM_FEATURE, true);
+        Utils.mockChainFeature(address(dummyBridgehub), l2ChainId, ZKSYNC_OS_L1_TX_FILTERING_FEATURE, true);
 
         // Allow to call executor directly, without going through ValidatorTimelock
         vm.prank(address(chainTypeManager));

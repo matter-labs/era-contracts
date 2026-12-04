@@ -315,7 +315,8 @@ otherwise.
    `ChainAdmin.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
    `--da-mode` is given, the DA validator pair and pubdata content the chain runs after the upgrade,
    in the same transaction so that the chain never commits a batch under a DA setup its new version
-   does not settle. The bundle carries no cut: the chain reads it from its CTM
+   does not settle; a validium setup needs the chain's [Validium feature](./chain-features.md#features)
+   enabled first. The bundle carries no cut: the chain reads it from its CTM
    (`upgradeCutForVersion`, derived from the committed transition); `UpgradeChainCall` refuses a
    chain below v35, which a v36 CTM no longer brings across. Governance can also cross a chain
    itself, with `CTMUpgradeExecutor.upgradeChain(transition, chainId)`, which only the executor's owner or the

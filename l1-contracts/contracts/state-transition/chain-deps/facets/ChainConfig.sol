@@ -57,8 +57,8 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
                 _validateDAValidatorPair(ROLLUP_DA_MANAGER, l1DAValidator, l2DACommitmentScheme);
             } else if (selector == IAdmin.setPubdataContent.selector) {
                 setterBit = 2;
-                abi.decode(_arguments(change, 1), (PubdataContent));
-                _validatePubdataContentChange();
+                PubdataContent pubdataContent = abi.decode(_arguments(change, 1), (PubdataContent));
+                _validatePubdataContentChange(pubdataContent);
             } else if (selector == IAdmin.setZKsyncOSMaxTxGasLimit.selector) {
                 setterBit = 4;
                 _validateZKsyncOSMaxTxGasLimit(abi.decode(_arguments(change, 1), (uint64)));

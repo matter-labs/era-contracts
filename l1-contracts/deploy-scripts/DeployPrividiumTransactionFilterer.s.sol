@@ -28,6 +28,7 @@ contract DeployPrividiumTransactionFilterer is AdminFunctions {
         );
         vm.stopBroadcast();
 
+        enableTransactionFiltering(bridgehub, chainId);
         super.setTransactionFilterer(bridgehub, chainId, proxy, true);
         PrividiumTransactionFilterer filtererProxy = PrividiumTransactionFilterer(proxy);
 

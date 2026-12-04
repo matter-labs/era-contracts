@@ -40,7 +40,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// `ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT`
     function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external;
 
-    /// @notice Enables or disables operator filtering of ZKsync OS priority transactions.
+    /// @notice Enables or disables operator filtering of ZKsync OS priority transactions. Enabling it needs the
+    /// chain's `ZKsyncOSL1TxFiltering` feature: see {protocol-docs/chain-features.md#features}.
     /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
     /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _enabled Whether L1 transaction filtering is enabled.
@@ -63,7 +64,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @param _pricingMode The new pubdata pricing mode
     function setPubdataPricingMode(PubdataPricingMode _pricingMode) external;
 
-    /// @notice Set the transaction filterer
+    /// @notice Set the transaction filterer. A non-zero one needs the chain's `TransactionFiltering` feature: see
+    /// {protocol-docs/chain-features.md#features}.
     function setTransactionFilterer(address _transactionFilterer) external;
 
     /// @notice Sets the transaction filterer used in Priority Mode.
@@ -110,7 +112,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @notice Returns address of the RollupDAManager of the ZK Chain.
     function getRollupDAManager() external view returns (address);
 
-    /// @notice Set the L1 DA validator address as well as the L2 DA commitment scheme.
+    /// @notice Set the L1 DA validator address as well as the L2 DA commitment scheme. A pair the `RollupDAManager`
+    /// does not allow needs the chain's `Validium` feature: see {protocol-docs/chain-features.md#features}.
     /// @dev While in principle it is possible that updating only one of the values is needed,
     /// usually these should work in pair and L1 validator typically expects a specific input from the L2 Validator.
     /// That's why we change those together to prevent admins of chains from shooting themselves in the foot.
@@ -123,7 +126,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @notice Sets the pubdata content. Orthogonal to the DA commitment scheme: it selects whether
     /// the whole pubdata (`FULL_PUBDATA`) or only the mandatory L2->L1 log region (`LOGS_ONLY`) is
     /// committed. Committed into the batch public input via the chain config hash, so it is enforced by
-    /// the batch proof.
+    /// the batch proof. Anything but `FULL_PUBDATA` needs the chain's `Validium` feature: see
+    /// {protocol-docs/chain-features.md#features}.
     /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
     /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _pubdataContent The new pubdata content.

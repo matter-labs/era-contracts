@@ -8,6 +8,8 @@ error AdminZero();
 error AlreadyMigrated();
 // 0x125d99b0
 error BlobHashBlobCommitmentMismatchValue();
+// 0x99be92a3
+error ChainFeatureNotEnabled(bytes32 feature);
 // 0xafda12bf
 error CommitBasedInteropNotSupported();
 // 0xc02d3ee3

@@ -111,7 +111,8 @@ from calldata:
   that, the inventory must be exactly its enum's length, with at least one participating row unless
   the transition pins a reviewed engine other than the default one, and every participating row a
   real edge: nonzero `proxy` and `expectedOldImpl`, an `implNew` other than `expectedOldImpl`, no
-  proxy twice. A new `ChainTypeManager` implementation's constructor
+  proxy twice. Its `callInitializeUpgrade` must be the reviewed release's for the slot
+  (`Inventory::reinitializes`). A new `ChainTypeManager` implementation's constructor
   immutables, which code identity masks, are held by value against the live CTM, else the
   inventory row of their slot, else a proxy the package introduces that runs the reviewed
   `TransparentUpgradeableProxy` with the CTM-domain ProxyAdmin in its EIP-1967 admin slot and the

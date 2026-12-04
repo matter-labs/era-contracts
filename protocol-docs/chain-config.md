@@ -76,8 +76,10 @@ are unchanged.
 ## L1 transaction filtering
 
 Filtering is disabled by default, including for chains deployed before the storage
-field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering`; the current
-value is exposed by `isZKsyncOSL1TxFilteringEnabled`.
+field existed. The chain admin can opt in with `setZKsyncOSL1TxFiltering` once the
+ecosystem has enabled the chain's ZKsync OS L1 tx filtering feature
+([chain features](./chain-features.md#features)); the current value is exposed by
+`isZKsyncOSL1TxFilteringEnabled`.
 
 When enabled, the operator's transaction validator applies its begin/finish hooks
 to priority transactions. A rejected transaction must still be processed and
@@ -201,6 +203,11 @@ can still change its other fields. Applying an update that lists a field of the 
 requires all committed batches to be verified, as the setters do
 ([Configuration updates](#configuration-updates)). The DA pair is not part of the hash, so a change of
 the DA pair alone does not, as with `setDAValidatorPair`.
+
+The chain feature checks also run at both steps: a DA pair outside the rollup list or `LOGS_ONLY`
+needs Validium, and enabling ZKsync OS L1 transaction filtering needs its own feature. If the
+ecosystem disables one after scheduling, applying the update reverts and leaves it scheduled.
+
 Both scheduling and applying revert with `NotSettlementLayer` while the chain settles elsewhere than L1.
 Neither works in active Priority Mode either, where they revert with `OnlyNormalMode`
 as the setters do, so an update that falls due then waits until Priority Mode ends or the admin

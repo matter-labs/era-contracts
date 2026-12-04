@@ -18,6 +18,11 @@ library ProtocolVersionFeatures {
     /// @dev The CTM, its ValidatorTimelock and its ServerNotifier upgrade chains only through committed transitions.
     uint32 internal constant CTM_COMMITTED_TRANSITIONS_ONLY = 36;
 
+    /// @dev The `ChainRegistrationSender` holds per-chain features (`setChainFeatureEnabled`), which the chain's
+    ///      `AdminFacet` requires to turn options on. Checked on the CTM: one governance bundle moves it to this
+    ///      version and swaps the sender. See {protocol-docs/chain-features.md}.
+    uint32 internal constant CHAIN_FEATURES = 36;
+
     /// @dev The chain keeps no state or message format older than the L1 code of this line reads, so a core upgrade
     ///      can swap that code in under it.
     ///      See {docs/registry-driven-upgrades.md#preconditions-checked-against-live-state}.

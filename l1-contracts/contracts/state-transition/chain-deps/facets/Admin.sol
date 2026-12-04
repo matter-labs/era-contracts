@@ -59,6 +59,7 @@ import {PriorityTree} from "../../libraries/PriorityTree.sol";
 import {IServerNotifier} from "../../../governance/IServerNotifier.sol";
 import {IOwnable} from "../../../common/interfaces/IOwnable.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
 
 // While formally the following import is not used, it is needed to inherit documentation from it
 import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
@@ -356,6 +357,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (s.priorityModeInfo.canBeActivated) {
             revert NotCompatibleWithPriorityMode();
         }
+        if (_transactionFilterer != address(0)) {
+            _requireChainFeature(TRANSACTION_FILTERING_FEATURE);
+        }
         _setTransactionFilterer(_transactionFilterer);
     }
 
@@ -381,7 +385,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
 
     /// @inheritdoc IAdmin
     function setPubdataContent(PubdataContent _pubdataContent) external onlyAdminOrServerNotifier notPriorityMode {
-        _validatePubdataContentChange();
+        _validatePubdataContentChange(_pubdataContent);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         emit NewPubdataContent(s.pubdataContent, _pubdataContent);
         s.pubdataContent = _pubdataContent;

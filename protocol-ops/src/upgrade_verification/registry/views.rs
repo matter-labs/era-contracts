@@ -248,6 +248,20 @@ sol! {
         function getZKChain(uint256 _chainId) external view returns (address);
     }
 
+    /// The feature getter required by the v0.36.0 message root and Admin facet.
+    #[sol(rpc)]
+    contract ChainRegistrationSenderView {
+        function BRIDGE_HUB() external view returns (address);
+        function MESSAGE_ROOT() external view returns (address);
+        function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) external view returns (bool);
+    }
+
+    /// The v0.36.0 root exposes the old interop flags for the sender's one-time migration.
+    #[sol(rpc)]
+    contract L1MessageRootView {
+        function __DEPRECATED_interopEnabled(uint256 _chainId) external view returns (bool);
+    }
+
     /// A chain's diamond, for the RollupDAManager its Admin facet was built over.
     #[sol(rpc)]
     contract ZkChainGettersView {

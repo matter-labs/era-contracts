@@ -6,7 +6,11 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {
+    ChainFeatureNotEnabled,
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer
+} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
@@ -23,6 +27,8 @@ import {
 import {L2_CHAIN_ASSET_HANDLER_ADDR, L2_INTEROP_CENTER_ADDR} from "../../../common/l2-helpers/L2ContractAddresses.sol";
 import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
 import {IBridgehubBase} from "../../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../../core/chain-registration/IChainRegistrationSender.sol";
+import {VALIDIUM_FEATURE, ZKSYNC_OS_L1_TX_FILTERING_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
 import {Math} from "@openzeppelin/contracts-v4/utils/math/Math.sol";
 import {
     L1_GAS_PER_PUBDATA_BYTE,
@@ -31,7 +37,8 @@ import {
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_FRI_PROOF_VERIFICATION_DISABLED,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
-    L2DACommitmentScheme
+    L2DACommitmentScheme,
+    PubdataContent
 } from "../../../common/Config.sol";
 import {CantRevertExecutedBatch, RevertedBatchNotAfterNewLastBatch} from "../../../common/L1ContractErrors.sol";
 import {IAdmin} from "../../chain-interfaces/IAdmin.sol";
@@ -329,6 +336,15 @@ contract ZKChainBase is ReentrancyGuard {
         s.l2DACommitmentScheme = _l2DACommitmentScheme;
     }
 
+    /// @notice Reverts unless `_feature` is enabled for this chain. See {protocol-docs/chain-features.md}.
+    /// @param _feature The feature id.
+    function _requireChainFeature(bytes32 _feature) internal view {
+        address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();
+        if (!IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(s.chainId, _feature)) {
+            revert ChainFeatureNotEnabled(_feature);
+        }
+    }
+
     /// @notice Reverts unless `_l1DAValidator` and `_l2DACommitmentScheme` can be set as the chain's DA validator pair.
     /// @param _rollupDAManager The RollupDAManager that lists the pairs a permanent rollup may use.
     /// @param _l1DAValidator The address of the L1 DA validator.
@@ -346,17 +362,24 @@ contract ZKChainBase is ReentrancyGuard {
             revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
         }
 
-        if (s.isPermanentRollup && !_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
+        if (!_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+            if (s.isPermanentRollup) {
+                revert InvalidDAForPermanentRollup();
+            }
+            _requireChainFeature(VALIDIUM_FEATURE);
         }
     }
 
-    /// @notice Reverts unless the chain's pubdata content can be changed.
-    function _validatePubdataContentChange() internal view {
+    /// @notice Reverts unless the chain's pubdata content can be changed to `_pubdataContent`.
+    /// @param _pubdataContent The new pubdata content.
+    function _validatePubdataContentChange(PubdataContent _pubdataContent) internal view {
         // A permanent rollup is locked to `FULL_PUBDATA` — its pubdata content can never be changed (in particular it
         // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.
         if (s.isPermanentRollup) {
             revert PubdataContentLockedForPermanentRollup();
+        }
+        if (_pubdataContent != PubdataContent.FULL_PUBDATA) {
+            _requireChainFeature(VALIDIUM_FEATURE);
         }
     }
 
@@ -378,6 +401,9 @@ contract ZKChainBase is ReentrancyGuard {
     function _validateZKsyncOSL1TxFiltering(bool _enabled) internal view {
         if (_enabled && s.priorityModeInfo.canBeActivated) {
             revert NotCompatibleWithPriorityMode();
+        }
+        if (_enabled) {
+            _requireChainFeature(ZKSYNC_OS_L1_TX_FILTERING_FEATURE);
         }
     }
 

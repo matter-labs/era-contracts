@@ -40,6 +40,9 @@ import {UpgradeChainCall} from "./utils/UpgradeChainCall.sol";
 import {CTMUpgradeExecutor} from "contracts/upgrades/registry/executors/CTMUpgradeExecutor.sol";
 import {CoreUpgradeExecutor} from "contracts/upgrades/registry/executors/CoreUpgradeExecutor.sol";
 import {IL1Nullifier} from "contracts/bridge/interfaces/IL1Nullifier.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {TRANSACTION_FILTERING_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {ProtocolVersionFeatures} from "./utils/ProtocolVersionFeatures.sol";
 
 bytes32 constant SET_TOKEN_MULTIPLIER_SETTER_ROLE = keccak256("SET_TOKEN_MULTIPLIER_SETTER_ROLE");
 
@@ -932,6 +935,38 @@ contract AdminFunctions is Script, IAdminFunctions {
         saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
+    /// @inheritdoc IAdminFunctions
+    function enableTransactionFiltering(address _bridgehub, uint256 _chainId) public {
+        IL1Bridgehub bridgehub = IL1Bridgehub(_bridgehub);
+        if (
+            !ProtocolVersionFeatures.has(
+                IChainTypeManager(bridgehub.chainTypeManager(_chainId)).protocolVersion(),
+                ProtocolVersionFeatures.CHAIN_FEATURES
+            )
+        ) {
+            return;
+        }
+        address chainRegistrationSender = bridgehub.chainRegistrationSender();
+        if (
+            IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(
+                _chainId,
+                TRANSACTION_FILTERING_FEATURE
+            )
+        ) {
+            return;
+        }
+        Call[] memory calls = new Call[](1);
+        calls[0] = Call({
+            target: chainRegistrationSender,
+            value: 0,
+            data: abi.encodeCall(
+                IChainRegistrationSender.setChainFeatureEnabled,
+                (_chainId, TRANSACTION_FILTERING_FEATURE, true)
+            )
+        });
+        Utils.adminExecuteCalls(bridgehub.admin(), address(0), calls);
+    }
+
     function pauseDepositsBeforeInitiatingMigration(address _bridgehub, uint256 _chainId, bool _shouldSend) public {
         ChainInfoFromBridgehub memory chainInfo = Utils.chainInfoFromBridgehubAndChainId(_bridgehub, _chainId);
 
@@ -980,7 +1015,8 @@ contract AdminFunctions is Script, IAdminFunctions {
 
     /// @notice Sets the chain's pubdata content (ZKsync OS only): whether its batches commit the full
     ///         pubdata or only the mandatory L2->L1 log region. A new chain starts at `FULL_PUBDATA`, and a
-    ///         permanent rollup is locked to it.
+    ///         permanent rollup is locked to it. Any other content needs the chain's Validium feature
+    ///         ({protocol-docs/chain-features.md#features}).
     /// @dev Rejected by the chain while committed-but-unverified batches exist, since the value is part of
     ///      the batch public input.
     function setPubdataContent(
