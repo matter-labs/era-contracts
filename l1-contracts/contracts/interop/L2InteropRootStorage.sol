@@ -58,7 +58,7 @@ contract L2InteropRootStorage is IL2InteropRootStorage {
 
     /// @inheritdoc IL2InteropRootStorage
     /// @dev Appended after `interopRootWriter`; the mapping is empty when the built-in is upgraded in place.
-    mapping(uint256 chainId => bool everHadWriter) public isWriterSource;
+    mapping(uint256 sourceChainId => bool everHadWriter) public isWriterSource;
 
     /// @inheritdoc IL2InteropRootStorage
     function interopRoots(

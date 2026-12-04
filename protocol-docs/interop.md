@@ -186,8 +186,8 @@ of the source chain that the chain's admin trusts. The writer can be any address
 
 - `L2InteropRootStorage.addInteropRootFromWriter(InteropRoot)` adds a root of `interopRoot.chainId`. Only
   `interopRootWriter(chainId)` may call it, and only while the chain feature `INTEROP_ROOT_WRITERS_FEATURE`
-  ({protocol-docs/interop-gating.md#chain-features}) is enabled in the chain's `L2Bridgehub`, so disabling the feature
-  stops every writer at once. The root is stored under the same invariants as a bootloader import: `sides` holds
+  ({protocol-docs/interop-gating.md#chain-features}) is enabled in the chain's `L2Bridgehub`. The root is stored
+  under the same invariants as a bootloader import: `sides` holds
   exactly the root, the root and the timestamp are non-zero, a key is written once, and `latestInteropRootTimestamp`
   never decreases. `interopRoots` and `latestInteropRootTimestamp` read both kinds of root the same way. Atomic
   interop reads only the settlement layer's roots, under its chain id, for which no writer can be set.
@@ -209,34 +209,28 @@ of the source chain that the chain's admin trusts. The writer can be any address
 - `setInteropRootWriter(sourceChainId, writer)` sets or (zero) removes a writer. It accepts only a service
   transaction, which `ChainRegistrationSender.setInteropRootWriter(chainId, sourceChainId, writer)` sends on L1, the
   same route as the peer whitelist and the chain features ({protocol-docs/interop-gating.md}):
+  - L1 records the latest writer request so the planned v37 counterpart registration can check for a writer
+    selected under v36. The L2 applies the request when it executes the service transaction;
   - the chain must run v0.36.0 or later (`INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION`, `InteropRootWritersNotSupported`
     otherwise), the first version whose `L2InteropRootStorage` has the writers. The chain's L2 runs its upgrade
     transaction before any later service transaction, so a chain that reports the version already has the setter;
-  - setting a writer is up to the chain's admin, as the trust it adds is the chain's own, once the ecosystem enabled
-    `INTEROP_ROOT_WRITERS_FEATURE` for the chain (`InteropRootWritersNotEnabled`);
-  - removing one is also open to the owner and the Bridgehub admin;
-  - a source chain belongs to one chain, which the ecosystem picks: the owner or the Bridgehub admin assigns it
+  - the ecosystem permanently enables `INTEROP_ROOT_WRITERS_FEATURE` for the chain. Once enabled, only the chain
+    admin can set, replace or remove a writer, as the trust it adds is the chain's own. The previous writer remains
+    effective until the L2 executes the service transaction;
+  - a source chain permanently belongs to one chain, which the ecosystem picks: the owner or the Bridgehub admin assigns it
     (`assignInteropRootSource(sourceChainId, chainId)`, recorded in `interopRootSourceChain`), and a writer can be
     set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). Asset ids are derived from the
     origin chain's id ({protocol-docs/bridging.md#asset-ids-asset-handlers-deployment-trackers}), so a second chain
     with its own writer for the same source id could mint, with a root of its own, the bridged tokens the first
     chain backs with real deposits. No protocol path in this release mints from a written root (atomic interop
-    reads only settlement-layer roots); the rule holds from the first writer because written roots and
-    `isWriterSource` are permanent, so it could not be added later for a source two chains already write. A chain
-    admin does not pick its own sources, since first-come claims would let a chain take the id of another chain's
-    source;
+    reads only settlement-layer roots); the assignment persists because written roots and
+    `isWriterSource` are permanent. A chain admin does not pick its own sources, since first-come claims would let
+    a chain take the id of another chain's source;
   - only a chain outside the ecosystem is assigned: not L1 and not a registered ZK chain
     (`InvalidInteropRootSource`), as their roots reach the chain through its settlement layer, and the bootloader
     and a writer never share a key space. The chain itself is rejected as well, on L1 and on the L2. In turn the
     Bridgehub registers no chain under an assigned id (`ChainIdIsInteropRootSource`), so a source never becomes a
     ZK chain;
-  - the first writer the chain sets for a source makes the assignment permanent (`isInteropRootSourceUsed`):
-    whatever the chain minted from the source's roots stays on it, so the source can't move to another chain.
-    Before that, the owner or the Bridgehub admin can undo a mistaken assignment (`releaseInteropRootSource`,
-    `InteropRootSourceInUse` once used). While `INTEROP_ROOT_WRITERS_FEATURE` is enabled for the chain, its admin
-    can set a writer ahead of a pending release, or of disabling the feature, and so make the assignment permanent.
-    A release is therefore safe only between assigning the source and enabling the feature: assign a source while the
-    feature is off for the chain, check the assignment, then enable it.
 - The writer mapping and `isWriterSource` are appended to `L2InteropRootStorage`'s storage (slots 2 and 3, after
   `storedInteropRoots` and `latestInteropRootTimestamp`), so the built-in upgrades in place; both start empty.
 

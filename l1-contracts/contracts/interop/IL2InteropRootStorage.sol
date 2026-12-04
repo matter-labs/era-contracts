@@ -45,10 +45,10 @@ interface IL2InteropRootStorage {
     /// See {protocol-docs/interop.md#interop-root-writers}.
     function interopRootWriter(uint256 sourceChainId) external view returns (address);
 
-    /// @notice Whether a writer was ever set for `chainId`, so that roots stored under it may come from a writer
+    /// @notice Whether a writer was ever set for `sourceChainId`, so that roots stored under it may come from a writer
     /// rather than from the settlement layer. Stays true after the writer is removed. `L2MessageVerification` does not
     /// accept such a chain as the settlement layer of another chain. See {protocol-docs/interop.md#interop-root-writers}.
-    function isWriterSource(uint256 chainId) external view returns (bool);
+    function isWriterSource(uint256 sourceChainId) external view returns (bool);
 
     /// @notice Sets or, with zero, removes the writer of `_sourceChainId`'s interop roots. Called by a service
     /// transaction from the L1 `ChainRegistrationSender`. See {protocol-docs/interop.md#interop-root-writers}.

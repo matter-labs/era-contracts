@@ -49,9 +49,9 @@ contract L2InteropRootStorageWritersTest is Test {
         writer = makeAddr("writer");
     }
 
-    function _enableFeature(bool _enabled) internal {
+    function _enableFeature() internal {
         vm.prank(SERVICE_TRANSACTION_SENDER);
-        L2Bridgehub(L2_BRIDGEHUB_ADDR).setChainFeatureEnabled(INTEROP_ROOT_WRITERS_FEATURE, _enabled);
+        L2Bridgehub(L2_BRIDGEHUB_ADDR).setChainFeatureEnabled(INTEROP_ROOT_WRITERS_FEATURE, true);
     }
 
     function _setWriter(uint256 _sourceChainId, address _writer) internal {
@@ -117,7 +117,7 @@ contract L2InteropRootStorageWritersTest is Test {
     //////////////////////////////////////////////////////////////*/
 
     function test_addInteropRootFromWriter_storesTupleAndEmitsWriterEvent() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         InteropRoot memory interopRoot = _root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root"));
 
@@ -146,7 +146,7 @@ contract L2InteropRootStorageWritersTest is Test {
     }
 
     function test_addInteropRootFromWriter_revertWhen_notTheChainsWriter() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         address stranger = makeAddr("stranger");
 
@@ -158,7 +158,7 @@ contract L2InteropRootStorageWritersTest is Test {
     /// @notice A writer is bound to its source chain: it can't write the settlement layer's roots, whose import the
     /// settlement layer checks, nor any other chain's.
     function test_addInteropRootFromWriter_revertWhen_otherSourceChain() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
 
         vm.prank(writer);
@@ -169,7 +169,7 @@ contract L2InteropRootStorageWritersTest is Test {
     }
 
     function test_addInteropRootFromWriter_revertWhen_writerRemoved() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         _setWriter(SOURCE_CHAIN_ID, address(0));
 
@@ -178,23 +178,16 @@ contract L2InteropRootStorageWritersTest is Test {
         rootStorage.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root")));
     }
 
-    /// @notice Disabling the chain feature stops every writer at once, without removing them one by one.
-    function test_addInteropRootFromWriter_revertWhen_featureDisabled() public {
+    function test_addInteropRootFromWriter_revertWhen_featureNotEnabledOnL2() public {
         _setWriter(SOURCE_CHAIN_ID, writer);
 
-        vm.prank(writer);
-        vm.expectRevert(InteropRootWritersNotEnabled.selector);
-        rootStorage.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root")));
-
-        _enableFeature(true);
-        _enableFeature(false);
         vm.prank(writer);
         vm.expectRevert(InteropRootWritersNotEnabled.selector);
         rootStorage.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root")));
     }
 
     function test_addInteropRootFromWriter_revertWhen_invariantsBroken() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
 
         vm.startPrank(writer);
@@ -223,7 +216,7 @@ contract L2InteropRootStorageWritersTest is Test {
 
     /// @notice The writer path keeps `latestInteropRootTimestamp` the maximum over all imports, as the bootloader does.
     function test_addInteropRootFromWriter_latestTimestampNeverDecreases() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
 
         vm.startPrank(writer);
@@ -235,7 +228,7 @@ contract L2InteropRootStorageWritersTest is Test {
 
     /// @notice The built-in is upgraded in place, so the writers are appended after the existing mappings.
     function test_storageLayout_writersAppendedAfterExistingMappings() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         vm.prank(writer);
         rootStorage.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root")));
@@ -271,7 +264,7 @@ contract L2InteropRootStorageWritersTest is Test {
     //////////////////////////////////////////////////////////////*/
 
     function test_bootloaderImport_stillEmitsInteropRootAdded() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         InteropRoot memory interopRoot = _root(SETTLEMENT_LAYER_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("sl"));
 
@@ -290,7 +283,7 @@ contract L2InteropRootStorageWritersTest is Test {
 
     /// @notice A writer can't import through the bootloader entry points.
     function test_bootloaderImport_revertWhen_calledByWriter() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
 
         vm.prank(writer);
@@ -300,7 +293,7 @@ contract L2InteropRootStorageWritersTest is Test {
 
     /// @notice The writer's and the bootloader's roots share the no-overwrite rule per key.
     function test_bootloaderImport_revertWhen_writerAlreadyWroteTheKey() public {
-        _enableFeature(true);
+        _enableFeature();
         _setWriter(SOURCE_CHAIN_ID, writer);
         vm.prank(writer);
         rootStorage.addInteropRootFromWriter(_root(SOURCE_CHAIN_ID, BLOCK_NUMBER, TIMESTAMP, keccak256("root")));
@@ -348,7 +341,7 @@ contract L2InteropRootStorageWritersTest is Test {
         );
         vm.revertToState(snapshot);
 
-        _enableFeature(true);
+        _enableFeature();
         vm.prank(SERVICE_TRANSACTION_SENDER);
         builtIn.setInteropRootWriter(PROOF_SETTLEMENT_LAYER_CHAIN_ID, writer);
         vm.prank(writer);
@@ -372,7 +365,7 @@ contract L2InteropRootStorageWritersTest is Test {
         L2MessageVerification verification = new L2MessageVerification();
         (L2Log memory log, bytes32[] memory proof) = _doubleProof();
         proof[25] = bytes32(PROVEN_CHAIN_ID);
-        _enableFeature(true);
+        _enableFeature();
         vm.prank(SERVICE_TRANSACTION_SENDER);
         builtIn.setInteropRootWriter(PROVEN_CHAIN_ID, writer);
         vm.prank(writer);
@@ -394,7 +387,7 @@ contract L2InteropRootStorageWritersTest is Test {
         proof[0] = bytes32(0x0100000100000000000000000000000000000000000000000000000000000000);
         assertFalse(verification.proveL2LeafInclusionShared(SOURCE_CHAIN_ID, BLOCK_NUMBER, 0, leaf, proof));
 
-        _enableFeature(true);
+        _enableFeature();
         vm.prank(SERVICE_TRANSACTION_SENDER);
         builtIn.setInteropRootWriter(SOURCE_CHAIN_ID, writer);
         vm.prank(writer);

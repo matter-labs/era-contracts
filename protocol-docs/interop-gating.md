@@ -203,8 +203,8 @@ flow while another refunds it, and a leg is paid twice.
 
 ## Chain features
 
-Some protocol features are opt-in per chain, so that the ecosystem knows which chains use them and can change or
-remove a feature that turns out not to be needed. `ChainRegistrationSender` keeps `isChainFeatureEnabled` per chain
+Some protocol features are opt-in per chain, so that the ecosystem knows which chains use them.
+`ChainRegistrationSender` keeps `isChainFeatureEnabled` per chain
 and per feature id, a `bytes32` the feature's consumer defines. Only the owner or the Bridgehub admin sets it, with
 `setChainFeatureEnabled`; a chain that wants a feature asks for it offchain, as for enabling interop.
 
@@ -221,9 +221,8 @@ reports that version, the chain's L2 runs the upgrade transaction before any lat
 `setChainFeatureEnabled` again sends the value again.
 
 A feature brings its id, by convention the `keccak256` of its name, and the check that reads it with the upgrade that
-ships it. The gate itself needs no change to `ChainRegistrationSender` or `L2Bridgehub`, though a feature may add its
-own entry points to them, as `INTEROP_ROOT_WRITERS_FEATURE` does (`ChainRegistrationSender.setInteropRootWriter`).
-Neither checks the id, so setting one that nothing reads has no effect. The gated features:
+ships it. `ChainRegistrationSender` rejects attempts to disable `INTEROP_ROOT_WRITERS_FEATURE`, whose L2 writer
+configuration may already be in use.
 
 | Feature id                                                         | Gates                                                                              |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
