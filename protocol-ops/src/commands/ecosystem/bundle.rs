@@ -37,7 +37,7 @@ use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
 use crate::commands::ecosystem::deployer_plan;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
 use crate::commands::ecosystem::verify_bootstrap::{self, VerifyBootstrapArgs};
-use crate::common::anvil::{send_impersonated_tx, set_balance};
+use crate::common::anvil::{send_impersonated_tx, set_balance, ANVIL_CODE_SIZE_LIMIT};
 use crate::common::env_config::{default_upgrade, protocol_ops_out_dir, EnvConfig};
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
@@ -440,6 +440,7 @@ fn start_fork(
         .fork(fork_url)
         .arg("--auto-impersonate")
         .arg("--disable-block-gas-limit")
+        .args(["--code-size-limit", ANVIL_CODE_SIZE_LIMIT])
         .arg("--gas-price")
         .arg(ANVIL_GAS_PRICE_WEI.to_string())
         .timeout(ANVIL_STARTUP_TIMEOUT_MS);

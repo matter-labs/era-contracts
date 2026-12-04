@@ -6,6 +6,11 @@ use serde_json::json;
 
 use crate::common::ethereum::get_provider;
 
+/// Glamsterdam's EIP-7954 contract code size limit. The Airbender v3 `GkrWhirVerifier` exceeds
+/// EIP-170's, so every fork that replays forge's scripts (run with `--disable-code-size-limit`)
+/// accepts it.
+pub const ANVIL_CODE_SIZE_LIMIT: &str = "65536";
+
 /// Start anvil forking the given RPC URL with auto-impersonation enabled.
 ///
 /// Auto-impersonation is on because simulate-mode forge runs always use
@@ -21,6 +26,7 @@ pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
         // Scripts like bridgehub multicalls can exceed the 30M default block
         // gas limit; lift it so simulations don't spuriously OOG.
         .arg("--disable-block-gas-limit")
+        .args(["--code-size-limit", ANVIL_CODE_SIZE_LIMIT])
         .try_spawn()
         .context("failed to spawn anvil — is it installed?")
 }
