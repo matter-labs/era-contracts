@@ -315,5 +315,15 @@ contract UtilsCallMockerTest is Test {
         );
     }
 
+    /// @notice Mocks the ServerNotifier of the chain type manager, which the chain's configuration setters accept
+    /// besides the chain admin; `address(0)` for none.
+    function mockServerNotifier(address _chainTypeManager, address _serverNotifier) public {
+        vm.mockCall(
+            _chainTypeManager,
+            abi.encodeWithSelector(IChainTypeManager.serverNotifierAddress.selector),
+            abi.encode(_serverNotifier)
+        );
+    }
+
     function test() internal virtual {}
 }
