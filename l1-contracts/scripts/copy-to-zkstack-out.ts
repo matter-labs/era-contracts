@@ -69,10 +69,9 @@ const REQUIRED_CONTRACTS = [
   "L2InteropCommitmentTree.sol",
 ];
 
-// Forge's dynamic test linking adds a `VmContractHelper<N>` contract to every test source that deploys
-// with `new`. A test file named like a required contract shares its artifact directory, and `<N>` is the
-// source's index in the build, so copying it would rewrite zkstack-out whenever an unrelated file is added.
-const FORGE_TEST_HELPER = /^VmContractHelper\d+\.json$/;
+// A test file named like a required contract can share its artifact directory with its production ABI.
+// Skip the dynamic-linking helpers, which Forge names with a source index or a 32-byte hex hash.
+const FORGE_TEST_HELPER = /^VmContractHelper(?:\d+|[0-9a-f]{64})\.json$/;
 
 async function copyContractAbi(src: string, dest: string): Promise<number> {
   await fs.mkdir(dest, { recursive: true });
