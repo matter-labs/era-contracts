@@ -209,8 +209,10 @@ fn classify(succeeded: bool, output: &str) -> Submission {
         return Submission::NotSubmitted(last_line(output));
     };
     let answer = &lines[last_attempt + 1..].join("\n");
-    // First: forge prints the submitted sources along with a request that failed.
+    // First: a request that failed. forge 1.5.1 prints the submitted sources along with it; 1.9.0
+    // names Etherscan instead and leaves them out.
     if answer.contains("Failed to submit contract verification")
+        || answer.contains("Failed to submit Etherscan contract verification")
         || answer.contains("Failed to request verification status")
     {
         return Submission::Transport;
@@ -1182,7 +1184,8 @@ mod tests {
         assert!(SubmitOutcome::default().into_result().is_err());
     }
 
-    /// Etherscan's answers as forge 1.5.1 prints them (`forge verify-contract`, crates/verify).
+    /// Etherscan's answers as forge prints them (`forge verify-contract`, crates/verify), in the
+    /// pinned 1.9.0 and, where it differs, in 1.5.1.
     #[test]
     fn forge_output_is_classified() {
         let submitted = "Compiling 1 files\n\nSubmitting verification for [A] 0x01.\n";
@@ -1244,6 +1247,16 @@ mod tests {
                     "{submitted}Error: Failed to submit contract verification, payload:\n\
                      {{\"sourceCode\":\"// (1 tries remaining)\\n// Similar match? Max rate limit \
                      reached\"}}\n\n\
+                     Context:\n- error sending request\n"
+                )
+            ),
+            Submission::Transport
+        );
+        assert_eq!(
+            classify(
+                false,
+                &format!(
+                    "{submitted}Error: Failed to submit Etherscan contract verification\n\n\
                      Context:\n- error sending request\n"
                 )
             ),

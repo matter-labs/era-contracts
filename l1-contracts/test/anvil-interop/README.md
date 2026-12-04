@@ -94,13 +94,13 @@ the outer Safe/governance envelope.
 
 ```bash
 ANVIL_AMSTERDAM_BIN="$(scripts/install-amsterdam-anvil.sh "$HOME/.cache/anvil-amsterdam")" \
-  ANVIL_BIN="$HOME/.foundry/versions/v1.5.1/anvil" L1_GAS_RULES=amsterdam yarn test:upgrade
+  L1_GAS_RULES=amsterdam yarn test:upgrade
 ```
 
 The L1 then runs `--hardfork amsterdam` at mainnet's 60M block gas limit, loaded from a copy of the
-fixture without its block history, which that build cannot parse, and with its clock at the current
-time: that build resumes at the fixture's, minutes after 1970, too early to commit a batch. The L2s
-keep `ANVIL_BIN`; protocol-ops' forks use the `anvil` on `PATH` (v1.5.1 in CI). A canary first fails
+fixture without its block history and with its clock at the current time: anvil resumes at the
+fixture's, minutes after 1970, too early to commit a batch. The L2s keep the default anvil
+(`ANVIL_BIN` if set); protocol-ops' forks use the `anvil` on `PATH`. A canary first fails
 the run unless the binary's estimates for a few probe transactions match EIP-2780, EIP-7976, EIP-8037
 and EIP-8038. EIP-8037 state gas lets a deploy's `tx.gas` exceed 2^24, so each L1 transaction
 declares its estimate.
