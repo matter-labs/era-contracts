@@ -85,7 +85,13 @@ script, changes nothing. From then on the sender stores interop like any other f
   does not replace, and the `L1AssetRouter`, which reads it only for assets with a handler of their own. Each read
   costs them a Bridgehub read and a call into the sender. v0.37.0 can point both at the sender and remove the
   forwarder and `__DEPRECATED_interopEnabled`, with the sender's copy (`initializeUpgrade`) and protocol-ops'
-  `Inventory::reinitializes` rule for its row.
+  sender-migration checks (including `Inventory::reinitializes`).
+
+The package verifier checks both sides of this order. If either row is absent, the live contract at the reviewed
+Bridgehub must answer the getter the new one needs; a live sender must also be bound to that Bridgehub and message
+root, with every old interop-enabled chain still enabled. A sender row already at its new implementation is skipped
+by the on-chain applier, including its initializer, so the verifier checks its live flags too. Later patches can omit
+rows already installed.
 
 No other feature is enabled by the upgrade: a chain that already uses validium DA, a transaction filterer or ZKsync OS
 L1 transaction filtering keeps it, and needs the feature only to set one again.

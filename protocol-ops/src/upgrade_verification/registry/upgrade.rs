@@ -40,12 +40,13 @@
 
 use std::collections::BTreeMap;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{keccak256, Address, B256, U256};
 use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolValue};
 
 use crate::common::external_actions::{ExternalAction, GOVERNANCE_PHASE};
 use crate::common::governance_calls::GovernanceCall;
+use crate::upgrade_verification::constants::{CTM_CONTRACTS, L1_ECOSYSTEM_CONTRACTS};
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{expect_canonical_construction, ReviewedBuild};
@@ -64,12 +65,14 @@ use super::members::{
 use super::package::{LegKind, UpgradePackage};
 use super::provenance::{expect_code_identity, expect_code_present, tolerate};
 use super::rows::{
-    participating, verify_inventory, verify_inventory_construction, Inventory, InventoryReview,
+    classify_row, participating, verify_inventory, verify_inventory_construction, Inventory,
+    InventoryReview, RowVerdict,
 };
 use super::shell::verify_shell_kept;
 use super::views::{
-    BridgehubView, BytecodesSupplierView, CTMReleaseView, CTMTransitionView, CommittedUpgradeView,
-    CtmView, Ownable2StepView, ProxyAdminView, ProxyUpgradeRow, ProxyUpgradeTransitionView,
+    BridgehubView, BytecodesSupplierView, CTMReleaseView, CTMTransitionView,
+    ChainRegistrationSenderView, CommittedUpgradeView, CtmView, L1MessageRootView,
+    Ownable2StepView, ProxyAdminView, ProxyUpgradeRow, ProxyUpgradeTransitionView,
 };
 use super::{format_semver, render_derived_payloads};
 
@@ -423,6 +426,46 @@ pub(crate) async fn verify<P: Provider>(
         }
     }
 
+    // Both readers call the sender after the bundle. A sender row already at implNew is a no-op:
+    // applyRows skips its initializer, so it cannot stand in for a completed flag migration.
+    let core_rows = core_rows.as_deref();
+    let infrastructure_rows = infrastructure_rows.as_deref();
+    let swaps_root = swaps_member(core_rows, &L1_ECOSYSTEM_CONTRACTS, "L1MessageRoot");
+    let sender_row = member_row(
+        core_rows,
+        &L1_ECOSYSTEM_CONTRACTS,
+        "ChainRegistrationSender",
+    );
+    let sender_migrates = match (sender_row, bindings.core_proxy_admin) {
+        (Some(row), Some(admin)) => tolerate(
+            ProxyAdminView::new(admin, provider)
+                .getProxyImplementation(row.proxy)
+                .call()
+                .await,
+            result,
+            "the sender row's live implementation",
+        )
+        .is_some_and(|live_impl| classify_row(live_impl, row) == RowVerdict::Departs),
+        _ => false,
+    };
+    let installs_reader = swaps_root
+        || transition_edge
+            .as_ref()
+            .is_some_and(|edge| edge.new_version >= V36)
+        || swaps_member(infrastructure_rows, &CTM_CONTRACTS, "ChainTypeManager");
+    let needs_live_sender = (installs_reader || sender_row.is_some()) && !sender_migrates;
+    if (sender_migrates && !swaps_root) || needs_live_sender {
+        let reviewed_bridgehub = env.bridgehub().map(|bridgehub| bridgehub.address);
+        if let Some(live_root) =
+            verify_live_message_root(provider, result, reviewed_bridgehub).await
+        {
+            if needs_live_sender {
+                verify_live_chain_feature_sender(provider, result, reviewed_bridgehub, live_root)
+                    .await;
+            }
+        }
+    }
+
     // ── 4. Readiness: what the CTM's commit requires that no object can assert ──
     result.print_info("\n== Readiness ==");
     match (package.leg(LegKind::Transition), &ctm) {
@@ -538,6 +581,194 @@ async fn verify_transition_departure<P: Provider>(
 /// v0.35.0 and v0.36.0 in the packed encoding.
 const V35: U256 = U256::from_limbs([35 << 32, 0, 0, 0]);
 const V36: U256 = U256::from_limbs([36 << 32, 0, 0, 0]);
+
+fn swaps_member(rows: Option<&[ProxyUpgradeRow]>, inventory: &[&str], member: &str) -> bool {
+    member_row(rows, inventory, member).is_some()
+}
+
+fn member_row<'a>(
+    rows: Option<&'a [ProxyUpgradeRow]>,
+    inventory: &[&str],
+    member: &str,
+) -> Option<&'a ProxyUpgradeRow> {
+    inventory
+        .iter()
+        .position(|name| *name == member)
+        .and_then(|slot| rows?.get(slot))
+        .filter(|row| !row.implNew.is_zero())
+}
+
+/// A sender row's initializer reads this getter, and a live sender can only have copied legacy
+/// flags from a root that exposes it. The reviewed Bridgehub identifies that root.
+async fn verify_live_message_root<P: Provider>(
+    provider: &P,
+    result: &mut VerificationResult,
+    reviewed_bridgehub: Option<Address>,
+) -> Option<Address> {
+    let Some(bridgehub) = reviewed_bridgehub else {
+        result.report_error(
+            "the sender migration needs a reviewed Bridgehub to locate the message root",
+        );
+        return None;
+    };
+    let root = match BridgehubView::new(bridgehub, provider)
+        .messageRoot()
+        .call()
+        .await
+    {
+        Ok(root) if !root.is_zero() => root,
+        Ok(_) => {
+            result.report_error(
+                "the reviewed Bridgehub has no message root for the sender migration",
+            );
+            return None;
+        }
+        Err(error) => {
+            result.report_error(&format!(
+                "the reviewed Bridgehub's messageRoot() could not be read ({error})"
+            ));
+            return None;
+        }
+    };
+    if let Err(error) = L1MessageRootView::new(root, provider)
+        .__DEPRECATED_interopEnabled(U256::ZERO)
+        .call()
+        .await
+    {
+        result.report_error(&format!(
+            "the live message root {root} does not answer __DEPRECATED_interopEnabled \
+             required by the sender migration ({error}); upgrade it in the core leg first"
+        ));
+        return None;
+    }
+    Some(root)
+}
+
+/// Read the sender the reviewed Bridgehub actually points to, and show that its legacy interop
+/// flags were carried over. The pre-v0.36.0 sender lacks the required getter and root binding.
+async fn verify_live_chain_feature_sender<P: Provider>(
+    provider: &P,
+    result: &mut VerificationResult,
+    reviewed_bridgehub: Option<Address>,
+    live_root: Address,
+) {
+    let Some(bridgehub) = reviewed_bridgehub else {
+        result.report_error(
+            "the chain feature readers need a reviewed Bridgehub to locate their sender",
+        );
+        return;
+    };
+    let bridgehub_view = BridgehubView::new(bridgehub, provider);
+    let sender = match bridgehub_view.chainRegistrationSender().call().await {
+        Ok(sender) if !sender.is_zero() => sender,
+        Ok(_) => {
+            result.report_error(
+                "the reviewed Bridgehub has no ChainRegistrationSender for the new readers",
+            );
+            return;
+        }
+        Err(error) => {
+            result.report_error(&format!(
+                "the reviewed Bridgehub's ChainRegistrationSender could not be read ({error})"
+            ));
+            return;
+        }
+    };
+    let sender_view = ChainRegistrationSenderView::new(sender, provider);
+    if let Err(error) = sender_view
+        .isChainFeatureEnabled(U256::ZERO, keccak256(b"Interop"))
+        .call()
+        .await
+    {
+        result.report_error(&format!(
+            "the reviewed Bridgehub's sender {sender} does not answer isChainFeatureEnabled \
+             required by the new readers ({error}); migrate it in the core leg first"
+        ));
+        return;
+    }
+    let bound_bridgehub = match sender_view.BRIDGE_HUB().call().await {
+        Ok(bound) => bound,
+        Err(error) => {
+            result.report_error(&format!(
+                "the sender {sender} does not answer BRIDGE_HUB() ({error})"
+            ));
+            return;
+        }
+    };
+    if bound_bridgehub != bridgehub {
+        result.report_error(&format!(
+            "the sender {sender} is bound to Bridgehub {bound_bridgehub}, not the reviewed {bridgehub}"
+        ));
+        return;
+    }
+    match sender_view.MESSAGE_ROOT().call().await {
+        Ok(bound) if bound == live_root => {}
+        Ok(bound) => {
+            result.report_error(&format!(
+                "the sender {sender} is bound to MessageRoot {bound}, not the reviewed Bridgehub's {live_root}"
+            ));
+            return;
+        }
+        Err(error) => {
+            result.report_error(&format!(
+                "the sender {sender} does not answer MESSAGE_ROOT() ({error}); migrate it in the core leg first"
+            ));
+            return;
+        }
+    }
+    let chain_ids = match bridgehub_view.getAllZKChainChainIDs().call().await {
+        Ok(ids) => ids,
+        Err(error) => {
+            result.report_error(&format!(
+                "the reviewed Bridgehub's chains cannot be enumerated for the sender migration ({error})"
+            ));
+            return;
+        }
+    };
+    let mut valid = true;
+    for chain_id in chain_ids {
+        let legacy = match L1MessageRootView::new(live_root, provider)
+            .__DEPRECATED_interopEnabled(chain_id)
+            .call()
+            .await
+        {
+            Ok(enabled) => enabled,
+            Err(error) => {
+                result.report_error(&format!(
+                    "chain {chain_id}: the live message root's old interop flag could not be read ({error})"
+                ));
+                valid = false;
+                continue;
+            }
+        };
+        if legacy {
+            match sender_view
+                .isChainFeatureEnabled(chain_id, keccak256(b"Interop"))
+                .call()
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => {
+                    result.report_error(&format!(
+                        "chain {chain_id}: the old interop flag was not copied into sender {sender}"
+                    ));
+                    valid = false;
+                }
+                Err(error) => {
+                    result.report_error(&format!(
+                        "chain {chain_id}: the sender's interop feature could not be read ({error})"
+                    ));
+                    valid = false;
+                }
+            }
+        }
+    }
+    if valid {
+        result.report_ok(&format!(
+            "the reviewed Bridgehub's sender {sender} answers the feature getter, is bound to its message root, and preserves old interop flags"
+        ));
+    }
+}
 
 /// Whether the package installs a v0.36.0 CTM implementation on a CTM still below v0.36.0: through
 /// the transition onto v0.36.0, or through an infrastructure row swapping the CTM proxy, which a
@@ -3414,6 +3645,7 @@ mod tests {
     const CTMS_BRIDGEHUB: Address = Address::repeat_byte(0xF0);
     const ROOT_PROXY: Address = Address::repeat_byte(0x7A);
     const OTHER_PROXY: Address = Address::repeat_byte(0x7B);
+    const SENDER_PROXY: Address = Address::repeat_byte(0x7D);
     const NEW_IMPL: Address = Address::repeat_byte(0x02);
     const FROM_RELEASE: Address = Address::repeat_byte(0x35);
     const NEW_RELEASE: Address = Address::repeat_byte(0x36);
@@ -3436,6 +3668,18 @@ mod tests {
         timelock_owner: Address,
         /// The protocol version the CTM reports for [`CHAIN_ID`].
         chain_version: U256,
+        sender_compatible: bool,
+        sender_has_message_root: bool,
+        sender_interop_enabled: bool,
+        migrating_sender: bool,
+        sender_row_already_applied: bool,
+        core_swaps_root: bool,
+        live_root_has_deprecated_getter: bool,
+        legacy_interop_enabled: bool,
+        infrastructure_swaps_ctm: bool,
+        core: bool,
+        infrastructure: bool,
+        transition: bool,
     }
 
     impl ReviewedEcosystemRun {
@@ -3447,6 +3691,18 @@ mod tests {
                 message_root: (ROOT_PROXY, OTHER_PROXY),
                 timelock_owner: GOVERNANCE,
                 chain_version: V35,
+                sender_compatible: true,
+                sender_has_message_root: true,
+                sender_interop_enabled: false,
+                migrating_sender: false,
+                sender_row_already_applied: false,
+                core_swaps_root: true,
+                live_root_has_deprecated_getter: true,
+                legacy_interop_enabled: false,
+                infrastructure_swaps_ctm: false,
+                core: true,
+                infrastructure: true,
+                transition: true,
             }
         }
 
@@ -3488,6 +3744,11 @@ mod tests {
             // Each leg's row, in its member's slot, departing from the implementation its
             // domain's ProxyAdmin reports. Each ProxyAdmin administers its domain's anchor and is
             // owned by its executor.
+            let infrastructure_member = if self.infrastructure_swaps_ctm {
+                ("ChainTypeManager", CTM)
+            } else {
+                ("ValidatorTimelock", TIMELOCK)
+            };
             for (object, domain, inventory, member, proxy, admin, anchor, executor) in [
                 (
                     CORE_TRANSITION,
@@ -3503,8 +3764,8 @@ mod tests {
                     INFRASTRUCTURE,
                     PROXY_UPGRADE_DOMAIN_CTM,
                     &CTM_CONTRACTS[..],
-                    "ValidatorTimelock",
-                    TIMELOCK,
+                    infrastructure_member.0,
+                    infrastructure_member.1,
                     CTM_ADMIN,
                     CTM,
                     CTM_EXECUTOR,
@@ -3518,6 +3779,32 @@ mod tests {
                     implNew: NEW_IMPL,
                     callInitializeUpgrade: false,
                 };
+                if member == "L1MessageRoot" && !self.core_swaps_root {
+                    rows[slot] = inert();
+                }
+                if member == "L1MessageRoot" && self.migrating_sender {
+                    let sender_slot = L1_ECOSYSTEM_CONTRACTS
+                        .iter()
+                        .position(|member| *member == "ChainRegistrationSender")
+                        .unwrap();
+                    rows[sender_slot] = ProxyUpgradeRow {
+                        proxy: SENDER_PROXY,
+                        expectedOldImpl: OLD_IMPL,
+                        implNew: NEW_IMPL,
+                        callInitializeUpgrade: true,
+                    };
+                    l1.answer(
+                        ECO_ADMIN,
+                        ProxyAdminView::getProxyImplementationCall {
+                            proxy: SENDER_PROXY,
+                        },
+                        if self.sender_row_already_applied {
+                            NEW_IMPL
+                        } else {
+                            OLD_IMPL
+                        },
+                    );
+                }
                 l1.answer(
                     object,
                     ProxyUpgradeTransitionView::getManifestCall {},
@@ -3598,6 +3885,50 @@ mod tests {
             let (reviewed_root, ctms_root) = self.message_root;
             l1.answer(BRIDGEHUB, BridgehubView::messageRootCall {}, reviewed_root);
             l1.answer(CTMS_BRIDGEHUB, BridgehubView::messageRootCall {}, ctms_root);
+            if self.live_root_has_deprecated_getter {
+                for chain_id in [U256::ZERO, U256::from(CHAIN_ID)] {
+                    l1.answer(
+                        reviewed_root,
+                        L1MessageRootView::__DEPRECATED_interopEnabledCall { _chainId: chain_id },
+                        self.legacy_interop_enabled,
+                    );
+                }
+            }
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubView::chainRegistrationSenderCall {},
+                SENDER_PROXY,
+            );
+            if self.sender_compatible {
+                l1.answer(
+                    SENDER_PROXY,
+                    ChainRegistrationSenderView::isChainFeatureEnabledCall {
+                        _chainId: U256::ZERO,
+                        _feature: keccak256(b"Interop"),
+                    },
+                    false,
+                );
+                l1.answer(
+                    SENDER_PROXY,
+                    ChainRegistrationSenderView::isChainFeatureEnabledCall {
+                        _chainId: U256::from(CHAIN_ID),
+                        _feature: keccak256(b"Interop"),
+                    },
+                    self.sender_interop_enabled,
+                );
+                l1.answer(
+                    SENDER_PROXY,
+                    ChainRegistrationSenderView::BRIDGE_HUBCall {},
+                    BRIDGEHUB,
+                );
+                if self.sender_has_message_root {
+                    l1.answer(
+                        SENDER_PROXY,
+                        ChainRegistrationSenderView::MESSAGE_ROOTCall {},
+                        reviewed_root,
+                    );
+                }
+            }
             let chain_id = U256::from(CHAIN_ID);
             l1.answer(
                 BRIDGEHUB,
@@ -3621,11 +3952,19 @@ mod tests {
             );
 
             let mut result = VerificationResult::default();
+            let calls = [
+                (self.core, core()),
+                (self.infrastructure, infrastructure()),
+                (self.transition, transition()),
+            ]
+            .into_iter()
+            .filter_map(|(included, call)| included.then_some(call))
+            .collect();
             verify(
                 &l1.provider(),
                 &ReviewedBuild::from_parts(&[]),
                 &unread_genesis(),
-                &package(vec![core(), infrastructure(), transition()], Vec::new()),
+                &package(calls, Vec::new()),
                 Some(GOVERNANCE),
                 &[SALT],
                 &ReviewedEnv::for_test(None, Some(BRIDGEHUB)),
@@ -3635,6 +3974,171 @@ mod tests {
             .unwrap();
             (result, l1)
         }
+    }
+
+    /// Either reader may be installed by itself, so neither can assume the sender's row is in
+    /// the package. A v0.35.0 sender does not answer the feature getter.
+    #[tokio::test]
+    async fn a_v36_reader_requires_a_compatible_live_sender_without_a_sender_row() {
+        let all = ReviewedEcosystemRun::control();
+        for (case, run) in [
+            (
+                "message root only",
+                ReviewedEcosystemRun {
+                    infrastructure: false,
+                    transition: false,
+                    ..all
+                },
+            ),
+            (
+                "CTM transition only",
+                ReviewedEcosystemRun {
+                    core: false,
+                    infrastructure: false,
+                    ..all
+                },
+            ),
+            (
+                "CTM implementation only",
+                ReviewedEcosystemRun {
+                    core: false,
+                    transition: false,
+                    infrastructure_swaps_ctm: true,
+                    ..all
+                },
+            ),
+        ] {
+            let (compatible, l1) = run.verify().await;
+            assert!(
+                !compatible.has_error("does not answer isChainFeatureEnabled"),
+                "{case}: {:?}",
+                compatible.error_messages
+            );
+            assert!(l1.called::<BridgehubView::chainRegistrationSenderCall>(BRIDGEHUB));
+            assert!(
+                l1.called::<ChainRegistrationSenderView::isChainFeatureEnabledCall>(SENDER_PROXY)
+            );
+
+            let (old_sender, _) = ReviewedEcosystemRun {
+                sender_compatible: false,
+                ..run
+            }
+            .verify()
+            .await;
+            assert_eq!(old_sender.errors, compatible.errors + 1, "{case}");
+            assert!(old_sender.has_error("does not answer isChainFeatureEnabled"));
+
+            let (old_sender_with_feature_getter, _) = ReviewedEcosystemRun {
+                sender_has_message_root: false,
+                ..run
+            }
+            .verify()
+            .await;
+            assert_eq!(
+                old_sender_with_feature_getter.errors,
+                compatible.errors + 1,
+                "{case}"
+            );
+            assert!(old_sender_with_feature_getter.has_error("does not answer MESSAGE_ROOT()"));
+        }
+
+        let (unrelated, l1) = ReviewedEcosystemRun {
+            sender_compatible: false,
+            core: false,
+            transition: false,
+            ..all
+        }
+        .verify()
+        .await;
+        assert!(!unrelated.has_error("does not answer isChainFeatureEnabled"));
+        assert!(!l1.called::<ChainRegistrationSenderView::isChainFeatureEnabledCall>(SENDER_PROXY));
+
+        let (migrating, l1) = ReviewedEcosystemRun {
+            sender_compatible: false,
+            migrating_sender: true,
+            infrastructure: false,
+            transition: false,
+            ..all
+        }
+        .verify()
+        .await;
+        assert!(!migrating.has_error("does not answer isChainFeatureEnabled"));
+        assert!(!l1.called::<ChainRegistrationSenderView::isChainFeatureEnabledCall>(SENDER_PROXY));
+    }
+
+    /// The sender's required reinitializer reads the new root's deprecated getter. A sender-only
+    /// core row on the v0.35.0 root cannot complete, even if no reader row is installed.
+    #[tokio::test]
+    async fn a_sender_only_row_requires_an_already_upgraded_message_root() {
+        let run = ReviewedEcosystemRun {
+            migrating_sender: true,
+            core_swaps_root: false,
+            infrastructure: false,
+            transition: false,
+            ..ReviewedEcosystemRun::control()
+        };
+        let (compatible, l1) = run.verify().await;
+        assert!(!compatible.has_error("does not answer __DEPRECATED_interopEnabled"));
+        assert!(l1.called::<L1MessageRootView::__DEPRECATED_interopEnabledCall>(ROOT_PROXY));
+
+        let (old_root, _) = ReviewedEcosystemRun {
+            live_root_has_deprecated_getter: false,
+            ..run
+        }
+        .verify()
+        .await;
+        assert_eq!(old_root.errors, compatible.errors + 1);
+        assert!(old_root.has_error("does not answer __DEPRECATED_interopEnabled"));
+    }
+
+    /// A v0.36.0 sender with the new ABI but without copied flags cannot safely serve readers.
+    #[tokio::test]
+    async fn a_live_sender_must_preserve_existing_interop_flags() {
+        let run = ReviewedEcosystemRun {
+            legacy_interop_enabled: true,
+            sender_interop_enabled: true,
+            infrastructure: false,
+            transition: false,
+            ..ReviewedEcosystemRun::control()
+        };
+        let (copied, _) = run.verify().await;
+        assert!(!copied.has_error("old interop flag was not copied"));
+
+        let (missing, _) = ReviewedEcosystemRun {
+            sender_interop_enabled: false,
+            ..run
+        }
+        .verify()
+        .await;
+        assert_eq!(missing.errors, copied.errors + 1);
+        assert!(missing.has_error("old interop flag was not copied"));
+    }
+
+    /// applyRows skips a sender row already at implNew, including its initializer. The live
+    /// sender must therefore have copied the old flags even when the package carries both rows.
+    #[tokio::test]
+    async fn an_already_applied_sender_row_must_have_copied_flags() {
+        let run = ReviewedEcosystemRun {
+            migrating_sender: true,
+            sender_row_already_applied: true,
+            legacy_interop_enabled: true,
+            sender_interop_enabled: true,
+            infrastructure: false,
+            transition: false,
+            ..ReviewedEcosystemRun::control()
+        };
+        let (copied, l1) = run.verify().await;
+        assert!(!copied.has_error("old interop flag was not copied"));
+        assert!(l1.called::<ChainRegistrationSenderView::isChainFeatureEnabledCall>(SENDER_PROXY));
+
+        let (missing, _) = ReviewedEcosystemRun {
+            sender_interop_enabled: false,
+            ..run
+        }
+        .verify()
+        .await;
+        assert_eq!(missing.errors, copied.errors + 1);
+        assert!(missing.has_error("old interop flag was not copied"));
     }
 
     /// Asserts that the ecosystem reads of `run` went to the reviewed Bridgehub, and none to
