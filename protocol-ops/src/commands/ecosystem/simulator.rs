@@ -400,7 +400,6 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             )
         })?;
         write_sim_inputs(manifest, &args.camp_a_signers, sim_inputs_dir)?;
-        write_sim_inputs_runbook(sim_inputs_dir, env_cfg.as_ref(), &mut describer)?;
         return Ok(());
     }
 
@@ -520,7 +519,7 @@ fn ack_placeholders(
 /// Bundle `file` fields stay bare filenames resolved relative to the manifest
 /// dir, so the copied set is portable: hand `out_dir` off (committed or as a run
 /// artifact) and a later emit reproduces the sim from it. See the fix-calldata-bug skill.
-fn write_sim_inputs(
+pub(crate) fn write_sim_inputs(
     manifest_path: &Path,
     explicit_camp_a: &[Address],
     out_dir: &Path,
@@ -861,14 +860,15 @@ fn bundle_phases(
         .collect())
 }
 
-/// Write `EXECUTE.md` next to the sim-inputs directory: the copy-into-MetaMask runbook of the
-/// Camp-B bundles, which their signers send by hand, each labelled with what it does. Nothing is
-/// written when no Camp-B bundle is left.
-fn write_sim_inputs_runbook(
+/// The runbook of the Camp-B bundles in `sim_inputs_dir`, which their signers send by hand, each tx
+/// labelled with what it does, for a page written to `runbook_path`. `None` when no Camp-B bundle
+/// is left.
+pub(crate) fn camp_b_runbook(
     sim_inputs_dir: &Path,
-    env_cfg: Option<&crate::common::env_config::EnvConfig>,
-    describer: &mut Describer,
-) -> anyhow::Result<()> {
+    env_cfg: &crate::common::env_config::EnvConfig,
+    ecosystem_toml: &Path,
+    runbook_path: &Path,
+) -> anyhow::Result<Option<execution_runbook::Runbook>> {
     let manifest_path = sim_inputs_dir.join("manifest.json");
     let manifest: PrepareManifest = serde_json::from_str(
         &fs::read_to_string(&manifest_path)
@@ -876,23 +876,28 @@ fn write_sim_inputs_runbook(
     )
     .with_context(|| format!("failed to parse {}", manifest_path.display()))?;
     if manifest.bundles.is_empty() {
-        logger::info("No Camp-B bundles, so no execution runbook");
-        return Ok(());
+        logger::info("No Camp-B bundles to put in the execution runbook");
+        return Ok(None);
     }
-    let path = execution_runbook::default_runbook_path(sim_inputs_dir)?;
+    let ecosystem: toml::Table = toml::from_str(
+        &fs::read_to_string(ecosystem_toml)
+            .with_context(|| format!("failed to read {}", ecosystem_toml.display()))?,
+    )
+    .with_context(|| format!("failed to parse {}", ecosystem_toml.display()))?;
+    let mut names = Names::from_env(env_cfg);
+    names.add_ecosystem_toml(&ecosystem);
+    let mut describer = Describer::new(names, Some(env_cfg.governance_kind()));
     let options = execution_runbook::LoadOptions {
-        chain_id: env_cfg.and_then(|cfg| cfg.l1_chain_id()),
-        env: env_cfg.map(|cfg| cfg.env.clone()),
+        chain_id: env_cfg.l1_chain_id(),
+        env: Some(env_cfg.env.clone()),
         names: describer.names().as_map().clone(),
         ..Default::default()
     };
-    let mut runbook = execution_runbook::load(sim_inputs_dir, &path, &options)?;
+    let mut runbook = execution_runbook::load(sim_inputs_dir, runbook_path, &options)?;
     for tx in &mut runbook.txs {
         tx.label = describer.describe_call(tx.to, &tx.data)?;
     }
-    execution_runbook::write(&runbook, &path)?;
-    logger::info(format!("Wrote execution runbook {}", path.display()));
-    Ok(())
+    Ok(Some(runbook))
 }
 
 /// Walk `manifest.json`, drop every Camp-A bundle entirely, then emit one

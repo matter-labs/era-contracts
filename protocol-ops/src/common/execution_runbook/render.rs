@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use alloy::primitives::{keccak256, Address, U256};
 
 use super::load::network_name;
-use super::{Runbook, RunbookTx, SourceKind};
+use super::{timer, Page, Runbook, RunbookTx, SourceKind};
 use crate::common::calldata::{self as decode, InnerCall, WrapperKind, INLINE_CALLDATA_MAX_BYTES};
 use crate::common::tx_origin;
 
@@ -37,15 +37,6 @@ fn sections(txs: &[RunbookTx]) -> Vec<Section> {
     sections
 }
 
-/// `tx 3` or `txs 1 to 12`, from 0-based `start..end`.
-fn tx_range(start: usize, end: usize) -> String {
-    if end - start == 1 {
-        format!("tx {end}")
-    } else {
-        format!("txs {} to {end}", start + 1)
-    }
-}
-
 fn code(text: impl AsRef<str>) -> String {
     format!("`{}`", text.as_ref())
 }
@@ -72,6 +63,15 @@ fn is_long(tx: &RunbookTx) -> bool {
 }
 
 impl Runbook {
+    /// `tx 3` or `txs 1 to 12`, from 0-based `start..end` into `txs`.
+    fn tx_range(&self, start: usize, end: usize) -> String {
+        if end - start == 1 {
+            format!("tx {}", self.number(start))
+        } else {
+            format!("txs {} to {}", self.number(start), self.number(end - 1))
+        }
+    }
+
     fn emergency(&self) -> Option<(Address, Address, Address)> {
         match self.source {
             SourceKind::EmergencyBoard {
@@ -169,10 +169,16 @@ fn sender_bullet(runbook: &Runbook, sections: &[Section]) -> String {
             format!("Sender for all {count} txs")
         };
         let mut bullet = format!("- **{lead}:** {}.", runbook.sender(only.from));
-        if runbook.is_owner(only.from) {
-            let approvals = count - 1;
+        if let Some((board, _, _)) = runbook.emergency().filter(|_| runbook.is_owner(only.from)) {
+            let safes: BTreeSet<Address> = runbook
+                .txs
+                .iter()
+                .map(|tx| tx.to)
+                .filter(|to| *to != board)
+                .collect();
             bullet.push_str(&format!(
-                " It owns the {approvals} member Safes of the Emergency Upgrade Board."
+                " It owns the {} member Safes of the Emergency Upgrade Board.",
+                safes.len()
             ));
         }
         return bullet;
@@ -183,7 +189,7 @@ fn sender_bullet(runbook: &Runbook, sections: &[Section]) -> String {
         .map(|section| {
             format!(
                 "{} from {}",
-                tx_range(section.start, section.end),
+                runbook.tx_range(section.start, section.end),
                 runbook.sender(section.from)
             )
         })
@@ -197,7 +203,7 @@ fn sender_bullet(runbook: &Runbook, sections: &[Section]) -> String {
 
 fn order_bullet(runbook: &Runbook) -> String {
     let count = runbook.txs.len();
-    // The 1-based numbers of the executeEmergencyUpgrade txs, one per proposal.
+    // The indices of the executeEmergencyUpgrade txs, one per proposal.
     let executes: Vec<usize> = runbook
         .txs
         .iter()
@@ -207,7 +213,7 @@ fn order_bullet(runbook: &Runbook) -> String {
                 .emergency()
                 .is_some_and(|(board, _, _)| tx.to == board)
         })
-        .map(|(i, _)| i + 1)
+        .map(|(i, _)| i)
         .collect();
     match runbook.emergency() {
         Some(_) if count > 1 && executes.len() > 1 => {
@@ -216,10 +222,11 @@ fn order_bullet(runbook: &Runbook) -> String {
                 .iter()
                 .map(|&execute| {
                     let text = format!(
-                        "{} approve, tx {execute} executes",
-                        tx_range(start, execute - 1)
+                        "{} approve, tx {} executes",
+                        runbook.tx_range(start, execute),
+                        runbook.number(execute)
                     );
-                    start = execute;
+                    start = execute + 1;
                     text
                 })
                 .collect();
@@ -233,10 +240,11 @@ fn order_bullet(runbook: &Runbook) -> String {
             )
         }
         Some(_) if count > 1 => format!(
-            "- **Order:** {} approve the proposal hash on each member Safe; tx {count} executes the \
-             upgrade on the Emergency Upgrade Board. Wait for each tx to be mined before sending \
-             the next; tx {count} reverts if any approval is missing.",
-            tx_range(0, count - 1)
+            "- **Order:** {} approve the proposal hash on each member Safe; tx {execute} executes \
+             the upgrade on the Emergency Upgrade Board. Wait for each tx to be mined before \
+             sending the next; tx {execute} reverts if any approval is missing.",
+            runbook.tx_range(0, count - 1),
+            execute = runbook.number(count - 1)
         ),
         _ => "- **Order:** send the txs in the order listed. Wait for each tx to be mined before \
               sending the next."
@@ -268,7 +276,7 @@ fn bundle_order_bullet(runbook: &Runbook) -> String {
         .iter()
         .map(|(start, end, link)| {
             let name = link.rsplit('/').next().unwrap_or(link);
-            format!("{} ({})", tx_range(*start, *end), code(name))
+            format!("{} ({})", runbook.tx_range(*start, *end), code(name))
         })
         .collect();
     format!(
@@ -287,7 +295,7 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
     let mut scheduled: Vec<(usize, Address, alloy::dyn_abi::DynSolValue, Option<String>)> =
         Vec::new();
     for (i, tx) in runbook.txs.iter().enumerate() {
-        let number = i + 1;
+        let number = runbook.number(i);
         let Some(wrapped) = decode::wrapped(&tx.data) else {
             continue;
         };
@@ -339,6 +347,43 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
     bullets
 }
 
+/// What to wait for before `txs[i]` when it checks an upgrade timer's deadline: the timer's delay,
+/// counted from the tx before it that started the timer.
+fn timer_bullet(runbook: &Runbook, i: usize) -> Option<String> {
+    let timers = timer::deadline_checks(&runbook.txs[i]);
+    if timers.is_empty() {
+        return None;
+    }
+    let delay = runbook
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.timer_delays.get(&i).copied());
+    if delay == Some(0) {
+        return None;
+    }
+    let started = runbook.txs[..i]
+        .iter()
+        .rposition(|tx| {
+            timer::timer_starts(tx)
+                .iter()
+                .any(|started| timers.contains(started))
+        })
+        .map(|j| format!("tx {} started the upgrade timer", runbook.number(j)))
+        .unwrap_or_else(|| "the upgrade timer was started".to_string());
+    let number = runbook.number(i);
+    Some(match delay {
+        Some(seconds) => format!(
+            "- **Before tx {number}:** wait until {seconds} s after {started}; its \
+             `checkDeadline()` reverts before then. The fork check advances time by {seconds} s \
+             here."
+        ),
+        None => format!(
+            "- **Before tx {number}:** wait until the timer's `INITIAL_DELAY()` has passed since \
+             {started}; its `checkDeadline()` reverts before then."
+        ),
+    })
+}
+
 /// Who may send the `assertTxOrigin()` txs, if there are any: the call checks `tx.origin`, not
 /// the sender the page names.
 fn tx_origin_bullet(runbook: &Runbook) -> Option<String> {
@@ -347,7 +392,7 @@ fn tx_origin_bullet(runbook: &Runbook) -> Option<String> {
         .iter()
         .enumerate()
         .filter(|(_, tx)| tx_origin::is_assertion(&tx.data))
-        .map(|(i, _)| (i + 1).to_string())
+        .map(|(i, _)| runbook.number(i).to_string())
         .collect();
     let (last, rest) = numbers.split_last()?;
     let txs = if rest.is_empty() {
@@ -373,7 +418,7 @@ fn facts_bullet(runbook: &Runbook) -> Option<String> {
             .txs
             .iter()
             .position(|tx| tx.from == sender)
-            .map(|i| i + 1)
+            .map(|i| runbook.number(i))
             .unwrap_or_default()
     };
     let nonces = match facts.nonces.as_slice() {
@@ -448,9 +493,10 @@ fn table_rows(runbook: &Runbook, section: &Section) -> Vec<Vec<String>> {
         .iter()
         .enumerate()
         .map(|(offset, tx)| {
-            let number = section.start + offset + 1;
+            let index = section.start + offset;
+            let number = runbook.number(index);
             let mut to = runbook.named(tx.to);
-            if emergency && !runbook.names.contains_key(&tx.to) && number < runbook.txs.len() {
+            if emergency && !runbook.names.contains_key(&tx.to) && index + 1 < runbook.txs.len() {
                 to.push_str(" (member Safe)");
             }
             let mut call = decode::call_display(&tx.data);
@@ -569,25 +615,82 @@ fn details_block(number: usize, tx: &RunbookTx) -> String {
     )
 }
 
-/// The whole page.
-pub fn render(runbook: &Runbook) -> String {
-    let sections = sections(&runbook.txs);
-    let mut blocks: Vec<String> = vec![format!("# {}", runbook.title)];
-
+/// `[`source`](./source) <whose>`, ending in "which is" or "which are".
+fn source_reference(runbook: &Runbook) -> String {
     let link_text = runbook.source_link.trim_start_matches("./");
     let whose = match runbook.source {
         SourceKind::SafeBundles => " and the Safe Transaction Builder files it lists, which are",
         _ if runbook.source_in_same_dir => " in this directory, which is",
         _ => ", which is",
     };
+    format!("[{}]({}){whose}", code(link_text), runbook.source_link)
+}
+
+fn network(chain_id: u64) -> String {
+    format!("{} (chain id {chain_id})", network_name(chain_id))
+}
+
+/// The whole page.
+pub fn render(runbook: &Runbook) -> String {
+    let mut blocks: Vec<String> = vec![format!("# {}", runbook.title)];
     blocks.push(format!(
-        "Generated by `protocol_ops dev execution-runbook` from [{}]({}){whose} the source of \
-         truth. Network: {} (chain id {}).",
-        code(link_text),
-        runbook.source_link,
-        network_name(runbook.chain_id),
-        runbook.chain_id
+        "Generated by `protocol_ops dev execution-runbook` from {} the source of truth. \
+         Network: {}.",
+        source_reference(runbook),
+        network(runbook.chain_id)
     ));
+    blocks.extend(body(runbook, "##"));
+    blocks.join("\n\n") + "\n"
+}
+
+/// The whole page of `page`'s parts, one section per part; a single part renders as [`render`]
+/// renders it, under the page's title.
+pub fn render_page(page: &Page) -> String {
+    let parts = page.parts();
+    if let [only] = parts {
+        return render(&Runbook {
+            title: page.title.clone(),
+            ..only.clone()
+        });
+    }
+    let mut blocks: Vec<String> = vec![format!("# {}", page.title)];
+    blocks.push(format!(
+        "Generated by `protocol_ops dev execution-runbook` from the sources each part links. \
+         Network: {}.",
+        network(parts[0].chain_id)
+    ));
+    let order: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(k, part)| {
+            format!(
+                "part {}, {} ({})",
+                k + 1,
+                part.title,
+                part.tx_range(0, part.txs.len())
+            )
+        })
+        .collect();
+    blocks.push(format!(
+        "- **Order:** {}. Start a part only once every tx of the part before is mined.",
+        order.join(", then ")
+    ));
+    for (k, part) in parts.iter().enumerate() {
+        blocks.push(format!("## Part {}: {}", k + 1, part.title));
+        blocks.push(format!(
+            "Txs from {} the source of truth for this part.",
+            source_reference(part)
+        ));
+        blocks.extend(body(part, "###"));
+    }
+    blocks.join("\n\n") + "\n"
+}
+
+/// Everything below a runbook's intro: the bullets, the tables (one per section, each under a
+/// `heading`-level heading when there are several), the named addresses and the long calldata.
+fn body(runbook: &Runbook, heading: &str) -> Vec<String> {
+    let sections = sections(&runbook.txs);
+    let mut blocks: Vec<String> = Vec::new();
 
     let atomic = atomic_bundles(runbook);
     let mut bullets = vec![sender_bullet(runbook, &sections)];
@@ -603,8 +706,10 @@ pub fn render(runbook: &Runbook) -> String {
             bullets.push(format!(
                 "- **Before tx {}:** the simulator advances time by {seconds} s here; on a real \
                  chain, send it only once the deadline it checks has passed.",
-                i + 1
+                runbook.number(i)
             ));
+        } else {
+            bullets.extend(timer_bullet(runbook, i));
         }
     }
     bullets.extend(
@@ -635,8 +740,8 @@ pub fn render(runbook: &Runbook) -> String {
     for section in &sections {
         if multiple {
             blocks.push(format!(
-                "## {}: send from {}",
-                capitalized(&tx_range(section.start, section.end)),
+                "{heading} {}: send from {}",
+                capitalized(&runbook.tx_range(section.start, section.end)),
                 runbook.sender(section.from)
             ));
         }
@@ -647,10 +752,10 @@ pub fn render(runbook: &Runbook) -> String {
     blocks.extend(addresses_line(runbook));
     for (i, tx) in runbook.txs.iter().enumerate() {
         if is_long(tx) {
-            blocks.push(details_block(i + 1, tx));
+            blocks.push(details_block(runbook.number(i), tx));
         }
     }
-    blocks.join("\n\n") + "\n"
+    blocks
 }
 
 fn capitalized(text: &str) -> String {

@@ -13,10 +13,13 @@
 //!   "checks" mean comes from `upgrade-envs/<upgrade>/upgrade.toml`: `prepare-all` is the
 //!   release's `upgrade-prepare-all` + PUVT (only for [`DEFAULT_UPGRADE`]), a `forge-script`
 //!   upgrade runs one script and its own checks.
-//!   A `forge-script` upgrade also gets `EXECUTE.md`, the runbook of the txs whoever
-//!   executes sends by hand, checked on the same fork: on a ProtocolUpgradeHandler env from
-//!   its `[execution]` script, on a legacy-`Governance` env from the `[governance_operations]`
-//!   its prepare wrote.
+//!   The run also writes `EXECUTE.md`, the runbook of the txs whoever executes sends by hand,
+//!   checked on the same fork after the deployer's bundles. Its governance stages come from the
+//!   Emergency Upgrade Board script on a ProtocolUpgradeHandler env (a `forge-script` upgrade's
+//!   own `[execution]` script), and are `Governance` operations on a legacy-`Governance` env
+//!   ([`governance_execution`]). A `prepare-all` upgrade's page also has the owners' Safe
+//!   bundles, before the stages; mainnet's has no stages, since its board members are not
+//!   1-of-1 Safes whose owner could send them.
 //! - `replay-bundle` (CONSUME): rehearse a packed bundle on a fresh fork, broadcast the
 //!   deployer's bundles for real, or only run PUVT against an already-upgraded chain.
 //! - `verify-bundle`: the integrity check on its own.
@@ -34,7 +37,9 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
+use crate::commands::ecosystem::broadcast::{self, BundleFilter, UpgradeBroadcastArgs};
+use crate::commands::ecosystem::governance_execution;
+use crate::commands::ecosystem::simulator;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
 use crate::commands::ecosystem::verifier_only_check;
 use crate::commands::ecosystem::verify_upgrade::{self, VerifyUpgradeArgs};
@@ -46,9 +51,11 @@ use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::private_key::pk_to_address;
 use crate::common::upgrade_descriptor::{
-    verifier_only_execution, verifier_only_input, UpgradeDescriptor, EXECUTION_OUTPUT,
+    emergency_stages_execution, verifier_only_input, ExecutionScript, UpgradeDescriptor,
+    EXECUTION_OUTPUT,
 };
 use crate::common::{logger, paths};
+use crate::types::L1Network;
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
 
@@ -561,9 +568,17 @@ struct BundlePaths {
     work_dir: PathBuf,
 }
 
-/// Replay the whole manifest under impersonation (fork only).
-async fn broadcast_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
-    logger::step("upgrade-broadcast (impersonated)");
+/// Replay the manifest's `bundles` under impersonation (fork only).
+async fn broadcast_impersonated(
+    rpc_url: &str,
+    paths: &BundlePaths,
+    bundles: BundleFilter,
+) -> anyhow::Result<()> {
+    logger::step(match bundles {
+        BundleFilter::All => "upgrade-broadcast (impersonated)",
+        BundleFilter::Only(_) => "upgrade-broadcast (impersonated): the deployer's bundles",
+        BundleFilter::Except(_) => "upgrade-broadcast (impersonated): the owners' bundles",
+    });
     fs::create_dir_all(&paths.work_dir)?;
     pin_base_fee(rpc_url).await?;
     let args = [
@@ -576,7 +591,9 @@ async fn broadcast_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::R
         "--out".into(),
         paths.work_dir.join("executed.json").display().to_string(),
     ];
-    broadcast::run(UpgradeBroadcastArgs::try_parse_from(args)?).await
+    let mut args = UpgradeBroadcastArgs::try_parse_from(args)?;
+    args.bundles = bundles;
+    broadcast::run(args).await
 }
 
 /// Decide whether a real-chain `replay-bundle` run may proceed, given the chain id the
@@ -858,6 +875,9 @@ pub struct RehearseUpgradeArgs {
     /// foundry-zksync version used for the build; recorded in the bundle (part of the bytecode identity).
     #[clap(long)]
     pub foundry_zksync_version: Option<String>,
+    /// Port of the anvil fork, instead of the env's.
+    #[clap(long)]
+    pub anvil_port: Option<u16>,
 }
 
 /// Fork L1, prepare the upgrade, pack the deploy bundle, replay it and run PUVT.
@@ -902,7 +922,11 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         work_dir: output_dir.join("fork-rehearsal"),
     };
 
-    let anvil = start_fork(anvil_port(&env_cfg.env)?, &args.fork_url, args.fork_block)?;
+    let port = match args.anvil_port {
+        Some(port) => port,
+        None => anvil_port(&env_cfg.env)?,
+    };
+    let anvil = start_fork(port, &args.fork_url, args.fork_block)?;
     let rpc_url = anvil.endpoint();
     let forked_at_block = get_provider(&rpc_url)?
         .get_block_number()
@@ -991,51 +1015,67 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         &paths,
     )
     .await?;
-    broadcast_impersonated(&rpc_url, &paths).await?;
-    let execution = match &descriptor {
-        UpgradeDescriptor::PrepareAll => None,
-        UpgradeDescriptor::VerifierOnly => Some(verifier_only_execution(&args.upgrade)?),
-        UpgradeDescriptor::ForgeScript(upgrade) => upgrade.execution.as_deref().cloned(),
-    };
-    if !matches!(descriptor, UpgradeDescriptor::PrepareAll) {
-        let source = match (env_cfg.governance_kind(), &execution) {
-            (GovernanceKind::Legacy, _) => {
-                write_governance_operations(&env_cfg, &rpc_url, &paths.ecosystem_toml, &output_dir)
-                    .await?
-            }
-            (GovernanceKind::Puh, Some(execution)) => {
-                logger::step("execution runbook");
-                upgrade::run_execution_script(execution, &env_cfg.env, &rpc_url)?;
-                let source = output_dir.join(&execution.output);
-                anyhow::ensure!(
-                    source.is_file(),
-                    "{} did not write {}",
-                    execution.script,
-                    source.display()
-                );
-                Some(source)
-            }
-            (GovernanceKind::Puh, None) => None,
-        };
-        if matches!(descriptor, UpgradeDescriptor::VerifierOnly) {
-            let source = source.as_deref().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
-                     in its ecosystem toml, which its prepare writes when governance_kind is legacy"
-                )
-            })?;
-            verifier_only_check::check_execution_matches(source, &paths.ecosystem_toml)?;
-        }
-        if let Some(source) = source {
-            write_execution_runbook(
-                &args.upgrade,
-                &source,
+    match &descriptor {
+        // The deployer's bundles, the runbook of what the owners send by hand after them, then
+        // the owners' bundles, in the order of a real deployment.
+        UpgradeDescriptor::PrepareAll => {
+            let deployer = args.deployer_address;
+            broadcast_impersonated(&rpc_url, &paths, BundleFilter::Only(deployer)).await?;
+            write_prepare_all_runbook(
                 &env_cfg,
                 &rpc_url,
+                deployer,
+                &paths,
                 &output_dir,
                 forked_at_block,
             )
             .await?;
+            broadcast_impersonated(&rpc_url, &paths, BundleFilter::Except(deployer)).await?;
+        }
+        UpgradeDescriptor::VerifierOnly | UpgradeDescriptor::ForgeScript(_) => {
+            broadcast_impersonated(&rpc_url, &paths, BundleFilter::All).await?;
+            let execution = match &descriptor {
+                UpgradeDescriptor::ForgeScript(upgrade) => upgrade.execution.as_deref().cloned(),
+                _ => Some(emergency_stages_execution(&args.upgrade)?),
+            };
+            let source = match (env_cfg.governance_kind(), &execution) {
+                (GovernanceKind::Legacy, _) => {
+                    governance_execution::write_governance_operations(
+                        &env_cfg,
+                        &rpc_url,
+                        &paths.ecosystem_toml,
+                        &output_dir,
+                    )
+                    .await?
+                }
+                (GovernanceKind::Puh, Some(execution)) => Some(run_execution_script(
+                    execution,
+                    &env_cfg,
+                    &rpc_url,
+                    &output_dir,
+                )?),
+                (GovernanceKind::Puh, None) => None,
+            };
+            if matches!(descriptor, UpgradeDescriptor::VerifierOnly) {
+                let source = source.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
+                         in its ecosystem toml, which its prepare writes when governance_kind is legacy"
+                    )
+                })?;
+                verifier_only_check::check_execution_matches(source, &paths.ecosystem_toml)?;
+            }
+            if let Some(source) = source {
+                write_execution_runbook(
+                    &args.upgrade,
+                    &source,
+                    &env_cfg,
+                    &rpc_url,
+                    &output_dir,
+                    forked_at_block,
+                )
+                .await?;
+            }
         }
     }
     check_upgrade(
@@ -1054,11 +1094,109 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     Ok(())
 }
 
+/// Run `execution` on the fork and return the transaction list it wrote under `output_dir`.
+fn run_execution_script(
+    execution: &ExecutionScript,
+    env_cfg: &EnvConfig,
+    rpc_url: &str,
+    output_dir: &Path,
+) -> anyhow::Result<PathBuf> {
+    logger::step("execution runbook");
+    upgrade::run_execution_script(execution, &env_cfg.env, rpc_url)?;
+    let source = output_dir.join(&execution.output);
+    anyhow::ensure!(
+        source.is_file(),
+        "{} did not write {}",
+        execution.script,
+        source.display()
+    );
+    Ok(source)
+}
+
+/// `EXECUTE.md` of a `prepare-all` upgrade, on the fork where the deployer's bundles were just
+/// replayed: part 1 the owners' Safe bundles (written to `sim-inputs/`), part 2 governance stages
+/// 0-2 (written to `execution.json` and checked against `[governance_calls]`), each tx replayed
+/// from its sender (the fork is restored afterwards). Mainnet's ProtocolUpgradeHandler gets no
+/// stages: its board members are not 1-of-1 Safes whose owner could send them.
+async fn write_prepare_all_runbook(
+    env_cfg: &EnvConfig,
+    rpc_url: &str,
+    deployer: Address,
+    paths: &BundlePaths,
+    output_dir: &Path,
+    forked_at_block: u64,
+) -> anyhow::Result<()> {
+    let path = output_dir.join(execution_runbook::RUNBOOK_FILE);
+    let sim_inputs = output_dir.join("sim-inputs");
+    simulator::write_sim_inputs(&paths.manifest, &[deployer], &sim_inputs)?;
+    let mut parts = Vec::new();
+    if let Some(bundles) =
+        simulator::camp_b_runbook(&sim_inputs, env_cfg, &paths.ecosystem_toml, &path)?
+    {
+        parts.push(bundles);
+    }
+    let stages = match env_cfg.governance_kind() {
+        GovernanceKind::Legacy => Some(
+            governance_execution::write_governance_stages(
+                env_cfg,
+                rpc_url,
+                &paths.ecosystem_toml,
+                output_dir,
+            )
+            .await?,
+        ),
+        GovernanceKind::Puh if env_cfg.l1_network()? == L1Network::Mainnet => {
+            logger::warn(
+                "No governance stages in the execution runbook: mainnet's Emergency Upgrade Board \
+                 members are not 1-of-1 Safes",
+            );
+            None
+        }
+        GovernanceKind::Puh => Some(run_execution_script(
+            &emergency_stages_execution(DEFAULT_UPGRADE)?,
+            env_cfg,
+            rpc_url,
+            output_dir,
+        )?),
+    };
+    if let Some(stages) = stages {
+        verifier_only_check::check_execution_matches(&stages, &paths.ecosystem_toml)?;
+        let options = execution_runbook::LoadOptions {
+            chain_id: env_cfg.l1_chain_id(),
+            upgrade: Some(DEFAULT_UPGRADE.to_string()),
+            env: Some(env_cfg.env.clone()),
+            names: execution_runbook::env_names(env_cfg),
+            ..Default::default()
+        };
+        parts.push(execution_runbook::load(&stages, &path, &options)?);
+    }
+    let Some(first) = parts.first_mut() else {
+        logger::info("Nothing for the owners to send by hand, so no execution runbook");
+        return Ok(());
+    };
+    let title = first.title.clone();
+    if let [bundles, stages] = parts.as_mut_slice() {
+        bundles.title = "the owners' Safe bundles".to_string();
+        stages.title = "governance stages 0, 1 and 2".to_string();
+    }
+    let mut page = execution_runbook::Page::new(title, parts)?;
+    execution_runbook::check_page_on_fork(
+        rpc_url,
+        &mut page,
+        forked_at_block,
+        Some("the deployer's bundles"),
+    )
+    .await?;
+    execution_runbook::write_page(&page, &path)?;
+    logger::success(format!("Execution runbook: {}", path.display()));
+    Ok(())
+}
+
 /// Replay the transactions of `source` (written by the upgrade's `[execution]` script, or
-/// by [`write_governance_operations`]) on the fork, where the deploy bundle was just
-/// replayed, each from its sender (the fork is restored afterwards, so the upgrade's own
-/// checks still start from the pre-governance state); and write `EXECUTE.md` next to them
-/// with what the replay measured.
+/// by [`governance_execution::write_governance_operations`]) on the fork, where the deploy
+/// bundle was just replayed, each from its sender (the fork is restored afterwards, so the
+/// upgrade's own checks still start from the pre-governance state); and write `EXECUTE.md`
+/// next to them with what the replay measured.
 async fn write_execution_runbook(
     upgrade_name: &str,
     source: &Path,
@@ -1105,89 +1243,6 @@ const PIPELINE_OUTPUTS: [&str; 10] = [
     "sim-inputs",
     "transaction-simulator.json",
 ];
-
-/// One transaction of a transaction-simulator list, the format the runbook loader reads.
-#[derive(Serialize)]
-struct ExecutionTx {
-    description: String,
-    network: &'static str,
-    from: String,
-    to: String,
-    data: String,
-    value: &'static str,
-}
-
-/// On a legacy-`Governance` env, write the `[governance_operations]` of the upgrade's
-/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage, see
-/// `ZKsyncOSVerifierOnlyUpgrade`) as the transactions the `Governance` owner sends, to
-/// `output/<env>/execution.json`. `None` when the upgrade writes no such section.
-async fn write_governance_operations(
-    env_cfg: &EnvConfig,
-    rpc_url: &str,
-    ecosystem_toml: &Path,
-    output_dir: &Path,
-) -> anyhow::Result<Option<PathBuf>> {
-    let content = fs::read_to_string(ecosystem_toml)
-        .with_context(|| format!("read {}", ecosystem_toml.display()))?;
-    let parsed: toml::Table =
-        toml::from_str(&content).with_context(|| format!("parse {}", ecosystem_toml.display()))?;
-    let Some(operations) = parsed
-        .get("governance_operations")
-        .and_then(|v| v.as_table())
-    else {
-        logger::info("No [governance_operations] in the ecosystem toml, so no execution runbook");
-        return Ok(None);
-    };
-    logger::step("execution runbook ([governance_operations])");
-    let field = |key: &str| -> anyhow::Result<&str> {
-        operations
-            .get(key)
-            .and_then(|v| v.as_str())
-            .with_context(|| format!("governance_operations.{key} missing"))
-    };
-    let delay = operations.get("delay").and_then(|v| v.as_integer());
-    anyhow::ensure!(
-        delay == Some(0),
-        "governance_operations.delay is {delay:?}: a Governance delay needs a wait between schedule and execute"
-    );
-    let network = match env_cfg.l1_chain_id() {
-        Some(1) => "mainnet",
-        Some(11_155_111) => "sepolia",
-        other => anyhow::bail!("no transaction-simulator network for L1 chain id {other:?}"),
-    };
-    let governance =
-        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
-    let owner: Address = field("governance_owner")?
-        .parse()
-        .context("governance_owner")?;
-    let onchain_owner =
-        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
-    anyhow::ensure!(
-        owner == onchain_owner,
-        "governance_operations.governance_owner {owner:#x} is not Governance({governance:#x}).owner() {onchain_owner:#x}"
-    );
-    let mut txs = Vec::new();
-    for stage in 0..3 {
-        let operation = field(&format!("stage{stage}_operation_id"))?.to_lowercase();
-        for (call, kind) in [
-            (format!("scheduleTransparent({operation}, 0)"), "schedule"),
-            (format!("execute({operation})"), "execute"),
-        ] {
-            txs.push(ExecutionTx {
-                description: format!("Stage {stage}: Governance.{call}"),
-                network,
-                from: owner.to_checksum(None),
-                to: governance.to_checksum(None),
-                data: field(&format!("stage{stage}_{kind}_calldata"))?.to_lowercase(),
-                value: "0",
-            });
-        }
-    }
-    let path = output_dir.join(EXECUTION_OUTPUT);
-    fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
-        .with_context(|| format!("write {}", path.display()))?;
-    Ok(Some(path))
-}
 
 // ─── replay-bundle ───────────────────────────────────────────────────────────────
 
@@ -1337,7 +1392,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
             )?;
             let rpc_url = anvil.endpoint();
             fund_signers(&descriptor, &rpc_url, &env_cfg, deployer, &paths).await?;
-            broadcast_impersonated(&rpc_url, &paths).await?;
+            broadcast_impersonated(&rpc_url, &paths, BundleFilter::All).await?;
             check_upgrade(
                 &descriptor,
                 &metadata.upgrade,

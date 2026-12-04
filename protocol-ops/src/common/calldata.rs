@@ -285,6 +285,8 @@ pub(crate) struct Wrapped {
     pub calls: Vec<InnerCall>,
     /// Legacy Governance operation, to pair an `execute` with the `scheduleTransparent` before it.
     pub operation: Option<DynSolValue>,
+    /// The delay a `scheduleTransparent` sets: its operation's `execute` reverts until then.
+    pub delay: Option<U256>,
 }
 
 fn inner_calls(value: &DynSolValue) -> Option<Vec<InnerCall>> {
@@ -323,6 +325,7 @@ pub(crate) fn wrapped(data: &[u8]) -> Option<Wrapped> {
     let (known, args) = decode(data)?;
     let first = args.first()?;
     let signature = known.function.signature();
+    let mut delay = None;
     let (kind, calls, operation) = match known.function.name.as_str() {
         "executeEmergencyUpgrade" => (WrapperKind::Atomic, inner_calls(first)?, None),
         "multicall" => {
@@ -332,11 +335,14 @@ pub(crate) fn wrapped(data: &[u8]) -> Option<Wrapped> {
             };
             (kind, inner_calls(first)?, None)
         }
-        "scheduleTransparent" => (
-            WrapperKind::Schedule,
-            inner_calls(first_field(first)?)?,
-            Some(first.clone()),
-        ),
+        "scheduleTransparent" => {
+            delay = Some(as_uint(args.get(1)?)?);
+            (
+                WrapperKind::Schedule,
+                inner_calls(first_field(first)?)?,
+                Some(first.clone()),
+            )
+        }
         "execute" | "executeInstant" => {
             let calls = inner_calls(first_field(first)?)?;
             // The handler's proposal names an executor; the legacy Governance operation does not.
@@ -353,5 +359,6 @@ pub(crate) fn wrapped(data: &[u8]) -> Option<Wrapped> {
         kind,
         calls,
         operation,
+        delay,
     })
 }

@@ -59,11 +59,12 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #                                         (addresses + governance stage 0/1/2
 #                                         calldata), EXECUTE.md (the txs whoever
 #                                         executes sends by hand, one copy-into-MetaMask
-#                                         table per sender) next to the list it is
-#                                         rendered from, the Etherscan commands, the
-#                                         dated ecosystem simulator scenario
-#                                         simulator/…-<env>-1-ecosystem.json, and for
-#                                         prepare-all the sim-inputs/ it starts from
+#                                         table per sender) next to the lists it is
+#                                         rendered from (execution.json, the governance
+#                                         stages, and for prepare-all the owners' Safe
+#                                         bundles in sim-inputs/), the Etherscan
+#                                         commands, and the dated ecosystem simulator
+#                                         scenario simulator/…-<env>-1-ecosystem.json
 #   ecosystem-upgrade-deploy-inputs-<env> the DEPLOY BUNDLE (see below): the
 #                                         deployer calls + provenance
 #
@@ -188,11 +189,15 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #   anvil fork of the L1 RPC
 #     -> protocol_ops ecosystem upgrade-prepare-all   (writes ecosystem.toml)
 #     -> pack the deploy bundle                       (the transferable handoff)
-#     -> fund + fork-replay the prepare bundles
+#     -> fund + fork-replay the deployer's bundles
+#     -> write `EXECUTE.md` and fork-replay it: for prepare-all the owners' bundles
+#        (the machine-independent `sim-inputs/` set) and the governance stages
+#        (`execution.json`)
+#     -> fork-replay the owners' bundles
 #     -> protocol_ops ecosystem verify-upgrade (PUVT)
-#   then emit the machine-independent `sim-inputs/` set (and its `EXECUTE.md`)
-#   and the dated ecosystem simulator scenario.
-# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md`.
+#   then emit the dated ecosystem simulator scenario.
+# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md` +
+# `execution.json`.
 #
 # ─── WHY THE DEPLOY BUNDLE IS THE POINT ───
 # Solidity output is not byte-stable across build environments (the default
@@ -461,7 +466,7 @@ jobs:
               echo "::error::No config for upgrade '$UPGRADE' / env '$ENVIRONMENT' at $f — commit it first."; exit 1
             fi
           done
-          # Only `prepare-all` emits sim-inputs/ below; a verifier-only upgrade is `prepare-all` +
+          # The scenario step below branches on it; a verifier-only upgrade is `prepare-all` +
           # `verifier_only = true`.
           PREPARE_KIND="$(./protocol-ops/target/release/protocol_ops dev upgrade-kind --upgrade "$UPGRADE")"
           echo "upgrade=$UPGRADE prepare=$PREPARE_KIND"
@@ -540,9 +545,9 @@ jobs:
       # runs before the chain scenarios of its date and later ones (after regenerating it, take the
       # chain scenarios from a later chain workflow run). Like those, it stays in the run's artifact.
       # The per-chain upgrade is its own scenario, so the ecosystem one acknowledges its checked
-      # tag. A prepare-all scenario starts with the Camp-B bundles of sim-inputs/ and sends the
-      # stages from the env's `owner_address`; the other kinds' ecosystem.toml names the CTM, so
-      # theirs come from its owner at the fork block.
+      # tag. A prepare-all scenario starts with the owners' bundles of the sim-inputs/ the
+      # rehearsal wrote and sends the stages from the env's `owner_address`; the other kinds'
+      # ecosystem.toml names the CTM, so theirs come from its owner at the fork block.
       - name: Emit the ecosystem simulator scenario
         env:
           ENVIRONMENT: ${{ inputs.environment }}
@@ -552,15 +557,7 @@ jobs:
           BIN=./protocol-ops/target/release/protocol_ops
           OUT="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
           args=(--env "$ENVIRONMENT" --governance-toml "$OUT/ecosystem.toml")
-          if [ "$PREPARE_KIND" = prepare-all ]; then
-            # The normalized manifest + Camp-B `*.safe.json` bundles, and `EXECUTE.md`, their
-            # runbook. $DEPLOYER_ADDR is the Camp-A signer: its bundles are broadcast to the real
-            # chain, so the simulator's fork inherits their effects and replaying them would revert.
-            "$BIN" ecosystem governance-toml-to-simulator "${args[@]}" \
-              --include-manifest "$OUT/prepare/manifest.json" \
-              --camp-a-signers "$DEPLOYER_ADDR" \
-              --emit-sim-inputs "$OUT/sim-inputs"
-          else
+          if [ "$PREPARE_KIND" != prepare-all ]; then
             args+=(--l1-rpc-url "$L1_FORK_URL")
             [ -z "$FORK_BLOCK" ] || args+=(--block "$FORK_BLOCK")
           fi

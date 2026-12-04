@@ -86,6 +86,30 @@ pub struct UpgradeBroadcastArgs {
         default_value = crate::commands::dev::execute_safe::DEFAULT_MAX_GAS_PRICE_GWEI
     )]
     pub max_gas_price_wei: u128,
+
+    /// Which bundles to send; the command line always sends all of them.
+    #[clap(skip)]
+    pub bundles: BundleFilter,
+}
+
+/// The manifest's bundles to send, by `target`: a caller that sends the deployer's bundles apart
+/// from the rest, as a real deployment does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BundleFilter {
+    #[default]
+    All,
+    Only(Address),
+    Except(Address),
+}
+
+impl BundleFilter {
+    fn includes(self, target: Address) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(only) => target == only,
+            Self::Except(except) => target != except,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +142,9 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     // execution order, but we sort defensively in case future versions emit
     // them out of order (the index is the source of truth either way).
     manifest.bundles.sort_by_key(|b| b.index);
+    manifest
+        .bundles
+        .retain(|bundle| args.bundles.includes(bundle.target));
     // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
     // after the deployment.
     if manifest.bundles.is_empty() {
@@ -261,4 +288,23 @@ fn parse_keys(raw: &[String]) -> anyhow::Result<HashMap<Address, String>> {
         }
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filter_splits_the_bundles_by_target() {
+        let (deployer, owner) = (Address::repeat_byte(1), Address::repeat_byte(2));
+        let sent = |filter: BundleFilter| {
+            [deployer, owner, deployer]
+                .into_iter()
+                .filter(|target| filter.includes(*target))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent(BundleFilter::All), [deployer, owner, deployer]);
+        assert_eq!(sent(BundleFilter::Only(deployer)), [deployer, deployer]);
+        assert_eq!(sent(BundleFilter::Except(deployer)), [owner]);
+    }
 }
