@@ -281,6 +281,11 @@
                 "internalType": "address"
               }
             ]
+          },
+          {
+            "name": "gkrWhirVerifier",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }

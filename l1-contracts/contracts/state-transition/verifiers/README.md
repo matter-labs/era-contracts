@@ -142,9 +142,40 @@ it, so the deployment and upgrade tooling reads a single sub-verifier.
 `ZKsyncOSVerifier` parses its own header, so the Airbender sub-proof at
 `proof[3 .. 3+N]` is the envelope that verifier expects: `proof[3]` is
 `ZKSYNC_OS_PLONK_VERIFICATION_TYPE`, `proof[4]` is zero, and
-`proof[5 .. 3+N]` are the Airbender Plonk proof words. `proof[4]` is the
+`proof[5 .. 3+N]` are the Airbender proof words. `proof[4]` is the
 carried-hash slot, which `ZKsyncOSVerifier.computeZKsyncOSHash` requires to be
 zero.
+
+## Airbender v3 verifier
+
+On L1 the PLONK sub-verifier slot holds `ZKsyncOSAirbenderV3Verifier`, which checks the Airbender v3
+L1 wrap proof through the vendored `GkrWhirVerifier`
+([protocol-docs/airbender-v3-verifier.md](../../../../protocol-docs/airbender-v3-verifier.md)). Its
+proof words are `[byteLength, data...]`: the raw `GkrWhirVerifier` calldata packed big-endian into
+words and zero-padded.
+
+`l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol` is
+`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol` from
+zksync-airbender, copied byte for byte (sha256
+`77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46`).
+TODO: it currently comes from zksync-airbender#606 (`6cef556b4`), which drops the verification
+registry call; re-pin it to the merged zksync-airbender commit once that PR lands.
+
+To update it:
+
+1. Copy the file unmodified from the zksync-airbender commit and record the commit and sha256 above
+   and in `tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml`.
+2. `yarn build:airbender-v3-verifier`, then run
+   `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test ReviewPin`: its failures
+   report the new runtime's keccak256 and length and the new creation code's keccak256 for the pin
+   file.
+3. Replace the real-proof fixture under `test/foundry/l1/integration/fixtures/airbender-v3/` with the
+   commit's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its statement
+   (`verified_mark.hex`) in `ZKsyncOSAirbenderV3VerifierTest`.
+
+The accepted chain hashes are constants of `ZKsyncOSAirbenderV3Verifier`, computed with
+zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on the ZKsync OS
+program. They are zero (accepting no proof) until the ZKsync OS v0.7.0 program exists.
 
 ## Tests
 

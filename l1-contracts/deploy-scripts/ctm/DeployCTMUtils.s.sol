@@ -377,6 +377,10 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
             return abi.encode();
         } else if (compareStrings(contractName, "ZKsyncOSVerifierPlonk")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
+            return abi.encode(ctmAddresses.gkrWhirVerifier);
         } else if (compareStrings(contractName, "ZiskVerifier")) {
             // The standalone snarkJS Plonk verifier this wraps; deployed
             // beforehand (see verifiers/README.md) and passed by address.

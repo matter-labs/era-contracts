@@ -126,6 +126,7 @@ pub struct L1StateTransitionOutput {
     pub zisk_verifier_addr: Option<Address>,
     pub zisk_testnet_verifier_addr: Option<Address>,
     pub multi_proof_verifier_addr: Option<Address>,
+    pub gkr_whir_verifier_addr: Option<Address>,
     pub genesis_upgrade_addr: Address,
     pub default_upgrade_addr: Address,
     pub bytecodes_supplier_addr: Address,

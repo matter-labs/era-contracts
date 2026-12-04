@@ -53,6 +53,7 @@ use crate::upgrade_verification::registry::construction::{
     constructor_args, ReviewedArtifact, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY,
     REVIEWED_PROXY,
 };
+use crate::upgrade_verification::registry::external_backends::GkrWhirVerifierPins;
 use crate::upgrade_verification::registry::provenance::CodeIdentity;
 use crate::upgrade_verification::registry::records;
 use crate::upgrade_verification::registry::views::CtmView;
@@ -1184,15 +1185,21 @@ fn plan_to_check(manifest: &Path, deployer: Address) -> anyhow::Result<Option<Ve
     Ok(Some(calls))
 }
 
-fn reviewed_build(contract_hashes: Option<&Path>) -> anyhow::Result<ReviewedBuild> {
+/// The reviewed build, with the Airbender v3 verifier pins of `env` (which deploys of the vendored
+/// `GkrWhirVerifier` are held to).
+fn reviewed_build(
+    contract_hashes: Option<&Path>,
+    env: Option<&str>,
+) -> anyhow::Result<ReviewedBuild> {
     let path = contract_hashes_path(contract_hashes);
-    Ok(ReviewedBuild::load(CodeIdentity::from_hashes_file(&path)?))
+    Ok(ReviewedBuild::load(CodeIdentity::from_hashes_file(&path)?)
+        .with_gkr_whir_verifiers(GkrWhirVerifierPins::load(env)))
 }
 
 /// The build of the checkout at `repository_root`, held to that checkout's
 /// `AllContractsHashes.json`. The reviewed build reads `l1-contracts/out` relative to the
 /// working directory, so a working directory inside another checkout is refused.
-fn reviewed_build_of(repository_root: &Path) -> anyhow::Result<ReviewedBuild> {
+fn reviewed_build_of(repository_root: &Path, env: &str) -> anyhow::Result<ReviewedBuild> {
     let expected = repository_root.join("l1-contracts").join("out");
     let read = repo_relative_path("l1-contracts/out");
     let canonical = |path: &Path| {
@@ -1213,9 +1220,10 @@ fn reviewed_build_of(repository_root: &Path) -> anyhow::Result<ReviewedBuild> {
         repository_root.display()
     );
     let hashes = repository_root.join("AllContractsHashes.json");
-    Ok(ReviewedBuild::load(CodeIdentity::from_hashes_file(
-        &hashes,
-    )?))
+    Ok(
+        ReviewedBuild::load(CodeIdentity::from_hashes_file(&hashes)?)
+            .with_gkr_whir_verifiers(GkrWhirVerifierPins::load(Some(env))),
+    )
 }
 
 /// The env config of the upgrade a bundle names, from this checkout: `prepare-all` is the
@@ -1282,7 +1290,7 @@ pub(crate) async fn check_bundle(
     inputs.ctm_facts = read_ctm_facts(&provider, &env_ctms).await?;
     inputs.ecosystem_proxy_admin = Some(read_proxy_admin(&provider, env_cfg.bridgehub()).await?);
     report(
-        &reviewed_build_of(&paths::contracts_root())?,
+        &reviewed_build_of(&paths::contracts_root(), &metadata.env)?,
         &PackageView::load(&bundle_dir.join("ecosystem.toml"))?,
         &inputs,
         &calls,
@@ -1486,7 +1494,7 @@ pub async fn run(args: CheckDeployerPlanArgs) -> anyhow::Result<()> {
         inputs.ecosystem_proxy_admin = Some(read_proxy_admin(&provider, bridgehub).await?);
     }
     report(
-        &reviewed_build(args.contract_hashes.as_deref())?,
+        &reviewed_build(args.contract_hashes.as_deref(), args.env.as_deref())?,
         &package,
         &inputs,
         &calls,

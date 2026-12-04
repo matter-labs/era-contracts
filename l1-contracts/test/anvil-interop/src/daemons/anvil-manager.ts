@@ -122,6 +122,9 @@ export class AnvilManager {
       "--block-base-fee-per-gas",
       "0",
       "--auto-impersonate", // Allow impersonating any address without signatures
+      // Glamsterdam's EIP-7954 limit: the Airbender v3 `GkrWhirVerifier` exceeds EIP-170.
+      "--code-size-limit",
+      "65536",
       ...(amsterdamL1 ? ["--hardfork", "amsterdam"] : []),
     ];
 

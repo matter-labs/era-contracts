@@ -24,6 +24,8 @@ fs_permissions = [
     { access = "read", path = "./script-config" },
     { access = "read", path = "./upgrade-envs/" },
     { access = "read", path = "./out" },
+    { access = "read", path = "./out-airbender-v3" },
+    { access = "read", path = "../tools/verifier-gen/data/" },
     { access = "read", path = "../configs/genesis/" },
     { access = "read", path = "../configs/" },
     { access = "read", path = "../AllContractsHashes.json" },
@@ -55,3 +57,20 @@ allow_internal_expect_revert = true
 
 [lint]
 lint_on_build = false
+
+# The vendored Airbender v3 L1 verifier (contracts-vendored/airbender-v3), built with the compiler settings it is
+# generated and tested with upstream. It has its own sources and output so the default profile stays unchanged.
+[profile.airbender-v3-verifier]
+src = "contracts-vendored/airbender-v3"
+out = "out-airbender-v3"
+cache_path = "cache-forge-airbender-v3"
+test = "contracts-vendored/airbender-v3"
+script = "contracts-vendored/airbender-v3"
+libs = []
+solc_version = "0.8.38"
+evm_version = "osaka"
+via_ir = true
+optimizer = true
+optimizer_runs = 1
+cbor_metadata = false
+bytecode_hash = "none"

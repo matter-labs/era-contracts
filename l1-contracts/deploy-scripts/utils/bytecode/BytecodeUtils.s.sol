@@ -25,6 +25,12 @@ library BytecodeUtils {
         return readFoundryBytecodeL1(_fileName, _contractName);
     }
 
+    /// @notice Creation code of the vendored Airbender v3 `GkrWhirVerifier`, built by the `airbender-v3-verifier`
+    /// Foundry profile into `l1-contracts/out-airbender-v3/`.
+    function readAirbenderV3VerifierBytecodeL1() internal view returns (bytes memory) {
+        return readFoundryBytecode("/../l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json");
+    }
+
     function readFoundryBytecodeL1(
         string memory fileName,
         string memory contractName

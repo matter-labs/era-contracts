@@ -194,6 +194,10 @@ jobs:
       - name: Build l1-contracts artifacts
         run: yarn l1 build:foundry
 
+      - name: Deploy the Airbender v3 verifier with the transaction gas cap
+        working-directory: l1-contracts
+        run: bash scripts/check-airbender-v3-verifier-deployment.sh "$AIRBENDER_V3_VERIFIER_ANVIL"
+
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install

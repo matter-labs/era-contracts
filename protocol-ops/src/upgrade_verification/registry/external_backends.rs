@@ -18,7 +18,9 @@ use alloy::primitives::{keccak256, Address, B256};
 use alloy::providers::Provider;
 use serde::Deserialize;
 
-use crate::upgrade_verification::constants::ZISK_PLONK_BACKEND_PIN_PATH;
+use crate::upgrade_verification::constants::{
+    AIRBENDER_V3_VERIFIER_PIN_PATH, ZISK_PLONK_BACKEND_PIN_PATH,
+};
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
@@ -166,6 +168,182 @@ pub(super) async fn judge_zisk_backend<P: Provider>(
             "{label} at {address} runs code with keccak256 {hash} ({} bytes), which is not the \
              pinned ZiSK Plonk backend ({}): a different verification key, compiler setup or \
              contract would check every ZiSK proof",
+            code.len(),
+            pins.pins
+                .iter()
+                .map(|pin| pin.runtime_keccak256.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    Ok(())
+}
+
+/// One pinned Airbender v3 `GkrWhirVerifier` runtime and how it is built. Its constructor appends
+/// the embedded setup to the code it returns, so no artifact describes the runtime; it has no
+/// immutables, so one pin serves every L1.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GkrWhirVerifierPin {
+    pub(crate) runtime_keccak256: B256,
+    /// The keccak256 of the creation code the vendored source compiles to: the init code a
+    /// deployer plan may sign for `GkrWhirVerifier`, which takes no constructor arguments.
+    pub(crate) creation_code_keccak256: B256,
+    /// Bytes; informational.
+    pub(crate) runtime_length: u64,
+    /// The vendored source, from the repository root.
+    pub(crate) source: String,
+    pub(crate) source_sha256: String,
+    pub(crate) upstream: String,
+    pub(crate) compiler: String,
+    /// The upgrade envs it applies to; every env when absent.
+    #[serde(default)]
+    pub(crate) envs: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GkrWhirPinFile {
+    #[serde(default)]
+    verifier: Vec<GkrWhirVerifierPin>,
+}
+
+/// The Airbender v3 verifier pins that apply to one review.
+#[derive(Debug)]
+pub(crate) struct GkrWhirVerifierPins {
+    path: PathBuf,
+    env: Option<String>,
+    pins: Vec<GkrWhirVerifierPin>,
+}
+
+impl GkrWhirVerifierPins {
+    /// The committed pins that apply to `env`, or why the file cannot be read.
+    pub(crate) fn load(env: Option<&str>) -> Result<Self, String> {
+        let path = repo_relative_path(AIRBENDER_V3_VERIFIER_PIN_PATH);
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {} ({e})", path.display()))?;
+        Self::parse(path, &raw, env)
+    }
+
+    fn parse(path: PathBuf, raw: &str, env: Option<&str>) -> Result<Self, String> {
+        let file: GkrWhirPinFile =
+            toml::from_str(raw).map_err(|e| format!("{} does not parse ({e})", path.display()))?;
+        let pins = file
+            .verifier
+            .into_iter()
+            .filter(|pin| match (&pin.envs, env) {
+                (None, _) => true,
+                (Some(envs), Some(env)) => envs.iter().any(|e| e == env),
+                (Some(_), None) => false,
+            })
+            .collect();
+        Ok(Self {
+            path,
+            env: env.map(str::to_string),
+            pins,
+        })
+    }
+
+    /// Pins over the given runtimes, for tests.
+    #[cfg(test)]
+    pub(crate) fn of(runtimes: &[&[u8]]) -> Self {
+        Self {
+            path: PathBuf::from(AIRBENDER_V3_VERIFIER_PIN_PATH),
+            env: None,
+            pins: runtimes
+                .iter()
+                .map(|runtime| GkrWhirVerifierPin {
+                    runtime_keccak256: keccak256(runtime),
+                    creation_code_keccak256: B256::ZERO,
+                    runtime_length: runtime.len() as u64,
+                    source: "test".to_string(),
+                    source_sha256: "test".to_string(),
+                    upstream: "test".to_string(),
+                    compiler: "test".to_string(),
+                    envs: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// One pin recording `creation_code`, for tests.
+    #[cfg(test)]
+    pub(crate) fn of_creation_code(creation_code: &[u8]) -> Self {
+        let mut pins = Self::of(&[b"runtime"]);
+        pins.pins[0].creation_code_keccak256 = keccak256(creation_code);
+        pins
+    }
+
+    fn pinned(&self, runtime_keccak256: B256) -> Option<&GkrWhirVerifierPin> {
+        self.pins
+            .iter()
+            .find(|pin| pin.runtime_keccak256 == runtime_keccak256)
+    }
+
+    /// Whether a pin that applies records `creation_code` as the verifier's creation code.
+    pub(crate) fn pins_creation_code(&self, creation_code: &[u8]) -> bool {
+        let hash = keccak256(creation_code);
+        self.pins
+            .iter()
+            .any(|pin| pin.creation_code_keccak256 == hash)
+    }
+
+    /// The pin file these pins were read from.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+/// Reports whether the code at `address` — `label`, the verifier a `ZKsyncOSAirbenderV3Verifier`
+/// names — is a pinned Airbender v3 `GkrWhirVerifier`. No code, unreadable pins, no applicable pin
+/// and code no pin describes are each an error.
+pub(super) async fn judge_gkr_whir_verifier<P: Provider>(
+    provider: &P,
+    build: &ReviewedBuild,
+    result: &mut VerificationResult,
+    label: &str,
+    address: Address,
+) -> anyhow::Result<()> {
+    let code = provider.get_code_at(address).await?;
+    if code.is_empty() {
+        result.report_error(&format!(
+            "{label} at {address} has NO code: ZKsyncOSAirbenderV3Verifier would revert on every proof"
+        ));
+        return Ok(());
+    }
+    let pins = match build.gkr_whir_verifiers() {
+        Ok(pins) => pins,
+        Err(why) => {
+            result.report_error(&format!(
+                "{label} at {address}: the Airbender v3 verifier pins cannot be read ({why}), so the \
+                 verifier is unverified"
+            ));
+            return Ok(());
+        }
+    };
+    if pins.pins.is_empty() {
+        result.report_error(&format!(
+            "{label} at {address} is the vendored Airbender v3 GkrWhirVerifier, and {} pins \
+             none{}: the proofs this verifier accepts rest on code this review cannot identify",
+            pins.path.display(),
+            match &pins.env {
+                Some(env) => format!(" for env {env}"),
+                None => String::new(),
+            }
+        ));
+        return Ok(());
+    }
+    let hash = keccak256(&code);
+    match pins.pinned(hash) {
+        Some(pin) => result.report_ok(&format!(
+            "{label} at {address} runs the pinned Airbender v3 GkrWhirVerifier (keccak256 {hash}; \
+             {} sha256 {}; {})",
+            pin.source, pin.source_sha256, pin.upstream
+        )),
+        None => result.report_error(&format!(
+            "{label} at {address} runs code with keccak256 {hash} ({} bytes), which is not the \
+             pinned Airbender v3 GkrWhirVerifier ({}): a different source, setup or compiler setup \
+             would check every proof",
             code.len(),
             pins.pins
                 .iter()
@@ -333,5 +511,78 @@ mod tests {
         let result = judge(PINNED, Err("cannot read the pins".to_string())).await;
         assert_eq!(result.errors, 1);
         assert!(result.has_error("cannot be read"));
+    }
+
+    /// The committed Airbender v3 verifier pin names the vendored source as it is committed: a
+    /// re-vendoring that does not re-pin fails here, in the same change.
+    #[test]
+    fn the_committed_gkr_whir_pin_matches_the_vendored_source() {
+        let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let path = root.join(AIRBENDER_V3_VERIFIER_PIN_PATH);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let pins = GkrWhirVerifierPins::parse(path, &raw, None).unwrap();
+        assert!(!pins.pins.is_empty(), "no Airbender v3 verifier is pinned");
+        for pin in &pins.pins {
+            assert!(pin.envs.is_none(), "the committed pin applies to every env");
+            assert_ne!(pin.runtime_keccak256, B256::ZERO);
+            assert_ne!(pin.creation_code_keccak256, B256::ZERO);
+            let source = std::fs::read(root.join(&pin.source)).unwrap();
+            assert_eq!(
+                pin.source_sha256,
+                alloy::hex::encode(Sha256::digest(&source)),
+                "{} changed: rebuild the verifier and re-pin it",
+                pin.source
+            );
+        }
+    }
+
+    const PINNED_GKR_WHIR: &[u8] = b"the pinned GkrWhirVerifier runtime";
+
+    async fn judge_gkr_whir(
+        code: &[u8],
+        pins: Result<GkrWhirVerifierPins, String>,
+    ) -> VerificationResult {
+        let asserter = Asserter::new();
+        asserter.push_success(&Bytes::copy_from_slice(code));
+        let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
+        let build = ReviewedBuild::from_artifacts(CodeIdentity::empty(), Vec::new())
+            .with_gkr_whir_verifiers(pins);
+        let mut result = VerificationResult::default();
+        judge_gkr_whir_verifier(&provider, &build, &mut result, "the verifier", BACKEND)
+            .await
+            .unwrap();
+        assert!(asserter.read_q().is_empty());
+        result
+    }
+
+    #[tokio::test]
+    async fn the_pinned_gkr_whir_verifier_passes() {
+        let result = judge_gkr_whir(
+            PINNED_GKR_WHIR,
+            Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR])),
+        )
+        .await;
+        assert_eq!((result.errors, result.warnings), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn other_gkr_whir_verifier_code_fails() {
+        let result = judge_gkr_whir(
+            b"a verifier that accepts anything",
+            Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR])),
+        )
+        .await;
+        assert_eq!(result.errors, 1);
+        assert!(result.has_error("which is not the pinned Airbender v3 GkrWhirVerifier"));
+    }
+
+    #[tokio::test]
+    async fn an_unpinned_or_missing_gkr_whir_verifier_fails() {
+        let unpinned = judge_gkr_whir(PINNED_GKR_WHIR, Ok(GkrWhirVerifierPins::of(&[]))).await;
+        assert!(unpinned.has_error("pins none"));
+        let missing = judge_gkr_whir(&[], Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR]))).await;
+        assert!(missing.has_error("has NO code"));
+        let unreadable = judge_gkr_whir(PINNED_GKR_WHIR, Err("cannot read".to_string())).await;
+        assert!(unreadable.has_error("cannot be read"));
     }
 }

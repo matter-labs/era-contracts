@@ -1368,6 +1368,14 @@
     "evmDeployedBytecodeLength": 31
   },
   {
+    "contractName": "l1-contracts/ZKsyncOSAirbenderV3Verifier",
+    "evmBytecodePath": "/l1-contracts/out/ZKsyncOSAirbenderV3Verifier.sol/ZKsyncOSAirbenderV3Verifier.json",
+    "evmBytecodeHash": "0x5a132bc746c9ce2301855e4fee5716db014bdca3ce75d137b3eabd39a78311d2",
+    "evmDeployedBytecodeHash": "0xf390db735bfdc3a77ec7ab2d94299f3698564c38f0aa5a9381a6ca5e1f4eb461",
+    "evmDeployedBytecodeBlakeHash": "0x4b42dbfcf999885c94d972e096c7595d2dc06c638c29d217a7c6091868cd2e01",
+    "evmDeployedBytecodeLength": 1669
+  },
+  {
     "contractName": "l1-contracts/ZKsyncOSTestnetVerifier",
     "evmBytecodePath": "/l1-contracts/out/ZKsyncOSTestnetVerifier.sol/ZKsyncOSTestnetVerifier.json",
     "evmBytecodeHash": "0x41d9739024c1bb0daef513b22050910ebad1cac03bee4e91cde3292dedff24b8",
