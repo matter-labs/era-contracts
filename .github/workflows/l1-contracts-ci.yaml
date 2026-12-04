@@ -134,8 +134,22 @@ jobs:
   # pre-merge-checks.yaml (skipped on draft PRs).
 
   test-foundry:
+    if: always() && github.event_name == 'pull_request'
+    needs: [foundry-tests, check-verifier-generator-l1]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Foundry tests and verifier generation to pass
+        env:
+          TESTS_RESULT: ${{ needs.foundry-tests.result }}
+          VERIFIER_RESULT: ${{ needs.check-verifier-generator-l1.result }}
+        run: |
+          echo "Foundry tests: $TESTS_RESULT"
+          echo "Verifier generation: $VERIFIER_RESULT"
+          test "$TESTS_RESULT" = success && test "$VERIFIER_RESULT" = success
+
+  foundry-tests:
     if: github.event_name == 'pull_request'
-    needs: [build, check-verifier-generator-l1]
+    needs: [build]
     runs-on: ubuntu-latest
 
     steps:
