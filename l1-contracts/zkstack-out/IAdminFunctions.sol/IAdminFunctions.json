@@ -11,7 +11,7 @@
       {
         "name": "ecosystemAdmin",
         "type": "address",
-        "internalType": "contract ChainAdmin"
+        "internalType": "contract IChainAdminOwnable"
       },
       {
         "name": "chainId",
@@ -46,11 +46,6 @@
     "inputs": [
       {
         "name": "adminAddr",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "accessControlRestriction",
         "type": "address",
         "internalType": "address"
       },
@@ -121,11 +116,6 @@
         "internalType": "address"
       },
       {
-        "name": "accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "bridgehub",
         "type": "address",
         "internalType": "address"
@@ -151,7 +141,7 @@
       {
         "name": "chainAdmin",
         "type": "address",
-        "internalType": "contract ChainAdmin"
+        "internalType": "contract IChainAdminOwnable"
       },
       {
         "name": "target",
@@ -169,7 +159,7 @@
       {
         "name": "_chainAdmin",
         "type": "address",
-        "internalType": "contract ChainAdmin"
+        "internalType": "contract IChainAdminOwnable"
       },
       {
         "name": "_target",
@@ -186,16 +176,6 @@
     "inputs": [
       {
         "name": "chainAdmin",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "diamondProxyAddress",
         "type": "address",
         "internalType": "address"
       },
@@ -467,7 +447,7 @@
       {
         "name": "chainAdmin",
         "type": "address",
-        "internalType": "contract ChainAdmin"
+        "internalType": "contract IChainAdminOwnable"
       },
       {
         "name": "target",
@@ -511,11 +491,6 @@
         "internalType": "address"
       },
       {
-        "name": "accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "chainId",
         "type": "uint256",
         "internalType": "uint256"
@@ -549,11 +524,6 @@
         "internalType": "address"
       },
       {
-        "name": "accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "chainId",
         "type": "uint256",
         "internalType": "uint256"
@@ -579,7 +549,7 @@
       {
         "name": "chainAdmin",
         "type": "address",
-        "internalType": "contract ChainAdmin"
+        "internalType": "contract IChainAdminOwnable"
       },
       {
         "name": "target",
@@ -633,11 +603,6 @@
         "internalType": "address"
       },
       {
-        "name": "_accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "_chainId",
         "type": "uint256",
         "internalType": "uint256"
@@ -666,11 +631,6 @@
         "internalType": "address"
       },
       {
-        "name": "_accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "_chainId",
         "type": "uint256",
         "internalType": "uint256"
@@ -695,11 +655,6 @@
     "inputs": [
       {
         "name": "bridgehub",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "accessControlRestriction",
         "type": "address",
         "internalType": "address"
       },
@@ -791,11 +746,6 @@
         "internalType": "address"
       },
       {
-        "name": "accessControlRestriction",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
         "name": "validatorTimelock",
         "type": "address",
         "internalType": "address"
@@ -835,11 +785,6 @@
           },
           {
             "name": "adminAddr",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "accessControlRestriction",
             "type": "address",
             "internalType": "address"
           },

@@ -161,7 +161,7 @@ zero, so the CTM deployment script rejects a zero id up front.
 `RegisterZKChain.s.sol`, run as the deployer, performs the L1 side of chain creation:
 
 1. Deploys the chain's administration contracts: a `ChainAdminOwnable` owned by the chain owner
-   (with no access-control restriction) and a `ProxyAdmin`, plus a per-chain `Governance`.
+   and a `ProxyAdmin`, plus a per-chain `Governance`.
 2. Registers the base token: on the `L1NativeTokenVault` if it is an ERC20 that is not registered
    yet, and its asset id on the Bridgehub through the Bridgehub admin (`addTokenAssetId`).
 3. Calls `L1Bridgehub.createNewChain` through the Bridgehub admin. This is the transaction
@@ -175,9 +175,9 @@ zero, so the CTM deployment script rejects a zero id up front.
    executor. Without it, and always on EraVM, the prove operator executes too.
 5. Sets the base-token price multiplier and, for a validium-priced chain, the validium pricing
    mode.
-6. Sets the chain's pending admin to the new `ChainAdmin`.
+6. Sets the chain's pending admin to the new `ChainAdminOwnable`.
 
-`FinalizeChainInit.s.sol`, run as the chain owner through that `ChainAdmin`, then accepts the admin
+`FinalizeChainInit.s.sol`, run as the chain owner through that `ChainAdminOwnable`, then accepts the admin
 role and configures what only the chain admin can set: it unpauses deposits (unless
 `--pause-deposits`), sets the token multiplier setter for a custom base token, sets the DA validator
 pair (`--l1-da-validator`, one of the validators the CTM deployed, plus the L2 commitment scheme
@@ -243,7 +243,7 @@ so that the upgrade tooling can address it by name later.
 | CTM upgrade executor  | one `CTMUpgradeExecutor` per CTM, owned by `Governance`                                           | owns its CTM, the CTM-domain `ProxyAdmin`, the `ServerNotifier` and the `RollupDAManager`: version upgrades and CTM-domain swaps (`applyCTMUpgrade`, `applyInfrastructureUpgrade`), every CTM owner method and the allowed DA pairs (`forward`) |
 | Bridgehub admin       | `ChainAdminOwnable`                                                                               | `createNewChain`, registering base-token asset ids                                                                                                                                                                                              |
 | CTM admin             | `ChainAdminOwnable` (reused from the hub)                                                         | the CTM's `admin` role, which gates only its own succession (`setPendingAdmin`)                                                                                                                                                                 |
-| Chain admin           | the chain's `ChainAdmin`                                                                          | the per-chain settings listed in [Chain administration](./system/contracts/chain_management/admin_role.md), applying published upgrades                                                                                                         |
+| Chain admin           | the chain's `ChainAdminOwnable`                                                                   | the per-chain settings listed in [Chain administration](./system/contracts/chain_management/admin_role.md), applying published upgrades                                                                                                         |
 | Validator owner       | `owner_address`, owner of the `ValidatorTimelock` (a `MultisigCommitter`)                         | the execution delay, ecosystem-wide and per chain; the shared commit signing set and threshold, and which chains use a custom one                                                                                                               |
 | Operators             | `ValidatorTimelock` roles                                                                         | committing, proving, executing and reverting batches                                                                                                                                                                                            |
 

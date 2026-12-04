@@ -25,7 +25,7 @@ use crate::common::logger;
 ///   different first args (e.g. `TPA.upgrade(<proxy>, <impl>)` across
 ///   multiple proxies in one governance bundle).
 /// - `inner_target` + `inner_selector`: for *wrapper* selectors
-///   (`ChainAdmin.multicall`, legacy `Governance.scheduleTransparent` /
+///   (`ChainAdminOwnable.multicall`, legacy `Governance.scheduleTransparent` /
 ///   `executeInstant`), match against the FIRST inner call's target and/or
 ///   selector. Used for the bundle-1 legacy-Gov ceremony pairs and the
 ///   ChainAdmin multicalls in bundles 3/4.
@@ -209,7 +209,7 @@ impl SimDescriptionRegistry {
     }
 }
 
-/// For wrapper calls — `ChainAdmin.multicall`, `Governance.scheduleTransparent`,
+/// For wrapper calls — `ChainAdminOwnable.multicall`, `Governance.scheduleTransparent`,
 /// `Governance.executeInstant` / `Governance.execute` — return the first inner `Call`'s target and
 /// 4-byte selector. Returns `None` for unrecognised wrappers (the registry
 /// then falls back to plain `(target, selector)` matching).
@@ -465,8 +465,8 @@ struct SimulatorTransaction {
     )]
     emulate_all_batches_executed: Option<bool>,
     /// DiamondProxy whose batch counters the simulator should override. Needed when the diamond
-    /// cut is wrapped — a real per-chain upgrade goes through `ChainAdmin.multicall`, so `to` is
-    /// the ChainAdmin and the counters live somewhere else entirely.
+    /// cut is wrapped — a real per-chain upgrade goes through `ChainAdminOwnable.multicall`, so
+    /// `to` is the ChainAdmin and the counters live somewhere else entirely.
     #[serde(
         rename = "emulateAllBatchesExecutedFor",
         skip_serializing_if = "Option::is_none"
@@ -821,8 +821,8 @@ pub struct ManifestToSimulatorArgs {
     /// A per-chain upgrade's diamond cut reverts `NotAllBatchesExecuted()` on a fork of a live
     /// chain, which normally has a few committed-but-unexecuted batches; a real rollout waits for
     /// them. The simulator can paper over that, but its helper overrides storage on the
-    /// transaction's `to`, and a real per-chain upgrade is wrapped in `ChainAdmin.multicall` — so
-    /// the diamond has to be named here.
+    /// transaction's `to`, and a real per-chain upgrade is wrapped in
+    /// `ChainAdminOwnable.multicall` — so the diamond has to be named here.
     #[clap(long)]
     pub emulate_all_batches_executed_for: Option<Address>,
 

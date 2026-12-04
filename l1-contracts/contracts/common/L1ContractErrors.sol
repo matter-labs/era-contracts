@@ -3,10 +3,6 @@ pragma solidity ^0.8.21;
 
 import {L2DACommitmentScheme} from "./Config.sol";
 
-// 0x5ecf2d7a
-error AccessToFallbackDenied(address target, address invoker);
-// 0x3995f750
-error AccessToFunctionDenied(address target, bytes4 selector, address invoker);
 // 0x0dfb42bf
 error AddressAlreadySet(address addr);
 // 0x86bb51b8
@@ -65,8 +61,6 @@ error BridgeHubAlreadyRegistered();
 error BridgeMintNotImplemented();
 // 0xaa5f6180
 error BurningNativeWETHNotSupported();
-// 0x3331e9c0
-error CallNotAllowed(bytes call);
 // 0xe85392f9
 error CanOnlyProcessOneBatch();
 // 0x00c6ead2
@@ -314,10 +308,6 @@ error NonZeroBlobToVerifyZKsyncOS(uint256 index, bytes32 blobLinearHash, bytes32
 error NonZeroCarriedHash();
 // 0x03e92d9a
 error NoPendingChainConfigUpdate();
-// 0xfa5cd00f
-error NotAllowed(address addr);
-// 0x64846fe4
-error NotARestriction(address addr);
 // 0xf306a770
 error NotAssetRouter(address sender, address assetRouter);
 // 0xb49df1f2
@@ -346,8 +336,6 @@ error NotWhitelisted(address);
 error OnlyNormalMode();
 // 0xd702c443
 error OnlyPriorityMode();
-// 0x6c167909
-error OnlySelfAllowed();
 // 0x1a21feed
 error OperationExists();
 // 0xeda2fbb1
@@ -442,10 +430,6 @@ error RemovingPermanentRestriction();
 error RenounceOwnershipDisabled();
 // 0x3580370c
 error ReplaceFunctionFacetAddressZero();
-// 0xf126e113
-error RestrictionWasAlreadyPresent(address restriction);
-// 0x52e22c98
-error RestrictionWasNotPresent(address restriction);
 // 0x9a67c1cb
 error RevertedBatchNotAfterNewLastBatch();
 // 0xfe0aa4f2
@@ -478,8 +462,6 @@ error TokenNotLegacy();
 error TokenNotSupported(address token);
 // 0x23830e28
 error TokensWithFeesNotSupported();
-// 0x8e3ce3cb
-error TooHighDeploymentNonce();
 // 0x76da24b9
 error TooManyFactoryDeps();
 // 0xf0b4e88f
@@ -494,8 +476,6 @@ error TransitionDeadlineZero();
 error TransitionNotCommitted(address named, address committed);
 // 0x01a7d6aa
 error TransitionReleaseMismatch(address expected, address actual);
-// 0xfcb9b2e1
-error UnallowedImplementation(bytes32 implementationHash);
 // 0x8e4a23d6
 error Unauthorized(address caller);
 // 0xe52478c7
@@ -536,8 +516,6 @@ error WrongMagicValue(uint256 expectedMagicValue, uint256 providedMagicValue);
 error ZeroAddress();
 // 0xc84885d4
 error ZeroChainId();
-// 0xb9f11004
-error ZeroDeploymentNonce();
 // 0x16787758
 error ZeroUpgradeTimestamp();
 // 0xfd38e2f9

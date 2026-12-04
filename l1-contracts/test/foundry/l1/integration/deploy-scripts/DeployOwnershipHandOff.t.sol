@@ -6,8 +6,8 @@ import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmi
 
 import {ZKChainDeployer} from "../_SharedZKChainDeployer.t.sol";
 import {AdminFunctions} from "deploy-scripts/AdminFunctions.s.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
+import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {Call} from "contracts/governance/Common.sol";
 import {L2DACommitmentScheme} from "contracts/common/Config.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
@@ -329,14 +329,14 @@ contract DeployOwnershipHandOffTest is ZKChainDeployer {
         address governance = ecosystemAddresses.shared.governance;
         adminFunctions.governanceAcceptOwnerAggregated(governance, address(addresses.bridgehub));
 
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
             target: address(addresses.chainTypeManager),
             value: 0,
             data: abi.encodeCall(ChainTypeManager.acceptAdmin, ())
         });
         vm.prank(Ownable2Step(ctmAddresses.chainAdmin).owner());
-        ChainAdmin(payable(ctmAddresses.chainAdmin)).multicall(calls, true);
+        IChainAdminOwnable(ctmAddresses.chainAdmin).multicall(calls, true);
         adminFunctions.governanceAcceptOwner(governance, upgradeExecutors.ctmExecutor);
         vm.prank(ecosystemConfig.ownerAddress);
         Ownable2Step(ctmAddresses.stateTransition.proxies.validatorTimelock).acceptOwnership();
@@ -362,7 +362,7 @@ contract DeployOwnershipHandOffTest is ZKChainDeployer {
 
         vm.expectEmit(true, true, false, false, address(target));
         emit OwnershipTransferred(address(this), address(chainAdmin));
-        adminFunctions.chainAdminAcceptOwner(ChainAdmin(payable(address(chainAdmin))), address(target));
+        adminFunctions.chainAdminAcceptOwner(chainAdmin, address(target));
 
         assertEq(target.owner(), address(chainAdmin));
         assertEq(target.pendingOwner(), address(0));
@@ -374,7 +374,7 @@ contract DeployOwnershipHandOffTest is ZKChainDeployer {
         target.transferOwnership(address(chainAdmin));
 
         vm.expectRevert("Ownable: caller is not the owner");
-        adminFunctions.chainAdminAcceptOwner(ChainAdmin(payable(address(chainAdmin))), address(target));
+        adminFunctions.chainAdminAcceptOwner(chainAdmin, address(target));
         assertEq(target.pendingOwner(), address(chainAdmin));
     }
 
