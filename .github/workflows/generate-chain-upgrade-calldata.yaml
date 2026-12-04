@@ -24,6 +24,11 @@ on:
         required: false
         type: string
         default: "0x0000000000000000000000000000000000000000"
+      l1_tx_filtering:
+        description: "L1 tx filtering, pick one: `enable` sets it in the upgrade transaction (v34+; the chain's node must be configured with the same value for the new version), `unchanged` leaves the chain's setting alone"
+        required: true
+        type: choice
+        options: [choose, enable, unchanged]
 
 permissions:
   contents: read
@@ -48,6 +53,8 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           CHAIN_ID: ${{ inputs.chain_id }}
           ACCESS_CONTROL_RESTRICTION: ${{ inputs.access_control_restriction }}
+          # No default: the dropdown starts on `choose`, which protocol_ops rejects.
+          L1_TX_FILTERING: ${{ inputs.l1_tx_filtering }}
         run: |
           mkdir -p "$WORK_DIR"
           bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" \
@@ -56,6 +63,7 @@ jobs:
             --env                        "$ENVIRONMENT" \
             --chain-id                   "$CHAIN_ID" \
             --access-control-restriction "$ACCESS_CONTROL_RESTRICTION" \
+            --l1-tx-filtering            "$L1_TX_FILTERING" \
             --out /contracts/work/safe
       - uses: actions/upload-artifact@v4
         with:

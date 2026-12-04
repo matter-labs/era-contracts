@@ -589,7 +589,7 @@ async function readLiveUpgradeInputs(
   const adminFacetView = new ethers.Contract(upgradeChains[0].diamondProxy, getAbi("AdminFacet"), l1Provider);
   const rollupDAManager: string = await adminFacetView.getRollupDAManager();
 
-  // The harness CTM deploys a multi-proof testnet verifier (`multi_proof_verifier` in its config).
+  // The harness CTM deploys a multi-proof testnet verifier.
   const liveVerifier = new ethers.Contract(
     await firstDiamond.getVerifier(),
     getAbi("MultiProofTestnetVerifier"),

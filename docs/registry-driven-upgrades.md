@@ -577,9 +577,8 @@ keccak256)`) — it is the identity check, which proves their code but not the v
    (`testnet_verifier`), never against anything the package supplies. A member the departing release (or, at the bootstrap,
    the verifier the chains run, with its tree) already names was reviewed when it was installed and
    is not re-derived. A release may carry over the verifier already in force where it departs
-   from, which an earlier build produced. `ZiskVerifier`'s snarkJS Plonk backend is built outside
-   this repository, so it is held to the runtime codehash pinned in
-   `tools/verifier-gen/data/ZiSK_plonk_backend.toml` instead. Every proxy row must also name the
+   from, which an earlier build produced. The verifier walk reads `ZiskVerifier.SNARK_VERIFIER()` and checks that it runs the
+   reviewed `PilfflonkVerifier`. Every proxy row must also name the
    proxy of its slot, discovered on chain from the reviewed Bridgehub or from a CTM registered on
    it. Code the build does not produce for the role is a finding.
 3. **Do the governance calls execute those objects, and nothing else?** For an upgrade the bundle
