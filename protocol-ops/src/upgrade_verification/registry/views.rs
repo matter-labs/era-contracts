@@ -342,6 +342,7 @@ sol! {
         function AIRBENDER_VERIFIER() external view returns (address);
         function ZISK_RANGE_VERIFIER() external view returns (address);
         function PLONK_VERIFIER() external view returns (address);
+        function SNARK_VERIFIER() external view returns (address);
     }
 
     /// Positional mirror of `IL2GenesisUpgrade.FixedForceDeploymentsData` — what a release's

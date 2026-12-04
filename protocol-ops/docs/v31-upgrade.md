@@ -81,6 +81,7 @@ The finalization calldata:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \
@@ -174,6 +175,7 @@ The finalization calldata:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \
@@ -189,6 +191,7 @@ E.g. for rollups, the params should be:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \

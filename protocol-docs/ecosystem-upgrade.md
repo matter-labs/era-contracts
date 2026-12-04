@@ -310,7 +310,9 @@ otherwise.
 3. `tools/upgrade-readiness-checker` waits until the node has the upgrade transaction in block N
    and block N-1 is finalized, that is, every batch before the upgrade has been executed on L1. This
    is the signal that the L1 cut can be sent now, not that the upgrade is done.
-4. `protocol_ops chain upgrade --env <env> --chain-id <id> --l1-rpc-url <l1>` emits a single
+4. Run `protocol_ops chain upgrade --env <env> --chain-id <id> --l1-rpc-url <l1> --l1-tx-filtering unchanged`
+   to keep the chain's current filtering setting. Use `--l1-tx-filtering enable` if the node is
+   configured to enable filtering at the target version. The command emits a single
    `ChainAdmin.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
    `--da-mode` is given, the DA validator pair and pubdata content the chain runs after the upgrade,
    in the same transaction so that the chain never commits a batch under a DA setup its new version
