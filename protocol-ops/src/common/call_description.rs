@@ -73,10 +73,6 @@ impl Names {
         self.0.get(&address).map(String::as_str)
     }
 
-    pub fn as_map(&self) -> &BTreeMap<Address, String> {
-        &self.0
-    }
-
     /// Name every contract an ecosystem TOML records after its address-valued key.
     pub fn add_ecosystem_toml(&mut self, toml: &toml::Table) {
         for (section, value) in toml {
@@ -197,10 +193,6 @@ impl Describer {
             governance_kind,
             seen: HashSet::new(),
         }
-    }
-
-    pub fn names(&self) -> &Names {
-        &self.names
     }
 
     /// What the call does, e.g. `start the governance upgrade timer (GovernanceUpgradeTimer.startTimer)`.
