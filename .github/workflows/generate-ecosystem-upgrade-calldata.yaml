@@ -190,11 +190,12 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -> protocol_ops ecosystem upgrade-prepare-all   (writes ecosystem.toml)
 #     -> pack the deploy bundle                       (the transferable handoff)
 #     -> fund + fork-replay the deployer's bundles
-#     -> write `EXECUTE.md` and fork-replay it: for prepare-all the owners' bundles
+#     -> fork-replay the `EXECUTE.md` page: for prepare-all the owners' bundles
 #        (the machine-independent `sim-inputs/` set) and the governance stages
 #        (`execution.json`)
 #     -> fork-replay the owners' bundles
 #     -> protocol_ops ecosystem verify-upgrade (PUVT)
+#     -> write `EXECUTE.md` (only once PUVT passes)
 #   then emit the dated ecosystem simulator scenario.
 # Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md` +
 # `execution.json`.
