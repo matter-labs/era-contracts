@@ -30,13 +30,26 @@ jobs:
 
       - *install-lcov
 
-      - name: Check the LCOV filters on the older base checkout
+      - name: Run the LCOV filters with the faster install
         run: |
           test "$(lcov --version)" = "lcov: LCOV version 1.16"
           cd "$RUNNER_TEMP/reports"
           for report in lcov.info coverage/anvil-rebased-lcov.info coverage/merged-lcov.info; do
             test -s "$report"
             lcov --ignore-errors unused --remove "$report" 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' --output-file "$report.filtered" --rc branch_coverage=1
-            cmp "$report" "$report.filtered"
             lcov --summary "$report.filtered" --rc branch_coverage=1
+          done
+
+      - name: Install LCOV with the previous action
+        uses: hrishikesh-kadam/setup-lcov@6c1aa0cc9e1c02f9f58f01ac599f1064ccc83470
+        with:
+          ref: v1.16
+
+      - name: Compare the installers on identical LCOV inputs
+        run: |
+          test "$(lcov --version)" = "lcov: LCOV version 1.16"
+          cd "$RUNNER_TEMP/reports"
+          for report in lcov.info coverage/anvil-rebased-lcov.info coverage/merged-lcov.info; do
+            lcov --ignore-errors unused --remove "$report" 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' --output-file "$report.previous" --rc branch_coverage=1
+            cmp "$report.previous" "$report.filtered"
           done
