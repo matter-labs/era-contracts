@@ -91,7 +91,7 @@ jobs:
             {
               printf '### %s\n\n' "$trial"
               printf '~~~\n'
-              rg 'PROFILE [45] |[0-9]+ passing|Finished: coverage collection|Total coverage run' "$report.log"
+              grep -E 'PROFILE [45] |[0-9]+ passing|Finished: coverage collection|Total coverage run' "$report.log"
               sha256sum "$report.info"
               printf '~~~\n\n'
             } >> "$GITHUB_STEP_SUMMARY"
