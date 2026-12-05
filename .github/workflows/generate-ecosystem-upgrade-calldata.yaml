@@ -113,9 +113,10 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # chain's CTM with `setNewVersionUpgrade`):
 #
 #   # a) the chain's upgrade calldata for its ChainAdmin
+#   # Choose enable if the upgrade should enable L1 transaction filtering.
 #   gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> \
 #     -f environment=<env> -f protocol_ops_tag=<tag> \
-#     -f l1_rpc_url=<l1-rpc> -f chain_id=<chain-id>
+#     -f l1_rpc_url=<l1-rpc> -f chain_id=<chain-id> -f l1_tx_filtering=unchanged
 #
 #   # b) when the chain schedules the switch itself
 #   gh workflow run generate-chain-set-upgrade-timestamp-calldata.yaml --ref <branch> \
