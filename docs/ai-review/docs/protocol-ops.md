@@ -75,10 +75,8 @@ from calldata:
   `L2DefaultDelegateCalldataComposer`. The one exception is the
   verifier already in force where the upgrade departs from (the departing release's, or the one the
   CTM's chains run for the bootstrap), which a release carries over without redeploying and an
-  earlier build may have produced. `ZiskVerifier`'s snarkJS Plonk backend is outside the
-  repository's build, so the code at its `PLONK_VERIFIER()` must hash to a runtime pinned in
-  `tools/verifier-gen/data/ZiSK_plonk_backend.toml` (`external_backends.rs`); no code, no applicable
-  pin or another hash fails the run. L2 members are ZKsync OS bytecode infos held against the
+  earlier build may have produced. The verifier walk checks `ZiskVerifier.SNARK_VERIFIER()` against
+  the reviewed `PilfflonkVerifier`. L2 members are ZKsync OS bytecode infos held against the
   reviewed hashes' `(blake2s, length, keccak256)`: each L2 table row the contract of its
   `L2EcosystemContract` slot, the shell `SystemContractProxy`, a plan's delegate `L2DefaultUpgrade`,
   each extra bytecode some reviewed contract.

@@ -981,6 +981,8 @@ contract DefaultCTMUpgrade is Script, DeployCTMScript {
     }
 
     function saveOutput(string memory outputPath) internal virtual override {
+        // Repeated prepares in one Forge process share serialization objects.
+        vm.serializeJson("state_transition", "{}");
         // Serialize newly deployed state transition addresses
         vm.serializeAddress(
             "state_transition",
@@ -993,6 +995,10 @@ contract DefaultCTMUpgrade is Script, DeployCTMScript {
             ctmAddresses.stateTransition.proxies.chainTypeManager
         );
         vm.serializeAddress("state_transition", "verifier_addr", ctmAddresses.stateTransition.verifiers.verifier);
+        // CTM address introspection leaves the multi-proof component addresses unset.
+        if (ctmAddresses.multiProof.multiProofVerifier != address(0)) {
+            serializeMultiProofAddresses();
+        }
         vm.serializeAddress("state_transition", "admin_facet_addr", ctmAddresses.stateTransition.facets.adminFacet);
         vm.serializeAddress("state_transition", "mailbox_facet_addr", ctmAddresses.stateTransition.facets.mailboxFacet);
         vm.serializeAddress(

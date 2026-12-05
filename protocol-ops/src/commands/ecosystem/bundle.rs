@@ -496,11 +496,8 @@ fn start_fork(
     fork_url: &str,
     fork_block: Option<u64>,
 ) -> anyhow::Result<alloy::node_bindings::AnvilInstance> {
-    let mut anvil = alloy::node_bindings::Anvil::new()
+    let mut anvil = crate::common::anvil::simulation_fork(fork_url)
         .port(port)
-        .fork(fork_url)
-        .arg("--auto-impersonate")
-        .arg("--disable-block-gas-limit")
         .arg("--gas-price")
         .arg(ANVIL_GAS_PRICE_WEI.to_string())
         .timeout(ANVIL_STARTUP_TIMEOUT_MS);

@@ -105,6 +105,13 @@ interface IAdminFunctions {
         uint8 pubdataContent;
         bool shouldSetDaValidatorPair;
         bool shouldSetPubdataContent;
+        /// @dev Keep ZiSK enabled when the upgrade takes the chain into v34. By default that upgrade
+        /// disables it, so a chain on a multi-proof verifier opts in to the ZiSK proof explicitly.
+        bool enableZisk;
+        /// @dev Enable L1 transaction filtering after the cut; ZKsync OS chains only, and only for an
+        /// upgrade that lands on a version with the setter. See
+        /// {protocol-docs/chain-config.md#l1-transaction-filtering}.
+        bool enableL1TxFiltering;
     }
 
     function upgradeChainFromCTM(ChainUpgradeParams calldata params) external;

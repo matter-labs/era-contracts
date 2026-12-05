@@ -236,6 +236,7 @@ export const EXECUTE_ENCODING_VERSION = 2;
 // From Config.sol.
 export const EMPTY_STRING_KECCAK = utils.keccak256("0x");
 export const GENESIS_BATCH_COMMITMENT = utils.hexZeroPad("0x01", 32);
+export const TESTNET_COMMIT_TIMESTAMP_NOT_OLDER = 30 * 24 * 60 * 60;
 export const ZKSYNC_OS_MOCK_VERIFICATION_TYPE = 3;
 export const ZKSYNC_OS_MOCK_PROOF_MAGIC = 13;
 export const PUBLIC_INPUT_SHIFT = 32;

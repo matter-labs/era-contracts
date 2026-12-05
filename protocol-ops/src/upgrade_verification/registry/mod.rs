@@ -30,8 +30,7 @@
 //!      `DiamondInit`, genesis upgrade and verifier tree, each L2 bytecode the release's table or
 //!      a plan names, each engine (a proxy upgrade transition's included) and composer, each
 //!      row's `implNew`. Was each member the package newly installs BUILT from argument values
-//!      the review holds — the values that comparison masks? ([`member_construction`]) The ZiSK Plonk backend, which no reviewed build
-//!      describes, is held to its pin ([`external_backends`]).
+//!      the review holds — the values that comparison masks? ([`member_construction`])
 //!   3. Does every proxy inventory belong to the domain its leg applies, upgrade something, and
 //!      hold only real edges, each naming the proxy of its slot, discovered on chain from the
 //!      REVIEWED Bridgehub or a CTM registered on it? ([`rows`], [`ecosystem_binding`])
@@ -79,7 +78,6 @@ pub(crate) mod bootstrap;
 pub(crate) mod construction;
 mod declared_calls;
 pub(crate) mod ecosystem_binding;
-pub(crate) mod external_backends;
 pub(crate) mod genesis;
 #[cfg(test)]
 mod keyed_l1;
@@ -98,7 +96,6 @@ pub(crate) mod upgrade;
 pub(crate) mod views;
 
 use construction::ReviewedBuild;
-use external_backends::ZiskBackendPins;
 use genesis::{ExpectedForceDeployments, ReviewedGenesis};
 use member_construction::ReviewedEnv;
 use package::RegistryPackage;
@@ -119,8 +116,7 @@ use views::CommittedUpgradeView;
 /// token asset id an installed release's force deployments are held against ([`genesis`]); a
 /// replacement, or an upgrade without a transition leg, installs no release and does not need the
 /// token. The env's permanent values are also what the members' constructor arguments are held
-/// against where they come from the env ([`member_construction`]), and it selects the ZiSK
-/// backend pins that apply ([`external_backends`]). `expected_bridgehub` replaces the env's
+/// against where they come from the env ([`member_construction`]). `expected_bridgehub` replaces the env's
 /// `bridgehub_proxy_addr` as the reviewed Bridgehub; a run naming neither is refused. `contract_hashes`
 /// replaces the committed `AllContractsHashes.json` the build is held against (see the
 /// `--contract-hashes` help).
@@ -146,7 +142,7 @@ pub(crate) async fn verify(
             hashes_path.display()
         ));
     }
-    let build = ReviewedBuild::load(identity).with_zisk_backends(ZiskBackendPins::load(env));
+    let build = ReviewedBuild::load(identity);
     let genesis_root = genesis::reviewed_genesis_root();
     let genesis_image = genesis::reviewed_genesis_image();
     let env_config = env.map(EnvConfig::load).transpose()?;

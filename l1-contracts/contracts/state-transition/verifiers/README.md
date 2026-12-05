@@ -5,8 +5,8 @@ Airbender + ZiSK (type 5) proofs according to the chain's switch. See
 [proof-mode discovery and switch semantics](../../../../protocol-docs/multi-proof-verification.md). `ZiskVerifier`
 is its range verifier: it pins three values, RECONSTRUCTS the 576-byte ZiSK
 public values on-chain from those pins and the batch public inputs (the
-self-contained seed-0 chain), and delegates the Plonk check to a standalone
-snarkJS-generated verifier referenced through `IZiskSnarkPlonkVerifier`. The
+self-contained seed-0 chain), and delegates the SNARK check to ZiSK's own
+pilfflonk verifier, `PilfflonkVerifier`, through `IZiskSnarkVerifier`. The
 public values are not carried in the proof, so there is nothing redundant to
 cross-check and the cross-proof binding is inherent.
 
@@ -38,76 +38,43 @@ and regenerate the contract.
 `verificationKeyHash()` is `keccak256` over the three pins in that order, so
 a rotation of any pin rotates the hash.
 
-The current `rootCVadcopFinal` and the committed Plonk verification key match
-ZiSK [v1.3.0-alpha](https://github.com/0xPolygonHermez/zisk/releases/tag/v1.3.0-alpha)
-(`zisk-contracts/` at the tag). The program VK pins are the 1.3.0-alpha
-`cargo-zisk setup` values of the zksync-os-zisk guests, derived in
-[rotation runs 35695453171](https://github.com/matter-labs/zksync-os-zisk/actions/runs/35695453171) (aggregator) and [35702731860](https://github.com/matter-labs/zksync-os-zisk/actions/runs/35702731860) (inner, after the guest moved its state commitment to the blake2sf precompile).
-The real-proof fixtures use the same 1.3.0-alpha setup and program VKs, from
-[GPU run 36396740141](https://github.com/matter-labs/zksync-os-zisk/actions/runs/36396740141).
-The run reproduces both guest ELFs, compares all four proved batch commitments
-with native execution, and checks the aggregated binding digest before the
-fixtures are verified against the real Plonk backend in Foundry.
+The current pins and real-proof fixtures use the `zksync-os-zisk` 0.0.11
+release pins with ZiSK
+[v1.4.0-alpha](https://github.com/0xPolygonHermez/zisk/releases/tag/v1.4.0-alpha).
+[Fixture-session run 45818119218](https://github.com/matter-labs/zksync-os-zisk/actions/runs/45818119218)
+reproduced the guest ELFs, proved four deterministic batches, and checked their
+commitments against native execution. The combined verification-key hash is
+`0xdb14dd4e90244a5924f1cb2c59149dfcf945939f10440c85880b73dcf0473c36`.
+The aggregated binding digest is
+`0xb1449f75ebc58ce20243dd3774c8f1a617b4e06df533c7e74c2e8cedc7bfb0b0`.
 
-## Preparing the backend
+## The SNARK verifier
 
-Deployment requires a standalone backend implementing `IZiskSnarkPlonkVerifier`.
-If one is already deployed for the selected verification key, use its address as
-`zisk_plonk_verifier_addr`. Reuse that backend across guest VK updates: the
-inner/aggregator program VKs and vadcop-final root are pinned in our
-`ZiskVerifier` wrapper. A new backend is needed only when its final PLONK
-circuit/setup verification key changes. Multiple wrappers on the same L1 can
-use the same backend.
+`PilfflonkVerifier.sol` is ZiSK's generated verifier for the release's
+Poseidon1 pilfflonk verification key (digest
+`0xe8f7e04ba2ff5bedda661368eb890d4b70fa8c139cac772ef42cb30cac2f454b`). It is
+upstream's `zisk-contracts/poseidon1/PilfflonkVerifier.sol` at ZiSK
+v1.4.0-alpha (commit `64a1f1664184e76053686745d50c6b9aaa51b034`), copied
+unmodified (sha256
+`13a14c51355acc520ace141112bb6b97b42f8e6db6490a2f85173bfdce85646a`). Upstream
+licenses it MIT OR Apache-2.0. The file carries only the SPDX line and our root
+`LICENSE-MIT` is Matter Labs' own, so ZiSK's MIT notice ships next to it as
+`PilfflonkVerifier.LICENSE-MIT`; refresh both from the same upstream commit on a
+rotation. Keep it byte-identical to upstream, so a review
+of a key rotation is a diff of two upstream files, and so lint and formatting
+skip it.
 
-Backend preparation and optional deployment live in
-[zk-deployer](https://github.com/matter-labs/zksync-os-integration-tests/blob/d1be31737c3d68346cf36495ec0991cefd5233e3/bin/zk-deployer/README.md).
-It reads this checkout's `tools/verifier-gen/data/ZiSK_plonk_verification_key.json`,
-fetches the pinned upstream dependencies, and builds outside Git checkouts.
-The upstream source and notices are preserved; generated outputs retain their
-upstream license and stay out of published packages.
+`verifyProof(bytes32[69], uint256[1])` takes the 2,208-byte proof as 69
+big-endian words and the circuit's single public signal. It compiles to
+9,767 bytes of runtime code.
 
-To prepare, deploy, or test directly from a zk-deployer checkout:
+The SNARK verifier changes only with the release's pilfflonk key. Guest program
+changes rotate the three pins of `ZiskVerifier` and leave the SNARK verifier as
+it is, so one deployed `PilfflonkVerifier` serves every `ZiskVerifier` of the
+same ZiSK release.
 
-```bash
-node bin/zk-deployer/tools/zisk-backend/zisk-backend.js deploy /path/to/era-contracts -- \
-  --rpc-url "$RPC_URL" --account deployer --broadcast
-```
-
-The helper prints `zisk_plonk_verifier_addr` for the deployment config. Its
-`prepare` command only builds and prints the external artifact path.
-
-### Pinning the backend for review
-
-No build in this repository describes the backend, so `protocol-ops ecosystem
-verify-package` holds the code at `ZiskVerifier.PLONK_VERIFIER()` to the
-runtime pinned in `tools/verifier-gen/data/ZiSK_plonk_backend.toml`, next to the
-verification key it renders. The pin is the keccak256 of the backend's
-deployed runtime under the recipe the file records (template, compiler and
-builder). The backend has no constructor and no immutables, so that runtime is
-a pure function of the key and the recipe: one pin serves every L1, and the
-backend's address is not pinned. An entry may restrict itself to some upgrade
-envs with `envs = [...]`; without it, it applies to every env.
-
-To recompute the pin, extract the helper at the commit the file names and run
-`prepare` against this checkout under the pinned upstream Foundry
-(`.github/foundry-versions.env`; the helper refuses another). The cache must
-sit outside any Git checkout, and `npm ci` needs network access:
-
-```bash
-mkdir -p /tmp/zk-deployer && git -C /path/to/zksync-os-integration-tests archive \
-  d1be31737c3d68346cf36495ec0991cefd5233e3 bin/zk-deployer/tools/zisk-backend | tar -x -C /tmp/zk-deployer
-ARTIFACT=$(ZISK_BACKEND_CACHE=/tmp/zisk-backend-cache \
-  node /tmp/zk-deployer/bin/zk-deployer/tools/zisk-backend/zisk-backend.js prepare /path/to/era-contracts)
-jq -r '.deployedBytecode.object' "$ARTIFACT" | cast keccak   # runtime_keccak256
-jq '.deployedBytecode.immutableReferences // {}' "$ARTIFACT" # must be {}
-shasum -a 256 tools/verifier-gen/data/ZiSK_plonk_verification_key.json
-```
-
-`immutableReferences` must be empty: a backend with immutables would need its
-slots masked, which the pin does not do. After a SNARK circuit or setup change,
-re-pin in the same change as the verification key; the
-`the_committed_pin_matches_the_committed_verification_key` protocol-ops test
-fails until the file's `verification_key_sha256` matches the key again.
+The package verifier follows `ZiskVerifier.SNARK_VERIFIER()` to the vendored
+`PilfflonkVerifier` and checks its code against the reviewed build.
 
 ## Generating the range verifier
 
@@ -119,23 +86,25 @@ cargo run -- --variant zisk \
   --zisk_output_path ../../l1-contracts/contracts/state-transition/verifiers/ZiskVerifier.sol
 ```
 
-This command only generates `ZiskVerifier`; backend preparation is independent.
+This command only generates `ZiskVerifier`.
 
 ## Deploying and wiring
 
-Set `zisk_plonk_verifier_addr` in `config-deploy-ctm.toml`. With
-`multi_proof_verifier = true`, `DeployCTM` wires that backend into `ZiskVerifier`
-and `MultiProofVerifier`. Deployment rejects an address without code; the
-operator must select the backend for the intended verification key.
+Fresh CTM deployments and CTM upgrades that deploy a new verifier tree use
+`PilfflonkVerifier` as the default backend for `ZiskVerifier` and wire
+`ZiskVerifier` into `MultiProofVerifier`. The output records the ZiSK
+addresses as `zisk_snark_verifier_addr` and `zisk_verifier_addr`. When an
+upgrade reuses the existing tree, introspection supplies its top-level address
+as `verifier_addr`.
 
-After a SNARK circuit change, update the committed Plonk verification key,
-prepare/deploy the new backend, and redeploy `ZiskVerifier` with its address.
+An operator may instead supply a range verifier of their own through
+`zisk_range_verifier_addr`. Deployment rejects an address without code, and it
+then deploys neither `PilfflonkVerifier` nor `ZiskVerifier`.
 
 ## The Airbender side
 
-The same `multi_proof_verifier = true` deploy also deploys `ZKsyncOSVerifier`
-and wires it as the Airbender inner verifier of `MultiProofVerifier`. That
-verifier holds the PLONK
+The same deploy also deploys `ZKsyncOSVerifier` and wires it as the Airbender
+inner verifier of `MultiProofVerifier`. That verifier holds the PLONK
 sub-verifier, and both multi-proof wrappers expose `PLONK_VERIFIER()` through
 it, so the deployment and upgrade tooling reads a single sub-verifier.
 
@@ -149,31 +118,14 @@ zero.
 ## Tests
 
 `ZiskVerifierRealProofTest` drives a real aggregated cargo-zisk proof through
-`ZiskVerifier.verify`, so it exercises the on-chain reconstruction and the
-real pairing together. Run the full Foundry suite with a locally prepared
-backend from a zk-deployer checkout:
-
-```bash
-node bin/zk-deployer/tools/zisk-backend/zisk-backend.js test /path/to/era-contracts
-```
-
-Additional test flags may follow `--`, for example
-`-- --match-contract ZiskVerifierRealProofTest`. The helper sets
-`ZISK_PLONK_BYTECODE` from the prepared artifact and requires the real-proof
-suite's prerequisite.
-
-This repository's CI does not depend on zk-deployer, so its `yarn test:foundry`
-run skips the real-proof suite. The suite runs in zk-deployer's CI against a
-pinned era-contracts revision.
-
-Ordinary `yarn test:foundry` runs skip the real-proof suite when
-`ZISK_PLONK_BYTECODE` is unset. Invalid supplied bytecode fails setup.
-`ZISK_REQUIRE_REAL_PROOFS=true` also makes absent bytecode fail setup.
+`ZiskVerifier.verify` over the vendored `PilfflonkVerifier`, so it exercises the
+on-chain reconstruction and the real pairing together. It also checks a real
+per-batch proof against its own signal, and that a tampered proof, public value
+or range is rejected. It runs in every `yarn test:foundry`.
 
 `MultiProofRangeVectorTest` pins the same aggregation vector against a
 signal stand-in, which lets it assert the exact reconstructed signal and
-reject near-misses. The remaining multi-proof tests use mocks and run
-unconditionally.
+reject near-misses. The remaining multi-proof tests use mocks.
 
 These suites live in `test/foundry/l1/unit/concrete/Verifier/`, the path the
 `test:foundry` script runs.

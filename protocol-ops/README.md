@@ -249,11 +249,8 @@ A release may carry over the verifier already in force where it departs from —
 release's, or for the bootstrap the one the CTM's chains at the departing version run — even when
 an earlier build produced it: the prepare pins the live verifier unless the version deploys one, and
 an unchanged verifier is not something the upgrade changes. Every other member must be this
-build's. `ZiskVerifier`'s snarkJS Plonk backend is built outside this repository, so no reviewed
-build describes it: the code at its `PLONK_VERIFIER()` must hash to a runtime pinned in
-`tools/verifier-gen/data/ZiSK_plonk_backend.toml` (next to the verification key it renders; how to
-recompute it is in `l1-contracts/contracts/state-transition/verifiers/README.md`), and no code, no
-applicable pin or another hash fails the run. An L2 member is a ZKsync OS bytecode info, held against
+build's. The verifier walk checks the vendored `PilfflonkVerifier` at the address returned by
+`ZiskVerifier.SNARK_VERIFIER()`. An L2 member is a ZKsync OS bytecode info, held against
 the reviewed hashes' `(blake2s, length, keccak256)`: each row of a release's L2 table must be the
 bytecode of the contract its `L2EcosystemContract` slot names (`EmptyContract` for the removed
 GWAssetTracker), its system-proxy shell `SystemContractProxy`'s, a plan's delegate

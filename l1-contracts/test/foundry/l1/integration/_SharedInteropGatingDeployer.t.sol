@@ -22,21 +22,17 @@ import {NEW_PRIORITY_REQUEST_SIGNATURE} from "test/foundry/TestConstants.sol";
 abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L2TxMocker {
     using LogFinder for Vm.Log[];
 
-    /// @dev `zisk_plonk_verifier_addr` of the multi-proof config. The tests only submit testnet proofs, which
-    /// never reach the ZiSK Plonk verifier, so any code there serves.
-    address internal constant ZISK_PLONK_VERIFIER = address(0xFe11);
-
     string internal constant MULTI_PROOF_CTM_CONFIG_PATH =
         "/test/foundry/l1/integration/deploy-scripts/script-config/config-deploy-ctm-multi-proof.toml";
 
     L1MessageRoot internal messageRoot;
 
     function _deployInteropGatingEcosystem() internal {
-        vm.etch(ZISK_PLONK_VERIFIER, hex"fe");
         _deployL1Contracts(MULTI_PROOF_CTM_CONFIG_PATH);
         _deployTokens();
         _registerNewTokens(tokens);
 
+        enableZiskForTestChains = true;
         _deployEra();
         _deployZKChain(ETH_TOKEN_ADDRESS);
 
