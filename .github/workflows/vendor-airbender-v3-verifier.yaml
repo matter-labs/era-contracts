@@ -1,0 +1,346 @@
+name: Vendor Airbender v3 verifier
+
+# Copies the Airbender v3 L1 verifier (GkrWhirVerifier) and its real-proof fixture from a zksync-airbender tag into
+# l1-contracts/contracts-vendored/airbender-v3, re-pins it, regenerates what depends on it, runs the verifier checks
+# and opens a PR into the branch it was dispatched on ("Use workflow from"). The verification-key updates in
+# matter-labs/zksync-os-scripts (update-vk.yaml, update-zisk-vk.yaml) follow the same shape.
+#
+# Trust model:
+#   - Only the humans listed in the AIRBENDER_VERIFIER_VENDORS repository variable may dispatch it (agents and apps
+#     can hold write access too), and the job that pushes waits for a reviewer of the `airbender-verifier-vendoring`
+#     environment. Forks cannot dispatch workflows in this repository.
+#   - `vendor` builds and deploys the upstream code with a read-only token and no secrets. Its only output is a patch.
+#   - `open-pr` runs neither repository nor upstream code. It applies the patch, refuses any path outside the vendoring
+#     paths, and only then mints the App token that commits through the API (GitHub-signed) and opens the PR. A PR
+#     opened with the App token, unlike one opened with GITHUB_TOKEN, runs the PR's workflows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      airbender_tag:
+        description: "matter-labs/zksync-airbender tag to vendor the verifier from, e.g. v0.7.0"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: vendor-airbender-v3-verifier-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPOSITORY: matter-labs/zksync-airbender
+  # Everything a vendoring run may change. `open-pr` refuses a patch that touches anything else.
+  VENDORED_PATHS: >-
+    l1-contracts/contracts-vendored/airbender-v3/
+    l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/
+    l1-contracts/test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol
+    l1-contracts/contracts/state-transition/verifiers/README.md
+    tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml
+    AllContractsHashes.json
+    l1-contracts/zkstack-out/
+    l1-contracts/selectors
+    l1-contracts/test/anvil-interop/chain-states/
+    l1-contracts/scripts/registry-manifests/
+
+jobs:
+  gate:
+    name: Check the dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      upstream_commit: ${{ steps.resolve.outputs.commit }}
+      branch: ${{ steps.check.outputs.branch }}
+    steps:
+      - name: Check who dispatched it, on which branch, and the tag
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          IS_FORK: ${{ github.event.repository.fork }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ALLOWED: ${{ vars.AIRBENDER_VERIFIER_VENDORS }}
+          REF: ${{ github.ref }}
+          TAG: ${{ inputs.airbender_tag }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$EVENT" = workflow_dispatch ] || fail "this workflow runs only on workflow_dispatch"
+          [ "$IS_FORK" = false ] || fail "this workflow runs only in the upstream repository"
+          # Comma- or space-separated GitHub logins. Unset means nobody: the workflow fails closed.
+          [ -n "${ALLOWED// /}" ] || fail "the AIRBENDER_VERIFIER_VENDORS repository variable is unset"
+          # A re-run is dispatched again by whoever re-runs it, so both actors must be allowed.
+          for login in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            case "$login" in *'[bot]') fail "${login} is an app; only the people in AIRBENDER_VERIFIER_VENDORS may vendor the verifier" ;; esac
+            tr ', ' '\n\n' <<< "$ALLOWED" | grep -ixF -- "$login" > /dev/null ||
+              fail "${login} is not in AIRBENDER_VERIFIER_VENDORS"
+          done
+          [[ "$REF" =~ ^refs/heads/(main|draft/[A-Za-z0-9._/-]+|release/[A-Za-z0-9._/-]+)$ ]] ||
+            fail "dispatch it from main, a draft/* or a release/* branch, not ${REF}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+            fail "'${TAG}' is not a release tag such as v0.7.0 or v0.7.0-rc.1"
+          echo "branch=ci/vendor-airbender-v3-verifier/${TAG}" >> "$GITHUB_OUTPUT"
+
+      # Tags can move, so every later step works from the commit the tag names now, and the pin records both.
+      - name: Resolve the tag to a commit
+        id: resolve
+        env:
+          TAG: ${{ inputs.airbender_tag }}
+        run: |
+          set -euo pipefail
+          refs="$(git ls-remote --tags "https://github.com/${UPSTREAM_REPOSITORY}.git")"
+          # An annotated tag's peeled entry (^{}) names its commit; a lightweight tag has only the plain entry.
+          commit="$(awk -v ref="refs/tags/${TAG}^{}" '$2 == ref { print $1 }' <<< "$refs")"
+          [ -n "$commit" ] || commit="$(awk -v ref="refs/tags/${TAG}" '$2 == ref { print $1 }' <<< "$refs")"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::${UPSTREAM_REPOSITORY} has no tag ${TAG}"; exit 1; }
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "${UPSTREAM_REPOSITORY}@${TAG} is \`${commit}\`." >> "$GITHUB_STEP_SUMMARY"
+
+  vendor:
+    name: Vendor ${{ inputs.airbender_tag }} and check it
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.copy.outputs.changed }}
+    env:
+      TAG: ${{ inputs.airbender_tag }}
+      UPSTREAM_COMMIT: ${{ needs.gate.outputs.upstream_commit }}
+    steps:
+      - name: Checkout era-contracts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      # Only the three upstream files are checked out, and nothing from them is executed outside the EVM.
+      - name: Checkout zksync-airbender at the tag's commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.UPSTREAM_REPOSITORY }}
+          ref: ${{ needs.gate.outputs.upstream_commit }}
+          path: .airbender-upstream
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol
+            verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex
+            verifier_evm/debug_data/ethproofs_soundcalc/verified_mark.hex
+
+      - name: Copy the verifier and its fixture
+        id: copy
+        run: |
+          set -euo pipefail
+          echo ".airbender-upstream/" >> .git/info/exclude
+          old_sha256="$(sed -n 's/^source_sha256 = "\(.*\)"$/\1/p' tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml)"
+          echo "old_sha256=${old_sha256}" >> "$GITHUB_OUTPUT"
+          result="$(bash l1-contracts/scripts/vendor-airbender-v3-verifier.sh .airbender-upstream \
+            "${UPSTREAM_REPOSITORY}@${TAG} (${UPSTREAM_COMMIT})")"
+          if [ "$result" = changed ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "${GITHUB_REF_NAME} already vendors the verifier and fixture of ${UPSTREAM_REPOSITORY}@${TAG}; no PR to open." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Toolchain (both pinned Foundry builds), dependencies, `forge build` and `yarn build:airbender-v3-verifier`:
+      # the same recipe as the chain-state writer and its pre-merge check.
+      - name: Build
+        if: steps.copy.outputs.changed == 'true'
+        uses: ./.github/actions/build-anvil-interop-artifacts
+
+      - name: Re-pin the verifier
+        id: pin
+        if: steps.copy.outputs.changed == 'true'
+        working-directory: l1-contracts
+        run: |
+          set -euo pipefail
+          bash scripts/pin-airbender-v3-verifier.sh "$AIRBENDER_V3_VERIFIER_ANVIL" | tee "$RUNNER_TEMP/pin.txt"
+          cat "$RUNNER_TEMP/pin.txt" >> "$GITHUB_OUTPUT"
+
+      # No --ffi: the vendored code runs inside these tests and must not reach the runner's shell.
+      - name: Check the verifier against its fixture and its pins
+        if: steps.copy.outputs.changed == 'true'
+        working-directory: l1-contracts
+        run: |
+          forge test --threads 1 --gas-limit 20000000000 \
+            --match-path test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol
+
+      - name: Check the deployment under Glamsterdam's limits
+        if: steps.copy.outputs.changed == 'true'
+        working-directory: l1-contracts
+        run: bash scripts/check-airbender-v3-verifier-deployment.sh "$AIRBENDER_V3_VERIFIER_ANVIL"
+
+      # The canonical regeneration (build, zkstack-out, chain states, registry manifest, selectors), then the
+      # contract hashes, which CI on Linux is the oracle for, formatted as update-hashes-on-demand formats them.
+      - name: Regenerate the artifacts that depend on the verifier
+        if: steps.copy.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          yarn l1 regen
+          yarn calculate-hashes:fix
+          npx prettier --write "l1-contracts/zkstack-out/**/*.json" "AllContractsHashes.json"
+
+      - name: Cleanup Anvil
+        if: always() && steps.copy.outputs.changed == 'true'
+        working-directory: l1-contracts/test/anvil-interop
+        run: bash cleanup.sh
+
+      - name: Record what upstream the PR vendors
+        if: steps.copy.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_SHA256: ${{ steps.copy.outputs.old_sha256 }}
+          RUNTIME_KECCAK256: ${{ steps.pin.outputs.runtime_keccak256 }}
+          RUNTIME_LENGTH: ${{ steps.pin.outputs.runtime_length }}
+          CREATION_CODE_KECCAK256: ${{ steps.pin.outputs.creation_code_keccak256 }}
+          GAS_USED: ${{ steps.pin.outputs.gas_used }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          default_branch="$(gh api "repos/${UPSTREAM_REPOSITORY}" --jq .default_branch)"
+          # `behind` or `identical`: the tagged commit is in the default branch's history.
+          status="$(gh api "repos/${UPSTREAM_REPOSITORY}/compare/${default_branch}...${UPSTREAM_COMMIT}" --jq .status)"
+          case "$status" in
+            behind|identical) on_default="yes" ;;
+            *) on_default="**no** (\`${status}\` against \`${default_branch}\`): the tag names a commit outside the reviewed history" ;;
+          esac
+          new_sha256="$(sha256sum l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol | cut -d' ' -f1)"
+          {
+            echo "Vendors the Airbender v3 L1 verifier and its real-proof fixture from [\`${UPSTREAM_REPOSITORY}@${TAG}\`](https://github.com/${UPSTREAM_REPOSITORY}/tree/${UPSTREAM_COMMIT}/verifier_evm) unmodified, re-pins it and regenerates what depends on it."
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Upstream commit | \`${UPSTREAM_COMMIT}\` |"
+            echo "| In \`${default_branch}\` | ${on_default} |"
+            echo "| Source sha256 | \`${OLD_SHA256}\` → \`${new_sha256}\` |"
+            echo "| Runtime keccak256 | \`${RUNTIME_KECCAK256}\` (${RUNTIME_LENGTH} bytes) |"
+            echo "| Creation code keccak256 | \`${CREATION_CODE_KECCAK256}\` |"
+            echo "| Deployment gas (200M block) | ${GAS_USED} |"
+            echo
+            echo "Before opening this PR the [vendoring run](${RUN_URL}) passed \`ZKsyncOSAirbenderV3VerifierTest\` (the fixture proof verifies, tampered proofs are rejected, the build matches the new pins) and \`check-airbender-v3-verifier-deployment.sh\` (fails under a 60M block gas limit, deploys under 200M)."
+            echo
+            echo "Review: diff the vendored file against upstream at the commit above, check the fixture statement in \`ZKsyncOSAirbenderV3VerifierTest\`, and confirm the accepted chain hashes in \`ZKsyncOSAirbenderV3Verifier\` still match the ZKsync OS program; this run does not change them. Chain states, hashes, selectors and zkstack-out are regenerated, and this PR's CI checks them."
+          } > "$RUNNER_TEMP/pr-body.md"
+          cat "$RUNNER_TEMP/pr-body.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect the change as a patch
+        if: steps.copy.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          read -r -a paths <<< "$VENDORED_PATHS"
+          git add -A -- "${paths[@]}"
+          git --no-pager diff --cached --stat
+          # Anything else the build touched stays out of the PR; list it so a reviewer of the run can see it.
+          others="$(git status --porcelain --untracked-files=all | grep -v '^[AMDR] ' || true)"
+          [ -z "$others" ] || { echo "::warning::left out of the PR:"; echo "$others"; }
+          git diff --cached --binary > "$RUNNER_TEMP/vendor.patch"
+          cp "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/vendor.md"
+
+      - name: Upload the patch
+        if: steps.copy.outputs.changed == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: airbender-v3-verifier-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/vendor.patch
+            ${{ runner.temp }}/vendor.md
+          if-no-files-found: error
+          retention-days: 7
+
+  open-pr:
+    name: Open the PR
+    needs: [gate, vendor]
+    if: needs.vendor.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Required reviewers on this environment hold the push until a person approves the run.
+    environment: airbender-verifier-vendoring
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.airbender_tag }}
+      BRANCH: ${{ needs.gate.outputs.branch }}
+      TITLE: "chore(verifiers): vendor the Airbender v3 verifier from zksync-airbender ${{ inputs.airbender_tag }}"
+    steps:
+      - name: Checkout era-contracts at the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the patch
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: airbender-v3-verifier-${{ github.run_id }}
+          path: ${{ runner.temp }}/vendor
+
+      - name: Apply the patch within the vendoring paths
+        run: |
+          set -euo pipefail
+          git apply --index --binary "$RUNNER_TEMP/vendor/vendor.patch"
+          read -r -a allowed <<< "$VENDORED_PATHS"
+          outside=()
+          while IFS= read -r -d '' path; do
+            ok=false
+            for prefix in "${allowed[@]}"; do
+              if [[ "$prefix" == */ && "$path" == "$prefix"* ]] || [[ "$path" == "$prefix" ]]; then
+                ok=true
+                break
+              fi
+            done
+            "$ok" || outside+=("$path")
+          done < <(git diff --cached --name-only --no-renames -z)
+          if [ "${#outside[@]}" -ne 0 ]; then
+            echo "::error::the patch touches paths outside VENDORED_PATHS: ${outside[*]}"
+            exit 1
+          fi
+          git --no-pager diff --cached --stat
+
+      # Minted only now: no write-capable credential exists while repository or upstream code runs. Scoped to this
+      # repository, valid for an hour, revoked at job end.
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
+          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Create the PR branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${BRANCH}" --silent 2>/dev/null; then
+            echo "::error::${BRANCH} exists: close its PR and delete the branch to vendor ${TAG} again"
+            exit 1
+          fi
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/heads/${BRANCH}" -f sha="${GITHUB_SHA}" --silent
+
+      # Through the API, so GitHub signs the commit and the required-signatures rule accepts it.
+      - name: Commit the vendored verifier (signed by GitHub)
+        uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
+        with:
+          commit_message: ${{ env.TITLE }}
+          repo: ${{ github.repository }}
+          branch: ${{ env.BRANCH }}
+          file_pattern: ${{ env.VENDORED_PATHS }}
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+      - name: Open the PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" \
+            --title "$TITLE" --body-file "$RUNNER_TEMP/vendor/vendor.md")"
+          echo "Opened ${url}" >> "$GITHUB_STEP_SUMMARY"
