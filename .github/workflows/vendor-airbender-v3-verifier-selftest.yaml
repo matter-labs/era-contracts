@@ -1,0 +1,87 @@
+name: Vendor Airbender v3 verifier (self-test)
+
+# Checks the vendoring tooling of vendor-airbender-v3-verifier.yaml against what this branch already vendors, so a
+# change to the scripts, the verifier build or the pins cannot break the next vendoring run unnoticed:
+#   1. vendor-airbender-v3-verifier.sh, fed the vendored files as if they were upstream's, must change nothing.
+#   2. pin-airbender-v3-verifier.sh, run on a fresh build, must reproduce the committed pins.
+# It needs neither zksync-airbender nor a tag, and runs with a read-only token and no secrets.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/vendor-airbender-v3-verifier*.yaml
+      - .github/airbender-v3-verifier-forge.env
+      - .github/actions/install-foundry/**
+      - l1-contracts/foundry.toml
+      - l1-contracts/contracts-vendored/airbender-v3/**
+      - l1-contracts/scripts/*airbender-v3-verifier*.sh
+      - l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/**
+      - l1-contracts/test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol
+      - l1-contracts/contracts/state-transition/verifiers/README.md
+      - tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml
+
+permissions: {}
+
+concurrency:
+  group: vendor-airbender-v3-verifier-selftest-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    name: Vendoring reproduces the committed verifier and pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PIN: tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml
+      UPSTREAM_VERIFIER_PATH: verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol
+    steps:
+      - name: Checkout era-contracts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # The layout vendor-airbender-v3-verifier.sh reads from a zksync-airbender checkout, filled from this branch:
+      # the vendored verifier, the fixture calldata, and the fixture statement the test pins.
+      - name: Stand in for upstream with the vendored files
+        run: |
+          set -euo pipefail
+          up="$RUNNER_TEMP/airbender"
+          debug="$up/verifier_evm/debug_data/ethproofs_soundcalc"
+          mkdir -p "$(dirname "$up/$UPSTREAM_VERIFIER_PATH")" "$debug"
+          cp l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol "$up/$UPSTREAM_VERIFIER_PATH"
+          cp l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/ethproofs_single_tx_calldata.hex \
+            "$debug/single_tx_calldata.hex"
+          test="l1-contracts/test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol"
+          constant() { sed -n "s/.*bytes32 internal constant $1 = 0x\([0-9a-fA-F]\{64\}\);.*/\1/p" "$test"; }
+          printf '%s%s' "$(constant FIXTURE_PUBLIC_INPUT)" "$(constant FIXTURE_CHAIN_HASH)" > "$debug/verified_mark.hex"
+          [ "$(wc -c < "$debug/verified_mark.hex")" -eq 128 ] || { echo "::error::cannot read the fixture statement from $test"; exit 1; }
+
+      - name: Vendoring the vendored files changes nothing
+        run: |
+          set -euo pipefail
+          # Pass the pin's own upstream description back, so a byte-identical run leaves the pin file as it is.
+          upstream="$(sed -n 's/^upstream = "\(.*\)"$/\1/p' "$PIN")"
+          result="$(bash l1-contracts/scripts/vendor-airbender-v3-verifier.sh "$RUNNER_TEMP/airbender" \
+            "${upstream% "$UPSTREAM_VERIFIER_PATH"}")"
+          [ "$result" = unchanged ] || { echo "::error::the vendoring script reported '${result}'"; exit 1; }
+          git diff --exit-code
+
+      - name: Install Foundry
+        uses: ./.github/actions/install-foundry
+
+      - name: Build the verifier
+        working-directory: l1-contracts
+        run: bash scripts/build-airbender-v3-verifier.sh
+
+      - name: Re-pinning the build reproduces the committed pins
+        working-directory: l1-contracts
+        run: |
+          set -euo pipefail
+          bash scripts/pin-airbender-v3-verifier.sh "$AIRBENDER_V3_VERIFIER_ANVIL"
+          git diff --exit-code -- "../$PIN" || {
+            echo "::error::the build does not match the pins in $PIN; re-pin in the same change as the source"
+            exit 1
+          }

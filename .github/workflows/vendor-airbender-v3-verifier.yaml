@@ -13,6 +13,8 @@ name: Vendor Airbender v3 verifier
 #   - `open-pr` runs neither repository nor upstream code. It applies the patch, refuses any path outside the vendoring
 #     paths, and only then mints the App token that commits through the API (GitHub-signed) and opens the PR. A PR
 #     opened with the App token, unlike one opened with GITHUB_TOKEN, runs the PR's workflows.
+#
+# vendor-airbender-v3-verifier-selftest.yaml runs the two scripts on every PR that touches them or what they pin.
 
 on:
   workflow_dispatch:
