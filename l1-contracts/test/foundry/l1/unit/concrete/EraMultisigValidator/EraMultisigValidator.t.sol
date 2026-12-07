@@ -167,6 +167,30 @@ contract EraMultisigValidatorTest is Test {
             );
     }
 
+    /// @dev Like `_deployEraMultisig`, but the proxy is placed at `_at`: its creation code runs there, as forge-std's
+    /// `deployCodeTo` does, so the constructor initializes the proxy's own storage.
+    function _deployEraMultisigAt(
+        address _at,
+        address _owner,
+        uint32 _delay,
+        address _validatorTimelock
+    ) internal returns (address) {
+        ProxyAdmin admin = new ProxyAdmin();
+        EraMultisigValidator impl = new EraMultisigValidator(address(dummyBridgehub));
+        bytes memory initData = abi.encodeCall(IEraMultisigValidator.initialize, (_owner, _delay, _validatorTimelock));
+        vm.etch(
+            _at,
+            abi.encodePacked(
+                type(TransparentUpgradeableProxy).creationCode,
+                abi.encode(address(impl), address(admin), initData)
+            )
+        );
+        (bool success, bytes memory runtimeCode) = _at.call("");
+        require(success, "proxy deployment failed");
+        vm.etch(_at, runtimeCode);
+        return _at;
+    }
+
     function _sampleBatchData() internal pure returns (uint256, uint256, bytes memory) {
         return (1, 10, hex"aabbccdd");
     }
@@ -677,6 +701,10 @@ contract EraMultisigValidatorTest is Test {
     // and match the root against OpenZeppelin's `StandardMerkleTree` JS implementation.
     string internal constant EN2FA_TEST_MNEMONIC = "test test test test test test test test test test test junk";
     bytes32 internal constant EN2FA_TEST_ROOT = 0xfef0cf5a93f4da64d140ce2c8a71770564d2b58847e693f4a2e5b3606dc075df;
+    // The validator address and chain the server's approval vector is signed for: the approval digest depends on both.
+    // The address is `makeAddr("en2faTestValidator")`, an account address, so no deployment in these tests can take it.
+    address internal constant EN2FA_TEST_VALIDATOR = 0x424264EE7243df612d20D90D1f93105E151e3cC9;
+    uint256 internal constant EN2FA_TEST_CHAIN_ID = 31337;
 
     function test_keyTree_matchesEn2faServerRoot() public {
         address[] memory keys = new address[](POOL_SIZE);
@@ -720,18 +748,21 @@ contract EraMultisigValidatorTest is Test {
     }
 
     function test_approveHash_acceptsEn2faServerApproval() public {
-        // The approval the server sends for key 1 (m/44'/60'/1'/0/0) to this test's validator: its signature covers the
-        // approval digest for this validator's address and chain, which the server's tests pin too.
-        assertEq(address(eraMultisig), 0x03A6a84cD762D9707A21605b548aaaB891562aAb);
-        assertEq(block.chainid, 31337);
+        // The approval the server sends for key 1 (m/44'/60'/1'/0/0). Its signature covers the approval digest for the
+        // validator address and chain the server's tests pin, so the validator is deployed at that address rather than
+        // wherever `setUp`'s deployment lands, which depends on the test environment.
+        vm.chainId(EN2FA_TEST_CHAIN_ID);
+        eraMultisig = EraMultisigValidator(
+            _deployEraMultisigAt(EN2FA_TEST_VALIDATOR, owner, executionDelay, address(validatorTimelock))
+        );
         address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
         bytes32 hash = keccak256("en-2fa one-time key vector");
         assertEq(
             eraMultisig.approvalDigest(EN2FA_TEST_ROOT, hash),
-            0x18aae3b119c367e6af39cf1dc7383702a2d540cd2611e830f4d5227ed53fb0bb
+            0xa62ae9d396c46b74caf78f2c208d2946d6ba910d80617d5f362392142fc5e2a4
         );
         bytes
-            memory signature = hex"8c0bd96147d3e2d1d021c0586c26f3920dd30f057bd3efc75a6fecb038cbff1a31e692a40203dfa03318fcef1513f4eaa0cdf0aa446b6f8ce84d6d505fa8c24a1c";
+            memory signature = hex"5ac6e4f05a82d8062d71350cc26a934c46cb38ae71b438eb4943be5fa2bb5a0f7e2ccf99a98cb21045686b5f4d8e04a25f25a0358d616801f9422645b470b94e1b";
         _changeMembers(_roots(EN2FA_TEST_ROOT), new bytes32[](0));
 
         vm.expectEmit(true, true, true, true, address(eraMultisig));
