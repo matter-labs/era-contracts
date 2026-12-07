@@ -29,6 +29,11 @@ on:
         required: true
         type: choice
         options: [choose, enable, unchanged]
+      enable_zisk:
+        description: "Keep ZiSK enabled if this upgrade first installs proof-system controls"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,8 +60,11 @@ jobs:
           ACCESS_CONTROL_RESTRICTION: ${{ inputs.access_control_restriction }}
           # No default: the dropdown starts on `choose`, which protocol_ops rejects.
           L1_TX_FILTERING: ${{ inputs.l1_tx_filtering }}
+          ENABLE_ZISK: ${{ inputs.enable_zisk }}
         run: |
           mkdir -p "$WORK_DIR"
+          zisk=()
+          [ "$ENABLE_ZISK" != true ] || zisk=(--enable-zisk)
           bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" \
             chain upgrade \
             --l1-rpc-url                 "$L1_RPC_URL" \
@@ -64,7 +72,8 @@ jobs:
             --chain-id                   "$CHAIN_ID" \
             --access-control-restriction "$ACCESS_CONTROL_RESTRICTION" \
             --l1-tx-filtering            "$L1_TX_FILTERING" \
-            --out /contracts/work/safe
+            --out /contracts/work/safe \
+            "${zisk[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: safe-bundles-chain-upgrade-${{ inputs.chain_id }}-${{ inputs.environment }}
