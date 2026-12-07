@@ -5,11 +5,11 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # the default, v0.34.0-chain-config (`upgrade-prepare-all` + PUVT; only the release's own
 # upgrade directory can use `prepare-all`).
 #
-# A verifier-only upgrade (a new ZKsync OS VK, nothing else) needs no script of its own: a
-# directory with an upgrade.toml of `prepare = "prepare-all"` + `verifier_only = true` and one
-# `<env>.toml` input per environment (see upgrade-envs/v0.33.2-verifier/). The pipeline then runs
-# `upgrade-prepare-all --verifier-only` and its built-in checks, and writes the execution
-# transactions (EXECUTE.md) and the simulator scenario into the run's artifact.
+# A verifier-only upgrade (a new ZKsync OS VK, nothing else; an upgrade.toml of
+# `prepare = "prepare-all"` + `verifier_only = true`, see upgrade-envs/v0.33.2-verifier/) cannot be
+# generated from this branch: its prepare script, ZKsyncOSVerifierOnlyUpgrade.s.sol, is not here.
+# The run fails at `dev upgrade-kind`, before anything is forked. Dispatch it from the branch of the release it
+# belongs to (`main` for v0.33.2-verifier).
 
 # ═════════════════════════════════════════════════════════════════════════════
 # RUNBOOK — from "nothing" to "this chain is upgraded"
@@ -278,7 +278,7 @@ on:
   workflow_dispatch:
     inputs:
       upgrade:
-        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. v0.34.0-chain-config is the release's prepare-all + PUVT flow; a verifier-only upgrade (verifier_only = true) runs the built-in verifier-only prepare and checks; a forge-script upgrade runs its declared script and checks."
+        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. v0.34.0-chain-config is the release's prepare-all + PUVT flow; a verifier-only upgrade (verifier_only = true) is refused on this branch, dispatch it from `main`; a forge-script upgrade runs its declared script and checks."
         required: false
         default: "v0.34.0-chain-config"
         type: string
