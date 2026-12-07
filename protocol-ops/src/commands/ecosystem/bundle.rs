@@ -453,7 +453,8 @@ fn start_fork(
         .port(port)
         .fork(fork_url)
         .arg("--auto-impersonate")
-        .arg("--disable-block-gas-limit")
+        .arg("--gas-limit")
+        .arg(crate::common::anvil::FORK_BLOCK_GAS_LIMIT.to_string())
         .arg("--gas-price")
         .arg(ANVIL_GAS_PRICE_WEI.to_string())
         .timeout(ANVIL_STARTUP_TIMEOUT_MS);
