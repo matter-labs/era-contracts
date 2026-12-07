@@ -26,8 +26,7 @@ import {IEraMultisigValidator} from "./interfaces/IEraMultisigValidator.sol";
 /// @notice A multisig wrapper around `ValidatorTimelock` that requires a threshold of approvals
 /// before batch execution can proceed. Designed for Era chains (not ZKsync OS chains) that want
 /// additional security through 2FA: independent nodes verify the execution and sign off on the
-/// state transition before it can be finalized on L1. Members sign with one-time keys, see
-/// {docs/system/contracts/chain_management/era_multisig_validator.md}.
+/// state transition before it can be finalized on L1. Members sign with one-time keys.
 /// @dev This contract sits between the executor EOA and the `ValidatorTimelock`. Commit and prove
 /// calls are forwarded directly, while execute calls require that enough multisig members have
 /// pre-approved the exact execution parameters via `approveHash`.

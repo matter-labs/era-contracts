@@ -5,8 +5,7 @@ import {IValidatorTimelock} from "./IValidatorTimelock.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Execution multisig whose members sign with one-time keys, see
-/// {docs/system/contracts/chain_management/era_multisig_validator.md}. A member is the Merkle root of its pool of
+/// @notice Execution multisig whose members sign with one-time keys. A member is the Merkle root of its pool of
 /// one-time key addresses.
 interface IEraMultisigValidator is IValidatorTimelock {
     /// @notice Emitted when a member approves a batch execution hash.
