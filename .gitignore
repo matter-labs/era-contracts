@@ -37,20 +37,15 @@ l1-contracts/script-out/*
 # stays tracked.
 l1-contracts/upgrade-envs/**/output/**/*.safe.json
 l1-contracts/upgrade-envs/**/output/**/manifest.json
-# Exception: the curated, machine-independent `sim-inputs/` set (normalized
-# manifest.json minus metadata[] + the Camp-B *.safe.json bundles) IS tracked.
-# It's what `governance-toml-to-simulator --emit-sim-inputs` writes so the sim
-# can be reproduced from git on any machine (see the fix-calldata-bug skill).
-!l1-contracts/upgrade-envs/**/output/**/sim-inputs/manifest.json
-!l1-contracts/upgrade-envs/**/output/**/sim-inputs/*.safe.json
-# Exception: `chain-upgrades/<chainId>/` holds the per-chain cut bundles, which
-# are a deliverable rather than a debug artifact — the ecosystem ceremony
-# registers the cut but moves no chain, so these are what each ChainAdmin
-# actually executes. They carry no machine-specific paths and no timestamp
-# (see that directory's README for why the timestamp step is generated at
-# rollout time instead).
-!l1-contracts/upgrade-envs/**/output/**/chain-upgrades/**/manifest.json
-!l1-contracts/upgrade-envs/**/output/**/chain-upgrades/**/*.safe.json
+# The transactions to execute and the transaction-simulator data are never committed:
+# the generate workflows regenerate them into their runs' artifacts. Ecosystem side:
+# `EXECUTE.md`, `execution.json`, `sim-inputs/` and the `-1-ecosystem` scenario;
+# chain side: `chain-upgrades/<chainId>/` and the `-2-chain-<id>` scenarios.
+l1-contracts/upgrade-envs/**/output/**/EXECUTE.md
+l1-contracts/upgrade-envs/**/output/**/execution.json
+l1-contracts/upgrade-envs/**/output/**/sim-inputs/
+l1-contracts/upgrade-envs/**/output/**/simulator/
+l1-contracts/upgrade-envs/**/output/**/chain-upgrades/
 # Regen / broadcast scratch artifacts (executed.json, anvil.log, raw forge
 # script outputs). Not the canonical governance.toml.
 l1-contracts/upgrade-envs/**/output/**/regen/

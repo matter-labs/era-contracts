@@ -19,7 +19,7 @@ When modifying a workflow:
 Mapping (workflow -> protocol-ops command):
 
   generate-chain-init-calldata                   <-> chain init
-  generate-chain-upgrade-calldata                <-> chain upgrade
+  generate-chain-upgrade-calldata                <-> chain upgrade-bundles
   generate-chain-set-upgrade-timestamp-calldata  <-> chain set-upgrade-timestamp
   generate-chain-add-validator-calldata          <-> chain add-validator
   generate-chain-remove-validator-calldata       <-> chain remove-validator
@@ -30,5 +30,8 @@ Conventions:
 - All workflows share: environment, protocol_ops_tag, l1_rpc_url
 - Artifact names:
   - per-chain workflows: safe-bundles-{operation}-{chain_name}-{environment}
+    (generate-chain-set-upgrade-timestamp-calldata: {chain_id} in place of {chain_name})
+  - generate-chain-upgrade-calldata, which takes several chains:
+    safe-bundles-chain-upgrade-{environment}-{run_id}
   - ecosystem-wide workflows (upgrade-prepare / upgrade-governance):
     safe-bundles-{operation}-{environment}  (no chain_name)

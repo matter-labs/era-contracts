@@ -4,7 +4,9 @@
 > line's `protocol_ops`. On the v34 line the same two steps run the release's upgrade: the
 > generate workflow defaults to `upgrade = v0.34.0-chain-config` (only that directory may use
 > `prepare = "prepare-all"`), outputs land under `upgrade-envs/v0.34.0-chain-config/output/<env>/`,
-> and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the PUVT has no Gateway checks).
+> and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the PUVT has no Gateway checks). The
+> workflow writes the dated `simulator/<date>-<upgrade>-<env>-1-ecosystem.json` scenario in place of
+> `transaction-simulator.json`, for every kind of upgrade.
 
 The v31 ecosystem upgrade is produced and shipped in **two steps**, each runnable
 locally and in CI:
@@ -104,7 +106,7 @@ plus `v0.31.0-interopB/<env>.toml` — and the L1 to fork is read from that env'
 needs no workflow edit: commit the config pair, add its anvil port to
 `ENV_ANVIL_PORTS` in `protocol-ops/src/commands/ecosystem/bundle.rs` if it needs its own fork, and (if PUVT
 should accept it) a variant in `VerifyUpgradeEnv`. Committed today: `stage`,
-`testnet`, `mainnet`, `adi`, `zksync-os-mainnet`. PUVT must pass for both the generate job and the
+`stage3`, `testnet`, `mainnet`, `adi`, `zksync-os-mainnet`. PUVT must pass for both the generate job and the
 independent bundle-handoff verification job.
 
 `adi` is the first standalone ecosystem in this list: single-chain, ZKsync-OS, on L1
