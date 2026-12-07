@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 
 use crate::upgrade_verification::{
     artifacts::{
-        optional_address_in_value as optional_address,
         required_address_in_value as required_address, CtmArtifact, CtmFlavor,
         EcosystemUpgradeArtifact,
     },
@@ -1086,12 +1085,6 @@ fn verify_ctm_base_provenance(
             deployment.file,
         );
     }
-    if let Some(range_verifier) = layout.operator_range_verifier {
-        result.report_warn(&format!(
-            "{scope}: ZiSK range verifier {range_verifier:#x} was supplied by the operator \
-             (no zisk_snark_verifier_addr), so its bytecode is not checked"
-        ));
-    }
     if let Some(error) = layout.error {
         result.report_error(&error);
     }
@@ -1111,9 +1104,6 @@ struct ExpectedDeployment {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ExpectedVerifierLayout {
     deployments: Vec<ExpectedDeployment>,
-    /// The ZiSK range verifier, when the operator supplied it (`zisk_range_verifier_addr`)
-    /// instead of the script deploying one: there is no deployment of it to check.
-    operator_range_verifier: Option<Address>,
     /// A mismatch between two recorded addresses that no deployment check would catch.
     error: Option<String>,
 }
@@ -1123,8 +1113,9 @@ struct ExpectedVerifierLayout {
 /// to the next one, from the addresses under `[ctms.<flavor>.state_transition]`:
 ///
 /// - `airbender_verifier_addr`: the ZKsync OS verifier, over `verifier_plonk_addr`;
-/// - `zisk_verifier_addr`: the ZiSK range verifier, over `zisk_snark_verifier_addr` when the
-///   script deployed both;
+/// - `zisk_verifier_addr`: the ZiSK range verifier, over `zisk_snark_verifier_addr`. Both are
+///   required: only `ctm init` takes an operator's range verifier (`zisk_range_verifier_addr`),
+///   an upgrade always deploys the two;
 /// - off mainnet, `zisk_testnet_verifier_addr`, wrapping the range verifier;
 /// - `multi_proof_verifier_addr`, over the Airbender verifier and the range verifier (the testnet
 ///   wrapper off mainnet);
@@ -1159,19 +1150,13 @@ fn expected_verifier_layout(
     );
 
     let zisk = address("zisk_verifier_addr")?;
-    let zisk_snark = optional_address(
-        ctm,
-        scope,
-        &["state_transition", "zisk_snark_verifier_addr"],
-    )?;
-    if let Some(snark) = zisk_snark {
-        expect(snark, "l1-contracts/PilfflonkVerifier", Vec::new());
-        expect(
-            zisk,
-            "l1-contracts/ZiskVerifier",
-            V34ZiskVerifier::constructorCall::new((snark,)).abi_encode(),
-        );
-    }
+    let zisk_snark = address("zisk_snark_verifier_addr")?;
+    expect(zisk_snark, "l1-contracts/PilfflonkVerifier", Vec::new());
+    expect(
+        zisk,
+        "l1-contracts/ZiskVerifier",
+        V34ZiskVerifier::constructorCall::new((zisk_snark,)).abi_encode(),
+    );
 
     let zisk_range = if is_mainnet {
         zisk
@@ -1207,9 +1192,6 @@ fn expected_verifier_layout(
             constructor_args: V34MultiProofTestnetVerifier::constructorCall::new((multi_proof,))
                 .abi_encode(),
         });
-    }
-    if zisk_snark.is_none() {
-        layout.operator_range_verifier = Some(zisk);
     }
 
     Ok(layout)
@@ -1296,7 +1278,6 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(layout.operator_range_verifier, None);
         assert_eq!(layout.error, None);
     }
 
@@ -1339,11 +1320,12 @@ mod tests {
         assert!(error.contains("multi_proof_verifier_addr"), "{error}");
     }
 
-    // With `zisk_range_verifier_addr` the script deploys neither the SNARK verifier nor the range
-    // verifier, so neither has a deployment to check; the rest is still tied together.
+    // An upgrade always deploys the ZiSK SNARK verifier and the range verifier over it, so an
+    // artifact that names a range verifier without the SNARK verifier is refused: the range
+    // verifier would otherwise go unchecked.
     #[test]
-    fn an_operator_supplied_range_verifier_has_no_deployment_to_check() {
-        let layout = expected_verifier_layout(
+    fn a_range_verifier_without_its_snark_verifier_is_refused() {
+        let error = expected_verifier_layout(
             &ctm(&[
                 ("verifier_plonk_addr", PLONK),
                 ("airbender_verifier_addr", AIRBENDER),
@@ -1355,18 +1337,11 @@ mod tests {
             "ctms.zksync_os",
             false,
         )
-        .unwrap();
-
-        assert_eq!(layout.operator_range_verifier, Some(ZISK));
-        let files: Vec<_> = layout.deployments.iter().map(|d| d.file).collect();
-        assert_eq!(
-            files,
-            vec![
-                "l1-contracts/ZKsyncOSTestnetVerifier",
-                "l1-contracts/ZiskTestnetVerifier",
-                "l1-contracts/MultiProofVerifier",
-                "l1-contracts/MultiProofTestnetVerifier",
-            ]
+        .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("ctms.zksync_os.state_transition.zisk_snark_verifier_addr"),
+            "{error:#}"
         );
     }
 
