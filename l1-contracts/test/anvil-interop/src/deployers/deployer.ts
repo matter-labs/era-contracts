@@ -114,6 +114,9 @@ export class ForgeDeployer {
       projectRoot: this.projectRoot,
       sig,
       args,
+      // The CTM includes the Airbender v3 `GkrWhirVerifier`, whose runtime exceeds EIP-170; the L1 applies
+      // EIP-7954's limit instead.
+      extraForgeArgs: ["--disable-code-size-limit"],
     });
 
     const fullOutputPath = path.join(this.projectRoot, ANVIL_INTEROP_CTM_OUTPUT_RELATIVE);

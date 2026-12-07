@@ -246,6 +246,10 @@ abstract contract DeployCTMUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "PilfflonkVerifier")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
+            return abi.encode(ctmAddresses.multiProof.gkrWhirVerifier);
         } else if (compareStrings(contractName, "ZiskVerifier")) {
             return abi.encode(ctmAddresses.multiProof.ziskSnarkVerifier);
         } else if (compareStrings(contractName, "ZiskTestnetVerifier")) {
@@ -260,7 +264,12 @@ abstract contract DeployCTMUtils is DeployUtils {
             if (config.testnetVerifier) {
                 ziskRangeVerifier = ctmAddresses.multiProof.ziskTestnetVerifier;
             }
-            return abi.encode(ctmAddresses.multiProof.airbenderVerifier, ziskRangeVerifier);
+            return
+                abi.encode(
+                    ctmAddresses.multiProof.airbenderVerifier,
+                    ziskRangeVerifier,
+                    ctmAddresses.multiProof.airbenderV3Verifier
+                );
         } else if (compareStrings(contractName, "MultiProofTestnetVerifier")) {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);
         } else if (compareStrings(contractName, "DefaultUpgrade")) {

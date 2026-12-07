@@ -120,6 +120,12 @@ export class AnvilManager {
       "--auto-impersonate", // Allow impersonating any address without signatures
     ];
 
+    // Glamsterdam's EIP-7954 limit: CTM deployments include the Airbender v3 `GkrWhirVerifier`, whose runtime
+    // exceeds EIP-170.
+    if (isL1) {
+      args.push("--code-size-limit", "65536");
+    }
+
     // Enable step-level tracing when running in coverage mode.
     // This is required for debug_traceTransaction to return non-empty structLogs.
     if (process.env.ANVIL_COVERAGE_MODE === "1") {

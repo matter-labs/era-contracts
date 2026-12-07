@@ -38,6 +38,8 @@ runs:
           da-contracts/out
           l1-contracts/cache-forge
           l1-contracts/out
+          l1-contracts/out-airbender-v3
+          l1-contracts/cache-forge-airbender-v3
 
     # Forge never prunes artifacts for sources that are gone, and both calculate-hashes and
     # `forge build --sizes` enumerate the artifact directories — so a cache from a commit that

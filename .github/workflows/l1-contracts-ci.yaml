@@ -118,6 +118,8 @@ jobs:
             da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
+            l1-contracts/out-airbender-v3
+            l1-contracts/cache-forge-airbender-v3
 
       - name: Upload artifacts for download
         uses: actions/upload-artifact@v4
@@ -129,6 +131,8 @@ jobs:
             da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
+            l1-contracts/out-airbender-v3
+            l1-contracts/cache-forge-airbender-v3
 
   # check-hashes, check-selectors, check-zkstack-out and check-zksync-os-genesis live in
   # pre-merge-checks.yaml (skipped on draft PRs).
@@ -568,6 +572,8 @@ jobs:
   #           da-contracts/out
   #           l1-contracts/cache-forge
   #           l1-contracts/out
+  #           l1-contracts/out-airbender-v3
+  #           l1-contracts/cache-forge-airbender-v3
 
   #     # Add any step generating a gas report to a temporary file named gasreport.ansi. For example:
   #     - name: Run tests

@@ -18,6 +18,7 @@ The protocol — flows, motivations, security arguments, design trade-offs — i
 | [upgrade-scheduling.md](./upgrade-scheduling.md)             | `ServerNotifier` scheduling, optional per-version precondition checkers, registration and execution-time guarantees                                                                                                                                |
 | [l1-transaction-gas-limit.md](./l1-transaction-gas-limit.md) | Priority-transaction gas ceiling, chain limits, upgrade behavior, and queued-transaction compatibility                                                                                                                                             |
 | [multi-proof-verification.md](./multi-proof-verification.md) | Multi-proof verification with a ZiSK second prover: proof modes, the per-chain switch, rollout                                                                                                                                                     |
+| [airbender-v3-verifier.md](./airbender-v3-verifier.md) | The Airbender v3 L1 verifier: the vendored `GkrWhirVerifier`, its adapter, the accepted chain hashes and multi-batch proofs, review pinning |
 
 Start with [the system architecture](./system/README.md) when reading the protocol as a whole. The other documents are
 the normative descriptions of individual flows and are linked from that map.

@@ -1,7 +1,8 @@
 # ZKsync OS multi-proof verifiers
 
-`MultiProofVerifier` selects between Airbender-only (type 2) and combined
-Airbender + ZiSK (type 5) proofs according to the chain's switch. See
+`MultiProofVerifier` requires Airbender and Airbender v3 proofs, and a ZiSK
+proof as well when the chain's switch enables ZiSK: type 6 without ZiSK, type
+7 with it. See
 [proof-mode discovery and switch semantics](../../../../protocol-docs/multi-proof-verification.md). `ZiskVerifier`
 is its range verifier: it pins three values, RECONSTRUCTS the 576-byte ZiSK
 public values on-chain from those pins and the batch public inputs (the
@@ -114,6 +115,42 @@ it, so the deployment and upgrade tooling reads a single sub-verifier.
 `proof[5 .. 3+N]` are the Airbender Plonk proof words. `proof[4]` is the
 carried-hash slot, which `ZKsyncOSVerifier.computeZKsyncOSHash` requires to be
 zero.
+
+## The Airbender v3 side
+
+The same deploy deploys the vendored `GkrWhirVerifier`, then
+`ZKsyncOSAirbenderV3Verifier` over it, then a second ZKsync OS verifier of the
+same lane with that adapter as its PLONK sub-verifier, and wires the last one
+as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
+([protocol-docs/airbender-v3-verifier.md](../../../../protocol-docs/airbender-v3-verifier.md)).
+The output records the three as `gkr_whir_verifier_addr`,
+`airbender_v3_adapter_addr` and `airbender_v3_verifier_addr`.
+
+The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one
+(type 6) and runs to the end of the proof. Like the Airbender sub-proof, it is
+the envelope its ZKsync OS verifier expects, with the adapter's
+`[byteLength, data...]` as the proof words.
+
+`l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol` is
+`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol`
+from zksync-airbender, copied byte for byte (sha256
+`77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46`).
+TODO: it currently comes from zksync-airbender#606 (`6cef556b4`), which drops
+the verification registry call; re-pin it to the merged zksync-airbender
+commit once that PR lands.
+
+To update it:
+
+1. Copy the file unmodified from the zksync-airbender commit and record the
+   commit and sha256 above.
+2. `yarn build:airbender-v3-verifier`, then run
+   `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`:
+   its failures report the new runtime's keccak256 and length and the new
+   creation code's keccak256 for the test's pins.
+3. Replace the real-proof fixture under
+   `test/foundry/l1/integration/fixtures/airbender-v3/` with the commit's
+   `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its
+   statement (`verified_mark.hex`) in `ZKsyncOSAirbenderV3VerifierTest`.
 
 ## Tests
 

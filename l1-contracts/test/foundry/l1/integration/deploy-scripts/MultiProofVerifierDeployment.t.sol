@@ -10,6 +10,7 @@ import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProo
 import {MultiProofTestnetVerifier} from "contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol";
 import {ZiskTestnetVerifier} from "contracts/state-transition/verifiers/ZiskTestnetVerifier.sol";
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
+import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
 import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVerifier.sol";
 import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsyncOSTestnetVerifier.sol";
 
@@ -68,6 +69,32 @@ contract MultiProofVerifierDeploymentTest is Test {
             address(ZiskVerifier(addresses.multiProof.ziskVerifier).SNARK_VERIFIER()),
             snarkVerifier,
             "ZiskVerifier wraps it"
+        );
+    }
+
+    /// @dev Airbender v3 sits behind a second ZKsync OS verifier of the same
+    ///      lane as the Airbender one, with the adapter in its PLONK slot.
+    function testFuzz_airbenderV3_wiring(bool _testnet) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        CTMDeployedAddresses memory addresses = deployer.getAddresses();
+
+        ZKsyncOSVerifier airbenderV3Verifier = ZKsyncOSVerifier(addresses.multiProof.airbenderV3Verifier);
+        assertEq(
+            address(MultiProofVerifier(addresses.multiProof.multiProofVerifier).AIRBENDER_V3_VERIFIER()),
+            address(airbenderV3Verifier),
+            "Airbender v3 inner verifier"
+        );
+        assertTrue(address(airbenderV3Verifier) != addresses.multiProof.airbenderVerifier, "separate from Airbender");
+        assertEq(airbenderV3Verifier.isTestnetVerifier(), _testnet, "same lane as Airbender");
+        assertEq(
+            address(airbenderV3Verifier.PLONK_VERIFIER()),
+            addresses.multiProof.airbenderV3Adapter,
+            "adapter in the PLONK slot"
+        );
+        assertEq(
+            ZKsyncOSAirbenderV3Verifier(addresses.multiProof.airbenderV3Adapter).GKR_WHIR_VERIFIER(),
+            addresses.multiProof.gkrWhirVerifier,
+            "adapter wraps the vendored verifier"
         );
     }
 
@@ -174,6 +201,18 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_verifier_addr"),
             addresses.multiProof.airbenderVerifier
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_addr"),
+            addresses.multiProof.gkrWhirVerifier
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_v3_adapter_addr"),
+            addresses.multiProof.airbenderV3Adapter
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_v3_verifier_addr"),
+            addresses.multiProof.airbenderV3Verifier
         );
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.multi_proof_verifier_addr"),
