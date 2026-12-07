@@ -117,8 +117,10 @@ gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environme
   -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 [-f assert_tx_origin=false]
 ```
 
-The deploy run broadcasts the deploy bundle from `DEPLOYER_PRIVATE_KEY_SEPOLIA`, which must be that
-`deployer_address`, checks the deployments on Sepolia and verifies the contracts on Etherscan. The CREATE2
+The deploy run must be dispatched on the commit step 1 ran (or that commit plus its committed outputs), and a
+second person approves it in the `deploy-sepolia` environment. It broadcasts the deploy bundle from
+`DEPLOYER_PRIVATE_KEY_SEPOLIA`, which must be that `deployer_address`, checks the deployments on Sepolia and
+verifies the contracts on Etherscan. The CREATE2
 addresses do not depend on the deployer. Once the contracts are live, a run at the tip deploys nothing: its deploy
 bundle is empty and the deploy run has nothing to send. Set `fork_block` before their deployment to regenerate the
 bundle that deployed them.
