@@ -33,12 +33,20 @@ jobs:
       - name: Get PR branch info
         id: pr
         uses: actions/github-script@v7
+        # Inputs and the PR's branch name reach scripts through env, never `${{ }}`: an
+        # interpolated value becomes script text (a branch may be named `a;curl${IFS}x|sh`).
+        env:
+          PR_NUMBER: ${{ github.event.inputs.pr_number || inputs.pr_number }}
         with:
           script: |
+            if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) {
+              core.setFailed(`pr_number must be a positive integer, got '${process.env.PR_NUMBER}'`);
+              return;
+            }
             const pr = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              pull_number: parseInt(context.payload.inputs?.pr_number || '${{ inputs.pr_number }}', 10),
+              pull_number: Number(process.env.PR_NUMBER),
             });
             core.setOutput("head_ref", pr.data.head.ref);
             core.setOutput("head_repo", pr.data.head.repo.full_name);
@@ -55,9 +63,11 @@ jobs:
         run: cp -r .github/actions "$RUNNER_TEMP/gha-actions"
 
       - name: Checkout PR branch
+        env:
+          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
         run: |
-          git fetch origin "${{ steps.pr.outputs.head_ref }}"
-          git checkout "${{ steps.pr.outputs.head_ref }}"
+          git fetch origin "refs/heads/$HEAD_REF"
+          git checkout -B "$HEAD_REF" FETCH_HEAD
           # The recursive checkout above already populated submodules at their
           # (branch-identical) pins via the checkout action's smarter fetch. A
           # plain `git submodule update` can fail on pins the submodule remote no
