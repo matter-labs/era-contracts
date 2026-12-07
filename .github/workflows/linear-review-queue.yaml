@@ -1,0 +1,54 @@
+# Puts every PR into the Linear review queue (the "Linear Review Queue" section of AGENTS.md): labels the PR's
+# Protocol (EVM) ticket, or creates one, and fills in its Area label and release project when they're missing.
+# See .github/scripts/linear_review_queue.js.
+#
+# - pull_request_target: right when a PR is opened, using the workflow on the default branch.
+# - schedule: hourly sweep over all open PRs.
+#
+# pull_request_target gives fork PRs the secret too. It is safe here because the job never checks out or runs the
+# PR's code: it checks out the default branch only, and reads the PR's title and branch name as data.
+name: Linear review queue
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: linear-review-queue-${{ github.event.pull_request.number || 'sweep' }}
+
+jobs:
+  queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Label or create the PR's Linear ticket
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_RELEASE_PROJECTS: ${{ vars.LINEAR_RELEASE_PROJECTS }}
+        run: node .github/scripts/linear_review_queue.js --event "$GITHUB_EVENT_PATH"
+
+      - name: Label or create the Linear tickets of all open PRs
+        if: github.event_name != 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_RELEASE_PROJECTS: ${{ vars.LINEAR_RELEASE_PROJECTS }}
+        run: |
+          gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 200 \
+            --json url,title,headRefName,baseRefName,isDraft,author > "$RUNNER_TEMP/open-prs.json"
+          node .github/scripts/linear_review_queue.js --open-prs "$RUNNER_TEMP/open-prs.json"
