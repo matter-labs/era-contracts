@@ -51,9 +51,17 @@ impl ForgeScript {
     /// Also adds `--slow`: forge waits for each tx to be confirmed before
     /// sending the next, which is required for correctness against the anvil
     /// fork.
+    ///
+    /// And `--skip-simulation`: forge then takes each tx's gas limit from the
+    /// fork's `eth_estimateGas` instead of its own simulation. The simulation
+    /// prices gas by the project's `evm_version`, while anvil applies the
+    /// forked chain's hardfork: on a Sepolia fork (Glamsterdam, EIP-8037) a
+    /// contract creation costs several times the simulated figure and the
+    /// broadcast runs out of gas.
     pub fn with_broadcast(mut self) -> Self {
         self.args.add_arg(ForgeScriptArg::Broadcast);
         self.args.add_arg(ForgeScriptArg::Slow);
+        self.args.add_arg(ForgeScriptArg::SkipSimulation);
         self
     }
 
@@ -153,6 +161,7 @@ pub enum ForgeScriptArg {
         sig: String,
     },
     Slow,
+    SkipSimulation,
     #[strum(to_string = "verifier={verifier}")]
     Verifier {
         verifier: String,
@@ -202,15 +211,23 @@ pub struct ForgeScriptArgs {
 }
 
 impl ForgeScriptArgs {
-    /// Build the forge script command arguments.
+    /// Build the forge script command arguments. An additional argument protocol-ops already sets
+    /// is dropped: forge refuses a flag given twice.
     pub fn build(&mut self) -> Vec<String> {
         self.add_verify_args();
         self.cleanup_contract_args();
-        self.args
+        let args: Vec<String> = self.args.iter().map(|arg| arg.to_string()).collect();
+        let (repeated, additional): (Vec<String>, Vec<String>) = self
+            .additional_args
             .iter()
-            .map(|arg| arg.to_string())
-            .chain(self.additional_args.clone())
-            .collect()
+            .cloned()
+            .partition(|arg| args.contains(arg));
+        if !repeated.is_empty() {
+            println!(
+                "Warning: the following arguments are already set and were skipped: {repeated:?}"
+            );
+        }
+        args.into_iter().chain(additional).collect()
     }
 
     /// Adds verify arguments to the forge script command.
@@ -305,4 +322,30 @@ pub enum ForgeVerifier {
     Sourcify,
     Blockscout,
     Oklink,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_additional_argument_already_set_is_passed_once() {
+        let mut args = ForgeScriptArgs {
+            additional_args: vec![
+                "--skip-simulation".to_string(),
+                "--memory-limit=536870912".to_string(),
+            ],
+            ..Default::default()
+        };
+        args.add_arg(ForgeScriptArg::Broadcast);
+        args.add_arg(ForgeScriptArg::SkipSimulation);
+        assert_eq!(
+            args.build(),
+            [
+                "--broadcast",
+                "--skip-simulation",
+                "--memory-limit=536870912"
+            ]
+        );
+    }
 }

@@ -8,6 +8,7 @@ use crate::common::abi::AdminFunctionsAbi;
 use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::common::SharedRunArgs;
 use crate::types::{DAValidatorType, L2DACommitmentScheme, PubdataContent};
 
@@ -32,6 +33,9 @@ struct ChainUpgradeOutput {
     da_move: DaMove,
     /// What the bundle does about L1 transaction filtering after the cut.
     l1_tx_filtering: L1TxFiltering,
+    /// The `TxOriginAsserter` whose `assertTxOrigin()` ends the bundle, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tx_origin_asserter: Option<Address>,
 }
 
 /// What a chain upgrade does about ZKsync OS L1 transaction filtering.
@@ -71,7 +75,8 @@ struct DaPair {
 /// anvil (auto-impersonation), emits a Gnosis Safe Transaction Builder JSON
 /// bundle via `--out`, and never broadcasts. Replay the bundle via
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor) to apply
-/// it.
+/// it. The fork counts every committed batch as executed, so a chain with
+/// batches in flight still gets its bundle; on L1 the cut waits for them.
 ///
 /// The bundle is a single `ChainAdmin.multicall`: the diamond cut, and — with
 /// `--da-mode` — the DA validator pair and the pubdata content that mode implies. Keeping them in one transaction matters for a validium going to v33:
@@ -129,7 +134,8 @@ pub struct ChainUpgradeArgs {
 
     /// Take a validium-priced chain to v33 or beyond in a state that is not the recommended one:
     /// logs-only pubdata that the chain actually delivers. Without this, such an upgrade is
-    /// refused rather than prepared.
+    /// refused rather than prepared. For a chain already at or past v33 whose upgrade sets no DA,
+    /// this accepts the setup it runs today, whatever it is.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
 
@@ -143,6 +149,14 @@ pub struct ChainUpgradeArgs {
     /// several chains (no `--chain-id`) the choice applies to each of them.
     #[clap(long, value_enum)]
     pub l1_tx_filtering: L1TxFiltering,
+
+    /// Leave `TxOriginAsserter.assertTxOrigin()` out of the bundle on an env that configures an
+    /// asserter (`[permanent_contracts] tx_origin_asserter_addr`), where every bundle ends with
+    /// it by default. For a chain whose own multisig executes the bundle through an executor
+    /// the asserter does not authorize.
+    #[clap(long, default_value_t = false)]
+    #[serde(default)]
+    pub skip_tx_origin_assertion: bool,
 
     #[clap(flatten)]
     #[serde(flatten)]
@@ -182,6 +196,9 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
         ids
     };
 
+    let tx_origin_asserter =
+        tx_origin::batch_asserter(env_cfg.as_ref(), args.skip_tx_origin_assertion);
+
     for cid in chain_ids {
         // When looping, scope each chain's bundle under `<--out>/<cid>/` so
         // they don't collide. Single-chain mode honors `--out` unchanged.
@@ -201,7 +218,7 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
             shared.out = Some(base.join(cid.to_string()));
         }
 
-        run_one(bridgehub, cid, &args, &shared)
+        run_one(bridgehub, cid, &args, &shared, tx_origin_asserter)
             .await
             .with_context(|| format!("chain {cid} upgrade"))?;
     }
@@ -214,6 +231,7 @@ async fn run_one(
     chain_id: u64,
     args: &ChainUpgradeArgs,
     shared: &SharedRunArgs,
+    tx_origin_asserter: Option<Address>,
 ) -> anyhow::Result<()> {
     let access_control_restriction = args.access_control_restriction;
     let mut runner = ForgeRunner::new(shared)?;
@@ -229,6 +247,9 @@ async fn run_one(
     let da_move = resolve_da_move(&runner.rpc_url, bridgehub, chain_id, chain_address, args)
         .await
         .context("resolving the DA setup for the upgrade")?;
+    crate::common::anvil::emulate_all_batches_executed(&runner.rpc_url, chain_address)
+        .await
+        .context("settling the chain's batches on the fork")?;
 
     // The Solidity helper executes through ChainAdmin, but broadcasts from
     // ChainAdmin.owner() or the AccessControlRestriction default admin inside adminExecuteCalls.
@@ -246,6 +267,9 @@ async fn run_one(
         access_control_restriction
     ));
     logger::info(format!("RPC URL: {}", shared.l1_rpc_url));
+    if let Some(asserter) = tx_origin_asserter {
+        logger::info(format!("Ends with assertTxOrigin() on: {asserter:#x}"));
+    }
     logger::info(format!(
         "DA after the upgrade: pair {}, pubdata content {}",
         da_move
@@ -308,7 +332,7 @@ async fn run_one(
         .run(script)
         .context("Failed to execute forge script for chain upgrade")?;
 
-    crate::common::output::write_output_if_requested(
+    crate::common::output::write_chain_output_if_requested(
         "chain.upgrade",
         shared,
         &runner,
@@ -322,7 +346,9 @@ async fn run_one(
             access_control_restriction,
             da_move,
             l1_tx_filtering: args.l1_tx_filtering,
+            tx_origin_asserter,
         },
+        tx_origin_asserter,
     )
     .await?;
 
@@ -383,8 +409,10 @@ async fn resolve_da_move(
 /// - committing the log region while delivering nothing does prove, but nothing the chain
 ///   committed can be read back from L1, its interop commitment tree leaves included.
 ///
-/// Both are refused unless the caller acknowledges the second one with
-/// `--acknowledge-unrecommended-noda`.
+/// Full pubdata is refused whatever the scheme; the log region delivering nothing is refused unless
+/// the caller acknowledges it with `--acknowledge-unrecommended-noda`. A chain already at or past
+/// that version whose upgrade sets no DA keeps the setup it runs today; the same flag acknowledges
+/// that setup, whatever it is.
 async fn guard_unrecommended_validium_state(
     l1_rpc_url: &str,
     ctm: Address,
@@ -407,7 +435,7 @@ async fn guard_unrecommended_validium_state(
 
     // What the chain runs once this upgrade lands: what the bundle sets, or what it already has
     // where the bundle sets nothing. A chain arriving at the version that introduces the pubdata
-    // content gets that version's default, `FULL_PUBDATA`.
+    // content gets that version's default, `FULL_PUBDATA`; one already at or past it keeps its own.
     let scheme = match da_move.pair {
         Some(pair) => pair.l2_da_commitment_scheme,
         None => {
@@ -415,15 +443,66 @@ async fn guard_unrecommended_validium_state(
                 .await?
         }
     };
-    let content = da_move
-        .pubdata_content
-        .unwrap_or(PubdataContent::FullPubdata);
+    let already_past = crate::common::l1_contracts::resolve_chain_minor_protocol_version(
+        l1_rpc_url,
+        chain_address,
+    )
+    .await?
+        >= MIN_MINOR_VERSION_WITH_VALIDIUM_DA;
+    let content = match da_move.pubdata_content {
+        Some(content) => content,
+        None if already_past => {
+            crate::common::l1_contracts::resolve_pubdata_content(l1_rpc_url, chain_address).await?
+        }
+        None => PubdataContent::FullPubdata,
+    };
+    check_validium_da(
+        chain_id,
+        new_minor,
+        already_past,
+        da_move,
+        scheme,
+        content,
+        args.acknowledge_unrecommended_noda,
+    )
+}
+
+/// The decision of [`guard_unrecommended_validium_state`] on the DA a validium chain runs once the
+/// upgrade to `new_minor` lands: `scheme` and `content`. `already_past`: the chain already runs the
+/// version that introduces the pubdata content, or a later one.
+fn check_validium_da(
+    chain_id: u64,
+    new_minor: u64,
+    already_past: bool,
+    da_move: &DaMove,
+    scheme: L2DACommitmentScheme,
+    content: PubdataContent,
+    acknowledged: bool,
+) -> anyhow::Result<()> {
+    // A chain already at or past the version that introduces the pubdata content runs whatever DA
+    // setup it has; an upgrade that sets none of it leaves that setup exactly as it found it.
+    let leaves_da_unchanged =
+        already_past && da_move.pair.is_none() && da_move.pubdata_content.is_none();
     let delivers = !matches!(
         scheme,
         L2DACommitmentScheme::EmptyNoDA | L2DACommitmentScheme::None
     );
 
     if content == PubdataContent::LogsOnly && delivers {
+        return Ok(());
+    }
+    if leaves_da_unchanged {
+        anyhow::ensure!(
+            acknowledged,
+            "chain {chain_id} already commits {content} with DA scheme {scheme}, which is not the \
+             recommended state, and this upgrade leaves it so. Pass `--da-mode logs-only-validium \
+             --l1-da-validator <address>` to move it, or `--acknowledge-unrecommended-noda` to \
+             prepare the upgrade without touching its DA"
+        );
+        logger::warn(format!(
+            "Chain {chain_id} keeps its DA setup ({content}, {scheme}): acknowledged as not the \
+             recommended state"
+        ));
         return Ok(());
     }
     anyhow::ensure!(
@@ -434,7 +513,7 @@ async fn guard_unrecommended_validium_state(
          and delivers it"
     );
     anyhow::ensure!(
-        args.acknowledge_unrecommended_noda,
+        acknowledged,
         "this upgrade would take chain {chain_id} to v{new_minor} committing {content} but \
          delivering nothing ({scheme}), so nothing it commits can be read back from L1 — its \
          interop commitment tree leaves included. Give it a delivering scheme (blobs is what \
@@ -484,6 +563,107 @@ mod tests {
         // `choose` is what the workflow's dropdown starts on.
         for bad in ["choose", "true", "false", "disable", ""] {
             assert!(parse(&["--l1-tx-filtering", bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    const LEFT_AS_IS: DaMove = DaMove {
+        pair: None,
+        pubdata_content: None,
+    };
+
+    fn logs_only_via(scheme: L2DACommitmentScheme) -> DaMove {
+        DaMove {
+            pair: Some(DaPair {
+                l1_da_validator: Address::repeat_byte(1),
+                l2_da_commitment_scheme: scheme,
+            }),
+            pubdata_content: Some(PubdataContent::LogsOnly),
+        }
+    }
+
+    #[test]
+    fn a_validium_is_refused_a_da_state_that_does_not_prove_or_delivers_nothing() {
+        use L2DACommitmentScheme::{BlobsZKSyncOS, EmptyNoDA};
+        use PubdataContent::{FullPubdata, LogsOnly};
+        let full_pubdata = DaMove {
+            pair: None,
+            pubdata_content: Some(FullPubdata),
+        };
+        // An EraVM chain given `--da-mode` gets the pair but no pubdata content.
+        let pair_only = DaMove {
+            pubdata_content: None,
+            ..logs_only_via(EmptyNoDA)
+        };
+        // (already past, the upgrade's DA, the scheme and content it leaves, acknowledged, accepted)
+        let cases = [
+            // Arriving at the version gives it full pubdata, which does not prove on a validium.
+            (false, LEFT_AS_IS, EmptyNoDA, FullPubdata, true, false),
+            (false, LEFT_AS_IS, BlobsZKSyncOS, FullPubdata, true, false),
+            (
+                false,
+                logs_only_via(BlobsZKSyncOS),
+                BlobsZKSyncOS,
+                LogsOnly,
+                false,
+                true,
+            ),
+            (
+                false,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                false,
+                false,
+            ),
+            (
+                false,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                true,
+                true,
+            ),
+            // Already past and left as it is: only the recommended state needs no acknowledgement.
+            (true, LEFT_AS_IS, EmptyNoDA, FullPubdata, false, false),
+            (true, LEFT_AS_IS, EmptyNoDA, FullPubdata, true, true),
+            (true, LEFT_AS_IS, BlobsZKSyncOS, LogsOnly, false, true),
+            (
+                true,
+                LEFT_AS_IS,
+                L2DACommitmentScheme::None,
+                LogsOnly,
+                false,
+                false,
+            ),
+            // Already past, but the upgrade sets its DA: judged as for an arriving chain.
+            (true, full_pubdata, EmptyNoDA, FullPubdata, true, false),
+            (true, pair_only, EmptyNoDA, FullPubdata, true, false),
+            (
+                true,
+                logs_only_via(EmptyNoDA),
+                EmptyNoDA,
+                LogsOnly,
+                false,
+                false,
+            ),
+        ];
+        for (i, (already_past, da_move, scheme, content, acknowledged, accepted)) in
+            cases.into_iter().enumerate()
+        {
+            assert_eq!(
+                check_validium_da(
+                    1,
+                    MIN_MINOR_VERSION_WITH_VALIDIUM_DA,
+                    already_past,
+                    &da_move,
+                    scheme,
+                    content,
+                    acknowledged
+                )
+                .is_ok(),
+                accepted,
+                "case {i}"
+            );
         }
     }
 }

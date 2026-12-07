@@ -9,7 +9,7 @@ args to `protocol_ops` unless the first post-flag word is `forge`/`cast`).
 | Workflow                                        | Entry point                                                |
 | ----------------------------------------------- | ---------------------------------------------------------- |
 | `generate-chain-init-calldata`                  | `protocol-ops chain init`                                  |
-| `generate-chain-upgrade-calldata`               | `protocol-ops chain upgrade`                               |
+| `generate-chain-upgrade-calldata`               | `protocol-ops chain upgrade-bundles`                       |
 | `generate-chain-set-upgrade-timestamp-calldata` | `protocol-ops chain set-upgrade-timestamp`                 |
 | `generate-chain-add-validator-calldata`         | `protocol-ops chain add-validator`                         |
 | `generate-chain-remove-validator-calldata`      | `protocol-ops chain remove-validator`                      |
@@ -40,7 +40,8 @@ transfers between machines.
 - **Integration-test-only** env vars (e.g. `L1_DIAMOND_CUT_DATA`) are NOT workflow inputs
 - **v30-only** overrides are marked `[v30 only]` in descriptions and `TODO(v30-removal)` in code
 - **Artifact names**:
-  - per-chain workflows: `safe-bundles-{operation}-{chain_id}-{environment}` (the two upgrade workflows; older per-chain workflows still take `chain_name`)
+  - per-chain workflows: `safe-bundles-{operation}-{chain_id}-{environment}` (the set-upgrade-timestamp workflow; older per-chain workflows still take `chain_name`)
+  - `generate-chain-upgrade-calldata`, which takes several chains: `safe-bundles-chain-upgrade-{environment}-{run_id}`
   - ecosystem-wide workflows (`upgrade-prepare`, `upgrade-governance`): `safe-bundles-{operation}-{environment}` (no chain component)
 
 ## CI tiers

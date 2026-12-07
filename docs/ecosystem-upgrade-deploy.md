@@ -4,7 +4,9 @@
 > line's `protocol_ops`. On the v34 line the same two steps run the release's upgrade: the
 > generate workflow defaults to `upgrade = v0.34.0-chain-config` (only that directory may use
 > `prepare = "prepare-all"`), outputs land under `upgrade-envs/v0.34.0-chain-config/output/<env>/`,
-> and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the PUVT has no Gateway checks).
+> and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the PUVT has no Gateway checks). The
+> workflow writes the dated `simulator/<date>-<upgrade>-<env>-1-ecosystem.json` scenario in place of
+> `transaction-simulator.json`, for every kind of upgrade.
 
 The v31 ecosystem upgrade is produced and shipped in **two steps**, each runnable
 locally and in CI:

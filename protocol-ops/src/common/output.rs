@@ -24,7 +24,7 @@
 //! Multiple invocations writing into the same `--out` dir append to both
 //! arrays — `manifest.json` is read-modify-write.
 //!
-//! Chain commands (`chain.*`) also write `<dir>/EXECUTE.md`, the copy-into-MetaMask
+//! Chain commands (`chain.*`) also write `<dir>/EXECUTE.md`, the send-by-hand
 //! runbook of every bundle in the manifest (see `common::execution_runbook`): their
 //! bundles are sent by hand by a ChainAdmin owner.
 //!
@@ -36,6 +36,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use alloy::primitives::Address;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -43,6 +44,7 @@ use crate::common::execution_runbook::{self, LoadOptions, RUNBOOK_FILE};
 use crate::common::files::save_json_file;
 use crate::common::forge::{split_into_bundles, ForgeRunner, SafeBundle};
 use crate::common::logger;
+use crate::common::tx_origin;
 
 /// Commands whose bundles get `EXECUTE.md` next to them: chain operations, sent by hand by a
 /// ChainAdmin owner. Ecosystem prepares are left out: their manifests are mostly the
@@ -62,6 +64,23 @@ where
     I: Serialize,
     O: Serialize,
 {
+    write_chain_output_if_requested(command, shared, runner, input, output, None).await
+}
+
+/// [`write_output_if_requested`] for a chain batch: with `tx_origin_asserter`, every bundle ends
+/// with `assertTxOrigin()` on it (`common::tx_origin`).
+pub async fn write_chain_output_if_requested<I, O>(
+    command: &str,
+    shared: &crate::common::SharedRunArgs,
+    runner: &ForgeRunner,
+    input: &I,
+    output: &O,
+    tx_origin_asserter: Option<Address>,
+) -> anyhow::Result<()>
+where
+    I: Serialize,
+    O: Serialize,
+{
     let Some(bundle_dir) = shared.out.as_ref() else {
         return Ok(());
     };
@@ -73,7 +92,28 @@ where
         "input": serde_json::to_value(input)?,
         "output": serde_json::to_value(output)?,
     });
+    write_bundles(
+        command,
+        bundles,
+        tx_origin_asserter,
+        l1_chain_id,
+        bundle_dir,
+        metadata,
+    )
+}
 
+/// The writing half of [`write_chain_output_if_requested`].
+fn write_bundles(
+    command: &str,
+    mut bundles: Vec<SafeBundle>,
+    tx_origin_asserter: Option<Address>,
+    l1_chain_id: u64,
+    bundle_dir: &Path,
+    metadata: Value,
+) -> anyhow::Result<()> {
+    if let Some(asserter) = tx_origin_asserter {
+        tx_origin::append_assertion(&mut bundles, asserter, command);
+    }
     write_safe_bundles_dir(command, &bundles, l1_chain_id, bundle_dir, metadata)?;
     logger::info(format!(
         "Safe bundles ({} file(s)) + metadata written to: {}",
@@ -271,4 +311,54 @@ fn safe_txs_from_bundle(bundle: &SafeBundle) -> anyhow::Result<Vec<Value>> {
         }));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bundle() -> SafeBundle {
+        SafeBundle {
+            target: "0x1111111111111111111111111111111111111111".to_string(),
+            steps: vec!["chain.upgrade".to_string()],
+            txs: vec![json!({
+                "step": "chain.upgrade",
+                "from": "0x1111111111111111111111111111111111111111",
+                "to": "0x2222222222222222222222222222222222222222",
+                "data": "0x",
+                "value": "0",
+            })],
+        }
+    }
+
+    fn written_safe_json(asserter: Option<Address>) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        write_bundles(
+            "chain.upgrade",
+            vec![bundle()],
+            asserter,
+            1,
+            dir.path(),
+            json!({}),
+        )
+        .unwrap();
+        let file = dir
+            .path()
+            .join("01_chain.upgrade_0x1111111111111111111111111111111111111111.safe.json");
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_chain_batch_ends_with_the_assertion_only_with_an_asserter() {
+        let asserter = Address::repeat_byte(0xaa);
+        let with = written_safe_json(Some(asserter));
+        assert_eq!(with["transactions"].as_array().unwrap().len(), 2);
+        assert!(tx_origin::safe_json_ends_with_assertion(&with, asserter));
+
+        let without = written_safe_json(None);
+        assert_eq!(without["transactions"].as_array().unwrap().len(), 1);
+        assert!(!tx_origin::safe_json_ends_with_assertion(
+            &without, asserter
+        ));
+    }
 }
