@@ -29,6 +29,14 @@ const RPC_ENV_VARS: Record<number, string> = {
   [SEPOLIA_CHAIN_ID]: "L1_RPC_URL_SEPOLIA",
 };
 
+// This branch releases the ZKsync OS CTM only, so its permanent-values files list no Era CTM of these environments
+// (`protocol_ops` refuses one there). They still have chains in the Bridgehub and must still run tagged versions.
+const ERA_CTMS_NOT_IN_PERMANENT_VALUES: Record<string, string[]> = {
+  stage: ["0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b"],
+  testnet: ["0x3Cc81628a14C824057a97C1B4Ab17758E5D18864"],
+  mainnet: ["0xc2eE6b6af7d616f6e27ce7F4A451Aedc2b0F5f5C"],
+};
+
 interface PermanentValues {
   l1_chain_id: number;
   core_contracts: { bridgehub_proxy_addr: string };
@@ -78,7 +86,15 @@ async function checkEnvironment(_env: string, _requireOnchain: boolean) {
 }
 
 async function checkCtms(_env: string, _values: PermanentValues, _provider: ethers.providers.Provider) {
-  const listed = new Map(_values.ctm_contracts.ctms.map((ctm) => [ctm.proxy.toLowerCase(), ctm]));
+  const listed = new Map<string, { is_zk_sync_os?: boolean }>(
+    _values.ctm_contracts.ctms.map((ctm) => [ctm.proxy.toLowerCase(), ctm])
+  );
+  for (const eraCtm of ERA_CTMS_NOT_IN_PERMANENT_VALUES[_env] ?? []) {
+    // The file wins if it ever lists the CTM.
+    if (!listed.has(eraCtm.toLowerCase())) {
+      listed.set(eraCtm.toLowerCase(), { is_zk_sync_os: false });
+    }
+  }
 
   const bridgehub = new ethers.Contract(_values.core_contracts.bridgehub_proxy_addr, BRIDGEHUB_ABI, _provider);
   const ctms = new Set<string>();
@@ -89,7 +105,9 @@ async function checkCtms(_env: string, _values: PermanentValues, _provider: ethe
   for (const ctm of ctms) {
     const entry = listed.get(ctm.toLowerCase());
     if (!entry) {
-      errors.push(`${_env}: CTM ${ctm} has chains in the Bridgehub but is not in permanent-values/${_env}.toml`);
+      errors.push(
+        `${_env}: CTM ${ctm} has chains in the Bridgehub but is neither in permanent-values/${_env}.toml nor a known Era CTM`
+      );
       continue;
     }
     const contract = new ethers.Contract(ctm, CTM_ABI, _provider);

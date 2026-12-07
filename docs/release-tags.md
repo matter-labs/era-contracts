@@ -34,7 +34,8 @@ The check covers the stage, testnet, testnet3, mainnet and ADI environments, eac
 environment it reads the CTMs of the chains registered in the Bridgehub, and for each CTM:
 
 - the CTM is listed in the environment's file. Its flavour comes from the file's `is_zk_sync_os`, or else from the CTM's
-  `isZKsyncOS()`;
+  `isZKsyncOS()`. On this branch the files list ZKsync OS CTMs only, so the Era CTMs of stage, testnet and mainnet are
+  named in the script instead (`ERA_CTMS_NOT_IN_PERMANENT_VALUES`) and checked the same way;
 - its `getSemverProtocolVersion()` has a tag: `era-v<x.y.z>` for Era, `v<x.y.z>` or `zkos-v<x.y.z>` for ZKsync OS.
 
 Every failure, and every failed RPC call, fails the run and posts to Slack.
