@@ -15,6 +15,8 @@ error AddressHasNoCode(address);
 error AddressMismatch(address expected, address supplied);
 // 0x42573d7a
 error AddressNotZero();
+// 0xd387a781
+error AirbenderV3VerificationFailed();
 // 0x2271414b
 error AirbenderVerificationFailed();
 // 0xb577eb6c
@@ -428,6 +430,8 @@ error Unauthorized(address caller);
 error UndefinedDiamondCutAction();
 // 0x8124d8ff
 error UnexpectedUpgradeSelector();
+// 0x67d763b5
+error UnexpectedVerifierOutputLength(uint256 length);
 // 0xe15dc31a
 error UnknownProofType(uint256 proofType);
 // 0xc352bb73

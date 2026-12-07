@@ -8,7 +8,8 @@ import {IVerifier} from "./IVerifier.sol";
 interface IZKsyncOSVerifier {
     /// @notice Returns the required real proof type for the chain's disable mask.
     /// @param _disabledProofSystems The calling chain's disabled proof systems.
-    /// @return The accepted real proof type: 2 for Airbender or 5 for multiprover.
+    /// @return The accepted real proof type: 2 for Airbender alone, 6 for Airbender and Airbender v3, or 7 for
+    /// Airbender, Airbender v3 and ZiSK.
     function getProofMode(uint8 _disabledProofSystems) external view returns (uint256);
 
     function PLONK_VERIFIER() external view returns (IVerifier);

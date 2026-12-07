@@ -2,13 +2,15 @@
 
 For ZKsync OS chains, `getProofMode()` on the chain diamond reports the accepted real proof type:
 
-| Verifier                | ZiSK disable mask | Accepted real proof        |
-| ----------------------- | ----------------- | -------------------------- |
-| Airbender-only verifier | 0 or 4            | Type 2: Airbender          |
-| Multi-proof verifier    | 0                 | Type 5: Airbender and ZiSK |
-| Multi-proof verifier    | 4                 | Type 2: Airbender          |
+| Verifier                | ZiSK disable mask | Accepted real proof                      |
+| ----------------------- | ----------------- | ---------------------------------------- |
+| Airbender-only verifier | 0 or 4            | Type 2: Airbender                        |
+| Multi-proof verifier    | 0                 | Type 7: Airbender, Airbender v3 and ZiSK |
+| Multi-proof verifier    | 4                 | Type 6: Airbender and Airbender v3       |
 
-A multi-proof verifier rejects type 5 when ZiSK is disabled and type 2 when ZiSK is enabled. A submitted ZiSK component is never silently ignored. Airbender remains mandatory in both modes. The disable mask alone does not identify the deployed verifier; clients should use `getProofMode()` to select their encoding.
+A multi-proof verifier rejects type 7 when ZiSK is disabled and type 6 when ZiSK is enabled. A submitted ZiSK component is never silently ignored. Airbender and Airbender v3 are mandatory in both modes. Airbender v3 has no `ProofSystem` identifier, so no chain admin call can disable it; only a protocol upgrade to a verifier without it can. The disable mask alone does not identify the deployed verifier; clients should use `getProofMode()` to select their encoding.
+
+The envelope is `[type, 0, N, airbender (N words), zisk (69 words, type 7 only), airbender v3 (the rest)]`. The Airbender v3 section runs to the end of the proof, so no submitted word goes unchecked ({protocol-docs/airbender-v3-verifier.md}).
 
 The chain admin toggles one system through `setProofSystemStatus(ProofSystem proofSystem, bool enabled)`. The shared enum identifies `Boojum = 0`, `Airbender = 1`, and `Zisk = 2`; these are system identifiers, not mask bits or proof-envelope types. Only `ProofSystem.Zisk` is writable on ZKsync OS. Boojum and Airbender are rejected, and out-of-range enum values fail ABI decoding. Mask bits are derived as `1 << uint8(proofSystem)`, preserving Boojum (`1`), Airbender (`2`), and ZiSK (`4`). Enum ordinals define the stored bit positions and must not be reordered; new systems must be appended. The diamond emits `NewDisabledProofSystems(oldMask, newMask)` on each successful setter call, including calls that retain the current value. The change takes effect immediately, including for already committed, unproved batches. Proof submitters must refresh the mode after a switch and rebuild the envelope; stale proof formats revert.
 
@@ -18,7 +20,7 @@ The setter still has the ABI selector of `setProofSystemStatus(uint8,bool)`, but
 
 Proof mode is read from the chain at verification time, so chains sharing a verifier remain independent. The executor calls `verify`, which uses the calling diamond's mask. The testnet wrapper forwards the original diamond address through `verifyForChain`; this explicit-context helper is for verification composition and does not settle batches or modify chain state. Its real-proof path follows the same mode. Empty and type-3 mock proofs remain explicit testnet bypasses and are not advertised by `getProofMode()`.
 
-Platform clients can query the getter initially and refresh it after `NewDisabledProofSystems` or a verifier/protocol upgrade. The server must compose a standalone type-2 Airbender proof in Airbender-only mode and a type-5 envelope in multiprover mode.
+Platform clients can query the getter initially and refresh it after `NewDisabledProofSystems` or a verifier/protocol upgrade. The server must compose a standalone type-2 Airbender proof for an Airbender-only verifier, and for a multi-proof verifier a type-6 or type-7 envelope, as the chain's ZiSK bit selects.
 
 ## Rollout
 

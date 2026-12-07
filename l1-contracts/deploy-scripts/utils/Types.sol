@@ -100,6 +100,12 @@ struct MultiProofAddresses {
     address ziskSnarkVerifier;
     address ziskVerifier;
     address ziskTestnetVerifier;
+    /// @notice The vendored Airbender v3 `GkrWhirVerifier`.
+    address gkrWhirVerifier;
+    /// @notice The `ZKsyncOSAirbenderV3Verifier` that checks a `GkrWhirVerifier` statement.
+    address airbenderV3Adapter;
+    /// @notice The ZKsync OS verifier holding `airbenderV3Adapter` as its PLONK sub-verifier.
+    address airbenderV3Verifier;
     address multiProofVerifier;
 }
 

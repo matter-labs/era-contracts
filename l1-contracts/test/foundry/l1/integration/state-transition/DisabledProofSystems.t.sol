@@ -32,6 +32,7 @@ import {
     ZISK_SNARK_PROOF_LENGTH,
     ZKSYNC_OS_PROOF_METADATA_LENGTH,
     ZKSYNC_OS_PLONK_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE,
     L2DACommitmentScheme
 } from "contracts/common/Config.sol";
 import {
@@ -39,6 +40,7 @@ import {
     Unauthorized,
     UnknownProofType,
     AirbenderVerificationFailed,
+    AirbenderV3VerificationFailed,
     ZiskVerificationFailed
 } from "contracts/common/L1ContractErrors.sol";
 
@@ -50,6 +52,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
     address internal validator;
     address internal airbenderPlonk;
     address internal ziskSnark;
+    address internal airbenderV3Adapter;
     MultiProofVerifier internal verifier;
     IExecutor.StoredBatchInfo internal genesis;
 
@@ -58,10 +61,13 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         validator = makeAddr("validator");
         airbenderPlonk = makeAddr("airbenderPlonk");
         ziskSnark = makeAddr("ziskSnark");
+        airbenderV3Adapter = makeAddr("airbenderV3Adapter");
         _setProofResults(true, true);
+        vm.mockCall(airbenderV3Adapter, abi.encodeWithSelector(IVerifier.verify.selector), abi.encode(true));
         verifier = new MultiProofVerifier(
             new ZKsyncOSVerifier(IVerifier(airbenderPlonk)),
-            new ZiskVerifier(IZiskSnarkVerifier(ziskSnark))
+            new ZiskVerifier(IZiskSnarkVerifier(ziskSnark)),
+            new ZKsyncOSVerifier(IVerifier(airbenderV3Adapter))
         );
         vm.warp(TESTNET_COMMIT_TIMESTAMP_NOT_OLDER + 1);
         chain = _deployChain(10);
@@ -73,9 +79,9 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         assertEq(uint8(1 << uint8(ProofSystem.Zisk)), 4);
     }
 
-    function test_default_requiresBothProofs() public {
+    function test_default_requiresAllProofs() public {
         _assertDisabledProofSystems(chain, 0);
-        assertEq(IGetters(chain).getProofMode(), 5);
+        assertEq(IGetters(chain).getProofMode(), 7);
         IExecutor.StoredBatchInfo memory batch = _commit(chain, genesis);
         _prove(chain, genesis, batch);
         assertEq(IGetters(chain).getTotalBatchesVerified(), 1);
@@ -132,8 +138,8 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         _expectZiskFailure(chain, genesis, first);
 
         _setMask(chain, uint8(1 << uint8(ProofSystem.Zisk)));
-        assertEq(IGetters(chain).getProofMode(), 2);
-        _expectWrongProofType(chain, genesis, first, 5);
+        assertEq(IGetters(chain).getProofMode(), 6);
+        _expectWrongProofType(chain, genesis, first, 7);
         assertEq(IGetters(chain).getTotalBatchesCommitted(), 1);
         assertEq(IGetters(chain).getTotalBatchesVerified(), 0);
         // The disabled backend must not even be called, including when it reverts.
@@ -142,8 +148,8 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
 
         IExecutor.StoredBatchInfo memory second = _commit(chain, first);
         _setMask(chain, 0);
-        assertEq(IGetters(chain).getProofMode(), 5);
-        _expectWrongProofType(chain, first, second, 2);
+        assertEq(IGetters(chain).getProofMode(), 7);
+        _expectWrongProofType(chain, first, second, 6);
         _setProofResults(true, false);
         _expectZiskFailure(chain, first, second);
         assertEq(IGetters(chain).getTotalBatchesVerified(), 1);
@@ -160,6 +166,19 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         bytes memory data = _proofData(genesis, batch, IGetters(chain).getProofMode());
         vm.prank(validator);
         vm.expectRevert(AirbenderVerificationFailed.selector);
+        IExecutor(chain).proveBatchesSharedBridge(chain, batch.batchNumber, batch.batchNumber, data);
+        assertEq(IGetters(chain).getTotalBatchesVerified(), 0);
+    }
+
+    /// @dev Airbender v3 has no disable bit: whatever the admin sets, a rejected
+    ///      Airbender v3 proof leaves the batch unproved.
+    function testFuzz_airbenderV3_requiredInEveryMode(bool _ziskDisabled) public {
+        IExecutor.StoredBatchInfo memory batch = _commit(chain, genesis);
+        _setMask(chain, _ziskDisabled ? uint8(1 << uint8(ProofSystem.Zisk)) : 0);
+        vm.mockCall(airbenderV3Adapter, abi.encodeWithSelector(IVerifier.verify.selector), abi.encode(false));
+        bytes memory data = _proofData(genesis, batch, IGetters(chain).getProofMode());
+        vm.prank(validator);
+        vm.expectRevert(AirbenderV3VerificationFailed.selector);
         IExecutor(chain).proveBatchesSharedBridge(chain, batch.batchNumber, batch.batchNumber, data);
         assertEq(IGetters(chain).getTotalBatchesVerified(), 0);
     }
@@ -181,7 +200,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
     function test_disabled_rejectsValidMultiproof() public {
         IExecutor.StoredBatchInfo memory batch = _commit(chain, genesis);
         _setMask(chain, uint8(1 << uint8(ProofSystem.Zisk)));
-        _expectWrongProofType(chain, genesis, batch, 5);
+        _expectWrongProofType(chain, genesis, batch, 7);
         _prove(chain, genesis, batch);
     }
 
@@ -189,7 +208,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         address singleChain = _deployChain(11, address(new ZKsyncOSVerifier(IVerifier(airbenderPlonk))));
         _assertDisabledProofSystems(chain, 0);
         _assertDisabledProofSystems(singleChain, 0);
-        assertEq(IGetters(chain).getProofMode(), 5);
+        assertEq(IGetters(chain).getProofMode(), 7);
         assertEq(IGetters(singleChain).getProofMode(), 2);
         IExecutor.StoredBatchInfo memory batch = _commit(singleChain, genesis);
         _prove(singleChain, genesis, batch);
@@ -199,14 +218,14 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         MultiProofTestnetVerifier wrapper = new MultiProofTestnetVerifier(verifier);
         address firstChain = _deployChain(11, address(wrapper));
         address secondChain = _deployChain(12, address(wrapper));
-        assertEq(IGetters(firstChain).getProofMode(), 5);
+        assertEq(IGetters(firstChain).getProofMode(), 7);
         IExecutor.StoredBatchInfo memory first = _commit(firstChain, genesis);
         IExecutor.StoredBatchInfo memory second = _commit(secondChain, genesis);
         _setMask(firstChain, uint8(1 << uint8(ProofSystem.Zisk)));
-        assertEq(IGetters(firstChain).getProofMode(), 2);
-        assertEq(IGetters(secondChain).getProofMode(), 5);
-        _expectWrongProofType(firstChain, genesis, first, 5);
-        _expectWrongProofType(secondChain, genesis, second, 2);
+        assertEq(IGetters(firstChain).getProofMode(), 6);
+        assertEq(IGetters(secondChain).getProofMode(), 7);
+        _expectWrongProofType(firstChain, genesis, first, 7);
+        _expectWrongProofType(secondChain, genesis, second, 6);
         _prove(firstChain, genesis, first);
         _prove(secondChain, genesis, second);
     }
@@ -346,10 +365,15 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
             proof = new uint256[](ZKSYNC_OS_PROOF_METADATA_LENGTH);
             proof[0] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
         } else {
-            proof = new uint256[](3 + ZKSYNC_OS_PROOF_METADATA_LENGTH + ZISK_SNARK_PROOF_LENGTH);
+            // Both ZKsync OS sections are bare metadata: their sub-verifiers are mocked.
+            uint256 ziskLength = _mode == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
+                ? ZISK_SNARK_PROOF_LENGTH
+                : 0;
+            proof = new uint256[](3 + ZKSYNC_OS_PROOF_METADATA_LENGTH + ziskLength + ZKSYNC_OS_PROOF_METADATA_LENGTH);
             proof[0] = _mode;
             proof[2] = ZKSYNC_OS_PROOF_METADATA_LENGTH;
             proof[3] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
+            proof[proof.length - ZKSYNC_OS_PROOF_METADATA_LENGTH] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
         }
         (, , data) = Utils.encodeProveBatchesData(_previous, batches, proof);
     }
