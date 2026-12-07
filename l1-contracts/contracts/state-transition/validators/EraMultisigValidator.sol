@@ -40,6 +40,9 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
             "ExecuteBatches(address chainAddress,uint256 processBatchFrom,uint256 processBatchTo,bytes batchData)"
         );
 
+    /// @dev EIP-712 typehash for the Approval struct, which a member's one-time key signs to approve a hash.
+    bytes32 internal constant APPROVAL_TYPEHASH = keccak256("Approval(bytes32 keysRoot,bytes32 hash)");
+
     /// @inheritdoc IEraMultisigValidator
     address public override validatorTimelock;
 
@@ -108,7 +111,12 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
         if (individualApprovals[_keysRoot][_hash]) {
             revert AlreadySigned();
         }
-        (address key, ECDSAUpgradeable.RecoverError error) = ECDSAUpgradeable.tryRecover(_hash, _signature);
+        // The key signs a digest computed here, never `_hash` itself: from a public key alone, anyone can make a valid
+        // signature of some random hash, which would let them use up a key whose public key an approval exposed.
+        (address key, ECDSAUpgradeable.RecoverError error) = ECDSAUpgradeable.tryRecover(
+            approvalDigest(_keysRoot, _hash),
+            _signature
+        );
         if (error != ECDSAUpgradeable.RecoverError.NoError) {
             revert InvalidKeySignature();
         }
@@ -122,6 +130,11 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
         individualApprovals[_keysRoot][_hash] = true;
         hashApprovers[_hash].push(_keysRoot);
         emit HashApproved(_keysRoot, key, _hash);
+    }
+
+    /// @inheritdoc IEraMultisigValidator
+    function approvalDigest(bytes32 _keysRoot, bytes32 _hash) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(APPROVAL_TYPEHASH, _keysRoot, _hash)));
     }
 
     /// @inheritdoc IEraMultisigValidator

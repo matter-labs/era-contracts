@@ -253,8 +253,12 @@ contract EraMultisigValidatorTest is Test {
         }
     }
 
+    /// @dev The signature of key `_keyIndex` approving `_hash` for the member owning `_pool`.
     function _signature(KeyPool storage _pool, uint256 _keyIndex, bytes32 _hash) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_pool.privateKeys[_keyIndex], _hash);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            _pool.privateKeys[_keyIndex],
+            eraMultisig.approvalDigest(_pool.nodes[0], _hash)
+        );
         return abi.encodePacked(r, s, v);
     }
 
@@ -514,7 +518,8 @@ contract EraMultisigValidatorTest is Test {
     function test_approveHash_revertsIfKeyNotInPool() public {
         // member2's key, with a valid proof against member2's root, can't approve for member1.
         bytes32 hash = _sampleHash();
-        bytes memory signature = _signature(pool2, 0, hash);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool2.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
+        bytes memory signature = abi.encodePacked(r, s, v);
         bytes32[] memory proof = _proof(pool2, 0);
 
         vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, pool2.keys[0]));
@@ -534,8 +539,8 @@ contract EraMultisigValidatorTest is Test {
         // A signature of another hash recovers some unrelated address, which is not in the pool.
         bytes32 hash = _sampleHash();
         bytes32 otherHash = keccak256("otherHash");
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], otherHash);
-        address recovered = ecrecover(hash, v, r, s);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, otherHash));
+        address recovered = ecrecover(eraMultisig.approvalDigest(root1, hash), v, r, s);
         bytes32[] memory proof = _proof(pool1, 0);
 
         vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, recovered));
@@ -545,10 +550,11 @@ contract EraMultisigValidatorTest is Test {
     function test_approveHash_revertsOnHighSSignature() public {
         // The high-s twin of a valid signature recovers the same key, but is rejected as malleable.
         bytes32 hash = _sampleHash();
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], hash);
+        bytes32 digest = eraMultisig.approvalDigest(root1, hash);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], digest);
         bytes32 highS = bytes32(SECP256K1_N - uint256(s));
         uint8 flippedV = v == 27 ? 28 : 27;
-        assertEq(ecrecover(hash, flippedV, r, highS), pool1.keys[0]);
+        assertEq(ecrecover(digest, flippedV, r, highS), pool1.keys[0]);
         bytes32[] memory proof = _proof(pool1, 0);
 
         vm.expectRevert(InvalidKeySignature.selector);
@@ -558,11 +564,62 @@ contract EraMultisigValidatorTest is Test {
     function test_approveHash_revertsOnShortSignature() public {
         // 64-byte (EIP-2098) signatures are not accepted.
         bytes32 hash = _sampleHash();
-        (, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], hash);
+        (, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
         bytes32[] memory proof = _proof(pool1, 0);
 
         vm.expectRevert(InvalidKeySignature.selector);
         eraMultisig.approveHash(root1, hash, abi.encodePacked(r, s), proof);
+    }
+
+    function test_approvalDigest_isEip712HashOfApproval() public view {
+        bytes32 hash = _sampleHash();
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("EraMultisigValidator"),
+                keccak256("1"),
+                block.chainid,
+                address(eraMultisig)
+            )
+        );
+        bytes32 structHash = keccak256(abi.encode(keccak256("Approval(bytes32 keysRoot,bytes32 hash)"), root1, hash));
+
+        assertEq(
+            eraMultisig.approvalDigest(root1, hash),
+            keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash))
+        );
+    }
+
+    function test_approveHash_revertsOnSignatureOfRawHash() public {
+        // The key must sign the approval digest: a signature of the hash itself recovers an unrelated address.
+        bytes32 hash = _sampleHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], hash);
+        address recovered = ecrecover(eraMultisig.approvalDigest(root1, hash), v, r, s);
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, recovered));
+        eraMultisig.approveHash(root1, hash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(pool1.keys[0]));
+    }
+
+    function test_approveHash_revertsOnSignatureForAnotherRoot() public {
+        // A key in two pools: its signature approving for member1 can't be submitted for the other member.
+        address[] memory keys = new address[](2);
+        uint256[] memory privateKeys = new uint256[](2);
+        (keys[0], privateKeys[0]) = (pool1.keys[0], pool1.privateKeys[0]);
+        (keys[1], privateKeys[1]) = makeAddrAndKey("overlapping-key-1");
+        _changeMembers(new bytes32[](0), _roots(root3));
+        bytes32 overlappingRoot = _setPool(pool3, keys, privateKeys);
+        _changeMembers(_roots(overlappingRoot), new bytes32[](0));
+
+        bytes32 hash = _sampleHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
+        address recovered = ecrecover(eraMultisig.approvalDigest(overlappingRoot, hash), v, r, s);
+        bytes32[] memory proof = _proof(pool3, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, overlappingRoot, recovered));
+        eraMultisig.approveHash(overlappingRoot, hash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(pool1.keys[0]));
     }
 
     function test_approveHash_multipleMembers() public {
@@ -616,7 +673,7 @@ contract EraMultisigValidatorTest is Test {
     // ═══════════════════════════════════════════════════════════════════
 
     // Foundry's public test mnemonic, with the first 5 keys at the paths the en-2fa server derives:
-    // `m/44'/60'/<i>'/0/0`. The server's `one_time_keys` tests pin the same root, proof and signature,
+    // `m/44'/60'/<i>'/0/0`. The server's tests pin the same root, proof, approval digest and signature,
     // and match the root against OpenZeppelin's `StandardMerkleTree` JS implementation.
     string internal constant EN2FA_TEST_MNEMONIC = "test test test test test test test test test test test junk";
     bytes32 internal constant EN2FA_TEST_ROOT = 0xfef0cf5a93f4da64d140ce2c8a71770564d2b58847e693f4a2e5b3606dc075df;
@@ -633,22 +690,54 @@ contract EraMultisigValidatorTest is Test {
         assertEq(nodes[0], EN2FA_TEST_ROOT);
     }
 
-    function test_approveHash_acceptsEn2faServerApproval() public {
-        // The approval the server sends for key 1 (m/44'/60'/1'/0/0).
-        address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
-        bytes32 hash = keccak256("en-2fa one-time key vector");
-        bytes32[] memory proof = new bytes32[](3);
+    /// @dev The proof of key 1 (m/44'/60'/1'/0/0) in the server's test pool.
+    function _en2faKey1Proof() internal pure returns (bytes32[] memory proof) {
+        proof = new bytes32[](3);
         proof[0] = 0x9867e386a1b56200fd13ad1dfa586e2cf724aff5278b218daba3a4f1fd0a419b;
         proof[1] = 0xd791b4384f11048b2330e9ec924a5c80226526b5e9d7f65537637981af4d404f;
         proof[2] = 0x005f59c2268e3481a8407b7c7248fc03e603df7ba0475fefa8597579b945ae35;
+    }
+
+    function test_approveHash_rejectsSignatureForgedFromPublicKey() public {
+        // From key 1's public key alone, which any of its approvals exposes, anyone can make valid signatures of random
+        // hashes: pick a and b, let R = aG + bQ, then r = R.x and s = r / b sign e = a * s. This one was made that way.
+        address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
+        bytes32 forgedHash = 0xe525f543992107f492d07dc63ccf34785911a61314ff58a229847aba2ee7c8f7;
+        uint8 v = 27;
+        bytes32 r = 0x95210b8587f71ca60d1f7ac8aa325a454e82a97ed05d73c280859808ee148ac8;
+        bytes32 s = 0x6d0a5c94901c2a7582f8843810ec14fe6f24aeb8054726b3e479fcff62309316;
+        assertEq(ecrecover(forgedHash, v, r, s), key);
+        _changeMembers(_roots(EN2FA_TEST_ROOT), new bytes32[](0));
+
+        // The key signs the approval digest, which the forger can't steer, so the forgery recovers an unrelated address
+        // and the key stays unused.
+        address recovered = ecrecover(eraMultisig.approvalDigest(EN2FA_TEST_ROOT, forgedHash), v, r, s);
+        bytes32[] memory proof = _en2faKey1Proof();
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, EN2FA_TEST_ROOT, recovered));
+        vm.prank(relayer);
+        eraMultisig.approveHash(EN2FA_TEST_ROOT, forgedHash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(key));
+    }
+
+    function test_approveHash_acceptsEn2faServerApproval() public {
+        // The approval the server sends for key 1 (m/44'/60'/1'/0/0) to this test's validator: its signature covers the
+        // approval digest for this validator's address and chain, which the server's tests pin too.
+        assertEq(address(eraMultisig), 0x03A6a84cD762D9707A21605b548aaaB891562aAb);
+        assertEq(block.chainid, 31337);
+        address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
+        bytes32 hash = keccak256("en-2fa one-time key vector");
+        assertEq(
+            eraMultisig.approvalDigest(EN2FA_TEST_ROOT, hash),
+            0x18aae3b119c367e6af39cf1dc7383702a2d540cd2611e830f4d5227ed53fb0bb
+        );
         bytes
-            memory signature = hex"1922285795459eaa21fe63fca62abeadc676ff8ff684974a80c738057e8034c17e99b6eae9e571a6b15cab26049893be16ed06cde8f74ffaf813f59b1ec89cfb1b";
+            memory signature = hex"8c0bd96147d3e2d1d021c0586c26f3920dd30f057bd3efc75a6fecb038cbff1a31e692a40203dfa03318fcef1513f4eaa0cdf0aa446b6f8ce84d6d505fa8c24a1c";
         _changeMembers(_roots(EN2FA_TEST_ROOT), new bytes32[](0));
 
         vm.expectEmit(true, true, true, true, address(eraMultisig));
         emit IEraMultisigValidator.HashApproved(EN2FA_TEST_ROOT, key, hash);
         vm.prank(relayer);
-        eraMultisig.approveHash(EN2FA_TEST_ROOT, hash, signature, proof);
+        eraMultisig.approveHash(EN2FA_TEST_ROOT, hash, signature, _en2faKey1Proof());
 
         assertTrue(eraMultisig.usedKeys(key));
         assertTrue(eraMultisig.individualApprovals(EN2FA_TEST_ROOT, hash));

@@ -55,7 +55,7 @@ interface IEraMultisigValidator is IValidatorTimelock {
     /// the signing key is not in the pool or has already been used.
     /// @param _keysRoot The approving member.
     /// @param _hash The execution hash to approve (computed via `calculateHash`).
-    /// @param _signature The 65-byte ECDSA signature of `_hash` by the one-time key.
+    /// @param _signature The one-time key's 65-byte ECDSA signature of `approvalDigest(_keysRoot, _hash)`.
     /// @param _proof The Merkle proof that the signing key is in the pool committed to by `_keysRoot`.
     function approveHash(
         bytes32 _keysRoot,
@@ -63,6 +63,12 @@ interface IEraMultisigValidator is IValidatorTimelock {
         bytes calldata _signature,
         bytes32[] calldata _proof
     ) external;
+
+    /// @notice The digest a member's one-time key signs to approve `_hash`: the EIP-712 hash of
+    /// `Approval(bytes32 keysRoot,bytes32 hash)`. It ties the signature to the member, this contract and the chain.
+    /// @param _keysRoot The approving member.
+    /// @param _hash The execution hash to approve.
+    function approvalDigest(bytes32 _keysRoot, bytes32 _hash) external view returns (bytes32);
 
     /// @notice Updates the number of approvals required for execution.
     /// @param _newThreshold The new approval threshold.
