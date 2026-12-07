@@ -79,14 +79,17 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # deploy and verify from — that is the artifact to hand to whoever deploys.
 #
 # ── 2. Deploy the new contracts ─────────────────────────────────────────────
-# In CI (signs with `DEPLOYER_PRIVATE_KEY_<net>`):
+# In CI (signs with `DEPLOYER_PRIVATE_KEY_<net>` in the `deploy-<net>` environment,
+# after a reviewer other than the dispatcher approves):
 #
 #   gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> \
 #     -f environment=<env> -f generate_run_id=<step-1 run id>
 #
-# The L1 it signs against is read from the bundle's `l1.chain_id`, NOT inferred
-# from the env name. The key's address must be the deployer the bundle was
-# prepared for, or the job stops.
+# Dispatch it on the commit this workflow ran (or that commit plus the outputs
+# `commit_outputs` committed); any other commit is refused. The L1 it signs
+# against is read from the bundle's `l1.chain_id`, NOT inferred from the env name.
+# The key's address must be the deployer the bundle was prepared for, or the job
+# stops.
 #
 # Or locally from the downloaded bundle — same `protocol_ops` code path:
 #
@@ -130,9 +133,10 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -f chain_id=<chain-id> -f upgrade_timestamp=<unix>
 #
 # Both emit `safe-bundles-*` artifacts for the chain's admin multisig. Bundles
-# targeting the ecosystem deployer EOA instead go through
-# `execute-deployer-safe-bundles.yaml`. See `.github/workflows/README.md` for the
-# full workflow → `protocol_ops` subcommand map.
+# targeting the ecosystem deployer EOA instead are executed with
+# `protocol_ops dev execute-safe` by whoever holds its key. See
+# `.github/workflows/README.md` for the full workflow → `protocol_ops`
+# subcommand map.
 #
 # ── TROUBLESHOOTING ───────────────────────────────────────────────────────
 # `default aa hash factory dep mismatch`      → the system-contracts build did not
@@ -160,8 +164,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #                                               the regen is not reproducible.
 # `No deploy bundle was published`            → the prepare died before the pack
 #                                               step; fix the generate job first.
-# deploy job: "bundle was prepared for X but    → the key in CI is not the EOA the
-# this key is Y"                                  bundle was generated for. Those two
+# deploy job: "--key for X actually signs as   → the key in CI is not the EOA the
+# Y"                                              bundle was generated for. Those two
 #                                                 must match: the deployer is in the
 #                                                 init code of some deployments, so a
 #                                                 different signer moves them.
@@ -245,38 +249,21 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # candidate heights (bisect between the deployment and the tip).
 #
 # ─── SECRET HYGIENE (the L1 RPC URL carries an API key) ───
-# The RPC URL can come from EITHER a repo secret (default, fully hidden) OR an
-# optional dispatch-time input (per-run, see the caveat below). Whichever is
-# used, the workflow:
+# The RPC URL comes only from a repo secret: a typed dispatch input would show in
+# the run summary, and would let the dispatcher fork a chain state of their
+# choosing for a bundle the deploy workflow then accepts. The workflow:
 #   * registers it with `::add-mask::`, so GitHub redacts that exact string
 #     everywhere in the LOGS — including subprocess output we don't control
 #     (anvil's `--fork-url`, the prepare's "[SIMULATION] Forking <rpc>" line);
 #   * passes it to the regen via $GITHUB_ENV (job-scoped), never
 #     $GITHUB_OUTPUT, and never writes it into an uploaded artifact.
 #
-# ⚠️ CAVEAT on the `l1_rpc_url` INPUT: GitHub has no masked/secret
-# workflow_dispatch input. A value typed into the "Run workflow" box is shown
-# in the run-summary inputs panel and is retrievable via `gh run view` / the
-# API — `::add-mask::` only redacts LOG text, not that UI panel. So the input
-# override gives you per-run URLs with LOG redaction, but the typed value is
-# visible to anyone with Actions read access. If the URL must never be exposed
-# at all, leave the input blank and use the repo secret. Only the L1 RPC URL is
-# sensitive here — the deployer is supplied as a plain ADDRESS (no key), so
-# there is no private-key input or secret to leak.
+# The deployer is supplied as a plain ADDRESS: this workflow reads no private key.
 #
 # Required repository secrets:
 #   L1_RPC_URL_SEPOLIA            — used by stage + testnet (both fork Sepolia)
 #   L1_RPC_URL_MAINNET            — used by mainnet
-#                                   (either may be omitted if you always pass
-#                                    the `l1_rpc_url` input instead)
 # Optional:
-#   DEPLOYER_PRIVATE_KEY_SEPOLIA  — deployer EOA key for stage + testnet
-#   DEPLOYER_PRIVATE_KEY_MAINNET  — deployer EOA key for mainnet
-#                                   (ONLY used to derive the deployer address;
-#                                    prefer the `deployer_address` input so no
-#                                    key is needed — this is a fork rehearsal
-#                                    that impersonates the deployer and signs
-#                                    nothing)
 #   GW_RPC_URL                    — Gateway RPC, passed to PUVT as
 #                                   `--gw-rpc-url` when set (v33's PUVT has no
 #                                   Gateway-side checks and ignores it).
@@ -292,11 +279,6 @@ on:
       environment:
         description: "Environment = basename of the config pair upgrade-envs/permanent-values/<env>.toml + upgrade-envs/<upgrade>/<env>.toml. Today: stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3. The L1 to fork is chosen from that env's l1_chain_id (1 → mainnet, 11155111 → Sepolia)."
         required: true
-        type: string
-      l1_rpc_url:
-        description: "L1 RPC URL (optional override; BLANK = use repo secret. NOTE: a typed value is visible in the run summary — not secret-grade)"
-        required: false
-        default: ""
         type: string
       zksync_foundry_version:
         description: "foundry-zksync version (forge --zksync)"
@@ -314,9 +296,8 @@ on:
         default: ""
         type: string
       deployer_address:
-        description: "Deployer EOA address (public). Only the address is needed — this is a fork rehearsal, the deployer is impersonated and nothing is signed. It is NOT a free parameter though: it goes into the init code of a few deployments (initialize(deployer) on two proxies, and the verifier's constructor), so their CREATE2 addresses depend on it and whoever broadcasts MUST be this same EOA. The bundle records which deployments those are. BLANK = derive it from the DEPLOYER_PRIVATE_KEY_* secret."
-        required: false
-        default: ""
+        description: "Deployer EOA address (public). Only the address is needed — this is a fork rehearsal, the deployer is impersonated and nothing is signed. It is NOT a free parameter though: it goes into the init code of a few deployments (initialize(deployer) on two proxies, and the verifier's constructor), so their CREATE2 addresses depend on it and whoever broadcasts MUST be this same EOA. The bundle records which deployments those are."
+        required: true
         type: string
       commit_outputs:
         description: "Commit ecosystem.toml and the Etherscan commands to the dispatched branch, once both jobs pass (the transactions to execute and the simulator data stay in the run's artifact). Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
@@ -430,20 +411,15 @@ jobs:
       #
       # This is a fork rehearsal: the deployer is IMPERSONATED (anvil
       # --auto-impersonate) and nothing is signed, so only the deployer ADDRESS
-      # is needed — never a private key. Provide it via the `deployer_address`
-      # input (recommended, esp. for mainnet: no real key ever touches CI), or
-      # let it be derived from the optional DEPLOYER_PRIVATE_KEY_* secret.
+      # is needed — never a private key: the `deployer_address` input.
       - name: Select L1 RPC + resolve deployer address
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           # Referenced as shell vars (not `${{ }}`-interpolated into the script
           # body) to avoid shell-injection and metacharacter issues.
-          INPUT_RPC: ${{ inputs.l1_rpc_url }}
           INPUT_DEPLOYER: ${{ inputs.deployer_address }}
           RPC_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           RPC_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
-          PK_SEPOLIA: ${{ secrets.DEPLOYER_PRIVATE_KEY_SEPOLIA }}
-          PK_MAINNET: ${{ secrets.DEPLOYER_PRIVATE_KEY_MAINNET }}
           GW_RPC_URL: ${{ secrets.GW_RPC_URL }}
         run: |
           set -euo pipefail
@@ -470,33 +446,20 @@ jobs:
           # ecosystem needs no workflow edit.
           net="$(./protocol-ops/target/release/protocol_ops dev l1-network --env "$ENVIRONMENT")"
           case "$net" in
-            mainnet) rpc="$RPC_MAINNET"; pk="${PK_MAINNET:-}" ;;
-            sepolia) rpc="$RPC_SEPOLIA"; pk="${PK_SEPOLIA:-}" ;;
+            mainnet) rpc="$RPC_MAINNET" ;;
+            sepolia) rpc="$RPC_SEPOLIA" ;;
             *) echo "::error::$net has no RPC secret wired (only mainnet / sepolia)"; exit 1 ;;
           esac
           echo "env=$ENVIRONMENT -> forking $net"
-          # Optional dispatch-time override wins over the secret (see the
-          # CAVEAT in the header: the typed value is visible in the run summary).
-          if [ -n "${INPUT_RPC:-}" ]; then
-            rpc="$INPUT_RPC"
-            echo "Using L1 RPC from the dispatch input (masked in logs; visible in run summary)."
-          fi
           if [ -z "$rpc" ]; then
-            echo "::error::No L1 RPC for $net: pass the l1_rpc_url input or set the matching L1_RPC_URL_* secret"
+            echo "::error::No L1 RPC for $net: set the matching L1_RPC_URL_* secret"
             exit 1
           fi
           echo "::add-mask::$rpc"
-          # Resolve the deployer address: explicit input wins; otherwise derive
-          # it from the deployer key (the address is public, the key stays masked).
-          if [ -n "${INPUT_DEPLOYER:-}" ]; then
-            deployer="$INPUT_DEPLOYER"
-          elif [ -n "${pk:-}" ]; then
-            echo "::add-mask::$pk"
-            deployer="$(cast wallet address --private-key "$pk")"
-          else
-            echo "::error::No deployer: pass the deployer_address input or set DEPLOYER_PRIVATE_KEY_SEPOLIA / DEPLOYER_PRIVATE_KEY_MAINNET"
-            exit 1
+          if [[ ! "$INPUT_DEPLOYER" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::deployer_address must be an address, got '$INPUT_DEPLOYER'"; exit 1
           fi
+          deployer="$INPUT_DEPLOYER"
           echo "Deployer (impersonated on the fork): $deployer"
           # Job-scoped. L1_FORK_URL stays masked; DEPLOYER_ADDR is public. Both are
           # passed to `rehearse-upgrade` as flags below; the deployer is impersonated on
@@ -699,7 +662,6 @@ jobs:
       - name: Select + mask the L1 RPC to fork (and the GW RPC for PUVT)
         env:
           ENVIRONMENT: ${{ inputs.environment }}
-          INPUT_RPC: ${{ inputs.l1_rpc_url }}
           RPC_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           RPC_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
           GW_RPC_URL: ${{ secrets.GW_RPC_URL }}
@@ -714,7 +676,6 @@ jobs:
             *) echo "::error::bundle l1.chain_id=$L1_CHAIN_ID has no RPC secret wired"; exit 1 ;;
           esac
           echo "bundle l1_chain_id=$L1_CHAIN_ID"
-          if [ -n "${INPUT_RPC:-}" ]; then rpc="$INPUT_RPC"; fi
           if [ -z "$rpc" ]; then
             echo "::error::No L1 RPC to fork (see the regen job's requirements)"; exit 1
           fi
