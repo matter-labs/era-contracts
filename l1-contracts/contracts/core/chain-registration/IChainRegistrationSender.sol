@@ -54,9 +54,9 @@ interface IChainRegistrationSender {
     /// remove it.
     function setInteropRootWriter(uint256 _chainId, uint256 _sourceChainId, address _writer) external;
 
-    /// @notice The only chain that may have a writer for `_sourceChainId`, or zero.
+    /// @notice The chain assigned to store roots for `_sourceChainId`, or zero if unassigned.
     /// See {protocol-docs/interop.md#interop-root-writers}.
-    function interopRootSourceChain(uint256 _sourceChainId) external view returns (uint256);
+    function sourceChainsAssignedChain(uint256 _sourceChainId) external view returns (uint256);
 
     /// @notice Permanently makes `_chainId` the only chain that may have a writer for `_sourceChainId`, a chain outside the
     /// ecosystem: not L1, not a registered ZK chain, and not assigned yet. The Bridgehub registers no chain under an

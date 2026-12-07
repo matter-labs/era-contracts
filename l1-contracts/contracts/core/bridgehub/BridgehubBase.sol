@@ -524,7 +524,7 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
         // any chain is created; only test harnesses leave it unset.
         if (
             chainRegistrationSender != address(0) &&
-            IChainRegistrationSender(chainRegistrationSender).interopRootSourceChain(_chainId) != 0
+            IChainRegistrationSender(chainRegistrationSender).sourceChainsAssignedChain(_chainId) != 0
         ) {
             revert ChainIdIsInteropRootSource(_chainId);
         }

@@ -218,7 +218,7 @@ of the source chain that the chain's admin trusts. The writer can be any address
     admin can set, replace or remove a writer, as the trust it adds is the chain's own. The previous writer remains
     effective until the L2 executes the service transaction;
   - a source chain permanently belongs to one chain, which the ecosystem picks: the owner or the Bridgehub admin assigns it
-    (`assignInteropRootSource(sourceChainId, chainId)`, recorded in `interopRootSourceChain`), and a writer can be
+    (`assignInteropRootSource(sourceChainId, chainId)`, recorded in `sourceChainsAssignedChain`), and a writer can be
     set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). Asset ids are derived from the
     origin chain's id ({protocol-docs/bridging.md#asset-ids-asset-handlers-deployment-trackers}), so a second chain
     with its own writer for the same source id could mint, with a root of its own, the bridged tokens the first

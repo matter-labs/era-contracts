@@ -619,7 +619,7 @@ contract ChainRegistrationSenderUnitTest is Test {
         vm.prank(chainAdmin);
         sender.setInteropRootWriter(CHAIN_ID, SOURCE_CHAIN_ID, address(0));
         assertEq(sender.interopRootWriter(CHAIN_ID, SOURCE_CHAIN_ID), address(0));
-        assertEq(sender.interopRootSourceChain(SOURCE_CHAIN_ID), CHAIN_ID);
+        assertEq(sender.sourceChainsAssignedChain(SOURCE_CHAIN_ID), CHAIN_ID);
     }
 
     function test_setInteropRootWriter_revertWhen_ecosystemAuthorityChangesWriter() public {
@@ -695,18 +695,18 @@ contract ChainRegistrationSenderUnitTest is Test {
         _mockBridgehubAdmin(ecosystemAdmin);
         uint256 otherSourceChainId = SOURCE_CHAIN_ID + 1;
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.getZKChain, (otherSourceChainId)), abi.encode(address(0)));
-        assertEq(sender.interopRootSourceChain(SOURCE_CHAIN_ID), 0);
+        assertEq(sender.sourceChainsAssignedChain(SOURCE_CHAIN_ID), 0);
 
         vm.expectEmit(true, true, false, false, address(sender));
         emit IChainRegistrationSender.InteropRootSourceAssigned(SOURCE_CHAIN_ID, CHAIN_ID);
         vm.prank(owner);
         sender.assignInteropRootSource(SOURCE_CHAIN_ID, CHAIN_ID);
-        assertEq(sender.interopRootSourceChain(SOURCE_CHAIN_ID), CHAIN_ID);
+        assertEq(sender.sourceChainsAssignedChain(SOURCE_CHAIN_ID), CHAIN_ID);
 
         // A chain can have several sources; a source has one chain.
         vm.prank(ecosystemAdmin);
         sender.assignInteropRootSource(otherSourceChainId, CHAIN_ID);
-        assertEq(sender.interopRootSourceChain(otherSourceChainId), CHAIN_ID);
+        assertEq(sender.sourceChainsAssignedChain(otherSourceChainId), CHAIN_ID);
 
         address[2] memory assigners = [owner, ecosystemAdmin];
         uint256[2] memory chains = [PEER_CHAIN_ID, CHAIN_ID];

@@ -77,7 +77,7 @@ contract ChainRegistrationSender is
     mapping(uint256 chainId => mapping(uint256 sourceChainId => address writer)) public interopRootWriter;
 
     /// @inheritdoc IChainRegistrationSender
-    mapping(uint256 sourceChainId => uint256 chainId) public interopRootSourceChain;
+    mapping(uint256 sourceChainId => uint256 assignedChainId) public sourceChainsAssignedChain;
 
     /// @notice Checks that the message sender is the bridgehub.
     modifier onlyBridgehub() {
@@ -153,7 +153,7 @@ contract ChainRegistrationSender is
         require(msg.sender == IGetters(zkChain).getAdmin(), Unauthorized(msg.sender));
         require(isChainFeatureEnabled[_chainId][INTEROP_ROOT_WRITERS_FEATURE], InteropRootWritersNotEnabled());
         require(
-            interopRootSourceChain[_sourceChainId] == _chainId,
+            sourceChainsAssignedChain[_sourceChainId] == _chainId,
             InteropRootSourceNotAssigned(_chainId, _sourceChainId)
         );
         // The chain's L2 runs its upgrade transaction before this service transaction, so a chain that reports the
@@ -184,10 +184,10 @@ contract ChainRegistrationSender is
             _sourceChainId != block.chainid && BRIDGE_HUB.getZKChain(_sourceChainId) == address(0),
             InvalidInteropRootSource(_sourceChainId)
         );
-        uint256 assignedTo = interopRootSourceChain[_sourceChainId];
+        uint256 assignedTo = sourceChainsAssignedChain[_sourceChainId];
         require(assignedTo == 0, InteropRootSourceAlreadyAssigned(_sourceChainId, assignedTo));
 
-        interopRootSourceChain[_sourceChainId] = _chainId;
+        sourceChainsAssignedChain[_sourceChainId] = _chainId;
         emit InteropRootSourceAssigned(_sourceChainId, _chainId);
     }
 

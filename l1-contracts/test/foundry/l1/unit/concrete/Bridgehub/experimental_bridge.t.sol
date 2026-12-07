@@ -742,7 +742,7 @@ contract ExperimentalBridgeTest is Test {
         bridgehub.setAddressesV31(chainRegistrationSender);
         vm.mockCall(
             chainRegistrationSender,
-            abi.encodeCall(IChainRegistrationSender.interopRootSourceChain, (sourceChainId)),
+            abi.encodeCall(IChainRegistrationSender.sourceChainsAssignedChain, (sourceChainId)),
             abi.encode(uint256(1))
         );
 
