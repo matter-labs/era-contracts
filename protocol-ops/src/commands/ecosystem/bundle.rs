@@ -856,7 +856,7 @@ pub struct RehearseUpgradeArgs {
 pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<()> {
     warn_ignored_gw_rpc_url(args.gw_rpc_url.as_deref());
     let env_cfg = EnvConfig::load(&args.env)?;
-    let descriptor = UpgradeDescriptor::load(&args.upgrade)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&args.upgrade)?;
     anyhow::ensure!(
         !matches!(descriptor, UpgradeDescriptor::PrepareAll) || args.upgrade == DEFAULT_UPGRADE,
         "`prepare-all` is the {DEFAULT_UPGRADE} flow; {} cannot use it",
@@ -1249,7 +1249,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     let metadata = verify_bundle_integrity(&bundle_dir)?;
     let env_cfg = EnvConfig::load(&metadata.env)?;
     // The bundle names the upgrade it was generated for; its descriptor says how to check it.
-    let descriptor = UpgradeDescriptor::load(&metadata.upgrade)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&metadata.upgrade)?;
     // `prepare-all` means this release's `upgrade-prepare-all` + PUVT. A bundle another line
     // generated with its own `prepare-all` (e.g. a v31 bundle) would be checked by the wrong
     // verifier — after a real broadcast, at that — so refuse it before anything is sent.

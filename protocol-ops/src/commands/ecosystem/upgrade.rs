@@ -942,6 +942,7 @@ async fn run_verifier_only_prepare(args: &UpgradePrepareAllArgs) -> anyhow::Resu
         .upgrade
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("--verifier-only needs --upgrade"))?;
+    crate::common::upgrade_descriptor::ensure_verifier_only_script(upgrade)?;
     let env = args
         .topology
         .env

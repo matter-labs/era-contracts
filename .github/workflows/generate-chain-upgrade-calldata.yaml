@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       chains:
-        description: "Chain ids, comma-separated, or `eligible`: every chain on the upgrade's `old_protocol_version` (from upgrade-envs/<upgrade>/<env>.toml) whose CTM is the input's `ctm`, else one of the env's CTMs, or, when the input sets no `old_protocol_version` (or `upgrade` is blank), every chain behind its CTM whose CTM holds a cut for its version. No eligible chain = nothing to do."
+        description: "Chain ids, comma-separated, or `eligible`. With `upgrade` set: only chains whose CTM is the `ctm` of upgrade-envs/<upgrade>/<env>.toml, else one of the env's CTMs; of those, the chains on the input's `old_protocol_version`, or, when it sets none, the chains behind their CTM whose CTM holds a cut for their version. With `upgrade` blank: every chain behind its CTM with such a cut, whatever its CTM. No eligible chain = nothing to do."
         required: true
         type: string
         default: "eligible"

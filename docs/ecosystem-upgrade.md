@@ -373,7 +373,9 @@ on pull requests that touch the relevant paths.
   it, a ZKsync OS patch release goes through the regular `setNewVersionUpgrade` path with a
   `ProposedUpgrade` that carries no L2 upgrade transaction, which the node treats as patch-only. A
   minor bump without an L2 upgrade transaction has no working path on ZKsync OS today: for any
-  minor bump the node expects an upgrade transaction.
+  minor bump the node expects an upgrade transaction. This branch has no prepare script for a
+  verifier-only upgrade, so `protocol_ops` refuses one (`UpgradeDescriptor::load_runnable`):
+  generate it from the branch of the release it belongs to (`main` for `v0.33.2-verifier`).
 - **Emergency.** Governance can freeze a chain (`freezeChain`, `unfreezeChain`) and execute a cut
   for it outside the normal proposal path (`ChainTypeManager.executeUpgrade(chainId, cut)`). The
   one-off scripts in `l1-contracts/deploy-scripts/upgrade/` (`EmergencyValidatorTimelockRestore.s.sol`,
