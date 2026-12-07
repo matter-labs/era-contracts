@@ -46,18 +46,24 @@ error InvalidNumberOfBlobs(uint256 blobsProvided, uint256 maxBlobsSupported);
 error InvalidPubdataHash(bytes32 fullPubdataHash, bytes32 providedPubdataHash);
 // 0x5717f940
 error InvalidPubdataSource(uint8 pubdataSource);
+// 0x1ebad4c1
+error InvalidKeySignature();
 // 0x90f67ecf
 error InvalidStartIndex(uint256 treeStartIndex, uint256 commitmentStartIndex);
 // 0x0f67bc0a
 error InvalidUnprocessedIndex(uint256 treeUnprocessedIndex, uint256 commitmentUnprocessedIndex);
+// 0x000d0aed
+error KeyAlreadyUsed(address key);
+// 0xb70f0236
+error KeyNotInPool(bytes32 keysRoot, address key);
 // 0x2e89f517
 error L1DAValidatorAddressIsZero();
 // 0x7fbff2dd
 error L1DAValidatorInvalidSender(address msgSender);
-// 0x7d769244
-error MemberAlreadyExists(address member);
-// 0x1599dcf8
-error MemberDoesNotExist(address member);
+// 0x573cc6f7
+error MemberAlreadyExists(bytes32 keysRoot);
+// 0x43b891a2
+error MemberDoesNotExist(bytes32 keysRoot);
 // 0x9b5f85eb
 error MessageRootIsZero();
 // 0xf148c8da
