@@ -13,7 +13,7 @@ const SPEC_DIRECTORY = "l1-contracts/test/anvil-interop/test/hardhat";
 const RECIPE_FILES = [WORKFLOW, ".github/scripts/coverage/plan.js", ".nvmrc"];
 const FOUNDRY_PIN = ".github/foundry-versions.env";
 const SHA = /^[a-f0-9]{40}$/;
-const GROUP_COUNT = 2;
+const GROUP_COUNT = 3;
 const WAIT_MS = 120000;
 const POLL_MS = 15000;
 
