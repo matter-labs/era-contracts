@@ -13,11 +13,16 @@ use crate::common::ethereum::get_provider;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
 
+/// From this version on a chain reads its upgrade cut from the transition its CTM committed
+/// (`upgradeTransition`); a chain before it is handed a cut checked against `upgradeCutHash`.
+/// `UpgradeChainCall.V35_THRESHOLD` in the deploy scripts.
+const V35: u64 = 35 << 32;
+
 /// Print the ids of the chains a chain upgrade applies to, space-separated. With `--upgrade`, only
 /// chains whose CTM is the upgrade's `ctm` (`upgrade-envs/<upgrade>/<env>.toml`), or one of the
 /// env's `[[ctm_contracts.ctms]]` without it: those on the upgrade's `old_protocol_version`, or,
-/// when it sets no version, those behind their CTM whose CTM holds an upgrade cut for the chain's
-/// version. Without `--upgrade`, every chain behind its CTM with such a cut.
+/// when it sets no version, those behind their CTM whose CTM committed an upgrade from the chain's
+/// version. Without `--upgrade`, every chain behind its CTM with such a commitment.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainEligibleChainsArgs {
     #[clap(flatten)]
@@ -37,8 +42,8 @@ pub struct ChainEligibleChainsArgs {
 enum Requirement {
     /// Exactly the upgrade's `old_protocol_version`, on one of `ctms`.
     Version { old: U256, ctms: Vec<Address> },
-    /// Behind its CTM, with a cut for it. With `ctms`, on one of them only: a named upgrade stays
-    /// within its CTMs on a bridgehub that has others.
+    /// Behind its CTM, with an upgrade committed for it. With `ctms`, on one of them only: a named
+    /// upgrade stays within its CTMs on a bridgehub that has others.
     BehindItsCtm { ctms: Option<Vec<Address>> },
 }
 
@@ -94,10 +99,27 @@ fn covers(ctms: Option<&[Address]>, chain_ctm: Address) -> bool {
     ctms.is_none_or(|ctms| ctms.contains(&chain_ctm))
 }
 
+/// What a CTM commits for chains departing a version.
+#[derive(Debug, PartialEq, Eq)]
+enum Commitment {
+    /// `upgradeCutHash(version)`, nonzero.
+    CutHash,
+    /// `upgradeTransition(version)`, nonzero. A registry-driven edge leaves the cut hash zero.
+    Transition,
+}
+
+fn commitment(version: U256) -> Commitment {
+    if version < U256::from(V35) {
+        Commitment::CutHash
+    } else {
+        Commitment::Transition
+    }
+}
+
 /// Whether a chain on `version` can take its CTM's upgrade: it is behind the CTM's version and the
-/// CTM holds a cut for it.
-fn can_upgrade(version: U256, ctm_version: U256, cut_hash: B256) -> bool {
-    version < ctm_version && cut_hash != B256::ZERO
+/// CTM committed an upgrade from it.
+fn can_upgrade(version: U256, ctm_version: U256, committed: bool) -> bool {
+    version < ctm_version && committed
 }
 
 pub async fn run(args: ChainEligibleChainsArgs) -> anyhow::Result<()> {
@@ -154,11 +176,23 @@ pub async fn eligible_chain_ids(
                     .call()
                     .await
                     .with_context(|| format!("CTM {ctm_address:#x} protocolVersion()"))?;
-                let cut_hash =
-                    ctm.upgradeCutHash(version).call().await.with_context(|| {
-                        format!("CTM {ctm_address:#x} upgradeCutHash({version})")
-                    })?;
-                can_upgrade(version, ctm_version, cut_hash)
+                let committed = match commitment(version) {
+                    Commitment::CutHash => {
+                        ctm.upgradeCutHash(version).call().await.with_context(|| {
+                            format!("CTM {ctm_address:#x} upgradeCutHash({version})")
+                        })? != B256::ZERO
+                    }
+                    Commitment::Transition => {
+                        ctm.upgradeTransition(version)
+                            .call()
+                            .await
+                            .with_context(|| {
+                                format!("CTM {ctm_address:#x} upgradeTransition({version})")
+                            })?
+                            != Address::ZERO
+                    }
+                };
+                can_upgrade(version, ctm_version, committed)
             }
         };
         logger::info(format!(
@@ -179,15 +213,27 @@ mod tests {
 
     const V33_0: u64 = 33 << 32;
     const V33_2: u64 = (33 << 32) | 2;
+    const V34_2: u64 = (34 << 32) | 2;
+    const V36: u64 = 36 << 32;
 
     #[test]
-    fn a_chain_needs_to_be_behind_its_ctm_with_a_cut() {
-        let cut = B256::repeat_byte(1);
+    fn a_chain_needs_to_be_behind_its_ctm_with_an_upgrade_committed() {
         let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
-        assert!(can_upgrade(v33_0, v33_2, cut));
-        assert!(!can_upgrade(v33_0, v33_2, B256::ZERO));
-        assert!(!can_upgrade(v33_2, v33_2, cut));
-        assert!(!can_upgrade(v33_2, v33_0, cut));
+        assert!(can_upgrade(v33_0, v33_2, true));
+        assert!(!can_upgrade(v33_0, v33_2, false));
+        assert!(!can_upgrade(v33_2, v33_2, true));
+        assert!(!can_upgrade(v33_2, v33_0, true));
+    }
+
+    /// A registry-driven edge (v35 on) commits a transition and leaves the cut hash zero.
+    #[test]
+    fn a_chain_from_v35_on_departs_through_a_transition() {
+        for version in [V33_0, V34_2, V35 - 1] {
+            assert_eq!(commitment(U256::from(version)), Commitment::CutHash);
+        }
+        for version in [V35, V35 | 1, V36] {
+            assert_eq!(commitment(U256::from(version)), Commitment::Transition);
+        }
     }
 
     #[test]
@@ -204,10 +250,9 @@ mod tests {
     fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_a_cut() {
         let (ctm, other_ctm) = (Address::repeat_byte(1), Address::repeat_byte(2));
         let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
-        let cut = B256::repeat_byte(1);
-        // Both chains are behind their CTM, and both CTMs hold a cut.
+        // Both chains are behind their CTM, and both CTMs committed an upgrade.
         let applies = |ctms: Option<&[Address]>, chain_ctm| {
-            covers(ctms, chain_ctm) && can_upgrade(v33_0, v33_2, cut)
+            covers(ctms, chain_ctm) && can_upgrade(v33_0, v33_2, true)
         };
         assert!(applies(Some(&[ctm]), ctm));
         assert!(!applies(Some(&[ctm]), other_ctm));

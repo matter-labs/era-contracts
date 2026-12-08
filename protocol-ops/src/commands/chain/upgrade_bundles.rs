@@ -38,7 +38,8 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long)]
     pub l1_rpc_url: String,
 
-    /// Comma-separated chain ids, or `eligible`: the chains `chain eligible-chains` prints.
+    /// Comma-separated chain ids, or `eligible`: the chains `chain eligible-chains` prints. With
+    /// `--upgrade`, every id listed must be one of those.
     #[clap(long)]
     pub chains: Chains,
 
@@ -75,7 +76,7 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long, value_enum)]
     pub l1_tx_filtering: L1TxFiltering,
 
-    /// Directory for `chain-upgrades/` and `simulator/`.
+    /// Directory for `chain-upgrades/` and `simulator/`, neither of which may hold anything yet.
     #[clap(long)]
     pub out: PathBuf,
 }
@@ -118,11 +119,18 @@ enum ChainStep {
 pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
     let upgrade = non_blank(&args.upgrade);
     check_upgrade(upgrade)?;
-    let chain_ids = match &args.chains {
-        Chains::Eligible => {
+    check_fresh_out(&args.out)?;
+    let chain_ids = match (&args.chains, upgrade) {
+        (Chains::Eligible, _) => {
             eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, upgrade).await?
         }
-        Chains::Ids(ids) => ids.clone(),
+        (Chains::Ids(ids), Some(upgrade)) => {
+            let eligible =
+                eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, Some(upgrade)).await?;
+            check_listed_are_eligible(ids, &eligible, upgrade)?;
+            ids.clone()
+        }
+        (Chains::Ids(ids), None) => ids.clone(),
     };
     if chain_ids.is_empty() {
         logger::info(format!("No chain to upgrade on {}", args.env));
@@ -178,6 +186,42 @@ fn check_upgrade(upgrade: Option<&str>) -> anyhow::Result<()> {
         dir.is_dir(),
         "upgrade {upgrade:?} is not a directory under upgrade-envs/ ({})",
         dir.display()
+    );
+    Ok(())
+}
+
+/// Refuse an `--out` whose `chain-upgrades/` or `simulator/` holds anything: a chain's manifest
+/// would gain this run's bundles next to the old ones, and the scenarios cover every chain
+/// directory there.
+fn check_fresh_out(out: &Path) -> anyhow::Result<()> {
+    for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+        let dir = out.join(dir);
+        let empty = match std::fs::read_dir(&dir) {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", dir.display())),
+        };
+        anyhow::ensure!(
+            empty,
+            "{} is not empty: pass an --out no earlier run wrote to",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Refuse listed chains the named upgrade does not apply to: their scenarios would carry its name.
+fn check_listed_are_eligible(ids: &[u64], eligible: &[u64], upgrade: &str) -> anyhow::Result<()> {
+    let outside: Vec<String> = ids
+        .iter()
+        .filter(|id| !eligible.contains(id))
+        .map(u64::to_string)
+        .collect();
+    anyhow::ensure!(
+        outside.is_empty(),
+        "upgrade {upgrade} does not apply to chain(s) {} (`chain eligible-chains --upgrade \
+         {upgrade}` lists those it does); leave --upgrade blank to prepare them unnamed",
+        outside.join(", ")
     );
     Ok(())
 }
@@ -471,6 +515,46 @@ mod tests {
             );
         }
         assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_named_upgrade_takes_only_listed_chains_it_applies_to() {
+        check_listed_are_eligible(&[5790], &[61703, 5790], "v0.35.0-upgrade-system").unwrap();
+        check_listed_are_eligible(&[], &[], "v0.35.0-upgrade-system").unwrap();
+        let err = format!(
+            "{:#}",
+            check_listed_are_eligible(&[5790, 270, 300], &[5790], "v0.35.0-upgrade-system")
+                .unwrap_err()
+        );
+        assert!(
+            err.contains("does not apply to chain(s) 270, 300 "),
+            "{err}"
+        );
+    }
+
+    /// A rerun into the same `--out` would append to each chain's manifest and replay the earlier
+    /// run's chains in the scenarios.
+    #[tokio::test]
+    async fn a_run_refuses_an_out_an_earlier_run_wrote_to() {
+        let out = tempfile::tempdir().unwrap();
+        check_fresh_out(out.path()).unwrap();
+        for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+            std::fs::create_dir(out.path().join(dir)).unwrap();
+        }
+        check_fresh_out(out.path()).unwrap();
+        for leftover in ["chain-upgrades/5790", "simulator/5790.yaml"] {
+            let leftover = out.path().join(leftover);
+            std::fs::write(&leftover, "").unwrap();
+            // Before any RPC: the URL does not answer.
+            let args = workflow_args(&[
+                ("--chains", "5790"),
+                ("--l1-rpc-url", "http://127.0.0.1:1"),
+                ("--out", out.path().to_str().unwrap()),
+            ]);
+            let err = format!("{:#}", run(args).await.unwrap_err());
+            assert!(err.contains("is not empty"), "{err}");
+            std::fs::remove_file(leftover).unwrap();
+        }
     }
 
     #[tokio::test]

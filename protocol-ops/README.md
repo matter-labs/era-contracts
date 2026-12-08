@@ -398,7 +398,9 @@ It passes its required `--l1-tx-filtering` to each chain's `chain upgrade`
 ([chain-config.md](../docs/chain-config.md#l1-transaction-filtering)).
 `chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
 that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
-`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact.
+`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact. With `--upgrade`,
+chain ids listed in `--chains` must be among those it picks. It refuses an `--out` whose
+`chain-upgrades/` or `simulator/` already holds anything.
 
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),

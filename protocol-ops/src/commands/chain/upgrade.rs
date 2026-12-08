@@ -167,9 +167,9 @@ pub struct ChainUpgradeArgs {
     /// Prepare an upgrade to v33 or beyond after which the chain commits logs-only pubdata but
     /// delivers nothing L1 checks (`discouraged-empty-no-da`, or an L1 DA validator that does not
     /// check the scheme), so nothing it commits can be read back from L1. Without this, such an
-    /// upgrade is refused rather than prepared. It never lifts the refusal of full pubdata
-    /// delivered nothing. For a chain already at or past v33 whose upgrade sets no DA, this accepts
-    /// the setup it runs today, whatever it is.
+    /// upgrade is refused rather than prepared. The guard's other refusals stand, with one
+    /// exception: for a chain already at or past v33 whose upgrade sets no DA, this accepts the
+    /// setup it runs today, whatever it is, full pubdata delivered nothing included.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
 

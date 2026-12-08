@@ -319,7 +319,9 @@ through an L1 DA validator that does not check its delivery; commits the log reg
 nothing L1 checks, unless `--acknowledge-unrecommended-noda` is passed; or commits full pubdata
 while priced as a validium. A blobs or calldata scheme is checked only through a pair the chain's
 `RollupDAManager` allows; `pubdata-keccak256` takes any external DA validator on trust, but not a
-rollup one or the no-DA validator the chain runs today.
+rollup one or the no-DA validator the chain runs today. The one exception is a chain already at or
+past v33 whose crossing sets no DA: with `--acknowledge-unrecommended-noda` it keeps the setup it
+runs today, whichever of these it is; a crossing that sets the DA is refused as above.
 
 ## Preparing the scripts for a new upgrade
 
