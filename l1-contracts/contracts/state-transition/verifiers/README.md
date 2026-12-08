@@ -156,7 +156,9 @@ The default Foundry profile builds `GkrWhirVerifier.sol` through the
 that file only: via-IR, one optimizer run and no metadata hash, as upstream
 builds it, but with this repository's solc 0.8.28 and EVM version instead of
 upstream's 0.8.38 and Osaka, since one pinned solc compiles every file. The
-generated code does not compile without via-IR. Its runtime is 20,248 bytes.
+generated code does not compile without via-IR. The runtime is upstream's
+20,235 bytes byte for byte, followed by a 13-byte metadata trailer (INVALID and
+the CBOR solc version, which a per-file setting cannot drop): 20,248 bytes.
 
 To update them:
 

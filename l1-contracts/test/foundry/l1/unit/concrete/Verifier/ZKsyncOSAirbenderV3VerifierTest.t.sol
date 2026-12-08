@@ -53,12 +53,17 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     string internal constant SETUP_MANIFEST = "contracts/state-transition/verifiers/GkrWhirVerifier.setup.json";
     /// @dev The vendored sources (zksync-airbender#612, 84e1ec28d) as this repository builds them (`foundry.toml`'s
     /// `airbender-v3-verifier` compiler profile): the verifier's creation code, its runtime with the four immutables
-    /// zeroed, and the setup data contract's init code and runtime (upstream's, deployed from `setup.json`).
-    /// A mismatch means a vendored source or the verifier's compiler settings changed: re-pin in the same change.
-    bytes32 internal constant RUNTIME_KECCAK256 = 0x1c1f37c978838a95c52377cb39a79e1dbb2a85a59989bac7ad124363b895c303;
+    /// zeroed, and the setup data contract's init code and runtime (upstream's, deployed from `setup.json`). The
+    /// runtime is upstream's build (solc 0.8.38, Osaka, no metadata) byte for byte, then `METADATA_TRAILER`, so its
+    /// pin is upstream's. A mismatch means a vendored source or the verifier's compiler settings changed: re-pin in
+    /// the same change.
+    bytes32 internal constant RUNTIME_KECCAK256 = 0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c;
     bytes32 internal constant CREATION_CODE_KECCAK256 =
         0x41d7eed3afc4ec79fb2267e3fe3694c57aebcb79d8b7a5a08eb0b0a9b97ca955;
-    uint256 internal constant RUNTIME_LENGTH = 20_248;
+    uint256 internal constant RUNTIME_LENGTH = 20_235;
+    /// @dev What solc 0.8.28 appends to the runtime with `bytecode_hash = "none"`: INVALID, then the CBOR
+    /// `{"solc": 0.8.28}` and its two-byte length.
+    bytes internal constant METADATA_TRAILER = hex"fe_a1_64_736f6c63_43_00081c_000a";
     bytes32 internal constant SETUP_INITCODE_KECCAK256 =
         0x3f7bcec24a97b99474c7d16c1457837601f2c7bd02c2604bae662d7b046d1eab;
     bytes32 internal constant SETUP_RUNTIME_KECCAK256 =
@@ -99,7 +104,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
 
     // --- The vendored verifier and its deployment ---
 
-    /// The runtime embeds per-deployment constructor arguments, so it is pinned with the immutables zeroed.
+    /// The runtime embeds per-deployment constructor arguments, so it is pinned with the immutables zeroed, and without
+    /// the metadata trailer, which upstream's build omits.
     function test_DeployedRuntimeMatchesThePin() public view {
         bytes memory code = gkrWhirVerifier.code;
         uint256[][] memory slots = _immutableSlots();
@@ -111,9 +117,17 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
                 }
             }
         }
-        assertEq(keccak256(code), RUNTIME_KECCAK256);
-        assertEq(code.length, RUNTIME_LENGTH);
         assertLe(code.length, EIP170_LIMIT);
+        assertEq(code.length, RUNTIME_LENGTH + METADATA_TRAILER.length);
+        bytes memory trailer = new bytes(METADATA_TRAILER.length);
+        for (uint256 i = 0; i < trailer.length; ++i) {
+            trailer[i] = code[RUNTIME_LENGTH + i];
+        }
+        assertEq(trailer, METADATA_TRAILER);
+        assembly {
+            mstore(code, RUNTIME_LENGTH)
+        }
+        assertEq(keccak256(code), RUNTIME_KECCAK256);
     }
 
     function test_CreationCodeMatchesThePin() public view {

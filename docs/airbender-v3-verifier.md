@@ -12,7 +12,7 @@ contract it reads.
   zksync-airbender#612 at `84e1ec28d`) is built by the default Foundry profile through a compiler
   profile restricted to that file: via-IR, one optimizer run and no metadata hash, as upstream
   builds it, on the repository's solc 0.8.28 and Prague target instead of upstream's 0.8.38 and
-  Osaka. It takes the raw proof as calldata, without an ABI selector, and returns
+  Osaka. Its runtime is upstream's byte for byte, plus a 13-byte metadata trailer. It takes the raw proof as calldata, without an ABI selector, and returns
   `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
   It does not check which program the recursion proved. Its constructor keeps four values as
   immutables: the registry, the setup data contract, that contract's runtime hash and the wrap
@@ -90,8 +90,8 @@ contract is not Solidity, so it is outside `l1-contracts/out` and `AllContractsH
 creation code and of its runtime with the immutables zeroed, the runtime's length, the setup data
 contract's init code and runtime hashes and the final PC, so a change to a vendored source or to the
 verifier's compiler settings (`foundry.toml`'s `airbender-v3-verifier` compiler profile) fails the
-suite until it is re-pinned. The bytecode differs from upstream's (another solc version), so the
-test also verifies upstream's real proof fixture with this build. It also checks that the
+suite until it is re-pinned. The runtime pin is upstream's: the test strips the metadata trailer
+before hashing. The test also verifies upstream's real proof fixture with this build. It also checks that the
 immutables hold the constructor arguments in declaration order.
 
 `protocol-ops`' upgrade verification decodes the adapter's recorded constructor arguments: the
