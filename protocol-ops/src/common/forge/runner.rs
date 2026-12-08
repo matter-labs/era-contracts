@@ -189,33 +189,6 @@ impl ForgeRunner {
         self.prepare_sender(owner).await
     }
 
-    /// Resolve the address that `Utils.adminExecuteCalls` will broadcast from
-    /// for a chain-admin operation and prepare it as a sender.
-    pub async fn prepare_chain_admin_broadcaster(
-        &self,
-        bridgehub: Address,
-        chain_id: u64,
-        access_control_restriction: Address,
-    ) -> anyhow::Result<Wallet> {
-        let sender = if access_control_restriction == Address::ZERO {
-            crate::common::l1_contracts::resolve_chain_admin_owner(
-                &self.rpc_url,
-                bridgehub,
-                chain_id,
-            )
-            .await
-            .context("resolving chain admin owner EOA from L1")?
-        } else {
-            crate::common::l1_contracts::resolve_access_control_default_admin(
-                &self.rpc_url,
-                access_control_restriction,
-            )
-            .await
-            .context("resolving AccessControlRestriction default admin from L1")?
-        };
-        self.prepare_sender(sender).await
-    }
-
     /// Resolve the governance contract's owner EOA via
     /// `Governance(bridgehub.owner()).owner()` and prepare it as a sender.
     pub async fn prepare_governance_owner(

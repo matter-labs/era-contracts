@@ -234,11 +234,6 @@
                 "internalType": "address"
               },
               {
-                "name": "accessControlRestrictionAddress",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
                 "name": "eip7702Checker",
                 "type": "address",
                 "internalType": "address"

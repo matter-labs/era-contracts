@@ -205,23 +205,6 @@ pub async fn resolve_ownable_owner(l1_rpc_url: &str, target: Address) -> anyhow:
     ensure_nonzero(owner, "Ownable.owner()")
 }
 
-/// Resolve `AccessControlDefaultAdminRules.defaultAdmin()` for the ACR-backed
-/// ChainAdmin path used by `Utils.adminExecuteCalls`.
-pub async fn resolve_access_control_default_admin(
-    l1_rpc_url: &str,
-    access_control_restriction: Address,
-) -> anyhow::Result<Address> {
-    use crate::common::abi::AccessControlDefaultAdminRulesAbi;
-    let acr =
-        AccessControlDefaultAdminRulesAbi::new(access_control_restriction, provider(l1_rpc_url)?);
-    let admin = acr.defaultAdmin().call().await.with_context(|| {
-        format!(
-            "AccessControlRestriction({access_control_restriction:#x}).defaultAdmin() call failed"
-        )
-    })?;
-    ensure_nonzero(admin, "AccessControlRestriction.defaultAdmin()")
-}
-
 /// Resolve `Governance(bridgehub.owner()).owner()` → EOA that controls the
 /// Governance contract.
 ///
@@ -302,7 +285,7 @@ pub async fn resolve_validator_timelock(
 
 /// Resolve a chain's admin: `IZKChain(bridgehub.getZKChain(chainId)).getAdmin()`.
 ///
-/// The result is the `ChainAdmin` contract that gates every admin-only facet
+/// The result is the `ChainAdminOwnable` contract that gates every admin-only facet
 /// call on that chain (e.g. `scheduleUpgrade`, `updateValidator`). Every
 /// prepare-shape admin action therefore lets the caller omit it and auto-
 /// discovers it from the bridgehub + chain id pair.

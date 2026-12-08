@@ -24,11 +24,6 @@ on:
         description: "Upgrade timestamp (unix seconds)"
         required: true
         type: string
-      access_control_restriction:
-        description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
-        required: false
-        type: string
-        default: "0x0000000000000000000000000000000000000000"
 
 permissions:
   contents: read
@@ -54,7 +49,6 @@ jobs:
             --env                        "${{ inputs.environment }}" \
             --chain-id                   "${{ inputs.chain_id }}" \
             --upgrade-timestamp          "${{ inputs.upgrade_timestamp }}" \
-            --access-control-restriction "${{ inputs.access_control_restriction }}" \
             --out /contracts/work/safe
       - uses: actions/upload-artifact@v4
         with:

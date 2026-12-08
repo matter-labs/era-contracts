@@ -24,11 +24,6 @@ on:
         description: "Validator EOA to grant all batch-operator roles"
         required: true
         type: string
-      access_control_restriction:
-        description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
-        required: false
-        type: string
-        default: "0x0000000000000000000000000000000000000000"
 
 permissions:
   contents: read
@@ -52,7 +47,6 @@ jobs:
             --ecosystem                  /contracts/env/ecosystem.yaml \
             --chain                      "${{ inputs.chain_name }}" \
             --validator-address          "${{ inputs.validator_address }}" \
-            --access-control-restriction "${{ inputs.access_control_restriction }}" \
             --out /contracts/work/session/safe
       - uses: actions/upload-artifact@v4
         with:

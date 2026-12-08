@@ -109,7 +109,6 @@ pub struct DeployL1CoreContractsDeployedAddressesOutput {
     pub governance_addr: Address,
     pub transparent_proxy_admin_addr: Address,
     pub chain_admin: Address,
-    pub access_control_restriction_addr: Address,
     pub bridgehub: L1BridgehubOutput,
     pub bridges: L1BridgesOutput,
     pub native_token_vault_addr: Address,

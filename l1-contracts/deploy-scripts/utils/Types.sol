@@ -31,7 +31,6 @@ struct ZkChainAddresses {
     bytes32 baseTokenAssetId;
     address baseTokenAddress;
     address governance;
-    address accessControlRestrictionAddress;
     address diamondProxy;
     address chainProxyAdmin;
     address l2LegacySharedBridge;
@@ -57,7 +56,6 @@ struct L1CoreAdminAddresses {
     address transparentProxyAdmin;
     address governance;
     address bridgehubAdmin;
-    address accessControlRestrictionAddress;
     address create2Factory;
 }
 
@@ -78,7 +76,6 @@ struct DataAvailabilityDeployedAddresses {
 struct CTMAdminAddresses {
     address transparentProxyAdmin;
     address governance;
-    address accessControlRestrictionAddress;
     address eip7702Checker;
     address chainTypeManagerAdmin;
     address chainTypeManagerOwner;

@@ -4,7 +4,6 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::logger;
 use crate::common::SharedRunArgs;
 
@@ -26,10 +25,6 @@ pub struct ChainValidatorArgs {
     #[serde(flatten)]
     pub topology: crate::common::EcosystemChainArgs,
 
-    /// AccessControlRestriction contract address.
-    /// Use `ZERO_ADDRESS` for Ownable ChainAdmin.
-    #[clap(long, default_value = ZERO_ADDRESS)]
-    pub access_control_restriction: Address,
     /// Validator address to add/remove
     #[clap(long)]
     pub validator_address: Address,
@@ -52,11 +47,10 @@ async fn run_update(args: ChainValidatorArgs, add: bool) -> anyhow::Result<()> {
     let mut runner = crate::common::forge::ForgeRunner::new(&args.shared)?;
 
     // `AdminFunctions.updateValidator` → `Utils.adminExecute` internally
-    // `vm.startBroadcast(adminOwner)` (or the AccessControlRestriction default
-    // admin when set), so Forge's sender must match that EOA for nonce tracking
-    // on the anvil fork.
+    // `vm.startBroadcast(adminOwner)`, so Forge's sender must match that EOA
+    // for nonce tracking on the anvil fork.
     let sender = runner
-        .prepare_chain_admin_broadcaster(bridgehub, chain_id, args.access_control_restriction)
+        .prepare_chain_admin_owner(bridgehub, chain_id)
         .await?;
     let admin_address =
         crate::common::l1_contracts::resolve_chain_admin(&runner.rpc_url, bridgehub, chain_id)
@@ -75,10 +69,6 @@ async fn run_update(args: ChainValidatorArgs, add: bool) -> anyhow::Result<()> {
         "{action} validator via AdminFunctions.s.sol::updateValidator (simulation)"
     ));
     logger::info(format!("Chain admin: {:#x}", admin_address));
-    logger::info(format!(
-        "Access control restriction: {:#x}",
-        args.access_control_restriction
-    ));
     logger::info(format!("Validator timelock: {:#x}", validator_timelock));
     logger::info(format!("Chain ID: {}", chain_id));
     logger::info(format!("Validator address: {:#x}", args.validator_address));
@@ -87,7 +77,6 @@ async fn run_update(args: ChainValidatorArgs, add: bool) -> anyhow::Result<()> {
     let script = runner
         .script_call(AdminFunctionsAbi::updateValidatorCall {
             _adminAddr: admin_address,
-            _accessControlRestriction: args.access_control_restriction,
             _validatorTimelock: validator_timelock,
             _chainId: U256::from(chain_id),
             _validatorAddress: args.validator_address,
@@ -110,7 +99,6 @@ async fn run_update(args: ChainValidatorArgs, add: bool) -> anyhow::Result<()> {
         &runner,
         &serde_json::json!({
             "admin_address": format!("{:#x}", admin_address),
-            "access_control_restriction": format!("{:#x}", args.access_control_restriction),
             "validator_timelock": format!("{:#x}", validator_timelock),
             "chain_id": chain_id,
             "validator_address": format!("{:#x}", args.validator_address),
