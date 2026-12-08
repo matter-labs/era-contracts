@@ -131,7 +131,9 @@ The output records the five as `gkr_whir_verifier_registry_addr`,
 The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one
 (type 6) and runs to the end of the proof. Like the Airbender sub-proof, it is
 the envelope its ZKsync OS verifier expects, with the adapter's
-`[byteLength, data...]` as the proof words.
+`[publicInput, chainHash]` as the proof words: the statement a direct
+`GkrWhirVerifier` call recorded in the registry beforehand, see
+[docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 
 `l1-contracts/contracts-vendored/airbender-v3/` holds two files copied byte for
 byte from zksync-airbender#609 (`1132405b5`, branch `av_gkr_compiler`),

@@ -22,21 +22,40 @@ contract it reads.
   (`l1-contracts/contracts-vendored/airbender-v3/`), which also records its runtime hash and the
   final PC.
 - `ZKsyncOSAirbenderV3Registry` is the registry `GkrWhirVerifier` is built with. `GkrWhirVerifier`
-  reports every statement it accepts with `markVerified` before returning it. The adapter below
-  checks the returned statement itself and reaches `GkrWhirVerifier` from the `view` function
-  `IVerifier.verify`, so the report runs under STATICCALL: the registry keeps no state and accepts
-  every report. A registry that writes state would fail every proof.
+  reports every statement it accepts with `markVerified(publicInput, auxInput)` before returning it,
+  and the registry records it under `keccak256(abi.encode(msg.sender, publicInput, auxInput))`, as
+  zksync-airbender's `TestRegistry` does. The registry has no owner and no list of verifiers: anyone
+  may record a statement, and a record counts only for a reader that trusts its reporter.
 - `ZKsyncOSAirbenderV3Verifier` sits in the `PLONK_VERIFIER` slot (the name predates v3) of a second
   `ZKsyncOSVerifier`, `MultiProofVerifier.AIRBENDER_V3_VERIFIER`, so it receives the batch-range
   input that verifier folds (`ZKsyncOSVerifier.computeZKsyncOSHash`), as the Airbender PLONK
-  verifier does. It accepts a proof when `GkrWhirVerifier` accepts it, the reported public input
-  shifted right by `PUBLIC_INPUT_SHIFT` equals that folded input, and the chain hash is one of four
-  accepted values. Its proof words are `[byteLength, data...]`: the raw `GkrWhirVerifier` calldata
-  packed big-endian into words and zero-padded.
+  verifier does. Its proof words are exactly `[publicInput, chainHash]`. It accepts them when
+  `publicInput` shifted right by `PUBLIC_INPUT_SHIFT` equals the folded input, `chainHash` is one of
+  four accepted values (never zero), and the registry holds a record of `(publicInput, chainHash)`
+  by its `GKR_WHIR_VERIFIER`. It does not call `GkrWhirVerifier`.
 
 `DeployCTM` deploys the registry, the setup data contract, `GkrWhirVerifier` over both and the values
-from `setup.json`, the adapter, and the adapter's `ZKsyncOSVerifier`, each through the deterministic
-CREATE2 factory under the run's salt.
+from `setup.json`, the adapter over `GkrWhirVerifier` and the registry, and the adapter's
+`ZKsyncOSVerifier`, each through the deterministic CREATE2 factory under the run's salt.
+
+## Submitting a proof
+
+An Airbender v3 proof settles in two transactions:
+
+1. The prover's L1 sender calls `GkrWhirVerifier` directly, with the raw proof as calldata (no ABI
+   selector). The verifier checks the proof and records its statement in the registry; a rejected
+   proof reverts and records nothing. The verifier writes to the registry, so it cannot run inside a
+   `view` call: the proof needs a transaction of its own.
+2. `proveBatches` carries the statement, not the proof: the Airbender v3 section of the multi-proof
+   is `[ZKSYNC_OS_PLONK_VERIFICATION_TYPE, 0, publicInput, chainHash]`, the last two words exactly
+   what the verifier returned. `MultiProofVerifier` hands it to the Airbender v3 `ZKsyncOSVerifier`
+   and the adapter checks the record.
+
+So the ~110 KB proof is copied once, into the verifier's own calldata, instead of through
+`Executor`, `MultiProofVerifier`, `ZKsyncOSVerifier` and the adapter. The server must send the first
+transaction and wait for it to land before it sends `proveBatches`, and send both again if the first
+one is dropped or reorged out. A record does not expire: a statement recorded once can be proven
+again, which only ever proves the batch range that statement commits to.
 
 Each runtime fits EIP-170's 24,576 bytes, so all of them deploy on Osaka: `GkrWhirVerifier` is
 20,235 bytes and the setup data contract 16,666 bytes (`ZKsyncOSAirbenderV3VerifierTest` checks
@@ -56,7 +75,8 @@ The four values are constants of `ZKsyncOSAirbenderV3Verifier` and change with e
 program: compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode
 ethproofs-soundcalc` on the release's program, then ship a new verifier. `verificationKeyHash()`
 commits to the `GkrWhirVerifier` code hash, which covers its immutables (the registry and setup data
-contract addresses, the setup runtime hash and the final PC), and to the four values.
+contract addresses, the setup runtime hash and the final PC), to the registry the adapter reads, and
+to the four values.
 `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
 
 ## Review
@@ -69,6 +89,7 @@ contract's init code and runtime hashes and the final PC, so a change to a vendo
 immutables hold the constructor arguments in declaration order.
 
 `protocol-ops`' upgrade verification holds the registry, the adapter (over the recorded
-`gkr_whir_verifier_addr`) and the adapter's `ZKsyncOSVerifier` to their CREATE2 deployments, and
+`gkr_whir_verifier_addr` and the registry) and the adapter's `ZKsyncOSVerifier` to their CREATE2
+deployments, and
 `MultiProofVerifier` to all three of its sub-verifiers. It recognizes no CREATE2 deployment as
 `GkrWhirVerifier` or as the setup data contract, so it does not check those two.
