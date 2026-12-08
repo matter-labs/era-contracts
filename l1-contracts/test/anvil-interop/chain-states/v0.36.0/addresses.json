@@ -11,9 +11,9 @@
     "chainRegistrationSender": "0x63a3959D5e7ccCC93A0EfADBD9E5ddC80468Ec45"
   },
   "ctmAddresses": {
-    "chainTypeManager": "0x1C1b9448F6956075A7D9EbEAaf2A1c03F294D317",
+    "chainTypeManager": "0xE5B509c7E0a2DBBDd4f28B9E3815Fd87E9a0adb3",
     "chainAdmin": "0x16b5d0b1A5c64195453315C58671A6f847CE1aC2",
-    "verifier": "0xd5C34F737D168d5871dB3B04b9141f474614B99A",
+    "verifier": "0x9c5b97610B29d880E408200CE1Ef82Dc48ca9421",
     "rollupL1DAValidator": "0xb3b366482f8EE84c1D3De15A2C906099cf847dE5",
     "interopFeeManager": "0x4810e842020C53718cB6FcCcc02b617b79Fa6777",
     "governance": "0x910D82D6C1002DffFc611b8448c9E3083d999Ba2"
@@ -21,23 +21,23 @@
   "chainAddresses": [
     {
       "chainId": 10,
-      "diamondProxy": "0x8b8b30aD1Fd8786eF08cadA15587078487a4aFAE"
+      "diamondProxy": "0xc043D0B395A94f33DaB3591D99d9Af12e9559B89"
     },
     {
       "chainId": 11,
-      "diamondProxy": "0xC43b5224e183183D8843dF9dc72F3cFE18854666"
+      "diamondProxy": "0x54b454Abfbf2F95c1d963e44B442F3cA7637A83e"
     },
     {
       "chainId": 12,
-      "diamondProxy": "0x7a124349cF255DbfA866dF96a988614CE7ccfA36"
+      "diamondProxy": "0x8486D49B1389d3A26654e64f391a9Cd8202ef2fF"
     },
     {
       "chainId": 13,
-      "diamondProxy": "0xD6ffedBAbfD842671fB289470806b80b190723e6"
+      "diamondProxy": "0xD0D09b018AF71001a2Df4A66EebEB9b22F731067"
     },
     {
       "chainId": 14,
-      "diamondProxy": "0x8aA0A4A3E54739C5399eb4b85A0E3De4f06F8879"
+      "diamondProxy": "0xD4ce09fA7a2f5629Af5eC6acB87a0d1eC5E3a121"
     }
   ],
   "testTokens": {
@@ -48,7 +48,7 @@
     "14": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
   },
   "customBaseTokens": {
-    "14": "0xCace1b78160AE76398F486c8a18044da0d66d86D"
+    "14": "0xF8e31cb472bc70500f08Cd84917E5A1912Ec8397"
   },
   "zkToken": {
     "l1Address": "0x8f86403A4DE0BB5791fa46B8e795C547942fE4Cf",
