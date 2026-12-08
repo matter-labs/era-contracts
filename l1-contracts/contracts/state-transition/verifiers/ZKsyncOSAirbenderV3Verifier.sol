@@ -62,7 +62,8 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
             calldatacopy(add(proofBytes, 0x20), add(_proof.offset, 0x20), byteLength)
         }
         // A low-level call because the generated verifier has no ABI function: its fallback reads the raw proof as
-        // calldata. A rejected proof reverts there, and that revert is re-thrown unchanged.
+        // calldata. A rejected proof reverts there, and that revert is re-thrown unchanged. Its report to the stateless
+        // `ZKsyncOSAirbenderV3Registry` runs under this STATICCALL.
         (bool success, bytes memory result) = GKR_WHIR_VERIFIER.staticcall(proofBytes);
         if (!success) {
             assembly {
@@ -77,7 +78,8 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     }
 
     /// @inheritdoc IVerifier
-    /// @dev Commits to the verifier code, which embeds the wrap setup, and to the accepted chain hashes.
+    /// @dev Commits to the verifier code, whose immutables pin the wrap setup (the setup data contract and its runtime
+    /// hash), the wrap program's final PC and the registry, and to the accepted chain hashes.
     function verificationKeyHash() external view returns (bytes32) {
         return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, _acceptedChainHashes()));
     }

@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
+import {ZKsyncOSAirbenderV3Registry} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Registry.sol";
 import {
     AddressHasNoCode,
     EmptyProofLength,
@@ -39,34 +40,63 @@ contract FixedOutputVerifier {
     }
 }
 
+/// @notice A registry that records every report, as zksync-airbender's `TestRegistry` does.
+contract RecordingRegistry {
+    uint256 public count;
+
+    function markVerified(bytes32, bytes32) external {
+        ++count;
+    }
+}
+
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
     string internal constant VERIFIER_ARTIFACT = "out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json";
+    string internal constant SETUP_MANIFEST = "contracts-vendored/airbender-v3/setup.json";
     string internal constant VERIFIER_PIN = "../tools/verifier-gen/data/airbender_v3_gkr_whir_verifier.toml";
     string internal constant PROOF_FIXTURE =
         "test/foundry/l1/integration/fixtures/airbender-v3/ethproofs_single_tx_calldata.hex";
     /// @dev The statement the fixture proves (zksync-airbender `verifier_evm/debug_data/ethproofs_soundcalc`): the
     /// test program's output registers x10..x17 and its recursion chain hash x18..x25.
     bytes32 internal constant FIXTURE_PUBLIC_INPUT = 0x9000000000000000000000000000000000000000000000000000000000000000;
-    bytes32 internal constant FIXTURE_CHAIN_HASH = 0x32fd994f4971ce9d64ca6a93be9c9c894d46988e8a29afdf294b0e41d94d1823;
+    bytes32 internal constant FIXTURE_CHAIN_HASH = 0x43c172b69f5440c824731869bed6720f004ec52ab0b3d57f1b932d08457e1d46;
+    /// @dev EIP-170's runtime size limit, which Osaka (mainnet) enforces.
+    uint256 internal constant EIP170_LIMIT = 24_576;
 
+    address internal registry;
+    address internal setupData;
+    bytes32 internal setupRuntimeHash;
+    uint32 internal finalPc;
     address internal gkrWhirVerifier;
     bytes internal proofBytes;
 
+    /// @dev Deploys as `DeployCTM.deployVerifiers` does: the registry, the setup data contract from the vendored
+    /// `setup.json`, then the verifier over both and the manifest's program values.
     function setUp() public {
-        bytes memory initCode = vm.getCode(VERIFIER_ARTIFACT);
-        address deployed;
-        assembly {
-            deployed := create(0, add(initCode, 0x20), mload(initCode))
-        }
-        require(deployed != address(0), "GkrWhirVerifier deployment failed");
-        gkrWhirVerifier = deployed;
+        registry = address(new ZKsyncOSAirbenderV3Registry());
+        string memory manifest = vm.readFile(SETUP_MANIFEST);
+        setupData = _create(vm.parseJsonBytes(manifest, ".contract.initcode"));
+        setupRuntimeHash = vm.parseJsonBytes32(manifest, ".contract.runtime_hash");
+        finalPc = uint32(vm.parseJsonUint(manifest, ".final_pc"));
+        gkrWhirVerifier = _deployGkrWhirVerifier(registry);
         proofBytes = vm.parseBytes(string.concat("0x", vm.readFile(PROOF_FIXTURE)));
     }
 
+    /// protocol-ops judges a deployed GkrWhirVerifier by its runtime with the immutables zeroed.
     function test_DeployedRuntimeMatchesTheReviewPin() public view {
         string memory pin = vm.readFile(VERIFIER_PIN);
-        assertEq(keccak256(gkrWhirVerifier.code), vm.parseTomlBytes32(pin, ".verifier[0].runtime_keccak256"));
-        assertEq(gkrWhirVerifier.code.length, vm.parseTomlUint(pin, ".verifier[0].runtime_length"));
+        bytes memory code = gkrWhirVerifier.code;
+        uint256[][] memory slots = _immutableSlots();
+        for (uint256 i = 0; i < slots.length; ++i) {
+            for (uint256 j = 0; j < slots[i].length; ++j) {
+                uint256 offset = slots[i][j];
+                assembly {
+                    mstore(add(add(code, 0x20), offset), 0)
+                }
+            }
+        }
+        assertEq(keccak256(code), vm.parseTomlBytes32(pin, ".verifier[0].runtime_keccak256"));
+        assertEq(code.length, vm.parseTomlUint(pin, ".verifier[0].runtime_length"));
+        assertLe(code.length, EIP170_LIMIT);
     }
 
     /// protocol-ops' deployer plan admits a GkrWhirVerifier deployment only with this creation code.
@@ -76,6 +106,63 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
             keccak256(vm.getCode(VERIFIER_ARTIFACT)),
             vm.parseTomlBytes32(pin, ".verifier[0].creation_code_keccak256")
         );
+    }
+
+    /// protocol-ops holds the setup data contract and the verifier's program values to the same pin.
+    function test_SetupDataMatchesTheReviewPin() public view {
+        string memory pin = vm.readFile(VERIFIER_PIN);
+        string memory manifest = vm.readFile(SETUP_MANIFEST);
+        assertEq(
+            keccak256(vm.parseJsonBytes(manifest, ".contract.initcode")),
+            vm.parseTomlBytes32(pin, ".verifier[0].setup_initcode_keccak256")
+        );
+        assertEq(setupData.codehash, setupRuntimeHash);
+        assertEq(setupRuntimeHash, vm.parseTomlBytes32(pin, ".verifier[0].setup_runtime_keccak256"));
+        assertEq(uint256(finalPc), vm.parseTomlUint(pin, ".verifier[0].final_pc"));
+        assertLe(setupData.code.length, EIP170_LIMIT);
+    }
+
+    /// protocol-ops reads the immutables in declaration order: registry, setup data, setup runtime hash, final PC.
+    function test_ImmutablesHoldTheConstructorArgumentsInDeclarationOrder() public view {
+        uint256[][] memory slots = _immutableSlots();
+        uint32 le = (finalPc << 24) | ((finalPc & 0xff00) << 8) | ((finalPc & 0xff0000) >> 8) | (finalPc >> 24);
+        bytes32[4] memory expected = [
+            bytes32(uint256(uint160(registry))),
+            bytes32(uint256(uint160(setupData))),
+            setupRuntimeHash,
+            bytes32(bytes4(le))
+        ];
+        assertEq(slots.length, expected.length);
+        bytes memory code = gkrWhirVerifier.code;
+        for (uint256 i = 0; i < slots.length; ++i) {
+            for (uint256 j = 0; j < slots[i].length; ++j) {
+                uint256 offset = slots[i][j];
+                bytes32 value;
+                assembly {
+                    value := mload(add(add(code, 0x20), offset))
+                }
+                assertEq(value, expected[i]);
+            }
+        }
+    }
+
+    function test_RegistryAcceptsReportsUnderStaticcall() public view {
+        (bool success, bytes memory result) = registry.staticcall(
+            abi.encodeWithSignature("markVerified(bytes32,bytes32)", FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)
+        );
+        assertTrue(success);
+        assertEq(result.length, 0);
+    }
+
+    /// `IVerifier.verify` is `view`, so the verifier's report reaches its registry under STATICCALL.
+    function test_ARegistryThatWritesStateFailsEveryProof() public {
+        address recording = _deployGkrWhirVerifier(address(new RecordingRegistry()));
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(recording, _accepting(FIXTURE_CHAIN_HASH));
+        uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
+        uint256[] memory proof = _proof(proofBytes);
+        vm.expectRevert();
+        // The state write halts the registry, which then consumes all the gas it was given: bound it.
+        verifier.verify{gas: 50_000_000}(publicInputs, proof);
     }
 
     function test_AcceptsTheFixtureProof() public {
@@ -159,6 +246,51 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertEq(verifier.verificationKeyHash(), keccak256(abi.encodePacked(gkrWhirVerifier.codehash, pins)));
         pins[3] = keccak256("another aggregated chain");
         assertTrue(_harness(gkrWhirVerifier, pins).verificationKeyHash() != verifier.verificationKeyHash());
+    }
+
+    /// @dev A `deployedBytecode.immutableReferences` entry; `vm.parseJson` orders its fields by name.
+    struct ImmutableReference {
+        uint256 length;
+        uint256 start;
+    }
+
+    function _create(bytes memory _initCode) internal returns (address deployed) {
+        assembly {
+            deployed := create(0, add(_initCode, 0x20), mload(_initCode))
+        }
+        require(deployed != address(0), "deployment failed");
+    }
+
+    /// @dev The vendored `GkrWhirVerifier` over `_registry`, the setup data contract and the manifest's program values.
+    function _deployGkrWhirVerifier(address _registry) internal returns (address) {
+        return
+            _create(
+                bytes.concat(vm.getCode(VERIFIER_ARTIFACT), abi.encode(_registry, setupData, setupRuntimeHash, finalPc))
+            );
+    }
+
+    /// @dev The runtime offsets of each immutable of the verifier artifact, by ascending AST id (declaration order).
+    function _immutableSlots() internal view returns (uint256[][] memory slots) {
+        string memory json = vm.readFile(VERIFIER_ARTIFACT);
+        string memory key = ".deployedBytecode.immutableReferences";
+        string[] memory ids = vm.parseJsonKeys(json, key);
+        for (uint256 i = 1; i < ids.length; ++i) {
+            for (uint256 j = i; j > 0 && vm.parseUint(ids[j - 1]) > vm.parseUint(ids[j]); --j) {
+                (ids[j - 1], ids[j]) = (ids[j], ids[j - 1]);
+            }
+        }
+        slots = new uint256[][](ids.length);
+        for (uint256 i = 0; i < ids.length; ++i) {
+            ImmutableReference[] memory refs = abi.decode(
+                vm.parseJson(json, string.concat(key, ".", ids[i])),
+                (ImmutableReference[])
+            );
+            slots[i] = new uint256[](refs.length);
+            for (uint256 j = 0; j < refs.length; ++j) {
+                assertEq(refs[j].length, 32);
+                slots[i][j] = refs[j].start;
+            }
+        }
     }
 
     function _harness(

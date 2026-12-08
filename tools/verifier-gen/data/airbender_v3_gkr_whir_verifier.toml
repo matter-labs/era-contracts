@@ -1,16 +1,25 @@
-# The Airbender v3 `GkrWhirVerifier` that `ZKsyncOSAirbenderV3Verifier.GKR_WHIR_VERIFIER()` must run, pinned by the
-# keccak256 of its deployed runtime (its constructor builds the runtime, so no artifact describes it).
-# `protocol-ops ecosystem verify-package` / `verify-bootstrap` require the code at that address to hash to a pin below,
-# and `protocol-ops ecosystem check-deployer-plan` admits a deployment of it only with a pinned creation code (the
-# `bytecode` of l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json; no constructor arguments).
+# The Airbender v3 `GkrWhirVerifier` that `ZKsyncOSAirbenderV3Verifier.GKR_WHIR_VERIFIER()` must run, and the setup data
+# contract it reads its setup from.
+# `protocol-ops ecosystem verify-package` / `verify-bootstrap` require the verifier's runtime, with its four immutables
+# zeroed, to hash to `runtime_keccak256`, and its immutables to name a `ZKsyncOSAirbenderV3Registry`, a setup data
+# contract whose runtime hashes to `setup_runtime_keccak256`, that hash, and `final_pc`.
+# `protocol-ops ecosystem check-deployer-plan` admits a deployment of the verifier only with the pinned creation code
+# (the `bytecode` of l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json, followed by its
+# constructor arguments), and of the setup data contract only with the pinned init code (`contract.initcode` of
+# `setup_source`).
 # How to recompute: l1-contracts/contracts/state-transition/verifiers/README.md, "Airbender v3 verifier".
-# Re-pin in the same change as the vendored source.
+# Re-pin in the same change as the vendored sources.
 
 [[verifier]]
-runtime_keccak256 = "0x43ed109472f52d0c535903c26b76d700ea4ca4b296455a53cad05e8e6637af3a"
-creation_code_keccak256 = "0x9a7f014c1d4edfaeb42488b5d905d0c54809af365888f3b0aa08677b5ed800c8"
-runtime_length = 49999
+runtime_keccak256 = "0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c"
+creation_code_keccak256 = "0xe459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727"
+runtime_length = 20235
+setup_runtime_keccak256 = "0xad8ed6c0df059aa4706acd69c7b17aee4c8ae9efac001db3dfc3e8baaf0140bd"
+setup_initcode_keccak256 = "0x3f7bcec24a97b99474c7d16c1457837601f2c7bd02c2604bae662d7b046d1eab"
+final_pc = 275060
 source = "l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol"
-source_sha256 = "77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46"
-upstream = "matter-labs/zksync-airbender#606 (6cef556b4) verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol"
+source_sha256 = "607ce3ccf2aed6012192b06df4ab3bec1de3aba99ef1bc814b1d2423e0d54a99"
+setup_source = "l1-contracts/contracts-vendored/airbender-v3/setup.json"
+setup_source_sha256 = "bd9b510d4031070880ebbb15f4ba019ceea716f695b3ea7a8e0a25fb35ecc975"
+upstream = "matter-labs/zksync-airbender#609 (1132405b5) verifier_evm/generated_contracts/ethproofs_soundcalc/merged/{src/GkrWhirVerifier.sol,setup.json}"
 compiler = "solc 0.8.38, evm osaka, via_ir, optimizer 1 run, cbor_metadata false, bytecode_hash none (forge v1.9.0, profile airbender-v3-verifier)"
