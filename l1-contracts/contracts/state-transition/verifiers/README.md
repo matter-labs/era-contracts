@@ -131,22 +131,29 @@ The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one
 the envelope its ZKsync OS verifier expects, with the adapter's
 `[byteLength, data...]` as the proof words.
 
-`l1-contracts/contracts-vendored/airbender-v3/GkrWhirVerifier.sol` is
-`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/src/GkrWhirVerifier.sol`
-from zksync-airbender, copied byte for byte (sha256
-`77e3aee772ed2930b899d069681716cedd8efbc21b9820282385ab91e620fa46`).
-TODO: it currently comes from zksync-airbender#606 (`6cef556b4`), which drops
-the verification registry call; re-pin it to the merged zksync-airbender
-commit once that PR lands.
+`l1-contracts/contracts-vendored/airbender-v3/` holds two files copied byte for
+byte from zksync-airbender#609 (`1132405b5`, branch `av_gkr_compiler`),
+`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
 
-To update it:
+- `GkrWhirVerifier.sol` (from `src/`; sha256
+  `607ce3ccf2aed6012192b06df4ab3bec1de3aba99ef1bc814b1d2423e0d54a99`);
+- `setup.json` (sha256
+  `bd9b510d4031070880ebbb15f4ba019ceea716f695b3ea7a8e0a25fb35ecc975`): the
+  setup data contract's init code, its runtime hash and the wrap program's
+  final PC, which `GkrWhirVerifier`'s constructor takes next to its registry
+  and the setup data contract.
 
-1. Copy the file unmodified from the zksync-airbender commit and record the
-   commit and sha256 above.
+Only the Ethproofs soundness mode is integrated.
+
+To update them:
+
+1. Copy both files unmodified from the zksync-airbender commit and record the
+   commit and sha256s above.
 2. `yarn build:airbender-v3-verifier`, then run
    `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`:
-   its failures report the new runtime's keccak256 and length and the new
-   creation code's keccak256 for the test's pins.
+   its failures report the new creation code's keccak256, the runtime's
+   keccak256 with the immutables zeroed and its length, and the setup init
+   code and runtime hashes and final PC, for the test's pins.
 3. Replace the real-proof fixture under
    `test/foundry/l1/integration/fixtures/airbender-v3/` with the commit's
    `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its

@@ -26,6 +26,7 @@ fs_permissions = [
     { access = "read", path = "./upgrade-envs/" },
     { access = "read", path = "./out" },
     { access = "read", path = "./out-airbender-v3" },
+    { access = "read", path = "./contracts-vendored/airbender-v3/" },
     { access = "read", path = "../configs/genesis/" },
     { access = "read", path = "../configs/" },
 ]
