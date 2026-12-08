@@ -118,21 +118,21 @@ zero.
 
 ## The Airbender v3 side
 
-The same deploy deploys `ZKsyncOSAirbenderV3Registry`, the setup data contract
-from the vendored `setup.json`, the vendored `GkrWhirVerifier` over both, then
-`ZKsyncOSAirbenderV3Verifier` over the verifier and the registry, then a second ZKsync OS verifier of the
-same lane with that adapter as its PLONK sub-verifier, and wires the last one
-as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
+The same deploy deploys the setup data contract from the vendored `setup.json`,
+then `ZKsyncOSAirbenderV3Verifier`, which deploys the vendored `GkrWhirVerifier`
+over the setup data contract with itself as the verifier's registry, then a
+second ZKsync OS verifier of the same lane with that adapter as its PLONK
+sub-verifier, and wires the last one as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
 ([docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md)).
-The output records the five as `gkr_whir_verifier_registry_addr`,
-`gkr_whir_verifier_setup_data_addr`, `gkr_whir_verifier_addr`,
-`airbender_v3_adapter_addr` and `airbender_v3_verifier_addr`.
+The output records the four as `gkr_whir_verifier_setup_data_addr`,
+`airbender_v3_adapter_addr`, `gkr_whir_verifier_addr` and
+`airbender_v3_verifier_addr`.
 
 The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one
 (type 6) and runs to the end of the proof. Like the Airbender sub-proof, it is
 the envelope its ZKsync OS verifier expects, with the adapter's
 `[publicInput, chainHash]` as the proof words: the statement a direct
-`GkrWhirVerifier` call recorded in the registry beforehand, see
+`GkrWhirVerifier` call recorded in the adapter beforehand, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 
 `l1-contracts/contracts-vendored/airbender-v3/` holds two files copied byte for
@@ -144,8 +144,8 @@ byte from zksync-airbender#609 (`1132405b5`, branch `av_gkr_compiler`),
 - `setup.json` (sha256
   `bd9b510d4031070880ebbb15f4ba019ceea716f695b3ea7a8e0a25fb35ecc975`): the
   setup data contract's init code, its runtime hash and the wrap program's
-  final PC, which `GkrWhirVerifier`'s constructor takes next to its registry
-  and the setup data contract.
+  final PC, which the adapter passes to `GkrWhirVerifier`'s constructor next to
+  itself, as the registry, and the setup data contract.
 
 Only the Ethproofs soundness mode is integrated.
 
