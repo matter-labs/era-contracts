@@ -161,10 +161,6 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         // replayed by every upgrade that reused it.
         deployedChainUpgradeEngine = deploySimpleContract("DefaultUpgrade");
 
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        ctmAddresses.admin.accessControlRestrictionAddress = address(0);
-
         // `MultisigCommitter` derives from `ValidatorTimelock` and the v31 upgrade installs it as the
         // validator implementation, so deploying the plain timelock here would leave a fresh ecosystem
         // without the multisig-commit support an upgraded one has.

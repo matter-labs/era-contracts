@@ -65,8 +65,8 @@ genesis-versus-upgrade consistency rules are spelled out in
 | Deployer             | any funded EOA                                                                                                                                                                   | the CREATE2 deployments (implementations and the write-once objects) and bytecode publication                                                       |
 | Post-governance      | any funded EOA (not necessarily the deployer)                                                                                                                                    | release-specific post-governance steps, if the release has any (v34 has none)                                                                       |
 | Ecosystem governance | the owner of the upgrade executors, which own the core and CTM-domain `ProxyAdmin`s and the CTMs; `ProtocolUpgradeHandler` on the public ecosystems, `Governance` on a fresh one | the one governance bundle: the executor legs (`applyL1Upgrade`, `applyInfrastructureUpgrade`, `applyCTMUpgrade`) plus the declared external actions |
-| CTM admin            | the CTM's `ChainAdmin`                                                                                                                                                           | operational CTM-side calls a release declares as `admin`-phase external actions, if any                                                             |
-| Chain admin          | each chain's `ChainAdmin`                                                                                                                                                        | the chain's upgrade timestamp and the call that applies the cut the CTM serves                                                                      |
+| CTM admin            | the CTM's `ChainAdminOwnable`                                                                                                                                                    | operational CTM-side calls a release declares as `admin`-phase external actions, if any                                                             |
+| Chain admin          | each chain's `ChainAdminOwnable`                                                                                                                                                 | the chain's upgrade timestamp and the call that applies the cut the CTM serves                                                                      |
 | Chain operator       | the node                                                                                                                                                                         | nothing on L1; executes the L2 upgrade transaction in the next batch                                                                                |
 
 Deployments by the deployer are inert: nothing it deploys changes anything until governance
@@ -282,11 +282,10 @@ calldata, are not covered by the verifier.
 
 ### 6. Per chain
 
-Each chain crosses on its own, normally through its own `ChainAdmin`. The order below is the ZKsync
-OS one (this release upgrades ZKsync OS chains only), and it matters because scheduling the upgrade
-is the point of no return for the node. Both `chain` commands below only write a bundle
-(`ChainAdmin.multicall`, signed by the `ChainAdmin` owner, or by the `AccessControlRestriction`'s
-default admin when `--access-control-restriction` is passed); each step happens when that bundle is
+Each chain crosses on its own, normally through its own `ChainAdminOwnable`. The order below is the
+ZKsync OS one (this release upgrades ZKsync OS chains only), and it matters because scheduling the
+upgrade is the point of no return for the node. Both `chain` commands below only write a bundle
+(`ChainAdminOwnable.multicall`, signed by its owner); each step happens when that bundle is
 executed on L1, and the timestamp bundle must be executed before the upgrade bundle. With `--env`,
 `chain upgrade` writes its bundle to `output/<env>/chain-upgrades/<id>/` by default;
 `chain set-upgrade-timestamp` writes one only when `--out` is given, and produces no bundle
@@ -312,7 +311,7 @@ otherwise.
    and block N-1 is finalized, that is, every batch before the upgrade has been executed on L1. This
    is the signal that the L1 cut can be sent now, not that the upgrade is done.
 4. `protocol_ops chain upgrade --env <env> --chain-id <id> --l1-rpc-url <l1>` emits a single
-   `ChainAdmin.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
+   `ChainAdminOwnable.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
    `--da-mode` is given, the DA validator pair and pubdata content the chain runs after the upgrade,
    in the same transaction so that the chain never commits a batch under a DA setup its new version
    does not settle. The bundle carries no cut: the chain reads it from its CTM

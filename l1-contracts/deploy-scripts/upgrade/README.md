@@ -252,14 +252,6 @@ package installs those trimmed `ChainTypeManager`, `ValidatorTimelock` (`Multisi
 `ServerNotifier` implementations through its CTM-domain leg (`applyInfrastructureUpgrade`), ahead of
 the commit.
 
-**Chain admins behind an `AccessControlRestriction`.** Every crossing from v35 on calls the chain's
-two-argument `upgradeChainFromVersion(address,uint256)` (`0x03129ad9`) instead of the pre-v35
-cut-taking `upgradeChainFromVersion(address,uint256,DiamondCutData)` (`0x3b6d7534`). A role the
-restriction requires for the old selector does not carry over: before the chain's first crossing
-after v35, the restriction's default admin sets it for the new one
-(`setRequiredRoleForCall(chainAddress, 0x03129ad9, role)`); until then only the default admin can
-send the crossing.
-
 **Node pre-flight.** A node follows a registry-driven edge as
 [Node integration](../../../protocol-docs/node-upgrade-integration.md) requires; a zksync-os-server
 release without it stops on the chain's first `UpgradeTimestampUpdated` of such an edge. Before any

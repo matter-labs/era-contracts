@@ -13,11 +13,9 @@ import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {Governance} from "contracts/governance/Governance.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 
 import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
-import {AccessControlRestriction} from "contracts/governance/AccessControlRestriction.sol";
 import {ADDRESS_ONE} from "../utils/Utils.sol";
 import {Create2FactoryUtils} from "../utils/deploy/Create2FactoryUtils.s.sol";
 import {PubdataPricingMode} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
@@ -276,39 +274,11 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     }
 
     function deployChainAdmin() internal {
-        // TODO(EVM-924): provide an option to deploy a non-single owner ChainAdmin.
-        (address chainAdmin, address accessControlRestriction) = deployChainAdminOwnable();
-
-        output.accessControlRestrictionAddress = accessControlRestriction;
-        output.chainAdmin = chainAdmin;
-    }
-
-    function deployChainAdminOwnable() internal returns (address chainAdmin, address accessControlRestriction) {
-        chainAdmin = deployViaCreate2(
+        address chainAdmin = deployViaCreate2(
             abi.encodePacked(type(ChainAdminOwnable).creationCode, abi.encode(config.ownerAddress, address(0)))
         );
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        accessControlRestriction = address(0);
-
-        console.log("ChainAdminOwnable deployed at:", accessControlRestriction);
-    }
-
-    // TODO(EVM-924): this function is unused
-    function deployChainAdminWithRestrictions()
-        internal
-        returns (address chainAdmin, address accessControlRestriction)
-    {
-        bytes memory input = abi.encode(0, config.ownerAddress);
-        accessControlRestriction = deployViaCreate2(
-            abi.encodePacked(type(AccessControlRestriction).creationCode, input)
-        );
-
-        address[] memory restrictions = new address[](1);
-        restrictions[0] = accessControlRestriction;
-
-        input = abi.encode(restrictions);
-        chainAdmin = deployViaCreate2(abi.encodePacked(type(ChainAdmin).creationCode, input));
+        console.log("ChainAdminOwnable deployed at:", chainAdmin);
+        output.chainAdmin = chainAdmin;
     }
 
     function registerZKChain() internal {
@@ -452,7 +422,6 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     function saveOutput(string memory outputPath) internal {
         vm.serializeAddress("root", "diamond_proxy_addr", output.diamondProxy);
         vm.serializeAddress("root", "chain_admin_addr", output.chainAdmin);
-        vm.serializeAddress("root", "access_control_restriction_addr", output.accessControlRestrictionAddress);
         vm.serializeAddress("root", "chain_proxy_admin_addr", output.chainProxyAdmin);
 
         string memory chain = vm.serializeUint("", "chain_id", config.chainChainId);

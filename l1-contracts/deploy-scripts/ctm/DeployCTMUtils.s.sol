@@ -412,12 +412,6 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
                 );
         } else if (compareStrings(contractName, "ChainAdminOwnable")) {
             return abi.encode(config.ownerAddress, address(0));
-        } else if (compareStrings(contractName, "AccessControlRestriction")) {
-            return abi.encode(uint256(0), config.ownerAddress);
-        } else if (compareStrings(contractName, "ChainAdmin")) {
-            address[] memory restrictions = new address[](1);
-            restrictions[0] = ctmAddresses.admin.accessControlRestrictionAddress;
-            return abi.encode(restrictions);
         } else if (compareStrings(contractName, "BytecodesSupplier")) {
             return abi.encode();
         } else if (compareStrings(contractName, "PermissionlessValidator")) {

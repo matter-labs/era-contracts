@@ -87,9 +87,6 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
         // Owned by the deployer only until {deployUpgradeExecutor} hands it to the core executor.
         coreAddresses.shared.transparentProxyAdmin = deployWithCreate2AndOwner("ProxyAdmin", getDeployerAddress());
 
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        coreAddresses.shared.accessControlRestrictionAddress = address(0);
         (
             coreAddresses.bridgehub.implementations.bridgehub,
             coreAddresses.bridgehub.proxies.bridgehub
@@ -324,11 +321,6 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             coreAddresses.shared.transparentProxyAdmin
         );
         vm.serializeAddress("deployed_addresses", "chain_admin", coreAddresses.shared.bridgehubAdmin);
-        vm.serializeAddress(
-            "deployed_addresses",
-            "access_control_restriction_addr",
-            coreAddresses.shared.accessControlRestrictionAddress
-        );
         vm.serializeString("deployed_addresses", "bridgehub", bridgehub);
         vm.serializeString("deployed_addresses", "bridges", bridges);
 

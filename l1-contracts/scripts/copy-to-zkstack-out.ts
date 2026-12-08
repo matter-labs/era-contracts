@@ -32,7 +32,6 @@ const REQUIRED_CONTRACTS = [
   "IL1AssetRouter.sol",
   "IL2AssetRouter.sol",
   "IL2AssetTracker.sol",
-  "IChainAdmin.sol",
   "DefaultUpgrade.sol",
   // Used by anvil-interop test suite (contracts.ts)
   "DummyInteropRecipient.sol",

@@ -14,13 +14,11 @@ import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IMigrator} from "contracts/state-transition/chain-interfaces/IMigrator.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
-import {AccessControlRestriction} from "contracts/governance/AccessControlRestriction.sol";
 import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {Call} from "contracts/governance/Common.sol";
-import {ChainInfoFromBridgehub, Utils} from "./utils/Utils.sol";
+import {ChainInfoFromBridgehub, IChainAdminMulticall, Utils} from "./utils/Utils.sol";
 
 import {stdToml} from "forge-std/StdToml.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
@@ -40,8 +38,6 @@ import {UpgradeChainCall} from "./utils/UpgradeChainCall.sol";
 import {CTMUpgradeExecutor} from "contracts/upgrades/registry/executors/CTMUpgradeExecutor.sol";
 import {CoreUpgradeExecutor} from "contracts/upgrades/registry/executors/CoreUpgradeExecutor.sol";
 import {IL1Nullifier} from "contracts/bridge/interfaces/IL1Nullifier.sol";
-
-bytes32 constant SET_TOKEN_MULTIPLIER_SETTER_ROLE = keccak256("SET_TOKEN_MULTIPLIER_SETTER_ROLE");
 
 /// @notice Minimal interface for OZ single-step Ownable contracts (e.g. ProxyAdmin).
 ///         Avoids calling `pendingOwner()` (Ownable2Step-only) on plain Ownable.
@@ -69,11 +65,6 @@ interface ILegacyGovernance {
     /// on the mainnet Atlas Governance).
     function execute(LegacyOperation calldata op) external payable;
     function securityCouncil() external view returns (address);
-}
-
-/// Subset of the legacy OZ `ChainAdmin` (Ownable variant) surface we need.
-interface IChainAdminMulticall {
-    function multicall(Call[] calldata calls, bool requireSuccess) external payable;
 }
 
 contract AdminFunctions is Script, IAdminFunctions {
@@ -424,7 +415,7 @@ contract AdminFunctions is Script, IAdminFunctions {
         }
     }
 
-    /// Execute a set of calls as a SINGLE `ChainAdmin.multicall`, broadcast by the
+    /// Execute a set of calls as a SINGLE `ChainAdminOwnable.multicall`, broadcast by the
     /// ChainAdmin's EOA owner. Unlike `executeOwnableCallsWithWraps` (which routes
     /// each call by its target's `owner()`), every call here runs with
     /// `msg.sender == _chainAdmin`. This is required for calls whose executor must
@@ -584,11 +575,15 @@ contract AdminFunctions is Script, IAdminFunctions {
         });
     }
 
-    function chainAdminAcceptAdmin(ChainAdmin _chainAdmin, address _target) public {
+    function chainAdminAcceptAdmin(IChainAdminOwnable _chainAdmin, address _target) public {
         IZKChain adminContract = IZKChain(_target);
 
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({target: _target, value: 0, data: abi.encodeCall(adminContract.acceptAdmin, ())});
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
+            target: _target,
+            value: 0,
+            data: abi.encodeCall(adminContract.acceptAdmin, ())
+        });
 
         vm.startBroadcast();
         _chainAdmin.multicall(calls, true);
@@ -599,61 +594,25 @@ contract AdminFunctions is Script, IAdminFunctions {
     /// be allowed to call `_chainAdmin.multicall` (the ChainAdmin owner).
     /// @param _chainAdmin The pending owner.
     /// @param _target The `Ownable2Step` contract.
-    function chainAdminAcceptOwner(ChainAdmin _chainAdmin, address _target) public {
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({target: _target, value: 0, data: abi.encodeCall(Ownable2Step.acceptOwnership, ())});
+    function chainAdminAcceptOwner(IChainAdminOwnable _chainAdmin, address _target) public {
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
+            target: _target,
+            value: 0,
+            data: abi.encodeCall(Ownable2Step.acceptOwnership, ())
+        });
 
         vm.startBroadcast();
         _chainAdmin.multicall(calls, true);
         vm.stopBroadcast();
     }
 
-    function chainSetTokenMultiplierSetter(
-        address _chainAdmin,
-        address _accessControlRestriction,
-        address _diamondProxyAddress,
-        address _setter
-    ) public {
-        if (_accessControlRestriction == address(0)) {
-            _chainSetTokenMultiplierSetterOwnable(_chainAdmin, _setter);
-        } else {
-            _chainSetTokenMultiplierSetterLatestChainAdmin(_accessControlRestriction, _diamondProxyAddress, _setter);
-        }
-    }
-
-    function _chainSetTokenMultiplierSetterOwnable(address _chainAdmin, address _setter) internal {
+    function chainSetTokenMultiplierSetter(address _chainAdmin, address _setter) public {
         IChainAdminOwnable admin = IChainAdminOwnable(_chainAdmin);
 
         vm.startBroadcast();
         admin.setTokenMultiplierSetter(_setter);
         vm.stopBroadcast();
-    }
-
-    function _chainSetTokenMultiplierSetterLatestChainAdmin(
-        address _accessControlRestriction,
-        address _diamondProxyAddress,
-        address _setter
-    ) internal {
-        AccessControlRestriction restriction = AccessControlRestriction(_accessControlRestriction);
-
-        if (
-            restriction.requiredRoles(_diamondProxyAddress, IAdmin.setTokenMultiplier.selector) !=
-            SET_TOKEN_MULTIPLIER_SETTER_ROLE
-        ) {
-            vm.startBroadcast();
-            restriction.setRequiredRoleForCall(
-                _diamondProxyAddress,
-                IAdmin.setTokenMultiplier.selector,
-                SET_TOKEN_MULTIPLIER_SETTER_ROLE
-            );
-            vm.stopBroadcast();
-        }
-
-        if (!restriction.hasRole(SET_TOKEN_MULTIPLIER_SETTER_ROLE, _setter)) {
-            vm.startBroadcast();
-            restriction.grantRole(SET_TOKEN_MULTIPLIER_SETTER_ROLE, _setter);
-            vm.stopBroadcast();
-        }
     }
 
     function governanceExecuteCalls(bytes memory _callsToExecute, address _governanceAddr) public {
@@ -685,22 +644,17 @@ contract AdminFunctions is Script, IAdminFunctions {
     }
 
     function adminEncodeMulticall(bytes memory _callsToExecute) external pure {
-        Call[] memory calls = abi.decode(_callsToExecute, (Call[]));
+        IChainAdminOwnable.Call[] memory calls = abi.decode(_callsToExecute, (IChainAdminOwnable.Call[]));
 
-        bytes memory result = abi.encodeCall(ChainAdmin.multicall, (calls, true));
+        bytes memory result = abi.encodeCall(IChainAdminOwnable.multicall, (calls, true));
         console.logBytes(result);
     }
 
-    function adminExecuteUpgrade(
-        address _adminAddr,
-        address _accessControlRestriction,
-        address _chainDiamondProxy
-    ) public {
+    function adminExecuteUpgrade(address _adminAddr, address _chainDiamondProxy) public {
         uint256 oldProtocolVersion = IZKChain(_chainDiamondProxy).getProtocolVersion();
 
         Utils.adminExecute({
             _admin: _adminAddr,
-            _accessControlRestriction: _accessControlRestriction,
             _target: _chainDiamondProxy,
             _data: UpgradeChainCall.encode(_chainDiamondProxy, oldProtocolVersion),
             _value: 0
@@ -712,10 +666,10 @@ contract AdminFunctions is Script, IAdminFunctions {
     /// @dev Reads the diamond cut from the CTM's storage to avoid TOML parsing
     ///      issues with large hex strings.
     ///
-    ///      The cut and the DA calls go out as ONE `ChainAdmin.multicall`. They cannot be split:
-    ///      `setPubdataContent` only exists on the facets the cut installs, and between the cut and
-    ///      a later DA transaction the chain would commit the new version's batches under the old
-    ///      pair — which for a no-DA validium do not prove.
+    ///      The cut and the DA calls go out as ONE `ChainAdminOwnable.multicall`. They cannot be
+    ///      split: `setPubdataContent` only exists on the facets the cut installs, and between the
+    ///      cut and a later DA transaction the chain would commit the new version's batches under
+    ///      the old pair — which for a no-DA validium do not prove.
     function upgradeChainFromCTM(IAdminFunctions.ChainUpgradeParams calldata _params) public {
         address _chainAddress = _params.chainAddress;
         console.log("AdminFunctions: upgrading chain", _chainAddress);
@@ -770,18 +724,12 @@ contract AdminFunctions is Script, IAdminFunctions {
             });
         }
 
-        Utils.adminExecuteCalls(_params.adminAddr, _params.accessControlRestriction, calls);
+        Utils.adminExecuteCalls(_params.adminAddr, calls);
 
         console.log("AdminFunctions: upgrade completed successfully");
     }
 
-    function adminScheduleUpgrade(
-        address _adminAddr,
-        address _accessControlRestriction,
-        address _bridgehub,
-        uint256 _chainId,
-        uint256 _timestamp
-    ) public {
+    function adminScheduleUpgrade(address _adminAddr, address _bridgehub, uint256 _chainId, uint256 _timestamp) public {
         ChainInfoFromBridgehub memory chainInfo = Utils.chainInfoFromBridgehubAndChainId(_bridgehub, _chainId);
 
         Call[] memory calls = new Call[](1);
@@ -793,14 +741,18 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(ServerNotifier.setUpgradeTimestamp, (_chainId, _timestamp))
         });
 
-        Utils.adminExecuteCalls(_adminAddr, _accessControlRestriction, calls);
+        Utils.adminExecuteCalls(_adminAddr, calls);
     }
 
-    function makePermanentRollup(ChainAdmin _chainAdmin, address _target) public {
+    function makePermanentRollup(IChainAdminOwnable _chainAdmin, address _target) public {
         IZKChain adminContract = IZKChain(_target);
 
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({target: _target, value: 0, data: abi.encodeCall(adminContract.makePermanentRollup, ())});
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
+            target: _target,
+            value: 0,
+            data: abi.encodeCall(adminContract.makePermanentRollup, ())
+        });
 
         vm.startBroadcast();
         _chainAdmin.multicall(calls, true);
@@ -809,7 +761,6 @@ contract AdminFunctions is Script, IAdminFunctions {
 
     function updateValidator(
         address _adminAddr,
-        address _accessControlRestriction,
         address _validatorTimelock,
         uint256 _chainId,
         address _validatorAddress,
@@ -824,26 +775,20 @@ contract AdminFunctions is Script, IAdminFunctions {
             data = abi.encodeCall(ValidatorTimelock.removeValidatorForChainId, (_chainId, _validatorAddress));
         }
 
-        Utils.adminExecute({
-            _admin: _adminAddr,
-            _accessControlRestriction: _accessControlRestriction,
-            _target: _validatorTimelock,
-            _data: data,
-            _value: 0
-        });
+        Utils.adminExecute({_admin: _adminAddr, _target: _validatorTimelock, _data: data, _value: 0});
     }
 
     /// @notice Adds L2WrappedBaseToken of a chain to the store.
     function addL2WethToStore(
         address _storeAddress,
-        ChainAdmin _ecosystemAdmin,
+        IChainAdminOwnable _ecosystemAdmin,
         uint256 _chainId,
         address _l2WBaseToken
     ) public {
         L2WrappedBaseTokenStore l2WrappedBaseTokenStore = L2WrappedBaseTokenStore(_storeAddress);
 
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
             target: _storeAddress,
             value: 0,
             data: abi.encodeCall(l2WrappedBaseTokenStore.initializeChain, (_chainId, _l2WBaseToken))
@@ -855,11 +800,15 @@ contract AdminFunctions is Script, IAdminFunctions {
     }
 
     /// @notice Change pubdata pricing mode. Must be called by chain admin.
-    function setPubdataPricingMode(ChainAdmin _chainAdmin, address _target, PubdataPricingMode _pricingMode) public {
+    function setPubdataPricingMode(
+        IChainAdminOwnable _chainAdmin,
+        address _target,
+        PubdataPricingMode _pricingMode
+    ) public {
         IZKChain zkChainContract = IZKChain(_target);
 
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({
+        IChainAdminOwnable.Call[] memory calls = new IChainAdminOwnable.Call[](1);
+        calls[0] = IChainAdminOwnable.Call({
             target: _target,
             value: 0,
             data: abi.encodeCall(zkChainContract.setPubdataPricingMode, (_pricingMode))
@@ -960,7 +909,6 @@ contract AdminFunctions is Script, IAdminFunctions {
 
     function setDAValidatorPair(
         address _bridgehub,
-        address _accessControlRestriction,
         uint256 _chainId,
         address _l1DaValidator,
         L2DACommitmentScheme _l2DaCommitmentScheme,
@@ -975,7 +923,7 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(IAdmin.setDAValidatorPair, (_l1DaValidator, _l2DaCommitmentScheme))
         });
 
-        saveAndSendAdminTx(chainInfo.admin, _accessControlRestriction, calls, _shouldSend);
+        saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
     /// @notice Sets the chain's pubdata content (ZKsync OS only): whether its batches commit the full
@@ -985,7 +933,6 @@ contract AdminFunctions is Script, IAdminFunctions {
     ///      the batch public input.
     function setPubdataContent(
         address _bridgehub,
-        address _accessControlRestriction,
         uint256 _chainId,
         PubdataContent _pubdataContent,
         bool _shouldSend
@@ -999,7 +946,7 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(IAdmin.setPubdataContent, (_pubdataContent))
         });
 
-        saveAndSendAdminTx(chainInfo.admin, _accessControlRestriction, calls, _shouldSend);
+        saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
     /// @notice Raises the chain's ZKsync OS single-transaction gas limit (EIP-7825) above the Ethereum
@@ -1007,7 +954,6 @@ contract AdminFunctions is Script, IAdminFunctions {
     /// @dev Same batch-public-input constraint as `setPubdataContent`.
     function setZKsyncOSMaxTxGasLimit(
         address _bridgehub,
-        address _accessControlRestriction,
         uint256 _chainId,
         uint64 _newMaxTxGasLimit,
         bool _shouldSend
@@ -1021,17 +967,11 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(IAdmin.setZKsyncOSMaxTxGasLimit, (_newMaxTxGasLimit))
         });
 
-        saveAndSendAdminTx(chainInfo.admin, _accessControlRestriction, calls, _shouldSend);
+        saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
     /// @inheritdoc IAdminFunctions
-    function setZKsyncOSL1TxFiltering(
-        address _bridgehub,
-        address _accessControlRestriction,
-        uint256 _chainId,
-        bool _enabled,
-        bool _shouldSend
-    ) public {
+    function setZKsyncOSL1TxFiltering(address _bridgehub, uint256 _chainId, bool _enabled, bool _shouldSend) public {
         ChainInfoFromBridgehub memory chainInfo = Utils.chainInfoFromBridgehubAndChainId(_bridgehub, _chainId);
 
         Call[] memory calls = new Call[](1);
@@ -1041,13 +981,12 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(IAdmin.setZKsyncOSL1TxFiltering, (_enabled))
         });
 
-        saveAndSendAdminTx(chainInfo.admin, _accessControlRestriction, calls, _shouldSend);
+        saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
     /// @inheritdoc IAdminFunctions
     function setZKsyncOSLargeContractsEnabled(
         address _bridgehub,
-        address _accessControlRestriction,
         uint256 _chainId,
         bool _enabled,
         bool _shouldSend
@@ -1061,7 +1000,7 @@ contract AdminFunctions is Script, IAdminFunctions {
             data: abi.encodeCall(IAdmin.setZKsyncOSLargeContractsEnabled, (_enabled))
         });
 
-        saveAndSendAdminTx(chainInfo.admin, _accessControlRestriction, calls, _shouldSend);
+        saveAndSendAdminTx(chainInfo.admin, calls, _shouldSend);
     }
 
     struct MigrateChainToGatewayParams {
@@ -1232,19 +1171,10 @@ contract AdminFunctions is Script, IAdminFunctions {
     }
 
     function saveAndSendAdminTx(address _admin, Call[] memory _calls, bool _shouldSend) internal {
-        saveAndSendAdminTx(_admin, address(0), _calls, _shouldSend);
-    }
-
-    function saveAndSendAdminTx(
-        address _admin,
-        address _accessControlRestriction,
-        Call[] memory _calls,
-        bool _shouldSend
-    ) internal {
         bytes memory data = abi.encode(_calls);
 
         if (_shouldSend && _calls.length > 0) {
-            Utils.adminExecuteCalls(_admin, _accessControlRestriction, _calls);
+            Utils.adminExecuteCalls(_admin, _calls);
         }
 
         saveOutput(Output({admin: _admin, encodedData: data}));
