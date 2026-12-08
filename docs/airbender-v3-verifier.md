@@ -33,7 +33,7 @@ build as a bytecode artifact, together with the setup data contract it reads (se
   input that verifier folds (`ZKsyncOSVerifier.computeZKsyncOSHash`), as the Airbender PLONK
   verifier does. Its proof words are exactly `[publicInput, chainHash]`. It accepts them when
   `publicInput` shifted right by `PUBLIC_INPUT_SHIFT` equals the folded input, `chainHash` is one of
-  four accepted values (never zero), and it holds a record of `(publicInput, chainHash)`. It does
+  six accepted values (never zero), and it holds a record of `(publicInput, chainHash)`. It does
   not call `GkrWhirVerifier`.
 
 `DeployCTM` deploys the setup data contract, the adapter (with the creation code from
@@ -69,17 +69,20 @@ again, which only ever proves the batch range that statement commits to.
 
 The chain hash commits to the proven ZKsync OS program and every recursion program above it. A batch
 takes zero, one, or at least two unrolled recursion layers depending on its size, so a single-batch
-proof carries one of three chains. A multi-batch proof — zksync-airbender's aggregation layer over
-several single-batch proofs — carries one chain, which commits to the three accepted single-batch
-chains and to the aggregation program; its public input is
+proof carries one of three chains (`SINGLE_BATCH_CHAIN_HASH_0`, `_1`, `_2`). An aggregated
+(multi-batch) proof comes from a separate ZKsync OS aggregator program over several single-batch
+proofs, and the aggregator's own proof likewise takes zero, one, or at least two unrolled recursion
+layers, so it carries one of three further chains (`AGGREGATED_CHAIN_HASH_0`, `_1`, `_2`), which
+commit to the aggregator program and the single-batch chains it accepts. Its public input is
 `keccak256(abi.encodePacked(batchCommitments))`, the same fold `computeZKsyncOSHash` applies to a
 range. A single-batch proof cannot match a range fold, nor the reverse, without a keccak collision.
 
-The four values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS
-program: compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode
-ethproofs-soundcalc` on the release's program, then ship a new verifier. `verificationKeyHash()`
-commits to the `GkrWhirVerifier` code hash, which covers its immutables (the adapter as its registry,
-the setup data contract, the setup runtime hash and the final PC), and to the four values.
+The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS or
+aggregator program. They are zero until a release fills them, and a zero value accepts nothing:
+compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on
+the release's programs, then ship a new verifier. `verificationKeyHash()` commits to the
+`GkrWhirVerifier` code hash, which covers its immutables (the adapter as its registry, the setup
+data contract, the setup runtime hash and the final PC), and to the six values.
 `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
 
 ## Provenance

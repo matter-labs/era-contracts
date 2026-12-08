@@ -135,6 +135,15 @@ the envelope its ZKsync OS verifier expects, with the adapter's
 `GkrWhirVerifier` call recorded in the adapter beforehand, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 
+The adapter accepts a statement only under one of six recursion chain hashes:
+`SINGLE_BATCH_CHAIN_HASH_0`, `_1` and `_2` for a single-batch proof whose batch
+took zero, one, or two or more unrolled recursion layers, and
+`AGGREGATED_CHAIN_HASH_0`, `_1` and `_2` for an aggregated proof whose
+aggregator proof took zero, one, or two or more. Each release fills them from
+zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
+on its ZKsync OS and aggregator programs; until then they are zero, and a zero
+hash accepts nothing.
+
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`
 holds two of those files, copied byte for byte from zksync-airbender#612
