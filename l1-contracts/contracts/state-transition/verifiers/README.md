@@ -3,7 +3,7 @@
 `MultiProofVerifier` requires Airbender and Airbender v3 proofs, and a ZiSK
 proof as well when the chain's switch enables ZiSK: type 6 without ZiSK, type
 7 with it. See
-[proof-mode discovery and switch semantics](../../../../protocol-docs/multi-proof-verification.md). `ZiskVerifier`
+[proof-mode discovery and switch semantics](../../../../docs/multi-proof-verification.md). `ZiskVerifier`
 is its range verifier: it pins three values, RECONSTRUCTS the 576-byte ZiSK
 public values on-chain from those pins and the batch public inputs (the
 self-contained seed-0 chain), and delegates the SNARK check to ZiSK's own
@@ -123,7 +123,7 @@ from the vendored `setup.json`, the vendored `GkrWhirVerifier` over both, then
 `ZKsyncOSAirbenderV3Verifier` over it, then a second ZKsync OS verifier of the
 same lane with that adapter as its PLONK sub-verifier, and wires the last one
 as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
-([protocol-docs/airbender-v3-verifier.md](../../../../protocol-docs/airbender-v3-verifier.md)).
+([docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md)).
 The output records the five as `gkr_whir_verifier_registry_addr`,
 `gkr_whir_verifier_setup_data_addr`, `gkr_whir_verifier_addr`,
 `airbender_v3_adapter_addr` and `airbender_v3_verifier_addr`.
