@@ -98,6 +98,31 @@ contract MultiProofVerifierDeploymentTest is Test {
         );
     }
 
+    /// @dev `GkrWhirVerifier` is built over the stateless registry and the setup data contract of the vendored
+    ///      `setup.json`; its constructor rejects a setup data contract whose code hash is not the manifest's.
+    function testFuzz_airbenderV3_registryAndSetupData(bool _testnet) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        CTMDeployedAddresses memory addresses = deployer.getAddresses();
+
+        string memory registryArtifact = vm.readFile(
+            string.concat(vm.projectRoot(), "/out/ZKsyncOSAirbenderV3Registry.sol/ZKsyncOSAirbenderV3Registry.json")
+        );
+        assertEq(
+            addresses.multiProof.gkrWhirVerifierRegistry.code,
+            vm.parseJsonBytes(registryArtifact, ".deployedBytecode.object"),
+            "stateless registry"
+        );
+        string memory manifest = vm.readFile(
+            string.concat(vm.projectRoot(), "/contracts-vendored/airbender-v3/setup.json")
+        );
+        assertEq(
+            addresses.multiProof.gkrWhirVerifierSetupData.codehash,
+            vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
+            "setup data contract of the vendored manifest"
+        );
+        assertGt(addresses.multiProof.gkrWhirVerifier.code.length, 0, "verifier deployed over both");
+    }
+
     /// @dev The testnet lane puts `MultiProofTestnetVerifier` in the CTM, over
     ///      `MultiProofVerifier`, over the ZKsync OS verifier.
     function test_testnetLane_composition() public {
@@ -201,6 +226,14 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_verifier_addr"),
             addresses.multiProof.airbenderVerifier
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_registry_addr"),
+            addresses.multiProof.gkrWhirVerifierRegistry
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_setup_data_addr"),
+            addresses.multiProof.gkrWhirVerifierSetupData
         );
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_addr"),

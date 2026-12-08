@@ -118,12 +118,14 @@ zero.
 
 ## The Airbender v3 side
 
-The same deploy deploys the vendored `GkrWhirVerifier`, then
+The same deploy deploys `ZKsyncOSAirbenderV3Registry`, the setup data contract
+from the vendored `setup.json`, the vendored `GkrWhirVerifier` over both, then
 `ZKsyncOSAirbenderV3Verifier` over it, then a second ZKsync OS verifier of the
 same lane with that adapter as its PLONK sub-verifier, and wires the last one
 as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
 ([protocol-docs/airbender-v3-verifier.md](../../../../protocol-docs/airbender-v3-verifier.md)).
-The output records the three as `gkr_whir_verifier_addr`,
+The output records the five as `gkr_whir_verifier_registry_addr`,
+`gkr_whir_verifier_setup_data_addr`, `gkr_whir_verifier_addr`,
 `airbender_v3_adapter_addr` and `airbender_v3_verifier_addr`.
 
 The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one

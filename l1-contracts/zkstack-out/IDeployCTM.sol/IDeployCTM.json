@@ -283,6 +283,31 @@
                 "internalType": "address"
               },
               {
+                "name": "gkrWhirVerifierRegistry",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "gkrWhirVerifierSetupData",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "gkrWhirVerifier",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "airbenderV3Adapter",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "airbenderV3Verifier",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
                 "name": "multiProofVerifier",
                 "type": "address",
                 "internalType": "address"

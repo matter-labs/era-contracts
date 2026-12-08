@@ -217,6 +217,9 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
     /// @param _zksyncOSVerifierName The ZKsync OS verifier the Airbender component uses, so that both get the same
     /// testnet mock support.
     function deployAirbenderV3Verifiers(string memory _zksyncOSVerifierName) internal {
+        // `GkrWhirVerifier` takes its registry and setup data contract as constructor arguments, so both go first.
+        ctmAddresses.multiProof.gkrWhirVerifierRegistry = deploySimpleContract("ZKsyncOSAirbenderV3Registry");
+        ctmAddresses.multiProof.gkrWhirVerifierSetupData = deploySimpleContract("GkrWhirVerifierSetupData");
         ctmAddresses.multiProof.gkrWhirVerifier = deploySimpleContract("GkrWhirVerifier");
         ctmAddresses.multiProof.airbenderV3Adapter = deploySimpleContract("ZKsyncOSAirbenderV3Verifier");
         // `getCreationCalldata` gives a ZKsync OS verifier the PLONK sub-verifier, so this one is passed the adapter
@@ -367,6 +370,16 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
                 ctmAddresses.multiProof.ziskTestnetVerifier
             );
         }
+        vm.serializeAddress(
+            "state_transition",
+            "gkr_whir_verifier_registry_addr",
+            ctmAddresses.multiProof.gkrWhirVerifierRegistry
+        );
+        vm.serializeAddress(
+            "state_transition",
+            "gkr_whir_verifier_setup_data_addr",
+            ctmAddresses.multiProof.gkrWhirVerifierSetupData
+        );
         vm.serializeAddress("state_transition", "gkr_whir_verifier_addr", ctmAddresses.multiProof.gkrWhirVerifier);
         vm.serializeAddress(
             "state_transition",

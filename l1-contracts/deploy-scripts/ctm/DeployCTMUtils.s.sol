@@ -20,6 +20,7 @@ import {BytecodesSupplier} from "contracts/upgrades/BytecodesSupplier.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
 import {DeployUtils} from "../utils/deploy/DeployUtils.sol";
+import {BytecodeUtils} from "../utils/bytecode/BytecodeUtils.s.sol";
 import {ChainCreationParamsLib} from "./ChainCreationParamsLib.sol";
 
 import {StateTransitionDeployedAddresses, ChainCreationParamsConfig, CoreDeployedAddresses} from "../utils/Types.sol";
@@ -246,8 +247,19 @@ abstract contract DeployCTMUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "PilfflonkVerifier")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Registry")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifierSetupData")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+            (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
+            return
+                abi.encode(
+                    ctmAddresses.multiProof.gkrWhirVerifierRegistry,
+                    ctmAddresses.multiProof.gkrWhirVerifierSetupData,
+                    setupRuntimeHash,
+                    finalPc
+                );
         } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
             return abi.encode(ctmAddresses.multiProof.gkrWhirVerifier);
         } else if (compareStrings(contractName, "ZiskVerifier")) {

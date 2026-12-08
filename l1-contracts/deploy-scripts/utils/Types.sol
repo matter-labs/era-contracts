@@ -100,6 +100,10 @@ struct MultiProofAddresses {
     address ziskSnarkVerifier;
     address ziskVerifier;
     address ziskTestnetVerifier;
+    /// @notice The registry `gkrWhirVerifier` reports each verified statement to.
+    address gkrWhirVerifierRegistry;
+    /// @notice The setup data contract `gkrWhirVerifier` reads its setup from.
+    address gkrWhirVerifierSetupData;
     /// @notice The vendored Airbender v3 `GkrWhirVerifier`.
     address gkrWhirVerifier;
     /// @notice The `ZKsyncOSAirbenderV3Verifier` that checks a `GkrWhirVerifier` statement.
