@@ -63,7 +63,7 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @param _pricingMode The new pubdata pricing mode
     function setPubdataPricingMode(PubdataPricingMode _pricingMode) external;
 
-    /// @notice Set the transaction filterer
+    /// @notice Set the transaction filterer.
     function setTransactionFilterer(address _transactionFilterer) external;
 
     /// @notice Sets the transaction filterer used in Priority Mode.

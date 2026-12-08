@@ -62,4 +62,14 @@ contract SetDAValidatorPair is AdminTest {
 
         assert(utilsFacet.util_getL2DACommimentScheme() == L2DACommitmentScheme.BLOBS_ZKSYNC_OS);
     }
+
+    function test_SuccessfulSet_rollupPair() public {
+        address admin = utilsFacet.util_getAdmin();
+        rollupDAManager.updateDAPair(address(1), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256, true);
+
+        vm.prank(admin);
+        adminFacet.setDAValidatorPair(address(1), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
+
+        assert(utilsFacet.util_getL2DACommimentScheme() == L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256);
+    }
 }

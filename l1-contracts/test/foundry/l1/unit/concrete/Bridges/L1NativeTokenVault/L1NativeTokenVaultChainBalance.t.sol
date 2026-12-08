@@ -2,22 +2,17 @@
 pragma solidity 0.8.28;
 
 import {ERC20} from "@openzeppelin/contracts-v4/token/ERC20/ERC20.sol";
-import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
-import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
-import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {BridgeHelper} from "contracts/bridge/BridgeHelper.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {TxStatus} from "contracts/common/Messaging.sol";
 import {INTEROP_POOL_CHAIN_ID} from "contracts/common/Config.sol";
-import {ArrayLengthMismatch, InvalidChainId, Unauthorized} from "contracts/common/L1ContractErrors.sol";
+import {ArrayLengthMismatch, InvalidChainId} from "contracts/common/L1ContractErrors.sol";
 import {InteropNotEnabled} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {
     ChainBalanceAlreadyInInteropPool,
     ChainBalanceBackfillAlreadySet,
-    ChainBalanceBackfillNotPending,
-    ChainBalanceBackfillPending,
     ChainBalanceExceeded
 } from "contracts/bridge/L1BridgeContractErrors.sol";
 
@@ -49,70 +44,16 @@ contract ChainBalanceBridgedToken is ERC20 {
     }
 }
 
-/// @notice The per-chain balance cap, its backfill and the interop pool, on a vault the v35 upgrade found with
-/// `chainId` registered. See {protocol-docs/interop-gating.md#per-chain-balance-cap} and
+/// @notice The per-chain balance cap, its recorded backfill and the interop pool.
+/// See {protocol-docs/interop-gating.md#per-chain-balance-cap} and
 /// {protocol-docs/interop-gating.md#interop-pool}.
 contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     /// @dev A chain the pooled escrow comes from: withdrawals from `chainId` beyond its own deposits are
-    /// paid out of what was deposited here. Registered after the upgrade.
+    /// paid out of what was deposited here.
     uint256 internal constant OTHER_CHAIN_ID = SECOND_CHAIN_ID;
 
-    /// @dev A chain that stays without interop while `chainId` and `OTHER_CHAIN_ID` have it. Registered after
-    /// the upgrade.
+    /// @dev A chain that stays without interop while `chainId` and `OTHER_CHAIN_ID` have it.
     uint256 internal constant THIRD_CHAIN_ID = SECOND_CHAIN_ID + 1;
-
-    address internal vaultImpl;
-
-    /// @dev Deploys the vault while only `chainId` is registered and upgrades it as v35 does, so that `chainId`
-    /// is pending its backfill and every other chain is new.
-    function _deployNativeTokenVaultProxy(address _impl) internal override returns (address proxy) {
-        vaultImpl = _impl;
-        proxy = super._deployNativeTokenVaultProxy(_impl);
-        uint256[] memory registeredChainIds = new uint256[](1);
-        registeredChainIds[0] = chainId;
-        vm.mockCall(
-            bridgehubAddress,
-            abi.encodeCall(IBridgehubBase.getAllZKChainChainIDs, ()),
-            abi.encode(registeredChainIds)
-        );
-        _upgradeNativeTokenVault(proxy, _impl);
-    }
-
-    function _upgradeNativeTokenVault(address _proxy, address _impl) internal {
-        vm.prank(proxyAdmin);
-        ITransparentUpgradeableProxy(_proxy).upgradeToAndCall(
-            _impl,
-            abi.encodeCall(L1NativeTokenVault.initializeUpgrade, ())
-        );
-    }
-
-    /*//////////////////////////////////////////////////////////////
-                                Upgrade
-    //////////////////////////////////////////////////////////////*/
-
-    function test_initializeUpgrade_marksTheRegisteredChainsPending() public view {
-        assertTrue(nativeTokenVault.chainBalanceBackfillPending(chainId), "registered chain pending");
-        assertFalse(nativeTokenVault.chainBalanceBackfillPending(OTHER_CHAIN_ID), "new chain not pending");
-        assertFalse(nativeTokenVault.chainBalanceBackfillPending(INTEROP_POOL_CHAIN_ID), "pool not pending");
-    }
-
-    function test_initializeUpgrade_revertWhen_replayed() public {
-        vm.expectRevert("Initializable: contract is already initialized");
-        _upgradeNativeTokenVault(address(nativeTokenVault), vaultImpl);
-
-        vm.expectRevert("Initializable: contract is already initialized");
-        nativeTokenVault.initialize(owner, tokenBeacon);
-    }
-
-    /// @dev A vault deployed after the upgrade is at version 1 too, so only the proxy admin may open the window.
-    function test_initializeUpgrade_revertWhen_notProxyAdmin() public {
-        L1NativeTokenVault freshVault = L1NativeTokenVault(payable(super._deployNativeTokenVaultProxy(vaultImpl)));
-
-        vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, owner));
-        freshVault.initializeUpgrade();
-        assertFalse(freshVault.chainBalanceBackfillPending(chainId), "nothing pending");
-    }
 
     /*//////////////////////////////////////////////////////////////
                                 Backfill
@@ -136,7 +77,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         assertEq(nativeTokenVault.chainBalanceBackfill(chainId, tokenAssetId), 100);
         assertEq(nativeTokenVault.chainBalanceBackfill(chainId, ETH_TOKEN_ASSET_ID), 5);
         assertEq(nativeTokenVault.chainBalanceBackfill(OTHER_CHAIN_ID, tokenAssetId), 0, "other chains untouched");
-        assertTrue(nativeTokenVault.chainBalanceBackfillPending(chainId), "still pending");
     }
 
     function test_setChainBalanceBackfill_acrossSeveralCalls() public {
@@ -145,7 +85,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
 
         assertEq(nativeTokenVault.chainBalanceBackfill(chainId, tokenAssetId), 100);
         assertEq(nativeTokenVault.chainBalanceBackfill(chainId, ETH_TOKEN_ASSET_ID), 5);
-        assertTrue(nativeTokenVault.chainBalanceBackfillPending(chainId), "still pending");
     }
 
     function test_setChainBalanceBackfill_zeroLeavesTheAssetSettable() public {
@@ -155,10 +94,9 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         assertEq(nativeTokenVault.chainBalanceBackfill(chainId, tokenAssetId), 100);
     }
 
-    function test_setChainBalanceBackfill_onAChainNoLongerPending() public {
-        // A balance found after the chain was marked backfilled.
+    function test_setChainBalanceBackfill_onAnAlreadyCappedChain() public {
+        // A balance found after the cap took effect.
         _depositNativeTestToken(THIRD_CHAIN_ID, 100);
-        _markBackfilled(chainId);
         _expectWithdrawalExceeds({
             _chainId: chainId,
             _assetId: tokenAssetId,
@@ -220,7 +158,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     function test_setChainBalanceBackfill_onAMovedAsset_creditsThePool() public {
         _depositNativeTestToken(chainId, 100);
         _withdraw(chainId, tokenAssetId, address(testToken), 30);
-        _markBackfilled(chainId);
         _mockInteropEnabled(chainId, true);
         _fillEscrowViaAChainWithoutInterop();
         nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
@@ -244,13 +181,11 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         });
     }
 
-    /// @dev The pool gets what the move would have added with the backfill, so the deficit the chain ran up while
-    /// pending is netted out first.
-    function test_setChainBalanceBackfill_onAMovedAsset_netsTheDeficit() public {
-        _fillEscrowViaAChainWithoutInterop();
+    /// @dev The pool gets what the move would have added with the backfill, so a deficit the chain carried over
+    /// from v0.35.0 is netted out first.
+    function test_setChainBalanceBackfill_onAMovedAsset_netsAV35Deficit() public {
         _depositNativeTestToken(chainId, 10);
-        _withdraw(chainId, tokenAssetId, address(testToken), 60);
-        _markBackfilled(chainId);
+        nativeTokenVault.recordV35UncappedWithdrawal(chainId, tokenAssetId, 60);
         _mockInteropEnabled(chainId, true);
         nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
         assertEq(nativeTokenVault.chainTotalDeposited(INTEROP_POOL_CHAIN_ID, tokenAssetId), 0, "moved nothing");
@@ -258,30 +193,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         _setChainBalanceBackfill(chainId, tokenAssetId, 80);
 
         assertEq(nativeTokenVault.chainTotalDeposited(INTEROP_POOL_CHAIN_ID, tokenAssetId), 30, "10 + 80 - 60");
-    }
-
-    function test_markBackfilled() public {
-        vm.expectEmit(true, false, false, true, address(nativeTokenVault));
-        emit IL1NativeTokenVault.ChainMarkedBackfilled(chainId);
-        _markBackfilled(chainId);
-
-        assertFalse(nativeTokenVault.chainBalanceBackfillPending(chainId));
-    }
-
-    function test_markBackfilled_revertWhen_notOwner() public {
-        vm.expectRevert("Ownable: caller is not the owner");
-        nativeTokenVault.markBackfilled(chainId);
-    }
-
-    function test_markBackfilled_revertWhen_notPending() public {
-        vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillNotPending.selector, OTHER_CHAIN_ID));
-        nativeTokenVault.markBackfilled(OTHER_CHAIN_ID);
-
-        _markBackfilled(chainId);
-        vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillNotPending.selector, chainId));
-        nativeTokenVault.markBackfilled(chainId);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -336,7 +247,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         // The pooled escrow holds enough, but `chainId` only deposited 100 of it.
         _depositNativeTestToken(OTHER_CHAIN_ID, 100);
         _depositNativeTestToken(chainId, 100);
-        _markBackfilled(chainId);
 
         _expectWithdrawalExceeds({
             _chainId: chainId,
@@ -355,7 +265,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         _depositNativeTestToken(OTHER_CHAIN_ID, 100);
         _depositNativeTestToken(chainId, 30);
         _setChainBalanceBackfill(chainId, tokenAssetId, 20);
-        _markBackfilled(chainId);
 
         _withdraw(chainId, tokenAssetId, address(testToken), 50);
         assertEq(nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId), 50, "withdrawn up to the cap");
@@ -368,19 +277,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
             _totalWithdrawn: 51,
             _limit: 50
         });
-    }
-
-    function test_withdrawal_uncappedWhilePending() public {
-        // A withdrawal of a pre-upgrade balance: `chainId` made no deposit since the upgrade.
-        _depositNativeTestToken(OTHER_CHAIN_ID, 100);
-        // A backfill set while the chain is pending doesn't cap it yet.
-        _setChainBalanceBackfill(chainId, tokenAssetId, 10);
-
-        _withdraw(chainId, tokenAssetId, address(testToken), 60);
-
-        assertEq(nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId), 60, "withdrawal recorded");
-        assertEq(nativeTokenVault.chainTotalWithdrawn(INTEROP_POOL_CHAIN_ID, tokenAssetId), 0, "pool untouched");
-        assertEq(testToken.balanceOf(owner), 60, "withdrawal paid out");
     }
 
     function test_withdrawal_newChainCappedWithoutABackfill() public {
@@ -399,15 +295,13 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         });
     }
 
-    function test_withdrawal_capCountsWithdrawalsFromBeforeTheBackfill() public {
+    function test_withdrawal_capCountsBackfillAndLaterDeposits() public {
         _depositNativeTestToken(OTHER_CHAIN_ID, 100);
+        _setChainBalanceBackfill(chainId, tokenAssetId, 70);
         _withdraw(chainId, tokenAssetId, address(testToken), 60);
         _depositNativeTestToken(chainId, 10);
 
-        _setChainBalanceBackfill(chainId, tokenAssetId, 70);
-        _markBackfilled(chainId);
-
-        // The cap is 70 + 10, of which the 60 withdrawn before the backfill are already used.
+        // The cap is 70 + 10, of which 60 was already withdrawn.
         _withdraw(chainId, tokenAssetId, address(testToken), 20);
         assertEq(nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId), 80, "withdrawn up to the cap");
         _expectWithdrawalExceeds({
@@ -420,39 +314,9 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         });
     }
 
-    function test_withdrawal_backfillBelowEarlierWithdrawals_blocksUntilDeposits() public {
-        _depositNativeTestToken(OTHER_CHAIN_ID, 100);
-        _withdraw(chainId, tokenAssetId, address(testToken), 60);
-        _setChainBalanceBackfill(chainId, tokenAssetId, 50);
-        _markBackfilled(chainId);
-
-        _expectWithdrawalExceeds({
-            _chainId: chainId,
-            _assetId: tokenAssetId,
-            _token: address(testToken),
-            _amount: 1,
-            _totalWithdrawn: 61,
-            _limit: 50
-        });
-
-        // Deposits first cover the 10 withdrawn beyond the backfill.
-        _depositNativeTestToken(chainId, 15);
-        _withdraw(chainId, tokenAssetId, address(testToken), 5);
-        assertEq(nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId), 65, "withdrawn up to the cap");
-        _expectWithdrawalExceeds({
-            _chainId: chainId,
-            _assetId: tokenAssetId,
-            _token: address(testToken),
-            _amount: 1,
-            _totalWithdrawn: 66,
-            _limit: 65
-        });
-    }
-
     function test_failedDepositClaim_countsAsWithdrawal() public {
         _depositNativeTestToken(OTHER_CHAIN_ID, 100);
         bytes memory data = _depositNativeTestToken(chainId, 40);
-        _markBackfilled(chainId);
 
         vm.prank(address(assetRouter));
         nativeTokenVault.bridgeConfirmTransferResult(chainId, TxStatus.Failure, tokenAssetId, owner, data);
@@ -473,7 +337,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     function test_failedDepositClaim_revertWhen_exceedingTheCap() public {
         // A claim for a deposit `chainId` never received.
         _depositNativeTestToken(OTHER_CHAIN_ID, 100);
-        _markBackfilled(chainId);
         bytes memory data = DataEncoding.encodeBridgeBurnData(40, owner, address(testToken));
 
         vm.prank(address(assetRouter));
@@ -481,10 +344,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         nativeTokenVault.bridgeConfirmTransferResult(chainId, TxStatus.Failure, tokenAssetId, owner, data);
     }
 
-    /// @dev Random sequences of deposits, withdrawals and failed-deposit claims on a chain without interop, with
-    /// the backfill set and the chain marked backfilled before step `_backfillStep`: nothing is capped before it,
-    /// and after it whatever succeeds keeps `chainTotalWithdrawn <= chainBalanceBackfill + chainTotalDeposited`,
-    /// counting what left before, and whatever would break it reverts.
+    /// @dev The cap holds throughout random deposits, withdrawals, claims, and a possible late backfill.
     function testFuzz_withdrawnNeverExceedsBackfillPlusDeposited(
         uint128 _backfill,
         uint8 _backfillStep,
@@ -498,9 +358,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         for (uint256 i = 0; i < _amounts.length; ++i) {
             if (i == backfillStep) {
                 _setChainBalanceBackfill(chainId, tokenAssetId, _backfill);
-                _markBackfilled(chainId);
             }
-            bool capped = i >= backfillStep;
             uint256 amount = bound(_amounts[i], 1, type(uint128).max);
             uint256 action = _actions[i] % 3;
             if (action == 0) {
@@ -508,20 +366,19 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
                 continue;
             }
             uint256 newWithdrawn = nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId) + amount;
-            uint256 limit = uint256(_backfill) + nativeTokenVault.chainTotalDeposited(chainId, tokenAssetId);
-            bool exceeds = capped && newWithdrawn > limit;
+            uint256 limit = nativeTokenVault.chainBalanceBackfill(chainId, tokenAssetId) +
+                nativeTokenVault.chainTotalDeposited(chainId, tokenAssetId);
+            bool exceeds = newWithdrawn > limit;
             bytes memory expectedRevert = exceeds
                 ? abi.encodeWithSelector(ChainBalanceExceeded.selector, chainId, tokenAssetId, newWithdrawn, limit)
                 : bytes("");
             _withdrawOrClaim(chainId, amount, action == 1, expectedRevert);
 
-            if (capped && !exceeds) {
-                assertLe(
-                    nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId),
-                    limit,
-                    "withdrawn <= backfill + deposited"
-                );
-            }
+            assertLe(
+                nativeTokenVault.chainTotalWithdrawn(chainId, tokenAssetId),
+                limit,
+                "withdrawn <= backfill + deposited"
+            );
         }
     }
 
@@ -594,8 +451,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
             _totalWithdrawn: 60,
             _limit: 0
         });
-
-        _markBackfilled(chainId);
         nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
         _withdraw(chainId, tokenAssetId, address(testToken), 60);
 
@@ -663,7 +518,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         (bytes32 assetId, ChainBalanceBridgedToken token) = _registerBridgedToken(OTHER_CHAIN_ID);
         _depositBridgedToken(assetId, token, chainId, 20);
         assertEq(nativeTokenVault.chainTotalDeposited(chainId, assetId), 20, "deposit tracked");
-        _markBackfilled(chainId);
 
         _expectWithdrawalExceeds({
             _chainId: chainId,
@@ -706,7 +560,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         _depositNativeTestToken(chainId, 100);
         _withdraw(chainId, tokenAssetId, address(testToken), 30);
         _setChainBalanceBackfill(chainId, tokenAssetId, 50);
-        _markBackfilled(chainId);
         _mockInteropEnabled(chainId, true);
         // The pool already holds what `OTHER_CHAIN_ID` deposited.
         _mockInteropEnabled(OTHER_CHAIN_ID, true);
@@ -744,7 +597,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
 
     function test_moveChainBalanceToInteropPool_zeroBackfill() public {
         _depositNativeTestToken(chainId, 100);
-        _markBackfilled(chainId);
         _mockInteropEnabled(chainId, true);
 
         vm.expectEmit(true, true, false, true, address(nativeTokenVault));
@@ -755,13 +607,11 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         assertEq(nativeTokenVault.chainTotalWithdrawn(INTEROP_POOL_CHAIN_ID, tokenAssetId), 0);
     }
 
-    function test_moveChainBalanceToInteropPool_withdrawnBeyondTheBalanceMovesNothing() public {
-        // While pending, `chainId` paid out more than its deposits and its backfill.
-        _depositNativeTestToken(THIRD_CHAIN_ID, 100);
-        _withdraw(chainId, tokenAssetId, address(testToken), 60);
+    /// @dev A chain that withdrew beyond its deposits and backfill while v0.35.0 left it uncapped.
+    function test_moveChainBalanceToInteropPool_v35DeficitMovesNothing() public {
         _depositNativeTestToken(chainId, 10);
+        nativeTokenVault.recordV35UncappedWithdrawal(chainId, tokenAssetId, 60);
         _setChainBalanceBackfill(chainId, tokenAssetId, 20);
-        _markBackfilled(chainId);
         _mockInteropEnabled(chainId, true);
 
         vm.expectEmit(true, true, false, true, address(nativeTokenVault));
@@ -783,24 +633,12 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     }
 
     function test_moveChainBalanceToInteropPool_revertWhen_interopNotEnabled() public {
-        _markBackfilled(chainId);
-
         vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, chainId));
-        nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
-    }
-
-    function test_moveChainBalanceToInteropPool_revertWhen_backfillPending() public {
-        _depositNativeTestToken(chainId, 100);
-        _setChainBalanceBackfill(chainId, tokenAssetId, 50);
-        _mockInteropEnabled(chainId, true);
-
-        vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillPending.selector, chainId));
         nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
     }
 
     function test_moveChainBalanceToInteropPool_revertWhen_alreadyMoved() public {
         _depositNativeTestToken(chainId, 100);
-        _markBackfilled(chainId);
         _mockInteropEnabled(chainId, true);
         nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
 
@@ -869,11 +707,6 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     /// interop pool and the pool, not the escrow, is what stops the withdrawals.
     function _fillEscrowViaAChainWithoutInterop() internal {
         _depositNativeTestToken(THIRD_CHAIN_ID, 1000);
-    }
-
-    function _markBackfilled(uint256 _chainId) internal {
-        vm.prank(owner);
-        nativeTokenVault.markBackfilled(_chainId);
     }
 
     function _twoAmounts(uint256 _first, uint256 _second) internal pure returns (uint256[] memory amounts) {

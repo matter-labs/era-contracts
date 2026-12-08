@@ -86,8 +86,8 @@ interop-registration time instead (next section).
 `ChainRegistrationSender` registers a chain on another chain's `L2Bridgehub`
 (`allowInteropPeer`) for the pairs the chain admins whitelisted. Who may whitelist which pair, and
 how a registration is re-sent, is in
-{protocol-docs/interop-gating.md#interop-peer-whitelist}. It also pushes each chain's features to the
-chain's own `L2Bridgehub` ([chain features](interop-gating.md#chain-features)). Chains settling on L1 participate in interop
+{protocol-docs/interop-gating.md#interop-peer-whitelist}. It also holds each chain's features
+([chain features](chain-features.md)). Chains settling on L1 participate in interop
 without a gateway: L1 itself builds interop roots (`MessageRootBase.addChainBatchRootV32`) and serves
 the corresponding inclusion proofs.
 
@@ -191,8 +191,11 @@ not follow from swapping implementations are:
 - **`Bridgehub.chainRegistrationSender`** is only written by `setAddresses` on a fresh deployment, so an
   ecosystem that reached v31 through an upgrade may still have it unset. This release does not register it:
   the upgrade reuses the sender the bridgehub already reports and only refreshes its implementation, and the
-  preparation reverts if the getter is zero. Registering it (`setAddressesV31`) is a governance step that
-  has to precede this upgrade.
+  preparation reverts if the getter is zero. Registering it (`setAddressesV31`, removed in v0.36.0) is a
+  governance step that has to precede this upgrade. From v0.36.0 the sender changes only through
+  `setAddresses` (owner or upgrade authority), which rewrites all five addresses, so the call passes the live
+  four with the new sender; the native token vault then needs `syncChainRegistrationSender`
+  ([chain features](chain-features.md#upgrading-to-v0360)).
 - **`L1NativeTokenVault.bridgedOut`** starts empty on an upgraded vault, which would reject every
   withdrawal of an L1-native asset. See
   {protocol-docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}.

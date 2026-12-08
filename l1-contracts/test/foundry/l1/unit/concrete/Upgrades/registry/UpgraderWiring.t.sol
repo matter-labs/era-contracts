@@ -51,7 +51,14 @@ contract BridgehubWiringEngine is DefaultProxyUpgradeEngine {
     }
 
     function _afterSwaps(ProxyUpgradeContext memory, ProxyUpgradeRow[] memory) internal override {
-        L1Bridgehub(BRIDGEHUB).setAddressesV31(CHAIN_REGISTRATION_SENDER);
+        L1Bridgehub bridgehub = L1Bridgehub(BRIDGEHUB);
+        bridgehub.setAddresses(
+            address(bridgehub.assetRouter()),
+            bridgehub.l1CtmDeployer(),
+            bridgehub.messageRoot(),
+            bridgehub.chainAssetHandler(),
+            CHAIN_REGISTRATION_SENDER
+        );
     }
 
     function _checkPostconditions(ProxyUpgradeContext memory, ProxyUpgradeRow[] memory) internal view override {
@@ -142,20 +149,32 @@ contract UpgraderWiringTest is Test {
         return address(new TransparentUpgradeableProxy(_impl, address(proxyAdmin), _init));
     }
 
+    /// @dev Sets the Bridgehub's sender and zeroes its other addresses, through `setAddresses`, as the caller pranked
+    ///      before it.
+    function _setSender(L1Bridgehub _bridgehub, address _sender) internal {
+        _bridgehub.setAddresses(
+            address(0),
+            ICTMDeploymentTracker(address(0)),
+            IMessageRootBase(address(0)),
+            address(0),
+            _sender
+        );
+    }
+
     // ───────────────────────────── who may call ─────────────────────────────
 
-    function test_bridgehubSetAddressesV31_ownerAndUpgraderOnly(address _caller) public {
+    function test_bridgehubSetAddresses_ownerAndUpgraderOnly(address _caller) public {
         vm.assume(_caller != governance && _caller != address(coreExecutor) && _caller != address(proxyAdmin));
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        bridgehub.setAddressesV31(address(1));
+        _setSender(bridgehub, address(1));
 
         vm.prank(governance);
-        bridgehub.setAddressesV31(address(2));
+        _setSender(bridgehub, address(2));
         assertEq(bridgehub.chainRegistrationSender(), address(2), "the owner wires");
 
         vm.prank(address(coreExecutor));
-        bridgehub.setAddressesV31(address(3));
+        _setSender(bridgehub, address(3));
         assertEq(bridgehub.chainRegistrationSender(), address(3), "the upgrade authority wires");
         assertEq(bridgehub.owner(), governance, "ownership does not move");
     }
@@ -286,10 +305,10 @@ contract UpgraderWiringTest is Test {
         vm.assume(_caller != governance);
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        bridgehubImpl.setAddressesV31(address(1));
+        _setSender(bridgehubImpl, address(1));
 
         vm.prank(governance);
-        bridgehubImpl.setAddressesV31(address(1));
+        _setSender(bridgehubImpl, address(1));
         assertEq(bridgehubImpl.chainRegistrationSender(), address(1));
     }
 
@@ -302,10 +321,10 @@ contract UpgraderWiringTest is Test {
 
         vm.prank(address(coreExecutor));
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(coreExecutor)));
-        bridgehub.setAddressesV31(address(1));
+        _setSender(bridgehub, address(1));
 
         vm.prank(successor);
-        bridgehub.setAddressesV31(address(1));
+        _setSender(bridgehub, address(1));
         assertEq(bridgehub.chainRegistrationSender(), address(1));
     }
 

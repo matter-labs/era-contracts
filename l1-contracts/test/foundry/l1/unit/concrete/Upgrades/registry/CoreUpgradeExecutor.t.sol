@@ -201,8 +201,7 @@ contract CoreUpgradeExecutorTest is Test {
     function test_applyL1Upgrade_runsFixedInitializeUpgradeExactlyOnce() public {
         // Bridgehub moves to an implementation that must reinitialize. The row carries only a
         // BOOLEAN — no calldata, no data: the executor invokes the fixed, argument-less
-        // selector atomically with the swap, and everything the reinitializer needs lives in
-        // the implementation's own audited code.
+        // selector atomically with the swap; what the reinitializer may read is in {IUpgradeInit.sol}.
         MockProxyUpgradeInitImpl initImpl = new MockProxyUpgradeInitImpl();
         ProxyUpgradeRow[] memory rows = new ProxyUpgradeRow[](1);
         rows[0] = ProxyUpgradeRow({

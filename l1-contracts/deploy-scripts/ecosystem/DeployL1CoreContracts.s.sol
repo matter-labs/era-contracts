@@ -187,6 +187,7 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             _chainRegistrationSender: coreAddresses.bridgehub.proxies.chainRegistrationSender
         });
         chainAssetHandler.setAddresses();
+        IL1NativeTokenVault(coreAddresses.bridges.proxies.l1NativeTokenVault).syncChainRegistrationSender();
         vm.stopBroadcast();
         console.log("SharedBridge registered");
     }

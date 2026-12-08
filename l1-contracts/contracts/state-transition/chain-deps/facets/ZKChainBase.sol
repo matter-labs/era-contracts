@@ -351,7 +351,7 @@ contract ZKChainBase is ReentrancyGuard {
         }
     }
 
-    /// @notice Reverts unless the chain's pubdata content can be changed.
+    /// @notice Reverts if the chain's pubdata content can no longer be changed.
     function _validatePubdataContentChange() internal view {
         // A permanent rollup is locked to `FULL_PUBDATA` — its pubdata content can never be changed (in particular it
         // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.

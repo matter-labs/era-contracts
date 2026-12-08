@@ -10,13 +10,16 @@ import {TokenDeployer} from "./_SharedTokenDeployer.t.sol";
 import {ZKChainDeployer} from "./_SharedZKChainDeployer.t.sol";
 import {L2TxMocker} from "./_SharedL2TxMocker.t.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
+import {ICTMDeploymentTracker} from "contracts/core/ctm-deployment/ICTMDeploymentTracker.sol";
+import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
+import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 
 import {SLNotWhitelisted} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {
     CTMNotRegistered,
     NotCurrentSettlementLayer,
     SettlementLayersMustSettleOnL1,
-    Unauthorized,
     ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 
@@ -99,35 +102,25 @@ contract BridgehubNormalTest is L1ContractDeployer, ZKChainDeployer, TokenDeploy
         );
     }
 
-    function test_setAddressesV31_onlyOwnerOrUpgrader_can_call() public {
-        address owner = Ownable(address(addresses.bridgehub)).owner();
-        address newChainRegistrationSender = makeAddr("chainRegistrationSenderV31");
+    /// @notice The vault keeps the sender it stored until governance syncs it after a Bridgehub `setAddresses`.
+    function test_vaultFollowsBridgehubSenderOnceSynced() public {
+        L1Bridgehub bridgehub = addresses.bridgehub;
+        L1NativeTokenVault vault = addresses.l1NativeTokenVault;
+        address oldSender = bridgehub.chainRegistrationSender();
+        address newSender = makeAddr("newChainRegistrationSender");
+        assertEq(address(vault.chainRegistrationSender()), oldSender, "the deployment binds the vault");
 
-        // Verify owner is valid
-        assertTrue(owner != address(0), "Owner should not be zero address");
+        address assetRouter = address(bridgehub.assetRouter());
+        ICTMDeploymentTracker ctmDeployer = bridgehub.l1CtmDeployer();
+        IMessageRootBase messageRoot = bridgehub.messageRoot();
+        address chainAssetHandler = bridgehub.chainAssetHandler();
+        vm.prank(Ownable(address(bridgehub)).owner());
+        bridgehub.setAddresses(assetRouter, ctmDeployer, messageRoot, chainAssetHandler, newSender);
+        assertEq(address(vault.chainRegistrationSender()), oldSender, "the vault keeps its sender until synced");
 
-        // Call as owner - should succeed
-        vm.prank(owner);
-        addresses.bridgehub.setAddressesV31(newChainRegistrationSender);
-
-        // Verify the chainRegistrationSender was set correctly
-        address registrationSender = addresses.bridgehub.chainRegistrationSender();
-        assertEq(registrationSender, newChainRegistrationSender, "Chain registration sender should be updated");
-
-        // Non-owner, non-upgrader should revert
-        address notAllowed = makeAddr("notAllowed");
-        assertTrue(notAllowed != owner, "notAllowed should be different from owner");
-
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, notAllowed));
-        vm.prank(notAllowed);
-        addresses.bridgehub.setAddressesV31(newChainRegistrationSender);
-
-        // Verify state unchanged after failed call
-        assertEq(
-            addresses.bridgehub.chainRegistrationSender(),
-            newChainRegistrationSender,
-            "Chain registration sender should remain unchanged after failed call"
-        );
+        vm.prank(Ownable(address(vault)).owner());
+        vault.syncChainRegistrationSender();
+        assertEq(address(vault.chainRegistrationSender()), newSender, "the sync stores the Bridgehub's sender");
     }
 
     function test_forwardedBridgeBurnSetSettlementLayer_revert_SLNotWhitelisted() public {

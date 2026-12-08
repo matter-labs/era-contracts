@@ -32,13 +32,14 @@ interface IL2Bridgehub is IBridgehubBase {
     /// @param _chainId The chain id of the peer chain.
     function isPeerAllowed(uint256 _chainId) external view returns (bool);
 
-    /// @notice Whether `_feature` is enabled for this chain, as last pushed from L1.
-    /// See {protocol-docs/interop-gating.md#chain-features}.
+    /// @notice Whether `_feature` is enabled for this chain. No current feature sets it.
+    /// See {protocol-docs/chain-features.md#adding-a-feature}.
     /// @param _feature The feature id.
     function isChainFeatureEnabled(bytes32 _feature) external view returns (bool);
 
-    /// @notice Records whether `_feature` is enabled for this chain. Called by the L1 `ChainRegistrationSender`.
-    /// See {protocol-docs/interop-gating.md#chain-features}.
+    /// @notice Records whether `_feature` is enabled for this chain. Only the L1 `ChainRegistrationSender` may call
+    /// it, and no current feature does.
+    /// See {protocol-docs/chain-features.md#adding-a-feature}.
     /// @param _feature The feature id.
     /// @param _enabled Whether the feature is enabled.
     function setChainFeatureEnabled(bytes32 _feature, bool _enabled) external;

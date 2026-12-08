@@ -196,6 +196,7 @@ contract AdminExtendedTest is AdminTest {
 
         vm.prank(admin);
         adminFacet.setTransactionFilterer(filterer);
+        assertEq(utilsFacet.util_getTransactionFilterer(), filterer);
     }
 
     function test_UpgradeChainFromVersion_ProtocolIdMismatch() public {
