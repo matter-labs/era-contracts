@@ -8,9 +8,11 @@ contract it reads.
 
 ## Contracts
 
-- `GkrWhirVerifier` (`l1-contracts/contracts-vendored/airbender-v3/`) keeps the compiler settings it
-  is generated with (Foundry profile `airbender-v3-verifier`: solc 0.8.38, osaka, via-IR, one
-  optimizer run). It takes the raw proof as calldata, without an ABI selector, and returns
+- `GkrWhirVerifier` (`l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.sol`, from
+  zksync-airbender#612 at `84e1ec28d`) is built by the default Foundry profile through a compiler
+  profile restricted to that file: via-IR, one optimizer run and no metadata hash, as upstream
+  builds it, on the repository's solc 0.8.28 and Prague target instead of upstream's 0.8.38 and
+  Osaka. It takes the raw proof as calldata, without an ABI selector, and returns
   `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
   It does not check which program the recursion proved. Its constructor keeps four values as
   immutables: the registry, the setup data contract, that contract's runtime hash and the wrap
@@ -19,9 +21,8 @@ contract it reads.
   registry with `markVerified(publicInput, auxInput)` before returning it.
 - The setup data contract holds the wrap program's setup (a STOP byte, the setup frontier, the setup
   cap image and the GKR term table), which `GkrWhirVerifier` reads with EXTCODECOPY. It is not
-  Solidity: its init code is `contract.initcode` of the vendored `setup.json`
-  (`l1-contracts/contracts-vendored/airbender-v3/`), which also records its runtime hash and the
-  final PC.
+  Solidity: its init code is `contract.initcode` of upstream's `setup.json`, vendored next to the
+  verifier as `GkrWhirVerifier.setup.json`, which also records its runtime hash and the final PC.
 - `ZKsyncOSAirbenderV3Verifier` (the adapter) is `GkrWhirVerifier`'s registry. Its constructor takes
   the verifier's creation code, the setup data contract, the setup runtime hash and the final PC,
   and deploys `GkrWhirVerifier` itself with CREATE2 (zero salt) with the adapter as the registry, so
@@ -36,12 +37,12 @@ contract it reads.
   not call `GkrWhirVerifier`.
 
 `DeployCTM` deploys the setup data contract, the adapter (with the creation code of the vendored
-build and the values from `setup.json`), which deploys `GkrWhirVerifier`, and the adapter's
+artifact and the values from `GkrWhirVerifier.setup.json`), which deploys `GkrWhirVerifier`, and the adapter's
 `ZKsyncOSVerifier`, each through the deterministic CREATE2 factory under the run's salt. It records
 `GKR_WHIR_VERIFIER` as `gkr_whir_verifier_addr`.
 
 Each runtime fits EIP-170's 24,576 bytes, so all of them deploy on Osaka: `GkrWhirVerifier` is
-20,235 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
+20,248 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
 verifier's creation code and stays within EIP-3860's 49,152 bytes (`ZKsyncOSAirbenderV3VerifierTest`
 checks all three).
 
@@ -83,11 +84,14 @@ the setup data contract, the setup runtime hash and the final PC), and to the fo
 
 ## Review
 
-`GkrWhirVerifier` and the setup data contract are built outside `l1-contracts/out` and
-`AllContractsHashes.json`. `ZKsyncOSAirbenderV3VerifierTest` pins the keccak256 of the verifier's
+`GkrWhirVerifier` is built into `l1-contracts/out` with the other L1 contracts; the setup data
+contract is not Solidity, so it is outside `l1-contracts/out` and `AllContractsHashes.json`.
+`ZKsyncOSAirbenderV3VerifierTest` pins the keccak256 of the verifier's
 creation code and of its runtime with the immutables zeroed, the runtime's length, the setup data
 contract's init code and runtime hashes and the final PC, so a change to a vendored source or to the
-`airbender-v3-verifier` profile fails the suite until it is re-pinned. It also checks that the
+verifier's compiler settings (`foundry.toml`'s `airbender-v3-verifier` compiler profile) fails the
+suite until it is re-pinned. The bytecode differs from upstream's (another solc version), so the
+test also verifies upstream's real proof fixture with this build. It also checks that the
 immutables hold the constructor arguments in declaration order.
 
 `protocol-ops`' upgrade verification decodes the adapter's recorded constructor arguments: the
