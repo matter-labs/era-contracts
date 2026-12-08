@@ -1,8 +1,8 @@
 tools/verifier-gen/data
 l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierPlonk.sol
 l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol
-l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.sol
-l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.setup.json
+# Airbender v3 L1 verifier artifacts published by zksync-airbender, copied unmodified
+l1-contracts/deploy-scripts/ctm/airbender-v3
 l1-contracts/lib
 lib
 node_modules/

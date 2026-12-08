@@ -49,21 +49,16 @@ contract AcceptingVerifier {
 }
 
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
-    string internal constant VERIFIER_ARTIFACT = "out/GkrWhirVerifier.sol/GkrWhirVerifier.json";
-    string internal constant SETUP_MANIFEST = "contracts/state-transition/verifiers/GkrWhirVerifier.setup.json";
-    /// @dev The vendored sources (zksync-airbender#612, 84e1ec28d) as this repository builds them (`foundry.toml`'s
-    /// `airbender-v3-verifier` compiler profile): the verifier's creation code, its runtime with the four immutables
-    /// zeroed, and the setup data contract's init code and runtime (upstream's, deployed from `setup.json`). The
-    /// runtime is upstream's build (solc 0.8.38, Osaka, no metadata) byte for byte, then `METADATA_TRAILER`, so its
-    /// pin is upstream's. A mismatch means a vendored source or the verifier's compiler settings changed: re-pin in
-    /// the same change.
+    /// @dev The Airbender v3 artifacts zksync-airbender publishes (#612, 84e1ec28d), imported unmodified.
+    string internal constant VERIFIER_ARTIFACT = "deploy-scripts/ctm/airbender-v3/verifier.json";
+    string internal constant SETUP_MANIFEST = "deploy-scripts/ctm/airbender-v3/setup.json";
+    /// @dev Upstream's pinned build of the verifier: its creation code, its runtime with the four immutables zeroed and
+    /// the runtime's length, and the setup data contract's init code and runtime. A mismatch means an imported
+    /// artifact changed: re-pin in the same change.
     bytes32 internal constant RUNTIME_KECCAK256 = 0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c;
     bytes32 internal constant CREATION_CODE_KECCAK256 =
-        0x41d7eed3afc4ec79fb2267e3fe3694c57aebcb79d8b7a5a08eb0b0a9b97ca955;
+        0xe459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727;
     uint256 internal constant RUNTIME_LENGTH = 20_235;
-    /// @dev What solc 0.8.28 appends to the runtime with `bytecode_hash = "none"`: INVALID, then the CBOR
-    /// `{"solc": 0.8.28}` and its two-byte length.
-    bytes internal constant METADATA_TRAILER = hex"fe_a1_64_736f6c63_43_00081c_000a";
     bytes32 internal constant SETUP_INITCODE_KECCAK256 =
         0x3f7bcec24a97b99474c7d16c1457837601f2c7bd02c2604bae662d7b046d1eab;
     bytes32 internal constant SETUP_RUNTIME_KECCAK256 =
@@ -90,8 +85,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev The ZiSK switch this contract reports to `MultiProofVerifier`, standing in for the chain.
     bool internal ziskDisabled;
 
-    /// @dev Deploys as `DeployCTM.deployAirbenderV3Verifiers` does: the setup data contract from
-    /// `GkrWhirVerifier.setup.json`, then the adapter, which deploys the verifier.
+    /// @dev Deploys as `DeployCTM.deployAirbenderV3Verifiers` does: the setup data contract from the imported
+    /// `setup.json`, then the adapter, which deploys the verifier.
     function setUp() public {
         string memory manifest = vm.readFile(SETUP_MANIFEST);
         setupData = _create(vm.parseJsonBytes(manifest, ".contract.initcode"));
@@ -104,8 +99,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
 
     // --- The vendored verifier and its deployment ---
 
-    /// The runtime embeds per-deployment constructor arguments, so it is pinned with the immutables zeroed, and without
-    /// the metadata trailer, which upstream's build omits.
+    /// The runtime embeds per-deployment constructor arguments, so it is pinned with the immutables zeroed.
     function test_DeployedRuntimeMatchesThePin() public view {
         bytes memory code = gkrWhirVerifier.code;
         uint256[][] memory slots = _immutableSlots();
@@ -117,21 +111,13 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
                 }
             }
         }
-        assertLe(code.length, EIP170_LIMIT);
-        assertEq(code.length, RUNTIME_LENGTH + METADATA_TRAILER.length);
-        bytes memory trailer = new bytes(METADATA_TRAILER.length);
-        for (uint256 i = 0; i < trailer.length; ++i) {
-            trailer[i] = code[RUNTIME_LENGTH + i];
-        }
-        assertEq(trailer, METADATA_TRAILER);
-        assembly {
-            mstore(code, RUNTIME_LENGTH)
-        }
         assertEq(keccak256(code), RUNTIME_KECCAK256);
+        assertEq(code.length, RUNTIME_LENGTH);
+        assertLe(code.length, EIP170_LIMIT);
     }
 
     function test_CreationCodeMatchesThePin() public view {
-        assertEq(keccak256(vm.getCode(VERIFIER_ARTIFACT)), CREATION_CODE_KECCAK256);
+        assertEq(keccak256(_verifierCreationCode()), CREATION_CODE_KECCAK256);
     }
 
     function test_SetupDataMatchesThePin() public view {
@@ -171,7 +157,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// The adapter CREATE2s the verifier with a zero salt, so its address follows from the adapter's and the init code.
     function test_AdapterDeploysTheVerifierAtItsCreate2Address() public view {
         bytes memory initCode = bytes.concat(
-            vm.getCode(VERIFIER_ARTIFACT),
+            _verifierCreationCode(),
             abi.encode(address(adapter), setupData, setupRuntimeHash, finalPc)
         );
         assertEq(gkrWhirVerifier, vm.computeCreate2Address(bytes32(0), keccak256(initCode), address(adapter)));
@@ -181,14 +167,14 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     function test_AdapterInitCodeFitsEip3860() public view {
         bytes memory initCode = bytes.concat(
             type(ZKsyncOSAirbenderV3Verifier).creationCode,
-            abi.encode(vm.getCode(VERIFIER_ARTIFACT), setupData, setupRuntimeHash, finalPc)
+            abi.encode(_verifierCreationCode(), setupData, setupRuntimeHash, finalPc)
         );
         assertLe(initCode.length, EIP3860_LIMIT);
         assertLe(address(adapter).code.length, EIP170_LIMIT);
     }
 
     function test_ConstructorRevertsWhenTheVerifierDeploymentFails() public {
-        bytes memory creationCode = vm.getCode(VERIFIER_ARTIFACT);
+        bytes memory creationCode = _verifierCreationCode();
         // `GkrWhirVerifier`'s constructor rejects a setup data contract whose code hash is not the given one.
         vm.expectRevert(DeployFailed.selector);
         new ZKsyncOSAirbenderV3Verifier(creationCode, setupData, keccak256("another setup"), finalPc);
@@ -273,7 +259,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
 
     function test_ProductionChainHashesAcceptNothingYet() public {
         ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
-            vm.getCode(VERIFIER_ARTIFACT),
+            _verifierCreationCode(),
             setupData,
             setupRuntimeHash,
             finalPc
@@ -360,12 +346,6 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         return DisabledProofSystems({boojum: false, airbender: false, zisk: ziskDisabled});
     }
 
-    /// @dev A `deployedBytecode.immutableReferences` entry; `vm.parseJson` orders its fields by name.
-    struct ImmutableReference {
-        uint256 length;
-        uint256 start;
-    }
-
     function _create(bytes memory _initCode) internal returns (address deployed) {
         assembly {
             deployed := create(0, add(_initCode, 0x20), mload(_initCode))
@@ -373,27 +353,21 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         require(deployed != address(0), "deployment failed");
     }
 
-    /// @dev The runtime offsets of each immutable of the verifier artifact, by ascending AST id (declaration order).
-    function _immutableSlots() internal view returns (uint256[][] memory slots) {
-        string memory json = vm.readFile(VERIFIER_ARTIFACT);
-        string memory key = ".deployedBytecode.immutableReferences";
-        string[] memory ids = vm.parseJsonKeys(json, key);
-        for (uint256 i = 1; i < ids.length; ++i) {
-            for (uint256 j = i; j > 0 && vm.parseUint(ids[j - 1]) > vm.parseUint(ids[j]); --j) {
-                (ids[j - 1], ids[j]) = (ids[j], ids[j - 1]);
-            }
-        }
-        slots = new uint256[][](ids.length);
-        for (uint256 i = 0; i < ids.length; ++i) {
-            ImmutableReference[] memory refs = abi.decode(
-                vm.parseJson(json, string.concat(key, ".", ids[i])),
-                (ImmutableReference[])
-            );
-            slots[i] = new uint256[](refs.length);
-            for (uint256 j = 0; j < refs.length; ++j) {
-                assertEq(refs[j].length, 32);
-                slots[i][j] = refs[j].start;
-            }
+    /// @dev The verifier's creation code, without constructor arguments, from the imported artifact.
+    function _verifierCreationCode() internal view returns (bytes memory) {
+        return vm.parseJsonBytes(vm.readFile(VERIFIER_ARTIFACT), ".creation_code");
+    }
+
+    /// @dev The runtime offsets of each immutable of the verifier, in declaration order (the registry, the setup data
+    /// contract, the setup runtime hash, the final PC): upstream's build's `immutableReferences`, one 32-byte
+    /// reference each. They are pinned with the runtime, which `test_DeployedRuntimeMatchesThePin` hashes with them
+    /// zeroed.
+    function _immutableSlots() internal pure returns (uint256[][] memory slots) {
+        uint256[4] memory offsets = [uint256(11_097), 16, 55, 145];
+        slots = new uint256[][](offsets.length);
+        for (uint256 i = 0; i < offsets.length; ++i) {
+            slots[i] = new uint256[](1);
+            slots[i][0] = offsets[i];
         }
     }
 
@@ -401,7 +375,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     function _harness(bytes32[4] memory _accepted) internal returns (ZKsyncOSAirbenderV3Verifier) {
         return
             new ZKsyncOSAirbenderV3VerifierHarness(
-                vm.getCode(VERIFIER_ARTIFACT),
+                _verifierCreationCode(),
                 setupData,
                 setupRuntimeHash,
                 finalPc,

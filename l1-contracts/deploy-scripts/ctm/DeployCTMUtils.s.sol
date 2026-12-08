@@ -253,7 +253,7 @@ abstract contract DeployCTMUtils is DeployUtils {
             (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
             return
                 abi.encode(
-                    BytecodeUtils.readBytecodeL1("GkrWhirVerifier.sol", "GkrWhirVerifier"),
+                    BytecodeUtils.readAirbenderV3VerifierBytecodeL1(),
                     ctmAddresses.multiProof.gkrWhirVerifierSetupData,
                     setupRuntimeHash,
                     finalPc

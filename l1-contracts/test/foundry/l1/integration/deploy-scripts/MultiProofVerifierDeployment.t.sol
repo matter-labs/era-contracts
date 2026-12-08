@@ -99,14 +99,14 @@ contract MultiProofVerifierDeploymentTest is Test {
     }
 
     /// @dev The adapter deploys `GkrWhirVerifier` over itself, as the registry, and the setup data contract of
-    ///      `GkrWhirVerifier.setup.json`; the verifier's constructor rejects a setup data contract whose code hash is not the
+    ///      the imported `setup.json`; the verifier's constructor rejects a setup data contract whose code hash is not the
     ///      manifest's.
     function testFuzz_airbenderV3_verifierAndSetupData(bool _testnet) public {
         deployer.deployMultiProofLane(owner, _testnet);
         CTMDeployedAddresses memory addresses = deployer.getAddresses();
 
         string memory manifest = vm.readFile(
-            string.concat(vm.projectRoot(), "/contracts/state-transition/verifiers/GkrWhirVerifier.setup.json")
+            string.concat(vm.projectRoot(), "/deploy-scripts/ctm/airbender-v3/setup.json")
         );
         assertEq(
             addresses.multiProof.gkrWhirVerifierSetupData.codehash,
@@ -115,7 +115,10 @@ contract MultiProofVerifierDeploymentTest is Test {
         );
         address adapter = addresses.multiProof.airbenderV3Adapter;
         bytes memory initCode = bytes.concat(
-            vm.getCode("out/GkrWhirVerifier.sol/GkrWhirVerifier.json"),
+            vm.parseJsonBytes(
+                vm.readFile(string.concat(vm.projectRoot(), "/deploy-scripts/ctm/airbender-v3/verifier.json")),
+                ".creation_code"
+            ),
             abi.encode(
                 adapter,
                 addresses.multiProof.gkrWhirVerifierSetupData,
