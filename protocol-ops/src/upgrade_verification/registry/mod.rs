@@ -80,7 +80,7 @@ mod declared_calls;
 pub(crate) mod ecosystem_binding;
 pub(crate) mod genesis;
 #[cfg(test)]
-mod keyed_l1;
+pub(crate) mod keyed_l1;
 pub(crate) mod lifecycle;
 pub(crate) mod member_construction;
 pub(crate) mod members;

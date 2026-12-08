@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -120,18 +121,11 @@ pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
     let upgrade = non_blank(&args.upgrade);
     check_upgrade(upgrade)?;
     check_fresh_out(&args.out)?;
-    let chain_ids = match (&args.chains, upgrade) {
-        (Chains::Eligible, _) => {
-            eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, upgrade).await?
-        }
-        (Chains::Ids(ids), Some(upgrade)) => {
-            let eligible =
-                eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, Some(upgrade)).await?;
-            check_listed_are_eligible(ids, &eligible, upgrade)?;
-            ids.clone()
-        }
-        (Chains::Ids(ids), None) => ids.clone(),
-    };
+    let ecosystem = ecosystem(&args);
+    let chain_ids = selected_chains(&args.chains, upgrade, || {
+        eligible_chain_ids(&ecosystem, &args.l1_rpc_url, upgrade)
+    })
+    .await?;
     if chain_ids.is_empty() {
         logger::info(format!("No chain to upgrade on {}", args.env));
         return Ok(());
@@ -208,6 +202,28 @@ fn check_fresh_out(out: &Path) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// The chains a run prepares: those `chains` lists, or the eligible ones. `eligible` reads the
+/// chains `upgrade` applies to, or every eligible chain when it is `None`; a list without a named
+/// upgrade is taken as it is.
+async fn selected_chains<Eligible, Read>(
+    chains: &Chains,
+    upgrade: Option<&str>,
+    eligible: Eligible,
+) -> anyhow::Result<Vec<u64>>
+where
+    Eligible: FnOnce() -> Read,
+    Read: Future<Output = anyhow::Result<Vec<u64>>>,
+{
+    match (chains, upgrade) {
+        (Chains::Eligible, _) => eligible().await,
+        (Chains::Ids(ids), Some(upgrade)) => {
+            check_listed_are_eligible(ids, &eligible().await?, upgrade)?;
+            Ok(ids.clone())
+        }
+        (Chains::Ids(ids), None) => Ok(ids.clone()),
+    }
 }
 
 /// Refuse listed chains the named upgrade does not apply to: their scenarios would carry its name.
@@ -517,18 +533,41 @@ mod tests {
         assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
     }
 
-    #[test]
-    fn a_named_upgrade_takes_only_listed_chains_it_applies_to() {
-        check_listed_are_eligible(&[5790], &[61703, 5790], "v0.35.0-upgrade-system").unwrap();
-        check_listed_are_eligible(&[], &[], "v0.35.0-upgrade-system").unwrap();
+    /// `eligible` stands in for the L1 read, which `eligible_chains` tests against a mocked L1.
+    #[tokio::test]
+    async fn a_named_upgrade_takes_only_listed_chains_it_applies_to() {
+        const UPGRADE: Option<&str> = Some("v0.35.0-upgrade-system");
+        let eligible = || async { Ok(vec![61703, 5790]) };
+        let listed = |ids: &[u64]| Chains::Ids(ids.to_vec());
+        assert_eq!(
+            selected_chains(&Chains::Eligible, UPGRADE, eligible)
+                .await
+                .unwrap(),
+            [61703, 5790]
+        );
+        assert_eq!(
+            selected_chains(&listed(&[5790]), UPGRADE, eligible)
+                .await
+                .unwrap(),
+            [5790]
+        );
         let err = format!(
             "{:#}",
-            check_listed_are_eligible(&[5790, 270, 300], &[5790], "v0.35.0-upgrade-system")
+            selected_chains(&listed(&[5790, 270, 300]), UPGRADE, eligible)
+                .await
                 .unwrap_err()
         );
         assert!(
             err.contains("does not apply to chain(s) 270, 300 "),
             "{err}"
+        );
+        // Without a named upgrade, the list is taken as it is, and L1 is not read.
+        let unread = || async { anyhow::bail!("L1 read") };
+        assert_eq!(
+            selected_chains(&listed(&[5790, 270]), None, unread)
+                .await
+                .unwrap(),
+            [5790, 270]
         );
     }
 

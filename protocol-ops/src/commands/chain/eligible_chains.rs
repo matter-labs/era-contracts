@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use alloy::primitives::{Address, B256, U256};
+use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 
@@ -139,7 +140,16 @@ pub async fn eligible_chain_ids(
 ) -> anyhow::Result<Vec<u64>> {
     let requirement = requirement(upgrade, topology.env.as_deref())?;
     let provider = get_provider(l1_rpc_url)?;
-    let bridgehub = BridgehubAbi::new(topology.resolve()?, provider.clone());
+    chains_meeting(&provider, topology.resolve()?, &requirement).await
+}
+
+/// The ids of the chains on `bridgehub` that meet `requirement`, in the bridgehub's order.
+async fn chains_meeting<P: Provider>(
+    provider: &P,
+    bridgehub: Address,
+    requirement: &Requirement,
+) -> anyhow::Result<Vec<u64>> {
+    let bridgehub = BridgehubAbi::new(bridgehub, provider);
     let chain_ids = bridgehub
         .getAllZKChainChainIDs()
         .call()
@@ -153,7 +163,7 @@ pub async fn eligible_chain_ids(
             .call()
             .await
             .with_context(|| format!("bridgehub.getZKChain({chain_id})"))?;
-        let version = ZkChainAbi::new(diamond, provider.clone())
+        let version = ZkChainAbi::new(diamond, provider)
             .getProtocolVersion()
             .call()
             .await
@@ -164,13 +174,11 @@ pub async fn eligible_chain_ids(
             .await
             .with_context(|| format!("bridgehub.chainTypeManager({chain_id})"))?;
         let applies = match requirement {
-            Requirement::Version { old, ref ctms } => is_on(version, ctm_address, old, ctms),
-            // Another CTM's chain is out, whatever cut that CTM holds.
-            Requirement::BehindItsCtm { ref ctms } if !covers(ctms.as_deref(), ctm_address) => {
-                false
-            }
+            Requirement::Version { old, ctms } => is_on(version, ctm_address, *old, ctms),
+            // Another CTM's chain is out, whatever upgrade that CTM committed.
+            Requirement::BehindItsCtm { ctms } if !covers(ctms.as_deref(), ctm_address) => false,
             Requirement::BehindItsCtm { .. } => {
-                let ctm = IChainTypeManagerAbi::new(ctm_address, provider.clone());
+                let ctm = IChainTypeManagerAbi::new(ctm_address, provider);
                 let ctm_version = ctm
                     .protocolVersion()
                     .call()
@@ -210,6 +218,7 @@ pub async fn eligible_chain_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upgrade_verification::registry::keyed_l1::KeyedL1;
 
     const V33_0: u64 = 33 << 32;
     const V33_2: u64 = (33 << 32) | 2;
@@ -236,6 +245,70 @@ mod tests {
         }
     }
 
+    /// Over a mocked L1, so the getter each chain's read goes to is what is checked. Every chain
+    /// is behind its CTM on v36, which commits for each departure what its edge commits: a
+    /// transition from v35 on, a cut hash before it; the other getter reads zero.
+    #[tokio::test]
+    async fn a_chains_version_picks_the_commitment_read() {
+        const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
+        const CTM: Address = Address::repeat_byte(0xC0);
+        let (cut_hash, transition) = (B256::repeat_byte(0xC7), Address::repeat_byte(0x7A));
+        // (chain id, version, its CTM's upgradeCutHash, upgradeTransition)
+        let chains = [
+            (1, V35, B256::ZERO, transition),
+            (2, V35 | 1, cut_hash, Address::ZERO),
+            (3, V34_2, cut_hash, Address::ZERO),
+            (4, V33_2, B256::ZERO, transition),
+        ];
+        let l1 = KeyedL1::default();
+        l1.answer(
+            BRIDGEHUB,
+            BridgehubAbi::getAllZKChainChainIDsCall {},
+            chains.map(|(id, ..)| U256::from(id)).to_vec(),
+        );
+        l1.answer(
+            CTM,
+            IChainTypeManagerAbi::protocolVersionCall {},
+            U256::from(V36),
+        );
+        for (id, version, cut_hash, transition) in chains {
+            let (chain_id, version) = (U256::from(id), U256::from(version));
+            let diamond = Address::with_last_byte(id);
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubAbi::getZKChainCall { _chainId: chain_id },
+                diamond,
+            );
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubAbi::chainTypeManagerCall { chainId: chain_id },
+                CTM,
+            );
+            l1.answer(diamond, ZkChainAbi::getProtocolVersionCall {}, version);
+            l1.answer(
+                CTM,
+                IChainTypeManagerAbi::upgradeCutHashCall {
+                    _protocolVersion: version,
+                },
+                cut_hash,
+            );
+            l1.answer(
+                CTM,
+                IChainTypeManagerAbi::upgradeTransitionCall {
+                    _oldProtocolVersion: version,
+                },
+                transition,
+            );
+        }
+        let behind = Requirement::BehindItsCtm { ctms: None };
+        assert_eq!(
+            chains_meeting(&l1.provider(), BRIDGEHUB, &behind)
+                .await
+                .unwrap(),
+            [1, 3]
+        );
+    }
+
     #[test]
     fn a_chain_needs_the_upgrades_ctm_and_version() {
         let (ctm, other_ctm) = (Address::repeat_byte(1), Address::repeat_byte(2));
@@ -247,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_a_cut() {
+    fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_an_upgrade_committed() {
         let (ctm, other_ctm) = (Address::repeat_byte(1), Address::repeat_byte(2));
         let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
         // Both chains are behind their CTM, and both CTMs committed an upgrade.

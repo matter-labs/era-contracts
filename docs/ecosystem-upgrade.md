@@ -336,8 +336,9 @@ otherwise.
    new version for good once that batch has been executed on L1.
 
 `protocol_ops` checks only one of the preconditions explicitly: `chain upgrade` refuses to leave a
-chain in a DA state it should not run (the
-[runbook](../l1-contracts/deploy-scripts/upgrade/README.md#7-chain-crossing) lists them). Everything
+chain in a DA state it should not run, unless acknowledged for a chain at or past v33 whose upgrade
+leaves its DA unchanged (the [runbook](../l1-contracts/deploy-scripts/upgrade/README.md#7-chain-crossing)
+lists both). Everything
 else is covered only by the fork replay when the bundle is prepared, which reflects the chain's
 state at that moment.
 
