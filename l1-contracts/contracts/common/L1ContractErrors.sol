@@ -430,8 +430,6 @@ error Unauthorized(address caller);
 error UndefinedDiamondCutAction();
 // 0x8124d8ff
 error UnexpectedUpgradeSelector();
-// 0x67d763b5
-error UnexpectedVerifierOutputLength(uint256 length);
 // 0xe15dc31a
 error UnknownProofType(uint256 proofType);
 // 0xc352bb73

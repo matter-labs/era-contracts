@@ -261,7 +261,7 @@ abstract contract DeployCTMUtils is DeployUtils {
                     finalPc
                 );
         } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
-            return abi.encode(ctmAddresses.multiProof.gkrWhirVerifier);
+            return abi.encode(ctmAddresses.multiProof.gkrWhirVerifier, ctmAddresses.multiProof.gkrWhirVerifierRegistry);
         } else if (compareStrings(contractName, "ZiskVerifier")) {
             return abi.encode(ctmAddresses.multiProof.ziskSnarkVerifier);
         } else if (compareStrings(contractName, "ZiskTestnetVerifier")) {

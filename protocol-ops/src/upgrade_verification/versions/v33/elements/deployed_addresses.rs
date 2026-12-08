@@ -114,7 +114,7 @@ mod ctm_signatures {
             constructor(address _innerVerifier);
         }
         contract V34ZKsyncOSAirbenderV3Verifier {
-            constructor(address _gkrWhirVerifier);
+            constructor(address _gkrWhirVerifier, address _registry);
         }
         contract V34MultiProofVerifier {
             constructor(
@@ -1125,7 +1125,7 @@ struct ExpectedVerifierLayout {
 ///   an upgrade always deploys the two;
 /// - off mainnet, `zisk_testnet_verifier_addr`, wrapping the range verifier;
 /// - the Airbender v3 component ({docs/airbender-v3-verifier.md}): `gkr_whir_verifier_registry_addr`,
-///   the stateless registry; `airbender_v3_adapter_addr`, over `gkr_whir_verifier_addr`; and
+///   the registry; `airbender_v3_adapter_addr`, over `gkr_whir_verifier_addr` and the registry; and
 ///   `airbender_v3_verifier_addr`, a ZKsync OS verifier of the Airbender one's lane over the adapter.
 ///   `GkrWhirVerifier` and its setup data contract are built outside `AllContractsHashes.json`, so
 ///   no CREATE2 deployment is recognized as either and their addresses are not checked here;
@@ -1183,8 +1183,9 @@ fn expected_verifier_layout(
         wrapper
     };
 
+    let airbender_v3_registry = address("gkr_whir_verifier_registry_addr")?;
     expect(
-        address("gkr_whir_verifier_registry_addr")?,
+        airbender_v3_registry,
         "l1-contracts/ZKsyncOSAirbenderV3Registry",
         Vec::new(),
     );
@@ -1192,8 +1193,11 @@ fn expected_verifier_layout(
     expect(
         airbender_v3_adapter,
         "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-        V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((address("gkr_whir_verifier_addr")?,))
-            .abi_encode(),
+        V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((
+            address("gkr_whir_verifier_addr")?,
+            airbender_v3_registry,
+        ))
+        .abi_encode(),
     );
     let airbender_v3 = address("airbender_v3_verifier_addr")?;
     expect(
@@ -1312,7 +1316,7 @@ mod tests {
                 deployment(
                     V3_ADAPTER,
                     "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-                    &[GKR_WHIR]
+                    &[GKR_WHIR, V3_REGISTRY]
                 ),
                 deployment(
                     AIRBENDER_V3,
@@ -1363,7 +1367,7 @@ mod tests {
                 deployment(
                     V3_ADAPTER,
                     "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-                    &[GKR_WHIR]
+                    &[GKR_WHIR, V3_REGISTRY]
                 ),
                 deployment(AIRBENDER_V3, "l1-contracts/ZKsyncOSVerifier", &[V3_ADAPTER]),
                 deployment(
@@ -1485,7 +1489,7 @@ mod tests {
                 include_str!(
                     "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol"
                 ),
-                V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((a,)).abi_encode(),
+                V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((a, a)).abi_encode(),
             ),
             (
                 "MultiProofTestnetVerifier",

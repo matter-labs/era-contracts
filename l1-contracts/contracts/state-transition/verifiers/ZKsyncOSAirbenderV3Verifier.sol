@@ -3,20 +3,15 @@
 pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
-import {
-    AddressHasNoCode,
-    EmptyProofLength,
-    InvalidProofFormat,
-    UnexpectedVerifierOutputLength,
-    ZeroAddress
-} from "../../common/L1ContractErrors.sol";
+import {AddressHasNoCode, InvalidProofFormat, ZeroAddress} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
+import {ZKsyncOSAirbenderV3Registry} from "./ZKsyncOSAirbenderV3Registry.sol";
 
 /// @title ZKsync OS Airbender v3 verifier
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Verifies an Airbender v3 proof of a ZKsync OS batch range through the vendored `GkrWhirVerifier`, see
-/// {protocol-docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier` holds it as `PLONK_VERIFIER`.
+/// @notice Accepts an Airbender v3 statement of a ZKsync OS batch range that the vendored `GkrWhirVerifier` recorded in
+/// its registry, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier` holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
     /// TODO: set the four chain hashes from the ZKsync OS program this release proves
@@ -29,59 +24,50 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     /// @notice Accepted recursion chain hash of a multi-batch proof.
     bytes32 public constant AGGREGATED_CHAIN_HASH = bytes32(0);
 
-    /// @notice The vendored GKR/WHIR L1 wrap verifier.
+    /// @notice The vendored GKR/WHIR L1 wrap verifier, the only reporter whose records count.
     address public immutable GKR_WHIR_VERIFIER;
+    /// @notice The registry `GKR_WHIR_VERIFIER` records the statements it accepts in.
+    ZKsyncOSAirbenderV3Registry public immutable REGISTRY;
 
     /// @param _gkrWhirVerifier The deployed `GkrWhirVerifier`.
-    constructor(address _gkrWhirVerifier) {
-        if (_gkrWhirVerifier == address(0)) {
+    /// @param _registry The `ZKsyncOSAirbenderV3Registry` that `_gkrWhirVerifier` was constructed with.
+    constructor(address _gkrWhirVerifier, address _registry) {
+        if (_gkrWhirVerifier == address(0) || _registry == address(0)) {
             revert ZeroAddress();
         }
         if (_gkrWhirVerifier.code.length == 0) {
             revert AddressHasNoCode(_gkrWhirVerifier);
         }
+        if (_registry.code.length == 0) {
+            revert AddressHasNoCode(_registry);
+        }
         GKR_WHIR_VERIFIER = _gkrWhirVerifier;
+        REGISTRY = ZKsyncOSAirbenderV3Registry(_registry);
     }
 
     /// @inheritdoc IVerifier
     /// @param _publicInputs The folded batch-range public input, shifted by `PUBLIC_INPUT_SHIFT`.
-    /// @param _proof `[byteLength, data...]`: the raw `GkrWhirVerifier` calldata packed into words, zero-padded.
+    /// @param _proof `[publicInput, chainHash]`: the statement `GKR_WHIR_VERIFIER` recorded.
     function verify(uint256[] calldata _publicInputs, uint256[] calldata _proof) external view returns (bool) {
+        if (_proof.length != 2) {
+            revert InvalidProofFormat();
+        }
         if (_publicInputs.length != 1) {
             return false;
         }
-        if (_proof.length < 2) {
-            revert EmptyProofLength();
-        }
-        uint256 byteLength = _proof[0];
-        if (byteLength == 0 || (byteLength + 31) / 32 != _proof.length - 1) {
-            revert InvalidProofFormat();
-        }
-        bytes memory proofBytes = new bytes(byteLength);
-        assembly {
-            calldatacopy(add(proofBytes, 0x20), add(_proof.offset, 0x20), byteLength)
-        }
-        // A low-level call because the generated verifier has no ABI function: its fallback reads the raw proof as
-        // calldata. A rejected proof reverts there, and that revert is re-thrown unchanged. Its report to the stateless
-        // `ZKsyncOSAirbenderV3Registry` runs under this STATICCALL.
-        (bool success, bytes memory result) = GKR_WHIR_VERIFIER.staticcall(proofBytes);
-        if (!success) {
-            assembly {
-                revert(add(result, 0x20), mload(result))
-            }
-        }
-        if (result.length != 64) {
-            revert UnexpectedVerifierOutputLength(result.length);
-        }
-        (bytes32 publicInput, bytes32 chainHash) = abi.decode(result, (bytes32, bytes32));
-        return _isAcceptedChainHash(chainHash) && (uint256(publicInput) >> PUBLIC_INPUT_SHIFT) == _publicInputs[0];
+        bytes32 publicInput = bytes32(_proof[0]);
+        bytes32 chainHash = bytes32(_proof[1]);
+        return
+            (uint256(publicInput) >> PUBLIC_INPUT_SHIFT) == _publicInputs[0] &&
+            _isAcceptedChainHash(chainHash) &&
+            REGISTRY.isVerified(keccak256(abi.encode(GKR_WHIR_VERIFIER, publicInput, chainHash)));
     }
 
     /// @inheritdoc IVerifier
-    /// @dev Commits to the verifier code, whose immutables pin the wrap setup (the setup data contract and its runtime
-    /// hash), the wrap program's final PC and the registry, and to the accepted chain hashes.
+    /// @dev Commits to the verifier code, whose immutables pin the registry, the wrap setup (the setup data contract
+    /// and its runtime hash) and the wrap program's final PC, to the registry read, and to the accepted chain hashes.
     function verificationKeyHash() external view returns (bytes32) {
-        return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, _acceptedChainHashes()));
+        return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, address(REGISTRY), _acceptedChainHashes()));
     }
 
     /// @notice The accepted recursion chain hashes: single-batch with zero, one, two or more unrolled layers, then
@@ -90,8 +76,11 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
         return [SINGLE_BATCH_CHAIN_HASH_0, SINGLE_BATCH_CHAIN_HASH_1, SINGLE_BATCH_CHAIN_HASH_2, AGGREGATED_CHAIN_HASH];
     }
 
-    /// @notice Whether `_chainHash` is one of the accepted recursion chain hashes.
+    /// @notice Whether `_chainHash` is one of the accepted recursion chain hashes. A zero hash is never accepted.
     function _isAcceptedChainHash(bytes32 _chainHash) internal view returns (bool) {
+        if (_chainHash == bytes32(0)) {
+            return false;
+        }
         bytes32[4] memory accepted = _acceptedChainHashes();
         uint256 count = accepted.length;
         for (uint256 i = 0; i < count; ++i) {
