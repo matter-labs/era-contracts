@@ -6,36 +6,6 @@ use serde_json::json;
 
 use crate::common::ethereum::get_provider;
 
-/// Opts protocol-ops into Glamsterdam's EIP-7954 contract code size limit (64 KiB), which the
-/// Airbender v3 `GkrWhirVerifier` needs: when set to `1`, forge scripts skip their EIP-170 check
-/// and L1 forks take the 64 KiB limit. Otherwise both keep the target network's own rules, so a
-/// rehearsal against a network still on EIP-170 fails the way its broadcast would. CI and the
-/// anvil-interop harness, whose L1s already run EIP-7954, set it.
-pub const EIP7954_CODE_SIZE_LIMIT_ENV: &str = "PROTOCOL_OPS_EIP7954_CODE_SIZE_LIMIT";
-
-/// Whether [`EIP7954_CODE_SIZE_LIMIT_ENV`] opts this run in.
-pub fn eip7954_code_size_limit() -> bool {
-    opts_in(std::env::var(EIP7954_CODE_SIZE_LIMIT_ENV).ok().as_deref())
-}
-
-fn opts_in(value: Option<&str>) -> bool {
-    value == Some("1")
-}
-
-/// The anvil arguments that set an L1 fork's code size limit: EIP-7954's when the run opts in,
-/// none — the forked network's own — otherwise.
-pub fn fork_code_size_args() -> Vec<&'static str> {
-    code_size_args(eip7954_code_size_limit())
-}
-
-fn code_size_args(eip7954: bool) -> Vec<&'static str> {
-    if eip7954 {
-        vec!["--code-size-limit", "65536"]
-    } else {
-        Vec::new()
-    }
-}
-
 /// Start anvil forking the given RPC URL with auto-impersonation enabled.
 ///
 /// Auto-impersonation is on because simulate-mode forge runs always use
@@ -51,7 +21,6 @@ pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
         // Scripts like bridgehub multicalls can exceed the 30M default block
         // gas limit; lift it so simulations don't spuriously OOG.
         .arg("--disable-block-gas-limit")
-        .args(fork_code_size_args())
         .try_spawn()
         .context("failed to spawn anvil — is it installed?")
 }
@@ -172,21 +141,6 @@ pub async fn send_impersonated_tx(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// A fork keeps the forked network's code size limit unless the run opts in with exactly `1`.
-    #[test]
-    fn forks_keep_the_network_code_size_limit_by_default() {
-        for unset in [None, Some(""), Some("0"), Some("true")] {
-            assert!(!opts_in(unset), "{unset:?}");
-            assert!(code_size_args(opts_in(unset)).is_empty(), "{unset:?}");
-        }
-        assert_eq!(
-            code_size_args(opts_in(Some("1"))),
-            ["--code-size-limit", "65536"]
-        );
-    }
-
     #[test]
     fn start_anvil_fork_does_not_override_parent_chain_id() {
         let source = include_str!("anvil.rs");

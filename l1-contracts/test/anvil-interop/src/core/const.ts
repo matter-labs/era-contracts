@@ -74,10 +74,8 @@ export const DEFAULT_TX_GAS_LIMIT = 5_000_000;
 export const ETHEREUM_L1_TX_GAS_LIMIT = 2 ** 24;
 
 // ── Glamsterdam L1 gas rules (L1_GAS_RULES=amsterdam) ──
-// The block gas limit mainnet targets after Glamsterdam (it is 60M today): under EIP-8037 a transaction's state
-// gas may take its tx.gas up to it. The v36.1 prepare's Airbender v3 GkrWhirVerifier deployment needs ~77.7M, ~76.8M
-// of it state gas, so a 60M L1 cannot run it (protocol-docs/airbender-v3-verifier.md, "Deployment gas").
-export const AMSTERDAM_L1_BLOCK_GAS_LIMIT = 200_000_000;
+// Mainnet's block gas limit: under EIP-8037 a transaction's state gas may take its tx.gas up to it.
+export const AMSTERDAM_L1_BLOCK_GAS_LIMIT = 60_000_000;
 // EIP-8037 state gas: the cost per state byte times the bytes a transaction adds, a new account counting
 // as 120 bytes and a new storage slot as 64.
 export const GLAMSTERDAM_COST_PER_STATE_BYTE = 1530;

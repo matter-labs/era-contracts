@@ -806,10 +806,6 @@ async function deployChainAdmins(
 
 type UpgradeHarnessInputs = ReturnType<typeof prepareUpgradeHarnessInputs>;
 
-// The harness L1 runs Glamsterdam's EIP-7954 code size limit, which the release's GkrWhirVerifier needs, so
-// protocol-ops' forge scripts and L1 forks opt into it; by default they keep the target network's rules.
-const PROTOCOL_OPS_HARNESS_ENV = { PROTOCOL_OPS_EIP7954_CODE_SIZE_LIMIT: "1" };
-
 function runProtocolOps(args: string[], extraEnv?: Record<string, string>): void {
   const result = spawnSync("./protocol-ops.sh", args, {
     cwd: contractsRootDir,
@@ -817,7 +813,6 @@ function runProtocolOps(args: string[], extraEnv?: Record<string, string>): void
     env: {
       ...process.env,
       ...extraEnv,
-      ...PROTOCOL_OPS_HARNESS_ENV,
       PROTOCOL_CONTRACTS_ROOT: contractsRootDir,
     },
   });
@@ -835,7 +830,6 @@ function runProtocolOpsForReport(args: string[]): { report: string; status: numb
     maxBuffer: PROTOCOL_OPS_REPORT_MAX_BYTES,
     env: {
       ...process.env,
-      ...PROTOCOL_OPS_HARNESS_ENV,
       PROTOCOL_CONTRACTS_ROOT: contractsRootDir,
     },
   });

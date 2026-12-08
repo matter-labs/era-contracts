@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs the forge and anvil pinned in .github/airbender-v3-verifier-forge.env into <dest-dir> and prints the forge
-# path (anvil sits beside it). An install already there is reused. Only those two are extracted and foundryup is
-# never run, so the Foundry toolchain on PATH stays untouched.
+# Installs the forge pinned in .github/airbender-v3-verifier-forge.env into <dest-dir> and prints its path. An
+# install already there is reused. Only forge is extracted and foundryup is never run, so the Foundry toolchain on
+# PATH stays untouched.
 #
 # Usage: install-airbender-v3-verifier-forge.sh <dest-dir>
 set -euo pipefail
@@ -34,7 +34,7 @@ esac
 
 # The asset name records the release, so a re-pin installs afresh.
 marker="$dest/.asset"
-if [ -x "$dest/forge" ] && [ -x "$dest/anvil" ] && [ "$(cat "$marker" 2>/dev/null)" = "$asset $expected_sha256" ]; then
+if [ -x "$dest/forge" ] && [ "$(cat "$marker" 2>/dev/null)" = "$asset $expected_sha256" ]; then
   echo "$(cd "$dest" && pwd)/forge"
   exit 0
 fi
@@ -61,8 +61,7 @@ if [ "$actual_sha256" != "$expected_sha256" ]; then
 fi
 
 mkdir -p "$work/extract" "$dest"
-tar -xzf "$work/$asset" -C "$work/extract" forge anvil
+tar -xzf "$work/$asset" -C "$work/extract" forge
 install -m 0755 "$work/extract/forge" "$dest/forge"
-install -m 0755 "$work/extract/anvil" "$dest/anvil"
 echo "$asset $expected_sha256" > "$marker"
 echo "$(cd "$dest" && pwd)/forge"

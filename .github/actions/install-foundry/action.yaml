@@ -43,4 +43,3 @@ runs:
         forge_bin="$(bash "${ACTION_PATH}/../../../l1-contracts/scripts/install-airbender-v3-verifier-forge.sh" "${RUNNER_TEMP}/airbender-v3-verifier-forge")"
         "$forge_bin" --version
         echo "AIRBENDER_V3_VERIFIER_FORGE=${forge_bin}" >> "$GITHUB_ENV"
-        echo "AIRBENDER_V3_VERIFIER_ANVIL=$(dirname "${forge_bin}")/anvil" >> "$GITHUB_ENV"
