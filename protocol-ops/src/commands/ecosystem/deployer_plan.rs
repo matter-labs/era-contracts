@@ -1653,8 +1653,7 @@ fn upgrade_env(metadata: &DeployBundleMetadata) -> anyhow::Result<EnvConfig> {
     validate_upgrade_name(&metadata.upgrade)?;
     let descriptor = UpgradeDescriptor::load(&metadata.upgrade)?;
     anyhow::ensure!(
-        !matches!(descriptor, UpgradeDescriptor::PrepareAll {})
-            || metadata.upgrade == DEFAULT_UPGRADE,
+        !matches!(descriptor, UpgradeDescriptor::PrepareAll) || metadata.upgrade == DEFAULT_UPGRADE,
         "the bundle was generated for {}, but `prepare-all` here is the {DEFAULT_UPGRADE} flow: \
          check it with the protocol_ops of the line that generated it",
         metadata.upgrade
@@ -3083,6 +3082,7 @@ proxy_addr = \"{}\"
             l1: L1Provenance {
                 chain_id: Some(11155111),
                 forked_at_block: None,
+                fork_block_pinned: false,
             },
             deployer_address: Some(DEPLOYER),
             zk_governance_commit: None,

@@ -34,7 +34,7 @@ export type InteropGatingContext = {
 /**
  * Before the upgrade: registers `_peer` on `_chain`'s L2Bridgehub through the consent-free registration of the
  * release being upgraded, so that `_chain` starts with a legacy pair
- * ({protocol-docs/interop-gating.md#legacy-registrations}). Uses its paid deposit form, which the current ABIs
+ * ({docs/interop-gating.md#legacy-registrations}). Uses its paid deposit form, which the current ABIs
  * cover, so `_chain`'s base token must be ether.
  */
 export async function registerLegacyInteropPair(
@@ -93,7 +93,7 @@ export async function depositBeforeUpgrade(_context: InteropGatingContext, _chai
 
 /**
  * After the upgrade: takes `_chain`, which registered `_peer` with {registerLegacyInteropPair}, and `_peer` through
- * {protocol-docs/interop-gating.md#order-per-chain}. The legacy pair stops sending, governance clears it, and once
+ * {docs/interop-gating.md#order-per-chain}. The legacy pair stops sending, governance clears it, and once
  * both chains are enabled, each admin's consent opens its own direction.
  * @param _lastPreUpgradeBlock The last L1 block before the core upgrade, up to which the backfill is computed.
  */
@@ -151,7 +151,7 @@ async function enableInterop(
   const assetIds: string[] = [
     ...new Set<string>([await ntv.BASE_TOKEN_ASSET_ID(), await l1Bridgehub.baseTokenAssetId(_chain.chainId)]),
   ];
-  // The upgrade opened the backfill window of every chain registered before it ({protocol-docs/interop-gating.md#backfill}).
+  // The upgrade opened the backfill window of every chain registered before it ({docs/interop-gating.md#backfill}).
   if (!(await ntv.chainBalanceBackfillPending(_chain.chainId))) {
     throw new Error(`Chain ${_chain.chainId} is not pending its backfill after the upgrade`);
   }
@@ -161,7 +161,7 @@ async function enableInterop(
     if (backfill.lte(0)) {
       throw new Error(`Chain ${_chain.chainId} held no asset ${assetId} before the upgrade`);
     }
-    // Not capped while pending ({protocol-docs/interop-gating.md#per-chain-balance-cap}).
+    // Not capped while pending ({docs/interop-gating.md#per-chain-balance-cap}).
     await simulateWithdrawal(_context, ntv, _chain.chainId, assetId, backfill);
     backfills.push(backfill);
   }
@@ -206,7 +206,7 @@ async function enableInterop(
   }
   // The default upgrade keeps the chain's single-proof verifier, so the chain can't require a second proof system.
   // Governance enables it without the requirement, as it may for a chain it trusts for reasons checked offchain
-  // ({protocol-docs/interop-gating.md#enabling-interop}). `enableInterop` belongs to the Bridgehub owner.
+  // ({docs/interop-gating.md#enabling-interop}). `enableInterop` belongs to the Bridgehub owner.
   await asOwnerOf(_context, l1Bridgehub, (signer) => messageRoot.connect(signer).enableInterop(_chain.chainId, false));
   for (const [i, assetId] of assetIds.entries()) {
     const balance = (await ntv.chainTotalDeposited(_chain.chainId, assetId)).add(backfills[i]);
@@ -238,7 +238,7 @@ async function enableInterop(
 
 /**
  * Returns what `_chainId` held of `_assetId` at `_toBlock`: its deposits less its finalized withdrawals and claimed
- * failed deposits, as governance computes the backfill ({protocol-docs/interop-gating.md#backfill-amounts}).
+ * failed deposits, as governance computes the backfill ({docs/interop-gating.md#backfill-amounts}).
  * Governance reads the whole history. The chain states the test starts from keep no logs, so the flows they were
  * built with are left out, which only under-credits the chain.
  */

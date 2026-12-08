@@ -6,7 +6,7 @@ import type { CoreDeployedAddresses } from "../core/types";
 import { relayPriorityRequestsToChain, createProvider } from "../core/utils";
 
 /**
- * Opts chains into interop through the real L1 flow, see {protocol-docs/interop-gating.md#order-per-chain}.
+ * Opts chains into interop through the real L1 flow, see {docs/interop-gating.md#order-per-chain}.
  * The default Anvil account sends the chain admin calls and the Bridgehub and vault owner calls, so it must be
  * the chain admin and the Bridgehub and vault owner.
  */
@@ -85,7 +85,7 @@ export class InteropChainRegistrar {
 
   /**
    * Governance removes the pair (`chainId`, `peerChainId`) from `chainId`'s side, see
-   * {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+   * {docs/interop-gating.md#interop-peer-whitelist}.
    */
   async deregisterInteropPair(
     chainId: number,

@@ -8,6 +8,7 @@ use crate::common::abi::AdminFunctionsAbi;
 use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
+use crate::common::tx_origin;
 use crate::common::SharedRunArgs;
 use crate::types::{DAValidatorType, L2DACommitmentScheme, PubdataContent};
 
@@ -34,6 +35,9 @@ struct ChainUpgradeOutput {
     da_move: DaMove,
     /// What the bundle does about L1 transaction filtering after the cut.
     l1_tx_filtering: L1TxFiltering,
+    /// The `TxOriginAsserter` whose `assertTxOrigin()` ends the bundle, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tx_origin_asserter: Option<Address>,
 }
 
 /// What a chain upgrade does about ZKsync OS L1 transaction filtering.
@@ -85,7 +89,8 @@ struct DaPair {
 /// anvil (auto-impersonation), emits a Gnosis Safe Transaction Builder JSON
 /// bundle via `--out`, and never broadcasts. Replay the bundle via
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor) to apply
-/// it.
+/// it. The fork counts every committed batch as executed, so a chain with
+/// batches in flight still gets its bundle; on L1 the cut waits for them.
 ///
 /// The bundle is a single `ChainAdmin.multicall`: the diamond cut, and — with
 /// `--da-mode` — the DA validator pair and, when it differs from the chain's, the pubdata content
@@ -100,7 +105,9 @@ struct DaPair {
 /// `--acknowledge-unrecommended-noda`), or that commits full pubdata on a validium-priced chain.
 /// An L1 DA validator checks a blobs or calldata scheme when the chain's `RollupDAManager` allows
 /// the pair; for `pubdata-keccak256` any external DA validator is taken on trust, except a rollup
-/// one or the no-DA validator the chain runs today.
+/// one or the no-DA validator the chain runs today. A chain already at or past v33 whose upgrade
+/// sets no DA keeps the setup it runs today; `--acknowledge-unrecommended-noda` then accepts it,
+/// whatever it is.
 ///
 /// A chain entering v34 also gets ZiSK disabled in the same multicall, unless
 /// `--enable-zisk`: it starts with ZiSK enabled, and a chain on a multi-proof
@@ -161,7 +168,8 @@ pub struct ChainUpgradeArgs {
     /// delivers nothing L1 checks (`discouraged-empty-no-da`, or an L1 DA validator that does not
     /// check the scheme), so nothing it commits can be read back from L1. Without this, such an
     /// upgrade is refused rather than prepared. It never lifts the refusal of full pubdata
-    /// delivered nothing.
+    /// delivered nothing. For a chain already at or past v33 whose upgrade sets no DA, this accepts
+    /// the setup it runs today, whatever it is.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
 
@@ -175,6 +183,14 @@ pub struct ChainUpgradeArgs {
     /// several chains (no `--chain-id`) the choice applies to each of them.
     #[clap(long, value_enum)]
     pub l1_tx_filtering: L1TxFiltering,
+
+    /// Leave `TxOriginAsserter.assertTxOrigin()` out of the bundle on an env that configures an
+    /// asserter (`[permanent_contracts] tx_origin_asserter_addr`), where every bundle ends with
+    /// it by default. For a chain whose own multisig executes the bundle through an executor
+    /// the asserter does not authorize.
+    #[clap(long, default_value_t = false)]
+    #[serde(default)]
+    pub skip_tx_origin_assertion: bool,
 
     #[clap(flatten)]
     #[serde(flatten)]
@@ -214,6 +230,9 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
         ids
     };
 
+    let tx_origin_asserter =
+        tx_origin::batch_asserter(env_cfg.as_ref(), args.skip_tx_origin_assertion);
+
     for cid in chain_ids {
         // When looping, scope each chain's bundle under `<--out>/<cid>/` so
         // they don't collide. Single-chain mode honors `--out` unchanged.
@@ -233,7 +252,7 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
             shared.out = Some(base.join(cid.to_string()));
         }
 
-        run_one(bridgehub, cid, &args, &shared)
+        run_one(bridgehub, cid, &args, &shared, tx_origin_asserter)
             .await
             .with_context(|| format!("chain {cid} upgrade"))?;
     }
@@ -246,6 +265,7 @@ async fn run_one(
     chain_id: u64,
     args: &ChainUpgradeArgs,
     shared: &SharedRunArgs,
+    tx_origin_asserter: Option<Address>,
 ) -> anyhow::Result<()> {
     let access_control_restriction = args.access_control_restriction;
     let mut runner = ForgeRunner::new(shared)?;
@@ -261,6 +281,9 @@ async fn run_one(
     let da_move = resolve_da_move(&runner.rpc_url, bridgehub, chain_id, chain_address, args)
         .await
         .context("resolving the DA setup for the upgrade")?;
+    crate::common::anvil::emulate_all_batches_executed(&runner.rpc_url, chain_address)
+        .await
+        .context("settling the chain's batches on the fork")?;
 
     // The Solidity helper executes through ChainAdmin, but broadcasts from
     // ChainAdmin.owner() or the AccessControlRestriction default admin inside adminExecuteCalls.
@@ -278,6 +301,9 @@ async fn run_one(
         access_control_restriction
     ));
     logger::info(format!("RPC URL: {}", shared.l1_rpc_url));
+    if let Some(asserter) = tx_origin_asserter {
+        logger::info(format!("Ends with assertTxOrigin() on: {asserter:#x}"));
+    }
     logger::info(format!(
         "DA after the upgrade: pair {}, pubdata content {}",
         da_move
@@ -340,7 +366,7 @@ async fn run_one(
         .run(script)
         .context("Failed to execute forge script for chain upgrade")?;
 
-    crate::common::output::write_output_if_requested(
+    crate::common::output::write_chain_output_if_requested(
         "chain.upgrade",
         shared,
         &runner,
@@ -354,7 +380,9 @@ async fn run_one(
             access_control_restriction,
             da_move,
             l1_tx_filtering: args.l1_tx_filtering,
+            tx_origin_asserter,
         },
+        tx_origin_asserter,
     )
     .await?;
 
@@ -447,6 +475,9 @@ struct LiveDa {
     /// [`MIN_MINOR_VERSION_WITH_PUBDATA_CONTENT`] — the default it gets on arriving there. The
     /// upgrade itself never writes it.
     content: PubdataContent,
+    /// The chain is already at or past [`MIN_MINOR_VERSION_WITH_PUBDATA_CONTENT`], so `content`
+    /// is what it runs today.
+    stores_content: bool,
 }
 
 async fn read_live_da(l1_rpc_url: &str, chain_address: Address) -> anyhow::Result<LiveDa> {
@@ -457,7 +488,8 @@ async fn read_live_da(l1_rpc_url: &str, chain_address: Address) -> anyhow::Resul
     let (l1_da_validator, scheme) =
         l1::resolve_da_validator_pair(l1_rpc_url, chain_address).await?;
     let chain_minor = l1::resolve_chain_minor_protocol_version(l1_rpc_url, chain_address).await?;
-    let content = if stores_pubdata_content(chain_minor) {
+    let stores_content = stores_pubdata_content(chain_minor);
+    let content = if stores_content {
         l1::resolve_pubdata_content(l1_rpc_url, chain_address).await?
     } else {
         PubdataContent::default()
@@ -467,6 +499,7 @@ async fn read_live_da(l1_rpc_url: &str, chain_address: Address) -> anyhow::Resul
         l1_da_validator,
         scheme,
         content,
+        stores_content,
     })
 }
 
@@ -619,7 +652,29 @@ fn check_da_after_upgrade(
         l1_da_validator: validator,
         ..
     } = da;
-    match classify_da(da, rollup_pairs, live.validium_priced) {
+    let verdict = classify_da(da, rollup_pairs, live.validium_priced);
+    // A chain already at or past the version that introduces the pubdata content runs whatever DA
+    // setup it has; an upgrade that sets none of it leaves that setup exactly as it found it.
+    if verdict != DaVerdict::Accepted
+        && live.stores_content
+        && da_move.pair.is_none()
+        && da_move.pubdata_content.is_none()
+    {
+        anyhow::ensure!(
+            acknowledge_unrecommended_noda,
+            "chain {chain_id} already commits {content} with DA scheme {scheme} through L1 DA \
+             validator {validator:#x}, which is not a state the guard accepts, and this upgrade \
+             leaves it so. Pass `--da-mode <mode> --l1-da-validator <address>` to move it \
+             (`--da-mode logs-only-validium` for a validium), or \
+             `--acknowledge-unrecommended-noda` to prepare the upgrade without touching its DA"
+        );
+        logger::warn(format!(
+            "Chain {chain_id} keeps its DA setup ({content}, {scheme}): acknowledged as not a state \
+             the guard accepts"
+        ));
+        return Ok(());
+    }
+    match verdict {
         DaVerdict::Accepted => Ok(()),
         DaVerdict::DeliversNothing if acknowledge_unrecommended_noda => Ok(()),
         DaVerdict::NotProving => anyhow::bail!(
@@ -750,6 +805,7 @@ mod tests {
             l1_da_validator,
             scheme,
             content,
+            stores_content: true,
         }
     }
 
@@ -794,9 +850,12 @@ mod tests {
             verdict == DaVerdict::Accepted,
             "{what}, unacknowledged"
         );
+        // A chain already past the version, left as it is, keeps any setup once acknowledged.
+        let left_as_is =
+            live.stores_content && da_move.pair.is_none() && da_move.pubdata_content.is_none();
         assert_eq!(
             check(true).is_ok(),
-            matches!(verdict, DaVerdict::Accepted | DaVerdict::DeliversNothing),
+            left_as_is || matches!(verdict, DaVerdict::Accepted | DaVerdict::DeliversNothing),
             "{what}, acknowledged"
         );
     }
@@ -1159,11 +1218,14 @@ mod tests {
         ));
         assert!(stores_pubdata_content(NEW_MINOR));
 
-        let pre_v33_validium = live(
-            true,
-            PubdataContent::default(),
-            L2DACommitmentScheme::EmptyNoDA,
-        );
+        let pre_v33_validium = LiveDa {
+            stores_content: false,
+            ..live(
+                true,
+                PubdataContent::default(),
+                L2DACommitmentScheme::EmptyNoDA,
+            )
+        };
         for acknowledged in [false, true] {
             check_da_after_upgrade(
                 CHAIN_ID,
@@ -1311,5 +1373,63 @@ mod tests {
         for bad in ["choose", "true", "false", "disable", ""] {
             assert!(parse_cli(["--l1-tx-filtering", bad]).is_err(), "{bad:?}");
         }
+    }
+
+    /// A chain already at or past the version with pubdata content, whose upgrade sets no DA,
+    /// keeps the setup it runs today: one the guard does not accept needs the acknowledgement,
+    /// whatever it is. An upgrade that sets its DA, or a chain arriving at that version, is judged
+    /// as before.
+    #[test]
+    fn a_chain_past_pubdata_content_left_as_is_keeps_its_setup_when_acknowledged() {
+        use L2DACommitmentScheme::{BlobsZKSyncOS, EmptyNoDA};
+        use PubdataContent::{FullPubdata, LogsOnly};
+
+        let check = |da_move: &DaMove, live: LiveDa, acknowledged| {
+            check_da_after_upgrade(
+                CHAIN_ID,
+                NEW_MINOR,
+                da_move,
+                live,
+                RollupPairs::default(),
+                acknowledged,
+            )
+        };
+        let left_as_is = DaMove::default();
+        // (validium priced, content, scheme): not proving, a validium on full pubdata whose
+        // delivery nothing checks, and the log region delivering nothing.
+        for (validium_priced, content, scheme) in [
+            (true, FullPubdata, EmptyNoDA),
+            (false, FullPubdata, EmptyNoDA),
+            (true, FullPubdata, BlobsZKSyncOS),
+            (true, LogsOnly, EmptyNoDA),
+        ] {
+            let past = live(validium_priced, content, scheme);
+            check(&left_as_is, past, false).expect_err("needs the acknowledgement");
+            check(&left_as_is, past, true).expect("acknowledged as it runs today");
+        }
+
+        // The upgrade sets its DA: full pubdata delivered nothing is refused whatever is
+        // acknowledged, also on a chain already past.
+        let past = live(true, FullPubdata, EmptyNoDA);
+        let sets_content = DaMove {
+            pair: None,
+            pubdata_content: Some(FullPubdata),
+        };
+        check(&sets_content, past, true).expect_err("the bundle sets the DA");
+        let sets_pair = DaMove {
+            pair: Some(DaPair {
+                l1_da_validator: l1_da_validator(),
+                l2_da_commitment_scheme: EmptyNoDA,
+            }),
+            pubdata_content: None,
+        };
+        check(&sets_pair, past, true).expect_err("the bundle sets the DA");
+
+        // A chain arriving at the version gets full pubdata there: nothing to keep.
+        let arriving = LiveDa {
+            stores_content: false,
+            ..past
+        };
+        check(&left_as_is, arriving, true).expect_err("arriving, not left as it is");
     }
 }

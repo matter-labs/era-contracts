@@ -4,9 +4,9 @@ How a registry-driven upgrade is prepared, composed, verified, replayed and how 
 Why the pieces look the way they do is in
 [the architecture document](../../../docs/registry-driven-upgrades.md); what the executor calls
 governance makes do on-chain, and in which order, is in
-[the coordination spec](../../../protocol-docs/ecosystem-upgrade-coordination.md). The roles, the
+[the coordination spec](../../../docs/ecosystem-upgrade-coordination.md). The roles, the
 artifacts and the order of the phases are in
-[protocol-docs/ecosystem-upgrade.md](../../../protocol-docs/ecosystem-upgrade.md). Start a security
+[docs/ecosystem-upgrade.md](../../../docs/ecosystem-upgrade.md). Start a security
 review from the [root README review guide](../../../README.md#reviewing-registry-driven-upgrades).
 
 The Forge scripts in this directory are not run with `forge script` directly in a rollout:
@@ -200,7 +200,7 @@ cargo run -p protocol_ops -- ecosystem check-deployer-plan --manifest <out>/mani
 
 replays the governance bundle of `<env-out>/ecosystem.toml` on a fork as governance, fails unless
 the fork is left in the state the package describes
-([where each check lives](../../../protocol-docs/ecosystem-upgrade.md#where-each-check-lives)), and
+([where each check lives](../../../docs/ecosystem-upgrade.md#where-each-check-lives)), and
 emits the governance Safe bundle; `ecosystem governance-toml-to-simulator` emits the transaction-simulator JSON. On the
 bootstrap edge the bundle ends with the edge's completion check
 (`RegistryBootstrapMigration.validateApplied()`), so the replay itself reverts unless the edge completed.
@@ -273,7 +273,7 @@ After the governance proposal, each chain crosses on its own: `protocol-ops chai
 or later and reconstructs a cut only for a chain that predates it (`UpgradeChainCall.requiresCut`).
 Who may trigger the crossing and when is `CTMUpgradeExecutor.upgradeChain`'s policy (architecture
 document, "Flow: upgrading"). `chain set-upgrade-timestamp` schedules it on the ServerNotifier
-({protocol-docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
+({docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
 upgrade resets.
 
 On the v35 bootstrap edge `upgradeChain` does not apply: the departing version has no transition.
@@ -290,7 +290,7 @@ after v35, the restriction's default admin sets it for the new one
 send the crossing.
 
 **Node pre-flight.** A node follows a registry-driven or bootstrap edge as
-[Node integration](../../../protocol-docs/node-upgrade-integration.md) requires; a zksync-os-server
+[Node integration](../../../docs/node-upgrade-integration.md) requires; a zksync-os-server
 release without it stops on the chain's first `UpgradeTimestampUpdated` of such an edge. Before any
 `chain set-upgrade-timestamp` of the bootstrap edge or a later one, confirm that every node of every
 chain that will cross runs a server release that meets that page, and schedule a chain only once
@@ -300,13 +300,13 @@ all of its nodes do. Monitoring reads the final transaction through the same vie
 
 **After a transition replacement.** `replaceUpgradeTransition` changes what a chain departing that
 version crosses
-([replacing a committed transition](../../../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+([replacing a committed transition](../../../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Before it executes, check that no chain still on that version has a schedule
 (`ServerNotifier.protocolVersionToUpgradeTimestamp(chainId, oldVersion)`) that has already passed:
 its nodes may have executed the replaced edge's L2 transaction, which is not the one its crossing
 would record. After it executes, the admin of every chain that had scheduled that departure re-runs
 `chain set-upgrade-timestamp`; nodes resolve the edge at execution
-([requirement 4](../../../protocol-docs/node-upgrade-integration.md#requirements)).
+([requirement 4](../../../docs/node-upgrade-integration.md#requirements)).
 
 **DA during a crossing.** `chain upgrade` leaves the chain's DA setup as it is unless
 `--da-mode <mode> --l1-da-validator <address>` names the one it moves to, set in the same multicall;

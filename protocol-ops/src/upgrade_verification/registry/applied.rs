@@ -2,7 +2,7 @@
 //! fork `ecosystem upgrade-governance` replayed it on. The contracts assert part of it themselves
 //! (the bootstrap's `validateApplied()`, the CTM executor's check of its own commit); this holds
 //! the whole post-state a second time, so a bundle that executed but did not land is caught here
-//! too (`protocol-docs/ecosystem-upgrade.md#where-each-check-lives`).
+//! too (`docs/ecosystem-upgrade.md#where-each-check-lives`).
 
 use alloy::primitives::Address;
 use alloy::providers::Provider;

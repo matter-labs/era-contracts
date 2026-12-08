@@ -23,7 +23,7 @@ One verifier, `ecosystem verify-bootstrap` (alias `verify-package`,
 `upgrade_verification/registry/`). It decides from the package itself which kind it drives — an
 UPGRADE (one to three executor legs), the one-time BOOTSTRAP edge onto the registry model, or the
 REPLACEMENT of a committed transition (one `CTMUpgradeExecutor.forward([replaceUpgradeTransition(...)])`,
-see "Replacing a committed transition" in `protocol-docs/ecosystem-upgrade-coordination.md`) — and
+see "Replacing a committed transition" in `docs/ecosystem-upgrade-coordination.md`) — and
 refuses a package that is none of them or mixes them rather than verifying it as the nearest
 match. It needs only the merged prepare TOML and an L1 RPC: the registry model moved the reviewable content off the
 calldata and onto write-once objects, so objects are identified against the reviewed commit's own
@@ -313,7 +313,7 @@ Replaying Safe bundles submits txs sequentially: estimate gas, sign locally, sen
 These all live in `contracts/AGENTS.md` but apply equally to protocol-ops:
 
 - **No `try-catch` / `staticcall` in upgrade scripts.** If a function reverts the script must fail loudly; silent fallback to defaults masks initialization bugs.
-- **No `anvil_setStorageAt`.** Use real flows; storage overrides hide bugs and break across version layout changes.
+- **No `anvil_setStorageAt`.** Use real flows; storage overrides hide bugs and break across version layout changes. The one exception is `anvil::emulate_all_batches_executed`: `chain upgrade` uses it on its own fork so a chain with batches in flight gets past `NotAllBatchesExecuted`, since executing them for real needs proofs a fork cannot produce. It checks each slot against the diamond's getter before writing, and only the bundles it records leave the fork.
 - **Inline ABIs are forbidden in TypeScript.** Import from the centralized `contracts.ts` (or, in Rust, from `abi_contracts.rs`).
 
 ## Review checklist

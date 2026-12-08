@@ -56,7 +56,7 @@ Most subcommands flatten **`SharedRunArgs`** from `common/args.rs`:
 `ecosystem upgrade-prepare-all` defaults to the current release's scripts, `CoreUpgrade_v35` and `CTMUpgrade_v35`
 under `l1-contracts/deploy-scripts/upgrade/v35/` (the one-time bootstrap edge onto registry-driven upgrades;
 `CTMUpgrade_v35` also deploys the `L1InteropFeeManager` proxy, see
-[the switch](../protocol-docs/interop-fee.md#the-switch)), using `upgrade-envs/v0.35.0-upgrade-system/local.toml` for a
+[the switch](../docs/interop-fee.md#the-switch)), using `upgrade-envs/v0.35.0-upgrade-system/local.toml` for a
 local upgrade. The recurring registry-driven edge, `CoreUpgrade_v36` and `CTMUpgrade_v36` under
 `l1-contracts/deploy-scripts/upgrade/v36/`, is selected with `--core-script-path` / `--ctm-script-path`.
 With `--env <name>` the input is `<release dir>/<name>.toml` (see [Environment inputs](#environment-inputs));
@@ -77,7 +77,7 @@ reported the object (`[registry]` of the core and CTM prepare outputs), all with
 
 Governance executes the whole bundle in one transaction that reverts on any failing call, so the legs apply in
 that order or not at all (see
-[the coordination doc](../protocol-docs/ecosystem-upgrade-coordination.md)). A core-only upgrade needs no CTM leg.
+[the coordination doc](../docs/ecosystem-upgrade-coordination.md)). A core-only upgrade needs no CTM leg.
 Every call but a leg is declared in `external_actions`, and each prepare must emit its declared actions in
 declaration order. The merge refuses a package that would leave a reported object unapplied or that upgrades
 nothing, and a leg whose executor is missing or zero. The bootstrap edge derives no leg: its bundle is the list
@@ -104,13 +104,13 @@ Historical preparations must select the matching scripts and input explicitly. T
 `l1-contracts/test/anvil-interop/run-upgrade-test.ts` passes its test subclasses of these scripts explicitly, for
 the bootstrap edge and the recurring hops after it (`run-recurring-upgrade-test.ts` drives a registry-driven hop on
 a fresh ecosystem's own executors without protocol-ops). See
-[the activation requirements](../protocol-docs/chain-config.md#activation).
+[the activation requirements](../docs/chain-config.md#activation).
 
 ### Replacing a committed transition
 
 A transition already committed for a departed version is repaired with
 `ChainTypeManager.replaceUpgradeTransition` (see
-[Replacing a committed transition](../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+[Replacing a committed transition](../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Prepare it as the CTM prepare of an ordinary `upgrade-prepare-all`, naming the replaced transition in the upgrade
 input:
 
@@ -209,7 +209,7 @@ and its initial owner is only reported — a fresh ecosystem constructs its exec
 and nominates governance. An executor without a record is unverified, which is an error. The live
 owner and pending owner are checked separately, against the reviewed governance. A bootstrap also requires the CTM's
 Bridgehub to be owned by the manifest's governance, since the CTM takes `freezeChain` / `unfreezeChain` from the
-Bridgehub's owner too ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). Each write-once object's live code is
+Bridgehub's owner too ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). Each write-once object's live code is
 also compared with the reviewed build's deployed bytecode of its contract. Every release the package installs is
 held against the reviewed genesis: `genesisBatchHash` against the `genesis_root` of
 `configs/genesis/zksync-os/latest.json`, `genesisIndexRepeatedStorageChanges` against zero, and
@@ -387,6 +387,18 @@ file per consecutive run of transactions by the same signer, plus a **`manifest.
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **`bundles`**  | One entry per bundle file, in execution order: `index`, `file`, `target` (the signer), `steps`, `tx_count`.                         |
 | **`metadata`** | One entry per command run into this directory: `command` (CLI path id, e.g. `chain.init`), `input` and `output` (both may be `{}`). |
+
+`chain upgrade` and `chain set-upgrade-timestamp` end every bundle with `assertTxOrigin()` on an env
+that configures a `TxOriginAsserter`, unless `--skip-tx-origin-assertion` is passed: see
+[`upgrade-envs/README.md`](../l1-contracts/upgrade-envs/README.md). `chain upgrade-bundles` runs both
+for several chains, as `generate-chain-upgrade-calldata.yaml` does, takes `--assert-tx-origin false`
+instead, and fails unless every bundle under `<out>/chain-upgrades/` ends with the call on such an env
+(`dev check-tx-origin-assertion`).
+It passes its required `--l1-tx-filtering` to each chain's `chain upgrade`
+([chain-config.md](../docs/chain-config.md#l1-transaction-filtering)).
+`chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
+that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
+`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact.
 
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),

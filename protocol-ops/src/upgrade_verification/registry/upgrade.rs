@@ -1,6 +1,6 @@
 //! Verification of a registry-driven UPGRADE — the ordinary case, and the one every upgrade
 //! after the bootstrap takes: governance calls the domain executors directly, one contiguous run
-//! of 1..3 legs in canonical order (`protocol-docs/ecosystem-upgrade-coordination.md`):
+//! of 1..3 legs in canonical order (`docs/ecosystem-upgrade-coordination.md`):
 //!
 //! 1. `CoreUpgradeExecutor.applyL1Upgrade(coreTransition)` — a Core-domain
 //!    `ProxyUpgradeTransition`;

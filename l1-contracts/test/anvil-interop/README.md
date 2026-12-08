@@ -20,7 +20,7 @@ End-to-end tests for ZKsync interoperability across 6 Anvil chains: L1 contract 
 ```
 
 Setup enables interop for the chains marked `interop` in `config/anvil-config.json` and allows each of them as an
-interop peer of the others, following {protocol-docs/interop-gating.md#order-per-chain}. Interop is tested between
+interop peer of the others, following {docs/interop-gating.md#order-per-chain}. Interop is tested between
 those chains only; the GW-settled chain covers deposits and withdrawals through the gateway.
 
 ## Quick Start

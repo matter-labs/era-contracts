@@ -1986,6 +1986,7 @@ mod tests {
                 l1: L1Provenance {
                     chain_id: Some(11155111),
                     forked_at_block: None,
+                    fork_block_pinned: false,
                 },
                 deployer_address: None,
                 zk_governance_commit: None,

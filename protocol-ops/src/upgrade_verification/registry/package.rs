@@ -19,7 +19,7 @@
 //!   transition rides it), ending in the edge's completion check.
 //! * a transition REPLACEMENT: one `CTMUpgradeExecutor.forward` carrying
 //!   `ChainTypeManager.replaceUpgradeTransition` (see
-//!   `protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`), and no
+//!   `docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`), and no
 //!   executor leg.
 //!
 //! A bundle mixing kinds — legs beside a `migrate()` (beyond the sequence's own core leg) or beside

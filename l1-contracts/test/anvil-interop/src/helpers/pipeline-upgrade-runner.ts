@@ -171,7 +171,7 @@ export type PipelineUpgradeScenario = {
   followUps?: RecurringUpgradeHop[];
   /**
    * Registers the first two target chains with each other before the upgrade and takes them through
-   * {protocol-docs/interop-gating.md#order-per-chain} after it, before any follow-up hop.
+   * {docs/interop-gating.md#order-per-chain} after it, before any follow-up hop.
    */
   checkInteropGating?: boolean;
 };
