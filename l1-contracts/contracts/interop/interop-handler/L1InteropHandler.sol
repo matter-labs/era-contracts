@@ -6,6 +6,7 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/security/PausableUpgradeable.sol";
 
 import {InteropHandlerBase} from "./InteropHandlerBase.sol";
+import {BundleExecutionBase} from "./BundleExecutionBase.sol";
 
 import {L2_INTEROP_CENTER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {BUNDLE_IDENTIFIER, BundleStatus, InteropBundle, MessageInclusionProof} from "../../common/Messaging.sol";
@@ -163,26 +164,26 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
                         Environment-specific hooks
     //////////////////////////////////////////////////////////////*/
 
-    /// @inheritdoc InteropHandlerBase
+    /// @inheritdoc BundleExecutionBase
     /// @dev Blocks `executeBundle`/`unbundleBundle` while paused, halting withdrawal finalization.
     function _ensureNotPaused() internal view override {
         _requireNotPaused();
     }
 
-    /// @inheritdoc InteropHandlerBase
+    /// @inheritdoc BundleExecutionBase
     /// @dev Deliberate double-defense: also enforced at send time on L2 (`NonZeroValueToL1NotSupported`),
     /// re-verified here in case a malformed bundle ever reaches L1.
     function _handleCallValue(uint256 _value, uint256 /* _sourceChainId */) internal pure override {
         require(_value == 0, InteropWithdrawalNonZeroValue(_value));
     }
 
-    /// @inheritdoc InteropHandlerBase
+    /// @inheritdoc BundleExecutionBase
     /// @dev On L1 the base token is ETH; bundles destined for L1 carry L1's ETH asset ID.
     function _getExpectedDestinationBaseTokenAssetId() internal view override returns (bytes32) {
         return DataEncoding.encodeNTVAssetId(block.chainid, ETH_TOKEN_ADDRESS);
     }
 
-    /// @inheritdoc InteropHandlerBase
+    /// @inheritdoc BundleExecutionBase
     /// @dev Pins the target to the canonical L1 AssetRouter regardless of `_to`, confining the L1 execution
     /// surface to its `finalizeDeposit` path (whose `receiveMessage` validates selector/sender/source-chain).
     /// A well-formed withdrawal already carries `_to == L1_ASSET_ROUTER`; anything else reverts.

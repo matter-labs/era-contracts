@@ -17,19 +17,20 @@ refunds of bundles sent before the upgrade.
 
 ![Pre-v36 source-only L2 -> L2 flow: send, settle on L1, import root, relay and execute](./img/interop_bundle_flow.png)
 
-| Component                 | Layer | Responsibility                                                                 |
-| ------------------------- | ----- | ------------------------------------------------------------------------------ |
-| `InteropCenter`           | L2    | Parses sends, builds/funds bundles, emits events, and dispatches each route.   |
-| `InteropAttributeParser`  | L2    | Decodes the seven supported ERC-7786 attributes outside the center's bytecode. |
-| `L2AssetRouter`           | L2    | Produces indirect asset-transfer calls and implements timeout recovery.        |
-| `AtomicFlowManager`       | L2    | Commits, accepts, finalizes, and authorizes recovery for atomic L2 -> L2 legs. |
-| `L2InteropCommitmentTree` | L2    | Stores the append-only indexed tree of flow-bound participation values.        |
-| `L2InteropRootStorage`    | L2    | Stores imported settlement roots and timestamps, and writer-added roots.                    |
-| `L2InteropHandler`        | L2    | Accepts, verifies, and executes or unbundles atomic L2 -> L2 bundles.          |
-| `L1InteropHandler`        | L1    | Proves and finalizes restricted L2 -> L1 withdrawal bundles.                   |
-| `L1InteropCenter`         | L1    | Sends one-way bundles from L1 as local messages of the message root.           |
-| `MessageRoot`             | L1    | Aggregates per-chain batch roots and authenticates imported dependencies.      |
-| `BaseTokenHolder` / NTV   | L2    | Account for destination call value and cross-base-token movement.              |
+| Component                     | Layer | Responsibility                                                                 |
+| ----------------------------- | ----- | ------------------------------------------------------------------------------ |
+| `InteropCenter`               | L2    | Parses sends, builds/funds bundles, emits events, and dispatches each route.   |
+| `InteropAttributeParser`      | L2    | Decodes the seven supported ERC-7786 attributes outside the center's bytecode. |
+| `L2AssetRouter`               | L2    | Produces indirect asset-transfer calls and implements timeout recovery.        |
+| `AtomicFlowManager`           | L2    | Commits, accepts, finalizes, and authorizes recovery for atomic L2 -> L2 legs. |
+| `L2InteropCommitmentTree`     | L2    | Stores the append-only indexed tree of flow-bound participation values.        |
+| `L2InteropRootStorage`        | L2    | Stores imported settlement roots and timestamps, and writer-added roots.       |
+| `L2InteropHandler`            | L2    | Accepts, verifies, and executes or unbundles atomic L2 -> L2 bundles.          |
+| `L2CounterpartInteropHandler` | L2    | Executes one-way bundles from chains with registered counterparts.             |
+| `L1InteropHandler`            | L1    | Proves and finalizes restricted L2 -> L1 withdrawal bundles.                   |
+| `L1InteropCenter`             | L1    | Sends one-way bundles from L1 as local messages of the message root.           |
+| `MessageRoot`                 | L1    | Aggregates per-chain batch roots and authenticates imported dependencies.      |
+| `BaseTokenHolder` / NTV       | L2    | Account for destination call value and cross-base-token movement.              |
 
 ## Protocol layers
 

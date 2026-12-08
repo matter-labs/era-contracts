@@ -164,6 +164,34 @@
   },
   {
     "type": "function",
+    "name": "finalizeInteropDeposit",
+    "inputs": [
+      {
+        "name": "_interopHandler",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_sourceChainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_assetId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "_transferData",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
     "name": "getDepositCalldata",
     "inputs": [
       {

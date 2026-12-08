@@ -294,7 +294,7 @@ chain until three switches are set, by two parties:
   are, and a bundle has no refund. Sends also stop while the chain's deposits are paused for a migration.
 - The order is: the chain on v0.37.0, the feature, the counterparts, then the destination.
 
-Dormancy. After the upgrade, on a chain where nothing was set: `L2InteropHandler.executeBundle` reverts at the
+Dormancy. After the upgrade, on a chain where nothing was set: `L2CounterpartInteropHandler.executeBundle` reverts at the
 counterparts lookup; the `InteropCenter` has no new destination, since a non-atomic send to anything but L1 still
 reverts with `NonAtomicSendUnsupported`; `L2AssetRouter` keeps its sender rule and its destination; the asset
 tracker's rules of writer links read `isWriterSource`, false for every chain. The cost is two static calls on an

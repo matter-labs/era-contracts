@@ -38,7 +38,7 @@ import {
     L2_BOOTLOADER_ADDRESS,
     L2_BRIDGEHUB_ADDR,
     L2_INTEROP_CENTER_ADDR,
-    L2_INTEROP_HANDLER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR,
     L2_INTEROP_ROOT_STORAGE_ADDR,
     L2_NATIVE_TOKEN_VAULT_ADDR,
     L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR
@@ -50,7 +50,7 @@ import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropCenter} from "contracts/interop/InteropCenter.sol";
 import {L2InteropRootStorage} from "contracts/interop/L2InteropRootStorage.sol";
-import {L2InteropHandler} from "contracts/interop/interop-handler/L2InteropHandler.sol";
+import {L2CounterpartInteropHandler} from "contracts/interop/interop-handler/L2CounterpartInteropHandler.sol";
 import {
     BundleAlreadyProcessed,
     ChainFeatureNotEnabled,
@@ -149,7 +149,8 @@ abstract contract OneWayBundlesEndToEndBase is OneWayBundlesDeployer {
     /// @dev The chain id of the L1 the ecosystem is deployed on, and of every L1 contract's `block.chainid`.
     uint256 internal l1ChainId;
 
-    L2InteropHandler internal l2InteropHandler = L2InteropHandler(payable(L2_INTEROP_HANDLER_ADDR));
+    L2CounterpartInteropHandler internal l2InteropHandler =
+        L2CounterpartInteropHandler(payable(L2_COUNTERPART_INTEROP_HANDLER_ADDR));
     InteropCenter internal l2InteropCenter = InteropCenter(L2_INTEROP_CENTER_ADDR);
     L2InteropRootStorage internal l2RootStorage = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
     L2NativeTokenVault internal l2Vault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);

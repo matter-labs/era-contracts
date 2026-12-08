@@ -193,6 +193,34 @@
   },
   {
     "type": "function",
+    "name": "bridgeMintFromInterop",
+    "inputs": [
+      {
+        "name": "_interopHandler",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_assetId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "_data",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
     "name": "bridgeRecoverFailedTransfer",
     "inputs": [
       {

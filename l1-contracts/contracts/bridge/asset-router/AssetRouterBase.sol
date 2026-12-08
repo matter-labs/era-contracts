@@ -198,6 +198,14 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     /// @dev On L2 this is the `L2InteropHandler` system contract; on L1 the configured `L1InteropHandler`.
     function _getInteropHandler() internal view virtual returns (address);
 
+    function _isInteropHandler(address _caller) internal view virtual returns (bool) {
+        return _caller == _getInteropHandler();
+    }
+
+    function _interopFinalizationPayload(bytes calldata _payload) internal view virtual returns (bytes memory) {
+        return _payload;
+    }
+
     /// @notice Validates that the interop message sender is the asset-router counterpart on the source chain.
     /// @dev On L2, only this same router (identical address on every ZK chain) may be the sender and the source
     /// cannot be L1 (interop is only initiated on L2s). On L1, the sender must be the L2 asset router.
@@ -215,7 +223,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes calldata sender,
         bytes calldata payload
     ) external payable override returns (bytes4) {
-        require(msg.sender == _getInteropHandler(), Unauthorized(msg.sender));
+        require(_isInteropHandler(msg.sender), Unauthorized(msg.sender));
 
         (uint256 senderChainId, address senderAddress) = InteroperableAddress.parseEvmV1Calldata(sender);
         require(_isValidInteropSender(senderChainId, senderAddress), Unauthorized(senderAddress));
@@ -239,7 +247,9 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         );
 
         // slither-disable-next-line arbitrary-send-eth
-        (bool success, bytes memory returnData) = address(this).call{value: msg.value}(payload);
+        (bool success, bytes memory returnData) = address(this).call{value: msg.value}(
+            _interopFinalizationPayload(payload)
+        );
         if (!success) {
             // Bubble up the original revert reason (e.g. `InsufficientChainBalance`) instead of masking it, so
             // callers can react to the specific error (the TBM flow retries withdrawals on `InsufficientChainBalance`).
