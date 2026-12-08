@@ -172,6 +172,23 @@ jobs:
       #   working-directory: ./l1-contracts
       #   run: forge test --match-test MeasureGas --gas-snapshot-check=true
 
+  # The Airbender v3 L1 verifier is imported as zksync-airbender's bytecode artifact, not compiled here:
+  # check the imported files are upstream's and that upstream's source rebuilds to them.
+  check-airbender-v3-verifier:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+
+      - name: Use Foundry
+        uses: ./.github/actions/install-foundry
+
+      - name: Rebuild the imported Airbender v3 verifier from upstream
+        working-directory: ./l1-contracts
+        run: scripts/check-airbender-v3-verifier.sh
+
   check-verifier-generator-l1:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
