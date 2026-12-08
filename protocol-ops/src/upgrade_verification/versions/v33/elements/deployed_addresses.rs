@@ -113,8 +113,15 @@ mod ctm_signatures {
         contract V34ZiskTestnetVerifier {
             constructor(address _innerVerifier);
         }
+        contract V34ZKsyncOSAirbenderV3Verifier {
+            constructor(address _gkrWhirVerifier);
+        }
         contract V34MultiProofVerifier {
-            constructor(address _airbenderVerifier, address _ziskRangeVerifier);
+            constructor(
+                address _airbenderVerifier,
+                address _ziskRangeVerifier,
+                address _airbenderV3Verifier
+            );
         }
         contract V34MultiProofTestnetVerifier {
             constructor(address _innerVerifier);
@@ -1117,8 +1124,13 @@ struct ExpectedVerifierLayout {
 ///   required: only `ctm init` takes an operator's range verifier (`zisk_range_verifier_addr`),
 ///   an upgrade always deploys the two;
 /// - off mainnet, `zisk_testnet_verifier_addr`, wrapping the range verifier;
-/// - `multi_proof_verifier_addr`, over the Airbender verifier and the range verifier (the testnet
-///   wrapper off mainnet);
+/// - the Airbender v3 component ({docs/airbender-v3-verifier.md}): `gkr_whir_verifier_registry_addr`,
+///   the stateless registry; `airbender_v3_adapter_addr`, over `gkr_whir_verifier_addr`; and
+///   `airbender_v3_verifier_addr`, a ZKsync OS verifier of the Airbender one's lane over the adapter.
+///   `GkrWhirVerifier` and its setup data contract are built outside `AllContractsHashes.json`, so
+///   no CREATE2 deployment is recognized as either and their addresses are not checked here;
+/// - `multi_proof_verifier_addr`, over the Airbender verifier, the range verifier (the testnet
+///   wrapper off mainnet) and the Airbender v3 verifier;
 /// - `verifier_addr`, the one chains use: the multi-proof verifier itself on mainnet, its testnet
 ///   wrapper elsewhere.
 fn expected_verifier_layout(
@@ -1138,14 +1150,15 @@ fn expected_verifier_layout(
         })
     };
 
+    let zksync_os_verifier_file = if is_mainnet {
+        "l1-contracts/ZKsyncOSVerifier"
+    } else {
+        "l1-contracts/ZKsyncOSTestnetVerifier"
+    };
     let airbender = address("airbender_verifier_addr")?;
     expect(
         airbender,
-        if is_mainnet {
-            "l1-contracts/ZKsyncOSVerifier"
-        } else {
-            "l1-contracts/ZKsyncOSTestnetVerifier"
-        },
+        zksync_os_verifier_file,
         V33ZKsyncOSVerifier::constructorCall::new((address("verifier_plonk_addr")?,)).abi_encode(),
     );
 
@@ -1170,11 +1183,31 @@ fn expected_verifier_layout(
         wrapper
     };
 
+    expect(
+        address("gkr_whir_verifier_registry_addr")?,
+        "l1-contracts/ZKsyncOSAirbenderV3Registry",
+        Vec::new(),
+    );
+    let airbender_v3_adapter = address("airbender_v3_adapter_addr")?;
+    expect(
+        airbender_v3_adapter,
+        "l1-contracts/ZKsyncOSAirbenderV3Verifier",
+        V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((address("gkr_whir_verifier_addr")?,))
+            .abi_encode(),
+    );
+    let airbender_v3 = address("airbender_v3_verifier_addr")?;
+    expect(
+        airbender_v3,
+        zksync_os_verifier_file,
+        V33ZKsyncOSVerifier::constructorCall::new((airbender_v3_adapter,)).abi_encode(),
+    );
+
     let multi_proof = address("multi_proof_verifier_addr")?;
     expect(
         multi_proof,
         "l1-contracts/MultiProofVerifier",
-        V34MultiProofVerifier::constructorCall::new((airbender, zisk_range)).abi_encode(),
+        V34MultiProofVerifier::constructorCall::new((airbender, zisk_range, airbender_v3))
+            .abi_encode(),
     );
 
     let verifier = address("verifier_addr")?;
@@ -1211,6 +1244,18 @@ mod tests {
     const ZISK_TESTNET: Address = Address::repeat_byte(0x05);
     const MULTI_PROOF: Address = Address::repeat_byte(0x06);
     const MULTI_PROOF_TESTNET: Address = Address::repeat_byte(0x07);
+    const V3_REGISTRY: Address = Address::repeat_byte(0x08);
+    const GKR_WHIR: Address = Address::repeat_byte(0x09);
+    const V3_ADAPTER: Address = Address::repeat_byte(0x0a);
+    const AIRBENDER_V3: Address = Address::repeat_byte(0x0b);
+
+    /// The Airbender v3 component's entries, the same on every lane.
+    const AIRBENDER_V3_ENTRIES: [(&str, Address); 4] = [
+        ("gkr_whir_verifier_registry_addr", V3_REGISTRY),
+        ("gkr_whir_verifier_addr", GKR_WHIR),
+        ("airbender_v3_adapter_addr", V3_ADAPTER),
+        ("airbender_v3_verifier_addr", AIRBENDER_V3),
+    ];
 
     /// A `[ctms.<flavor>]` table whose `state_transition` holds `entries`.
     fn ctm(entries: &[(&str, Address)]) -> toml::Value {
@@ -1244,20 +1289,17 @@ mod tests {
     // to the next one by its constructor arguments.
     #[test]
     fn testnet_verifier_is_the_multi_proof_testnet_wrapper() {
-        let layout = expected_verifier_layout(
-            &ctm(&[
-                ("verifier_plonk_addr", PLONK),
-                ("airbender_verifier_addr", AIRBENDER),
-                ("zisk_snark_verifier_addr", ZISK_SNARK),
-                ("zisk_verifier_addr", ZISK),
-                ("zisk_testnet_verifier_addr", ZISK_TESTNET),
-                ("multi_proof_verifier_addr", MULTI_PROOF),
-                ("verifier_addr", MULTI_PROOF_TESTNET),
-            ]),
-            "ctms.zksync_os",
-            false,
-        )
-        .unwrap();
+        let mut entries = vec![
+            ("verifier_plonk_addr", PLONK),
+            ("airbender_verifier_addr", AIRBENDER),
+            ("zisk_snark_verifier_addr", ZISK_SNARK),
+            ("zisk_verifier_addr", ZISK),
+            ("zisk_testnet_verifier_addr", ZISK_TESTNET),
+            ("multi_proof_verifier_addr", MULTI_PROOF),
+            ("verifier_addr", MULTI_PROOF_TESTNET),
+        ];
+        entries.extend(AIRBENDER_V3_ENTRIES);
+        let layout = expected_verifier_layout(&ctm(&entries), "ctms.zksync_os", false).unwrap();
 
         assert_eq!(
             layout.deployments,
@@ -1266,10 +1308,21 @@ mod tests {
                 deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
                 deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
                 deployment(ZISK_TESTNET, "l1-contracts/ZiskTestnetVerifier", &[ZISK]),
+                deployment(V3_REGISTRY, "l1-contracts/ZKsyncOSAirbenderV3Registry", &[]),
+                deployment(
+                    V3_ADAPTER,
+                    "l1-contracts/ZKsyncOSAirbenderV3Verifier",
+                    &[GKR_WHIR]
+                ),
+                deployment(
+                    AIRBENDER_V3,
+                    "l1-contracts/ZKsyncOSTestnetVerifier",
+                    &[V3_ADAPTER]
+                ),
                 deployment(
                     MULTI_PROOF,
                     "l1-contracts/MultiProofVerifier",
-                    &[AIRBENDER, ZISK_TESTNET]
+                    &[AIRBENDER, ZISK_TESTNET, AIRBENDER_V3]
                 ),
                 deployment(
                     MULTI_PROOF_TESTNET,
@@ -1294,6 +1347,7 @@ mod tests {
         ];
         let with_verifier = |verifier: Address| {
             let mut entries = entries.to_vec();
+            entries.extend(AIRBENDER_V3_ENTRIES);
             entries.push(("verifier_addr", verifier));
             expected_verifier_layout(&ctm(&entries), "ctms.zksync_os", true).unwrap()
         };
@@ -1305,10 +1359,17 @@ mod tests {
                 deployment(AIRBENDER, "l1-contracts/ZKsyncOSVerifier", &[PLONK]),
                 deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
                 deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
+                deployment(V3_REGISTRY, "l1-contracts/ZKsyncOSAirbenderV3Registry", &[]),
+                deployment(
+                    V3_ADAPTER,
+                    "l1-contracts/ZKsyncOSAirbenderV3Verifier",
+                    &[GKR_WHIR]
+                ),
+                deployment(AIRBENDER_V3, "l1-contracts/ZKsyncOSVerifier", &[V3_ADAPTER]),
                 deployment(
                     MULTI_PROOF,
                     "l1-contracts/MultiProofVerifier",
-                    &[AIRBENDER, ZISK]
+                    &[AIRBENDER, ZISK, AIRBENDER_V3]
                 ),
             ]
         );
@@ -1361,6 +1422,29 @@ mod tests {
         );
     }
 
+    // The Airbender v3 component is required on every lane: an artifact without it is refused.
+    #[test]
+    fn an_artifact_without_the_airbender_v3_addresses_is_refused() {
+        let error = expected_verifier_layout(
+            &ctm(&[
+                ("verifier_plonk_addr", PLONK),
+                ("airbender_verifier_addr", AIRBENDER),
+                ("zisk_snark_verifier_addr", ZISK_SNARK),
+                ("zisk_verifier_addr", ZISK),
+                ("multi_proof_verifier_addr", MULTI_PROOF),
+                ("verifier_addr", MULTI_PROOF),
+            ]),
+            "ctms.zksync_os",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("ctms.zksync_os.state_transition.gkr_whir_verifier_registry_addr"),
+            "{error:#}"
+        );
+    }
+
     // Each mirror encodes one word per parameter of the Solidity constructor it stands for.
     #[test]
     fn verifier_constructor_mirrors_match_solidity_sources() {
@@ -1394,7 +1478,14 @@ mod tests {
                 include_str!(
                     "../../../../../../l1-contracts/contracts/state-transition/verifiers/MultiProofVerifier.sol"
                 ),
-                V34MultiProofVerifier::constructorCall::new((a, a)).abi_encode(),
+                V34MultiProofVerifier::constructorCall::new((a, a, a)).abi_encode(),
+            ),
+            (
+                "ZKsyncOSAirbenderV3Verifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol"
+                ),
+                V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((a,)).abi_encode(),
             ),
             (
                 "MultiProofTestnetVerifier",
@@ -1413,9 +1504,13 @@ mod tests {
                 .0;
             assert_eq!(encoded.len(), params.split(',').count() * 32, "{name}");
         }
-        // PilfflonkVerifier is deployed with no arguments.
+        // PilfflonkVerifier and ZKsyncOSAirbenderV3Registry are deployed with no arguments.
         assert!(!include_str!(
             "../../../../../../l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol"
+        )
+        .contains("constructor("));
+        assert!(!include_str!(
+            "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Registry.sol"
         )
         .contains("constructor("));
     }
