@@ -26,13 +26,12 @@ interface IChainRegistrationSender {
     /// See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
     function interopPeerAllowed(uint256 _chainId, uint256 _peerChainId) external view returns (bool);
 
-    /// @notice Whether `_feature` is enabled for `_chainId`. See {protocol-docs/interop-gating.md#chain-features}.
+    /// @notice Whether `_feature` is enabled for `_chainId`; `false` for a feature this contract does not know.
+    /// See {protocol-docs/chain-features.md}.
     function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) external view returns (bool);
 
-    /// @notice Enables or disables `_feature` for `_chainId`, on L1 and on the chain's L2 Bridgehub.
-    /// The interop root writers feature can only be enabled.
-    /// Callable by the owner and by the Bridgehub admin, once the chain runs a protocol version whose L2 Bridgehub
-    /// has the setter. See {protocol-docs/interop-gating.md#chain-features}.
+    /// @notice Enables or disables `_feature` for `_chainId`. Callable by the Bridgehub owner.
+    /// See {protocol-docs/chain-features.md}.
     /// @param _chainId The chain.
     /// @param _feature The feature id.
     /// @param _enabled Whether the feature is enabled.
@@ -60,7 +59,7 @@ interface IChainRegistrationSender {
 
     /// @notice Permanently makes `_chainId` the only chain that may have a writer for `_sourceChainId`, a chain outside the
     /// ecosystem: not L1, not a registered ZK chain, and not assigned yet. The Bridgehub registers no chain under an
-    /// assigned id. Callable by the owner and by the Bridgehub admin.
+    /// assigned id. Callable by the sender's owner and by the Bridgehub admin.
     /// See {protocol-docs/interop.md#interop-root-writers}.
     /// @param _sourceChainId The source chain.
     /// @param _chainId The chain the source is assigned to.

@@ -16,6 +16,14 @@ import {LiveL2Table} from "./UpgradeTestFresh_Local.t.sol";
 import {ContractHash, PreviousReleaseFixture} from "./utils/PreviousReleaseFixture.sol";
 import {EcosystemUpgradeParams} from "../../../../deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
+import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
+import {InteropNotEnabled} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {stdToml} from "forge-std/StdToml.sol";
@@ -34,6 +42,7 @@ import {IProxyUpgradeTransition} from "contracts/upgrades/registry/objects/IProx
 import {ChainRouting} from "test-utils/ChainRouting.sol";
 import {IL1GenesisUpgrade} from "contracts/upgrades/IL1GenesisUpgrade.sol";
 import {GenesisFacet, ProxyUpgradeRow} from "contracts/upgrades/registry/RegistryTypes.sol";
+import {L1EcosystemContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
 import {ContractsBytecodesLib} from "../../../../deploy-scripts/utils/bytecode/ContractsBytecodesLib.sol";
 import {SafeCast} from "@openzeppelin/contracts-v4/utils/math/SafeCast.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
@@ -152,6 +161,9 @@ abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase
 
     /// @dev The previous release's L1-settled chain that crosses the edge.
     uint256 internal constant UPGRADED_CHAIN_ID = 10;
+
+    /// @dev A chain of the previous release that governance had not enabled interop for.
+    uint256 internal constant CHAIN_WITHOUT_INTEROP_ID = 11;
 
     PreviousRelease internal previousRelease;
 
@@ -419,6 +431,54 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
             _member,
             string.concat(name, " re-derives from its record")
         );
+    }
+
+    /// @notice The edge copies every chain's interop flag from the `L1MessageRoot` to the `ChainRegistrationSender`
+    ///         ({protocol-docs/chain-features.md#upgrading-to-v0360}). From the edge on, interop is enabled through the
+    ///         sender, which the upgraded vault and asset router read directly.
+    function test_releaseEdge_movesInteropToTheChainRegistrationSender() public {
+        IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
+        IChainRegistrationSender sender = IChainRegistrationSender(bridgehub.chainRegistrationSender());
+        IL1MessageRoot messageRoot = IL1MessageRoot(address(bridgehub.messageRoot()));
+        address bridgehubOwner = IOwnable(address(bridgehub)).owner();
+
+        assertTrue(
+            messageRoot.__DEPRECATED_interopEnabled(UPGRADED_CHAIN_ID),
+            "the fixture chain had interop before the edge"
+        );
+        uint256[] memory chainIds = bridgehub.getAllZKChainChainIDs();
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            assertEq(
+                sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE),
+                messageRoot.__DEPRECATED_interopEnabled(chainIds[i]),
+                "the edge copied the chain's interop flag"
+            );
+        }
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+
+        ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
+        ProxyUpgradeRow memory vaultRow = rows[uint256(L1EcosystemContract.L1NativeTokenVault)];
+        assertEq(vaultRow.proxy, previousRelease.nativeTokenVault, "v36 upgrades the native token vault");
+        assertTrue(vaultRow.implNew != address(0), "native token vault has a new implementation");
+        assertTrue(vaultRow.callInitializeUpgrade, "v36 binds the vault to the sender");
+        IL1NativeTokenVault vault = IL1NativeTokenVault(vaultRow.proxy);
+        assertEq(address(vault.chainRegistrationSender()), address(sender), "the vault stores the sender");
+        bytes32 unusedAssetId = keccak256("v36 interop read");
+        vm.expectCall(
+            address(sender),
+            abi.encodeCall(IChainRegistrationSender.isChainFeatureEnabled, (UPGRADED_CHAIN_ID, INTEROP_FEATURE))
+        );
+        vault.moveChainBalanceToInteropPool(UPGRADED_CHAIN_ID, unusedAssetId);
+        assertTrue(vault.chainBalanceInInteropPool(UPGRADED_CHAIN_ID, unusedAssetId));
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_WITHOUT_INTEROP_ID));
+        vault.moveChainBalanceToInteropPool(CHAIN_WITHOUT_INTEROP_ID, unusedAssetId);
+
+        vm.startPrank(bridgehubOwner);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+        vm.stopPrank();
+
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
     }
 
     function test_releaseEdge_Local() public view {

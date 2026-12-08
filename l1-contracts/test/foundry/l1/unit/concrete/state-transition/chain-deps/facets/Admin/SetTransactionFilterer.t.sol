@@ -30,6 +30,20 @@ contract SetTransactionFiltererTest is AdminTest {
 
         vm.startPrank(admin);
         adminFacet.setTransactionFilterer(f2);
+        assertEq(utilsFacet.util_getTransactionFilterer(), f2);
+    }
+
+    function test_removeFilterer() public {
+        address admin = utilsFacet.util_getAdmin();
+        address f1 = makeAddr("f1");
+        utilsFacet.util_setTransactionFilterer(f1);
+
+        vm.expectEmit(true, true, true, true, address(adminFacet));
+        emit NewTransactionFilterer(f1, address(0));
+
+        vm.prank(admin);
+        adminFacet.setTransactionFilterer(address(0));
+        assertEq(utilsFacet.util_getTransactionFilterer(), address(0));
     }
 
     function test_revertWhen_notAdmin() public {

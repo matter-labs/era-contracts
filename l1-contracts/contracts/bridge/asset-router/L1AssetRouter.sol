@@ -30,8 +30,9 @@ import {
 import {L2_ASSET_ROUTER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 
 import {IL1Bridgehub} from "../../core/bridgehub/IL1Bridgehub.sol";
-import {IL1MessageRoot} from "../../core/message-root/IL1MessageRoot.sol";
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "../../core/chain-registration/ChainFeatures.sol";
 
 import {IL1AssetDeploymentTracker} from "../interfaces/IL1AssetDeploymentTracker.sol";
 import {TxStatus} from "../../common/Messaging.sol";
@@ -289,7 +290,12 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         ) {
             return;
         }
-        if (!IL1MessageRoot(address(BRIDGE_HUB.messageRoot())).isInteropEnabled(_chainId)) {
+        if (
+            !IChainRegistrationSender(BRIDGE_HUB.chainRegistrationSender()).isChainFeatureEnabled(
+                _chainId,
+                INTEROP_FEATURE
+            )
+        ) {
             revert AssetHandlerNotAllowed(_chainId, _assetId, assetHandler);
         }
     }

@@ -1,43 +1,43 @@
 {
   "l1Addresses": {
-    "bridgehub": "0x9f29C7399A5c4d170F646C5e0b13ce144968BA89",
-    "l1SharedBridge": "0x64608930df0C7aBa533588B24a4B4697F933C83B",
-    "l1NullifierProxy": "0x537B1DD8a6b391F2fe8740dF128f7b7574c8d5B6",
-    "l1NativeTokenVault": "0x2444393d2AFA855b5CFE354048D1A85A59b2F604",
+    "bridgehub": "0x460482D2C0D7474F507a5034032425476ED8c9A6",
+    "l1SharedBridge": "0x0929384effC3D4a6919a617A1F8666fDce47BfA6",
+    "l1NullifierProxy": "0x4e7748C95cFf9Df7dd53e657ad6214bb33574356",
+    "l1NativeTokenVault": "0x4ba24c6fF5dbAa331B760836972258C4FC74f7AB",
     "governance": "0xa60F07cAaFA0aE451296c0ca5C261578A390105e",
     "transparentProxyAdmin": "0xf3c5AC89D38B86703aa71bBEf0523BF5BF9a8852",
-    "messageRoot": "0x035d17862ca3545a0F4bD55de2ec4a26Bf712Fe1",
-    "ctmDeploymentTracker": "0x6196737218Fb133516442fCbaD424F8E7c9FEF91",
-    "chainRegistrationSender": "0x00DF29a76c5B73a3Dc87De7034497bBb7428D2c1"
+    "messageRoot": "0x42e15d1cC7E0f5B220e666f37fcF19Fc9EB9fBf2",
+    "ctmDeploymentTracker": "0x9A668Fcc93C544bDfffdc3F2f81fD7c921b1e248",
+    "chainRegistrationSender": "0x29e6D1Ae834d76583D81e1Cbc81CCDF173a6Aa70"
   },
   "ctmAddresses": {
-    "chainTypeManager": "0x503558775c98CA86DBD9631aFFbe724b42dc5c58",
+    "chainTypeManager": "0xB31eC078400c6c9bf46200e042253A362EA60198",
     "chainAdmin": "0x16b5d0b1A5c64195453315C58671A6f847CE1aC2",
-    "verifier": "0x8A782c669B4064B50E6f124F6029C6111dd46113",
+    "verifier": "0xf987A94973774894332629Ac76C8E80337806743",
     "rollupL1DAValidator": "0xb3b366482f8EE84c1D3De15A2C906099cf847dE5",
-    "interopFeeManager": "0x38D11029498AEb8acefC7380aa004BB3704F1baf",
+    "interopFeeManager": "0xb4507b55BFA484CA5c458aFd67f7Bea7FD21F00e",
     "governance": "0x910D82D6C1002DffFc611b8448c9E3083d999Ba2"
   },
   "chainAddresses": [
     {
       "chainId": 10,
-      "diamondProxy": "0xD10833f0ca9308D5C256aAf6EF8023f4A95612c3"
+      "diamondProxy": "0x312008CaE2F37376D36e8b996534D735e4184336"
     },
     {
       "chainId": 11,
-      "diamondProxy": "0x4260Ec857551566A5B9a8D49494a3cC3a62346c4"
+      "diamondProxy": "0x191e85655Edd76161c44ca1cdB8b31c128bC7757"
     },
     {
       "chainId": 12,
-      "diamondProxy": "0x1348b9C84373D45E2DD06bE324c32D196D5335DD"
+      "diamondProxy": "0x30884f5F1b738397CEfc69ed459a7A2AaEc6903C"
     },
     {
       "chainId": 13,
-      "diamondProxy": "0x98D42383275527C5f18B1F13fe8872D579680aD6"
+      "diamondProxy": "0x3F6b261398964B090377Be73198Ff0269d525917"
     },
     {
       "chainId": 14,
-      "diamondProxy": "0x30819db7De75504a2B118e324eB065AE49c0bb3A"
+      "diamondProxy": "0xfBE0F1198f1ADB2e9BC3108be7398b0dE49882DC"
     }
   ],
   "testTokens": {
@@ -48,10 +48,10 @@
     "14": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
   },
   "customBaseTokens": {
-    "14": "0xCace1b78160AE76398F486c8a18044da0d66d86D"
+    "14": "0xD5ac451B0c50B9476107823Af206eD814a2e2580"
   },
   "zkToken": {
-    "l1Address": "0x8f86403A4DE0BB5791fa46B8e795C547942fE4Cf",
-    "assetId": "0x4c9e2233bf432661b67d4319987508be94866d721a613231b40b037a3926451d"
+    "l1Address": "0x9d4454B023096f34B160D6B654540c56A1F81688",
+    "assetId": "0x8135c4f9c1c24e31f68dfb49e24361809c3a9fc8517a7259f22de2474067d2b9"
   }
 }

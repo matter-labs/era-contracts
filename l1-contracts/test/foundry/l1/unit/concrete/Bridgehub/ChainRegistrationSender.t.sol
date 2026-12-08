@@ -6,32 +6,35 @@ import {Test} from "forge-std/Test.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {
-    CHAIN_FEATURES_MIN_PROTOCOL_VERSION,
     CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION,
     ChainRegistrationSender,
     INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION
 } from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_ROOT_WRITERS_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IMailbox} from "contracts/state-transition/chain-interfaces/IMailbox.sol";
+import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {L2_BRIDGEHUB_ADDR, L2_INTEROP_ROOT_STORAGE_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {INTEROP_ROOT_WRITERS_FEATURE, TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
+import {TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
 import {IL2InteropRootStorage} from "contracts/interop/IL2InteropRootStorage.sol";
 import {
     InteropRootSourceAlreadyAssigned,
     InteropRootSourceNotAssigned,
-    InteropRootWritersCannotBeDisabled,
     InteropRootWritersNotEnabled,
     InteropRootWritersNotSupported,
     InvalidInteropRootSource
 } from "contracts/interop/InteropErrors.sol";
 import {Unauthorized, UnsupportedEncodingVersion} from "contracts/common/L1ContractErrors.sol";
 import {
-    ChainFeaturesNotSupported,
     ChainHasNoBatchesInMessageRoot,
     InteropNotEnabled,
     InteropPeerAlreadyAllowed,
@@ -41,10 +44,10 @@ import {
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
-/// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root and the chains are mocked to
+/// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root, the vault and the chains are mocked to
 /// isolate the sender's checks; the end-to-end flow with real contracts is in the integration test
-/// `ChainRegistrationSender.t.sol`. See {protocol-docs/interop-gating.md#interop-peer-whitelist} and
-/// {protocol-docs/interop-gating.md#chain-features}.
+/// `ChainRegistrationSender.t.sol`; its chain features are in `ChainRegistrationSenderFeatures.t.sol`. See
+/// {protocol-docs/interop-gating.md#interop-peer-whitelist}.
 contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant PEER_CHAIN_ID = 272;
@@ -52,8 +55,6 @@ contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
     bytes32 internal constant PEER_BASE_TOKEN_ASSET_ID = keccak256("peerBaseToken");
     bytes32 internal constant CHAIN_BASE_TOKEN_ASSET_ID = keccak256("chainBaseToken");
-    /// @dev A feature nothing reads; the gate takes any id.
-    bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     address internal bridgehub;
     address internal messageRoot;
@@ -74,7 +75,7 @@ contract ChainRegistrationSenderUnitTest is Test {
         sender = ChainRegistrationSender(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new ChainRegistrationSender(IBridgehubBase(bridgehub))),
+                    address(new ChainRegistrationSender(IBridgehubBase(bridgehub), IL1MessageRoot(messageRoot))),
                     makeAddr("proxyAdmin"),
                     abi.encodeCall(ChainRegistrationSender.initialize, (owner))
                 )
@@ -83,9 +84,10 @@ contract ChainRegistrationSenderUnitTest is Test {
 
         // Two registered chains that settle on L1, have interop and a batch in the message root;
         // each test breaks one condition.
-        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.messageRoot, ()), abi.encode(messageRoot));
         _mockChain(CHAIN_ID, chain, CHAIN_BASE_TOKEN_ASSET_ID);
         _mockChain(PEER_CHAIN_ID, peer, PEER_BASE_TOKEN_ASSET_ID);
+        _enableInterop(CHAIN_ID);
+        _enableInterop(PEER_CHAIN_ID);
         vm.mockCall(chain, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(chainAdmin));
         vm.mockCall(peer, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(makeAddr("peerAdmin")));
         vm.mockCall(
@@ -159,19 +161,21 @@ contract ChainRegistrationSenderUnitTest is Test {
     }
 
     function test_allowInteropPeer_revertWhen_chainNotEnabled() public {
-        _mockInteropEnabled(CHAIN_ID, false);
+        address third = makeAddr("third");
+        _mockChain(THIRD_CHAIN_ID, third, keccak256("thirdBaseToken"));
+        vm.mockCall(third, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(chainAdmin));
 
         vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_ID));
-        sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, THIRD_CHAIN_ID));
+        sender.allowInteropPeer(THIRD_CHAIN_ID, PEER_CHAIN_ID);
     }
 
     function test_allowInteropPeer_revertWhen_peerNotEnabled() public {
-        _mockInteropEnabled(PEER_CHAIN_ID, false);
+        _mockChain(THIRD_CHAIN_ID, makeAddr("third"), keccak256("thirdBaseToken"));
 
         vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, PEER_CHAIN_ID));
-        sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, THIRD_CHAIN_ID));
+        sender.allowInteropPeer(CHAIN_ID, THIRD_CHAIN_ID);
     }
 
     function test_allowInteropPeer_revertWhen_peerHasNoBatchesInMessageRoot() public {
@@ -261,6 +265,7 @@ contract ChainRegistrationSenderUnitTest is Test {
     /// @notice One call removes several peers of the chain, reading the chain's admin once.
     function test_deregisterInteropPairs_severalPeers() public {
         _mockChain(THIRD_CHAIN_ID, makeAddr("third"), keccak256("thirdBaseToken"));
+        _enableInterop(THIRD_CHAIN_ID);
         vm.startPrank(chainAdmin);
         sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
         sender.allowInteropPeer(CHAIN_ID, THIRD_CHAIN_ID);
@@ -425,7 +430,6 @@ contract ChainRegistrationSenderUnitTest is Test {
             abi.encode(_baseTokenAssetId)
         );
         _mockSettlementLayer(_chainId, block.chainid);
-        _mockInteropEnabled(_chainId, true);
         vm.mockCall(messageRoot, abi.encodeCall(IMessageRootBase.chainTreeLeafCount, (_chainId)), abi.encode(1));
         vm.mockCall(
             _chain,
@@ -442,8 +446,15 @@ contract ChainRegistrationSenderUnitTest is Test {
         );
     }
 
-    function _mockInteropEnabled(uint256 _chainId, bool _enabled) internal {
-        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.isInteropEnabled, (_chainId)), abi.encode(_enabled));
+    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions tested in
+    /// `ChainRegistrationSenderFeatures.t.sol`.
+    function _enableInterop(uint256 _chainId) internal {
+        address governance = makeAddr("governance");
+        vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
+        vm.startPrank(governance);
+        sender.setChainFeatureEnabled(_chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
+        vm.stopPrank();
     }
 
     function _registrationCalldata() internal pure returns (bytes memory) {
@@ -466,73 +477,12 @@ contract ChainRegistrationSenderUnitTest is Test {
     // add this to be excluded from coverage report
     function test() internal virtual {}
 
-    /*//////////////////////////////////////////////////////////////
-                            Chain features
-    //////////////////////////////////////////////////////////////*/
-
-    /// @dev The chain-feature push to `CHAIN_ID`'s L2 Bridgehub.
-    function _expectFeaturePush(bool _enabled) internal {
-        vm.expectCall(
-            chain,
-            abi.encodeCall(
-                IMailbox.requestL2ServiceTransaction,
-                (L2_BRIDGEHUB_ADDR, abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (TEST_FEATURE, _enabled)))
-            )
-        );
-    }
-
     function _mockBridgehubAdmin(address _admin) internal {
         vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.admin, ()), abi.encode(_admin));
     }
 
     function _mockProtocolVersion(uint256 _protocolVersion) internal {
         vm.mockCall(chain, abi.encodeCall(IGetters.getProtocolVersion, ()), abi.encode(_protocolVersion));
-    }
-
-    function test_setChainFeatureEnabled_byOwnerOrBridgehubAdmin() public {
-        address ecosystemAdmin = makeAddr("ecosystemAdmin");
-        _mockBridgehubAdmin(ecosystemAdmin);
-        _mockProtocolVersion(CHAIN_FEATURES_MIN_PROTOCOL_VERSION);
-
-        vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, TEST_FEATURE, true);
-        _expectFeaturePush(true);
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
-        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
-        assertFalse(sender.isChainFeatureEnabled(PEER_CHAIN_ID, TEST_FEATURE));
-
-        vm.expectEmit(true, true, false, true, address(sender));
-        emit IChainRegistrationSender.ChainFeatureSet(CHAIN_ID, TEST_FEATURE, false);
-        _expectFeaturePush(false);
-        vm.prank(ecosystemAdmin);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, false);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
-    }
-
-    /// @notice A chain's admin can't enable a feature for its chain: the ecosystem decides which chains use it.
-    function test_setChainFeatureEnabled_revertWhen_chainAdmin() public {
-        _mockBridgehubAdmin(makeAddr("ecosystemAdmin"));
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainAdmin));
-        vm.prank(chainAdmin);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
-    }
-
-    /// @notice A chain whose L2 Bridgehub doesn't have the setter yet can't get a feature: the service transaction
-    /// would fail on L2 while L1 shows the feature enabled.
-    function test_setChainFeatureEnabled_revertWhen_protocolVersionTooOld() public {
-        uint256 oldVersion = CHAIN_FEATURES_MIN_PROTOCOL_VERSION - 1;
-        _mockProtocolVersion(oldVersion);
-        vm.expectRevert(abi.encodeWithSelector(ChainFeaturesNotSupported.selector, CHAIN_ID, oldVersion));
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, TEST_FEATURE, true);
-        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, TEST_FEATURE));
-    }
-
-    function test_setChainFeatureEnabled_revertWhen_chainNotRegistered() public {
-        vm.expectRevert(ZKChainNotRegistered.selector);
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(UNREGISTERED_CHAIN_ID, TEST_FEATURE, true);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -545,10 +495,16 @@ contract ChainRegistrationSenderUnitTest is Test {
     /// @dev What the ecosystem does before a chain's admin can name a writer: the feature and the source.
     function _enableInteropRootWriters() internal {
         _mockProtocolVersion(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION);
-        vm.startPrank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE, true);
+        _enableInteropRootWritersFeature(CHAIN_ID);
+        vm.prank(owner);
         sender.assignInteropRootSource(SOURCE_CHAIN_ID, CHAIN_ID);
-        vm.stopPrank();
+    }
+
+    /// @dev As the Bridgehub owner that `_enableInterop` mocks. The feature's own rules are tested in
+    /// `ChainRegistrationSenderFeatures.t.sol`.
+    function _enableInteropRootWritersFeature(uint256 _chainId) internal {
+        vm.prank(makeAddr("governance"));
+        sender.setChainFeatureEnabled(_chainId, INTEROP_ROOT_WRITERS_FEATURE, true);
     }
 
     function _expectWriterPush(address _writer) internal {
@@ -592,11 +548,7 @@ contract ChainRegistrationSenderUnitTest is Test {
     function test_setInteropRootWriter_revertWhen_protocolVersionBelowV36() public {
         assertEq(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION, 0x2400000000, "v0.36.0");
         uint256 oldVersion = INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION - 1;
-        _mockProtocolVersion(CHAIN_FEATURES_MIN_PROTOCOL_VERSION);
-        vm.startPrank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE, true);
-        sender.assignInteropRootSource(SOURCE_CHAIN_ID, CHAIN_ID);
-        vm.stopPrank();
+        _enableInteropRootWriters();
         _mockProtocolVersion(oldVersion);
 
         address[2] memory writers = [makeAddr("writer"), address(0)];
@@ -648,14 +600,6 @@ contract ChainRegistrationSenderUnitTest is Test {
         sender.setInteropRootWriter(CHAIN_ID, SOURCE_CHAIN_ID, address(0));
     }
 
-    function test_setChainFeatureEnabled_revertWhen_disablingInteropRootWriters() public {
-        _enableInteropRootWriters();
-        vm.prank(owner);
-        vm.expectRevert(InteropRootWritersCannotBeDisabled.selector);
-        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE, false);
-        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE));
-    }
-
     /// @notice The L2 refuses the chain as its own source, so L1 refuses even its removal rather than send a
     /// service transaction that always fails.
     function test_setInteropRootWriter_revertWhen_sourceIsTheChain() public {
@@ -684,8 +628,7 @@ contract ChainRegistrationSenderUnitTest is Test {
             abi.encodeCall(IGetters.getProtocolVersion, ()),
             abi.encode(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION)
         );
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(PEER_CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE, true);
+        _enableInteropRootWritersFeature(PEER_CHAIN_ID);
     }
 
     /// @notice The ecosystem assigns a source chain to one chain: asset ids are derived from the source's chain id,
@@ -758,8 +701,7 @@ contract ChainRegistrationSenderUnitTest is Test {
 
     function test_setInteropRootWriter_revertWhen_sourceNotAssignedToTheChain() public {
         _mockProtocolVersion(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION);
-        vm.prank(owner);
-        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE, true);
+        _enableInteropRootWritersFeature(CHAIN_ID);
         _enableInteropRootWritersForPeer();
 
         address[2] memory writers = [makeAddr("writer"), address(0)];

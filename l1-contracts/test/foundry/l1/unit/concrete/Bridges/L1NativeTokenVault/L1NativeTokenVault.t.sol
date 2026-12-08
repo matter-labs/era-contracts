@@ -4,7 +4,10 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 
-import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {
+    ITransparentUpgradeableProxy,
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
@@ -20,13 +23,14 @@ import {TestnetERC20Token} from "contracts/dev-contracts/TestnetERC20Token.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
-import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {TxStatus} from "contracts/common/Messaging.sol";
-import {OriginChainIdNotFound} from "contracts/common/L1ContractErrors.sol";
+import {OriginChainIdNotFound, Unauthorized, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 import {AssetNotNativeToL1, OnlyFailureStatusAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
 import {InsufficientChainBalance} from "contracts/common/L1ContractErrors.sol";
 import {MockLegacyL1AssetTracker} from "../../_shared/MockLegacyL1AssetTracker.sol";
@@ -64,6 +68,12 @@ contract L1NativeTokenVaultTestHelper is L1NativeTokenVault {
         DEPRECATED_chainBalance[_chainId][_assetId] = _balance;
     }
 
+    /// @dev Stands in for v0.35.0 having counted a withdrawal without capping it, while the chain was pending its
+    /// backfill. No v0.36.0 call leaves a chain with more withdrawn than its cap.
+    function recordV35UncappedWithdrawal(uint256 _chainId, bytes32 _assetId, uint256 _amount) external {
+        chainTotalWithdrawn[_chainId][_assetId] += _amount;
+    }
+
     /// @dev Stands in for the v31 upgrade having pointed the vault at an `L1AssetTracker`.
     function setLegacyAssetTracker(address _tracker) external {
         __DEPRECATED_l1AssetTracker = _tracker;
@@ -77,6 +87,7 @@ abstract contract L1NativeTokenVaultTestBase is Test {
     using stdStorage for StdStorage;
 
     L1NativeTokenVaultTestHelper public nativeTokenVault;
+    L1NativeTokenVaultTestHelper public nativeTokenVaultImpl;
     L1AssetRouter public assetRouter;
     L1Nullifier public l1Nullifier;
     TestnetERC20Token public testToken;
@@ -85,6 +96,7 @@ abstract contract L1NativeTokenVaultTestBase is Test {
     address public proxyAdmin;
     address public bridgehubAddress;
     address public messageRootAddress;
+    address public chainRegistrationSenderAddress;
     address public interopCenterAddress;
     address public chainAssetHandler;
     address public l1WethAddress;
@@ -102,6 +114,7 @@ abstract contract L1NativeTokenVaultTestBase is Test {
         proxyAdmin = makeAddr("proxyAdmin");
         bridgehubAddress = makeAddr("bridgehub");
         messageRootAddress = makeAddr("messageRoot");
+        chainRegistrationSenderAddress = makeAddr("chainRegistrationSender");
         interopCenterAddress = makeAddr("interopCenter");
         chainAssetHandler = makeAddr("chainAssetHandler");
         l1WethAddress = makeAddr("weth");
@@ -135,7 +148,7 @@ abstract contract L1NativeTokenVaultTestBase is Test {
         assetRouter = L1AssetRouter(payable(assetRouterProxy));
 
         // Deploy L1NativeTokenVault test helper
-        L1NativeTokenVaultTestHelper nativeTokenVaultImpl = new L1NativeTokenVaultTestHelper({
+        nativeTokenVaultImpl = new L1NativeTokenVaultTestHelper({
             _wethToken: l1WethAddress,
             _assetRouter: address(assetRouter),
             _l1Nullifier: l1Nullifier
@@ -155,19 +168,21 @@ abstract contract L1NativeTokenVaultTestBase is Test {
             abi.encodeWithSelector(IChainAssetHandlerBase.migrationNumber.selector),
             abi.encode(0)
         );
-        // The vault is isolated from the message root, from which it only reads whether a chain's interop is
+        // The vault is isolated from the sender, from which it only reads whether a chain's interop is
         // enabled: it is disabled for every chain unless a test enables it. The mock matches any chain ID, and
         // `_mockInteropEnabled` overrides it for one.
         vm.mockCall(
             bridgehubAddress,
-            abi.encodeWithSelector(IBridgehubBase.messageRoot.selector),
-            abi.encode(messageRootAddress)
+            abi.encodeWithSelector(IBridgehubBase.chainRegistrationSender.selector),
+            abi.encode(chainRegistrationSenderAddress)
         );
         vm.mockCall(
-            messageRootAddress,
-            abi.encodeWithSelector(IL1MessageRoot.isInteropEnabled.selector),
+            chainRegistrationSenderAddress,
+            abi.encodeWithSelector(IChainRegistrationSender.isChainFeatureEnabled.selector),
             abi.encode(false)
         );
+        vm.prank(owner);
+        nativeTokenVault.syncChainRegistrationSender();
 
         // Setup L1Nullifier
         vm.prank(owner);
@@ -204,8 +219,8 @@ abstract contract L1NativeTokenVaultTestBase is Test {
 
     function _mockInteropEnabled(uint256 _chainId, bool _enabled) internal {
         vm.mockCall(
-            messageRootAddress,
-            abi.encodeCall(IL1MessageRoot.isInteropEnabled, (_chainId)),
+            chainRegistrationSenderAddress,
+            abi.encodeCall(IChainRegistrationSender.isChainFeatureEnabled, (_chainId, INTEROP_FEATURE)),
             abi.encode(_enabled)
         );
     }
@@ -245,6 +260,91 @@ abstract contract L1NativeTokenVaultTestBase is Test {
 }
 
 contract L1NativeTokenVaultTest is L1NativeTokenVaultTestBase {
+    /*//////////////////////////////////////////////////////////////
+                        Stored chain registration sender
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Every upgrade that swaps the vault through `upgradeToAndCall` stores the Bridgehub's sender anew.
+    function test_initializeUpgrade_rebindsOnEveryUpgrade() public {
+        address proxy = _deployNativeTokenVaultProxy(address(nativeTokenVaultImpl));
+        L1NativeTokenVault vault = L1NativeTokenVault(payable(proxy));
+        assertEq(address(vault.chainRegistrationSender()), address(0));
+
+        vm.expectEmit(true, true, false, false, proxy);
+        emit IL1NativeTokenVault.ChainRegistrationSenderUpdated(address(0), chainRegistrationSenderAddress);
+        vm.prank(proxyAdmin);
+        ITransparentUpgradeableProxy(proxy).upgradeToAndCall(
+            address(nativeTokenVaultImpl),
+            abi.encodeCall(L1NativeTokenVault.initializeUpgrade, ())
+        );
+        assertEq(address(vault.chainRegistrationSender()), chainRegistrationSenderAddress);
+
+        address nextSender = makeAddr("nextSender");
+        _mockBridgehubSender(nextSender);
+        assertEq(address(vault.chainRegistrationSender()), chainRegistrationSenderAddress, "stored until rebound");
+
+        vm.prank(proxyAdmin);
+        ITransparentUpgradeableProxy(proxy).upgradeToAndCall(
+            address(nativeTokenVaultImpl),
+            abi.encodeCall(L1NativeTokenVault.initializeUpgrade, ())
+        );
+        assertEq(address(vault.chainRegistrationSender()), nextSender, "a later upgrade rebinds");
+    }
+
+    function test_initializeUpgrade_revertWhen_notProxyAdmin() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, owner));
+        nativeTokenVault.initializeUpgrade();
+    }
+
+    function test_syncChainRegistrationSender_storesBridgehubSender() public {
+        address newSender = makeAddr("newSender");
+        _mockBridgehubSender(newSender);
+        vm.expectEmit(true, true, false, false, address(nativeTokenVault));
+        emit IL1NativeTokenVault.ChainRegistrationSenderUpdated(chainRegistrationSenderAddress, newSender);
+        vm.prank(owner);
+        nativeTokenVault.syncChainRegistrationSender();
+        assertEq(address(nativeTokenVault.chainRegistrationSender()), newSender);
+    }
+
+    function test_syncChainRegistrationSender_revertWhen_notOwner() public {
+        vm.expectRevert("Ownable: caller is not the owner");
+        nativeTokenVault.syncChainRegistrationSender();
+    }
+
+    function test_syncChainRegistrationSender_revertWhen_bridgehubHasNoSender() public {
+        _mockBridgehubSender(address(0));
+        vm.prank(owner);
+        vm.expectRevert(ZeroAddress.selector);
+        nativeTokenVault.syncChainRegistrationSender();
+        assertEq(address(nativeTokenVault.chainRegistrationSender()), chainRegistrationSenderAddress);
+    }
+
+    /// @notice Deposits read interop from the stored sender, not from the Bridgehub's current one.
+    function test_bridgeBurn_readsStoredSender() public {
+        // The Bridgehub now names a sender with no code: any read from it would revert.
+        _mockBridgehubSender(makeAddr("senderWithoutCode"));
+        _depositNativeTestToken(100);
+        assertEq(nativeTokenVault.chainTotalDeposited(chainId, tokenAssetId), 100);
+    }
+
+    /// @notice Moving a chain's balance to the interop pool reads interop from the stored sender too.
+    function test_moveChainBalanceToInteropPool_readsStoredSender() public {
+        _depositNativeTestToken(100);
+        _mockInteropEnabled(chainId, true);
+        // The Bridgehub now names a sender with no code: any read from it would revert.
+        _mockBridgehubSender(makeAddr("senderWithoutCode"));
+
+        vm.expectEmit(true, true, false, true, address(nativeTokenVault));
+        emit IL1NativeTokenVault.ChainBalanceMovedToInteropPool(chainId, tokenAssetId, 100);
+        nativeTokenVault.moveChainBalanceToInteropPool(chainId, tokenAssetId);
+        assertTrue(nativeTokenVault.chainBalanceInInteropPool(chainId, tokenAssetId));
+    }
+
+    function _mockBridgehubSender(address _sender) internal {
+        vm.mockCall(bridgehubAddress, abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()), abi.encode(_sender));
+    }
+
     /*//////////////////////////////////////////////////////////////
                         _getOriginChainId Tests
     //////////////////////////////////////////////////////////////*/

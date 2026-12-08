@@ -186,7 +186,7 @@ of the source chain that the chain's admin trusts. The writer can be any address
 
 - `L2InteropRootStorage.addInteropRootFromWriter(InteropRoot)` adds a root of `interopRoot.chainId`. Only
   `interopRootWriter(chainId)` may call it, and only while the chain feature `INTEROP_ROOT_WRITERS_FEATURE`
-  ({protocol-docs/interop-gating.md#chain-features}) is enabled in the chain's `L2Bridgehub`. The root is stored
+  ({protocol-docs/chain-features.md}) is enabled in the chain's `L2Bridgehub`. The root is stored
   under the same invariants as a bootloader import: `sides` holds
   exactly the root, the root and the timestamp are non-zero, a key is written once, and `latestInteropRootTimestamp`
   never decreases. `interopRoots` and `latestInteropRootTimestamp` read both kinds of root the same way. Atomic
@@ -208,16 +208,16 @@ of the source chain that the chain's admin trusts. The writer can be any address
   removed, as its roots do.
 - `setInteropRootWriter(sourceChainId, writer)` sets or (zero) removes a writer. It accepts only a service
   transaction, which `ChainRegistrationSender.setInteropRootWriter(chainId, sourceChainId, writer)` sends on L1, the
-  same route as the peer whitelist and the chain features ({protocol-docs/interop-gating.md}):
+  same route as the peer whitelist ({protocol-docs/interop-gating.md}) and the feature ({protocol-docs/chain-features.md}):
   - L1 records the latest writer request so the planned v37 counterpart registration can check for a writer
     selected under v36. The L2 applies the request when it executes the service transaction;
   - the chain must run v0.36.0 or later (`INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION`, `InteropRootWritersNotSupported`
     otherwise), the first version whose `L2InteropRootStorage` has the writers. The chain's L2 runs its upgrade
     transaction before any later service transaction, so a chain that reports the version already has the setter;
-  - the ecosystem permanently enables `INTEROP_ROOT_WRITERS_FEATURE` for the chain. Once enabled, only the chain
+  - the Bridgehub owner permanently enables `INTEROP_ROOT_WRITERS_FEATURE` for the chain. Once enabled, only the chain
     admin can set, replace or remove a writer, as the trust it adds is the chain's own. The previous writer remains
     effective until the L2 executes the service transaction;
-  - a source chain permanently belongs to one chain, which the ecosystem picks: the owner or the Bridgehub admin assigns it
+  - a source chain permanently belongs to one chain. The ChainRegistrationSender owner or the Bridgehub admin assigns it
     (`assignInteropRootSource(sourceChainId, chainId)`, recorded in `sourceChainsAssignedChain`), and a writer can be
     set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). Asset ids are derived from the
     origin chain's id ({protocol-docs/bridging.md#asset-ids-asset-handlers-deployment-trackers}), so a second chain

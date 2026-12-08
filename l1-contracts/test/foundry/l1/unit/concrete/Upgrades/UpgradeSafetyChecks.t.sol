@@ -9,6 +9,7 @@ import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/tran
 import {UpgradeSafetyChecks} from "deploy-scripts/upgrade/default-upgrade/UpgradeSafetyChecks.sol";
 import {DefaultCoreUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {DefaultCTMUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol";
+import {CoreUpgrade_v36} from "deploy-scripts/upgrade/v36/CoreUpgrade_v36.s.sol";
 import {Utils} from "deploy-scripts/utils/Utils.sol";
 import {MAINNET_CHAIN_ID, SEPOLIA_CHAIN_ID} from "contracts/common/Config.sol";
 import {ProxyUpgradeRow} from "contracts/upgrades/registry/RegistryTypes.sol";
@@ -20,6 +21,8 @@ import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.so
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
+import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
+import {IL1Nullifier} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 
 /// @dev The library is `internal`; this harness is the only way to call it from a test.
 contract UpgradeSafetyChecksHarness {
@@ -32,6 +35,19 @@ contract UpgradeSafetyChecksHarness {
     }
 }
 
+/// @dev A vault still holding the pending flag v0.35.0's initializer set for a chain. No v0.36.0 call sets one, so the
+///      helper writes the deprecated mapping itself, through the vault's own storage layout.
+contract L1NativeTokenVaultWithV35PendingChain is L1NativeTokenVault {
+    constructor() L1NativeTokenVault(address(0), address(0), IL1Nullifier(address(0))) {}
+
+    function markPendingAsV35Did(uint256 _chainId) external {
+        __DEPRECATED_chainBalanceBackfillPending[_chainId] = true;
+    }
+
+    // add this to be excluded from coverage report
+    function test() internal virtual {}
+}
+
 /// @dev Stubs what the core prepare does after its safety check (deploying the ecosystem, saving the output), which
 ///      these tests don't need, and records whether it got that far.
 contract DefaultCoreUpgradeSafetyCheckHarness is DefaultCoreUpgrade {
@@ -39,6 +55,25 @@ contract DefaultCoreUpgradeSafetyCheckHarness is DefaultCoreUpgrade {
 
     function setBridgehub(address _bridgehub) external {
         coreAddresses.bridgehub.proxies.bridgehub = _bridgehub;
+    }
+
+    function deployNewEcosystemContractsL1() public override {
+        reachedDeployment = true;
+    }
+
+    function deployEcosystemUpgradeObjects() public override {}
+
+    function saveOutput(string memory) internal override {}
+}
+
+/// @dev The v0.36.0 core prepare with the same stubs as {DefaultCoreUpgradeSafetyCheckHarness}.
+// solhint-disable-next-line contract-name-capwords
+contract CoreUpgradeV36SafetyCheckHarness is CoreUpgrade_v36 {
+    bool public reachedDeployment;
+
+    function setBridgehubAndVault(address _bridgehub, address _nativeTokenVault) external {
+        coreAddresses.bridgehub.proxies.bridgehub = _bridgehub;
+        coreAddresses.bridges.proxies.l1NativeTokenVault = _nativeTokenVault;
     }
 
     function deployNewEcosystemContractsL1() public override {
@@ -209,6 +244,61 @@ contract UpgradeSafetyChecksTest is Test {
     function test_corePrepareOffMainnet_skipsTheLegacyChainCheck() public {
         DefaultCoreUpgradeSafetyCheckHarness script = _corePrepareOverAnEraVMChain();
         vm.chainId(SEPOLIA_CHAIN_ID);
+
+        script.prepareEcosystemUpgrade();
+
+        assertTrue(script.reachedDeployment(), "the prepare goes on to deploy");
+    }
+
+    // ─────────────────────────── v0.35.0 backfill ───────────────────────────
+
+    function _v36CorePrepareOverTwoChains()
+        internal
+        returns (CoreUpgradeV36SafetyCheckHarness script, L1NativeTokenVaultWithV35PendingChain vault)
+    {
+        uint256[] memory chainIds = new uint256[](2);
+        chainIds[0] = 5790;
+        chainIds[1] = 51703;
+        _setChainIds(chainIds);
+        vault = new L1NativeTokenVaultWithV35PendingChain();
+        script = new CoreUpgradeV36SafetyCheckHarness();
+        script.setBridgehubAndVault(bridgehub, address(vault));
+    }
+
+    /// @dev Unlike the legacy-chain check, this one runs on every network.
+    function test_revertWhen_v36CorePrepareFindsAChainPendingItsV35Backfill() public {
+        (
+            CoreUpgradeV36SafetyCheckHarness script,
+            L1NativeTokenVaultWithV35PendingChain vault
+        ) = _v36CorePrepareOverTwoChains();
+        vault.markPendingAsV35Did(5790);
+        vm.chainId(SEPOLIA_CHAIN_ID);
+
+        vm.expectRevert(
+            bytes(
+                "core upgrade refused: chain 5790 is pending its v0.35.0 backfill: set it and call markBackfilled first"
+            )
+        );
+        script.prepareEcosystemUpgrade();
+    }
+
+    function test_revertWhen_v36CorePrepareFindsTheLastChainPendingItsV35Backfill() public {
+        (
+            CoreUpgradeV36SafetyCheckHarness script,
+            L1NativeTokenVaultWithV35PendingChain vault
+        ) = _v36CorePrepareOverTwoChains();
+        vault.markPendingAsV35Did(51703);
+
+        vm.expectRevert(
+            bytes(
+                "core upgrade refused: chain 51703 is pending its v0.35.0 backfill: set it and call markBackfilled first"
+            )
+        );
+        script.prepareEcosystemUpgrade();
+    }
+
+    function test_v36CorePrepare_withNoChainPendingItsV35Backfill_deploys() public {
+        (CoreUpgradeV36SafetyCheckHarness script, ) = _v36CorePrepareOverTwoChains();
 
         script.prepareEcosystemUpgrade();
 

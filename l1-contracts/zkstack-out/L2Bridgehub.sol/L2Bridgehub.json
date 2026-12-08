@@ -744,19 +744,6 @@
   },
   {
     "type": "function",
-    "name": "setAddressesV31",
-    "inputs": [
-      {
-        "name": "_chainRegistrationSender",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "setCTMAssetAddress",
     "inputs": [
       {

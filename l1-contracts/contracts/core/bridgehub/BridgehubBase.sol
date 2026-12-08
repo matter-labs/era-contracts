@@ -222,10 +222,6 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
         address _chainRegistrationSender
     ) external virtual;
 
-    function setAddressesV31(address _chainRegistrationSender) external onlyOwnerOrUpgrader {
-        chainRegistrationSender = _chainRegistrationSender;
-    }
-
     //// Registry
 
     /// @notice Chain Type Manager can be any contract with the appropriate interface/functionality

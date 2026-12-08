@@ -13,6 +13,7 @@ Depending on the chain type and active protocol version, the admin can:
   `IZKChain.getAdmin()`;
 - change priority-transaction fee parameters and the base-token price multiplier;
 - configure a transaction filter for incoming L1 -> L2 requests;
+- enable ZKsync OS filtering of queued priority transactions;
 - select a compatible L1 DA validator and commitment scheme;
 - make the chain a permanent rollup;
 - pause selected bridge or migration operations through their owning contracts.

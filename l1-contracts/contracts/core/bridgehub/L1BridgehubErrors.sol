@@ -16,8 +16,6 @@ error ChainBatchRootAlreadyExists(uint256 chainId, uint256 batchNumber);
 error ChainBatchRootZero();
 // 0x65e8a019
 error ChainExists();
-// 0x481b6e9a
-error ChainFeaturesNotSupported(uint256 chainId, uint256 protocolVersion);
 // 0xc21d238a
 error ChainHasNoBatchesInMessageRoot(uint256 chainId);
 // 0xb50a187c
@@ -32,6 +30,8 @@ error IncorrectChainAssetId(bytes32 assetId, bytes32 assetIdFromChainId);
 error IncorrectSender(address prevMsgSender, address chainAdmin);
 // 0xd107dab8
 error InteropAlreadyEnabled(uint256 chainId);
+// 0xbe1fa8e0
+error InteropCannotBeDisabled(uint256 chainId);
 // 0x13b3ef48
 error InteropNotEnabled(uint256 chainId);
 // 0x927cf466
@@ -90,6 +90,8 @@ error SettlementLayerMustNotBeL1();
 error SLHasDifferentCTM();
 // 0x90c7cbf1
 error SLNotWhitelisted();
+// 0x5b4c775b
+error UnknownChainFeature(bytes32 feature);
 // 0x92626457
 error WrongCounterPart(address addressOnCounterPart, address l2BridgehubAddress);
 // 0x7b968d06

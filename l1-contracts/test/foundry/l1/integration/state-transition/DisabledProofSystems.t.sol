@@ -289,7 +289,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         selectors[0] = IAdmin.setProofSystemStatus.selector;
         selectors[1] = IAdmin.setDAValidatorPair.selector;
         selectors[2] = IAdmin.permanentlyRequireSecondProofSystem.selector;
-        cuts[0] = _cut(address(new AdminFacet(block.chainid, RollupDAManager(address(0)))), selectors);
+        cuts[0] = _cut(address(new AdminFacet(block.chainid, new RollupDAManager())), selectors);
         selectors = new bytes4[](1);
         selectors[0] = ICommitter.commitBatchesSharedBridge.selector;
         cuts[1] = _cut(address(new CommitterFacet(block.chainid)), selectors);

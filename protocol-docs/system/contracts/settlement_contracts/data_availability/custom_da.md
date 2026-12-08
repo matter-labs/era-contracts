@@ -22,6 +22,5 @@ The meaning of `daCommitment` and `operatorDAInput` is defined by the selected v
 the validator a data-availability trust boundary: the proof authenticates the committed value, while
 the validator determines what evidence is sufficient to consider the underlying data available.
 
-For permanent rollups, `RollupDAManager` must approve the exact validator/scheme pair before it can be
-selected. Once `makePermanentRollup` succeeds, the chain must retain an approved rollup pair and full
-pubdata mode.
+The pairs `RollupDAManager` approves are the rollup pairs. A permanent rollup cannot select another pair: once
+`makePermanentRollup` succeeds, the chain must retain an approved rollup pair and full pubdata mode.

@@ -3,7 +3,8 @@
 pragma solidity 0.8.28;
 
 import {L2_BOOTLOADER_ADDRESS, L2_BRIDGEHUB_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {INTEROP_ROOT_WRITERS_FEATURE, SERVICE_TRANSACTION_SENDER} from "contracts/common/Config.sol";
+import {SERVICE_TRANSACTION_SENDER} from "contracts/common/Config.sol";
+import {INTEROP_ROOT_WRITERS_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL2InteropRootStorage} from "./IL2InteropRootStorage.sol";

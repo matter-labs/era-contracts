@@ -18,7 +18,8 @@ import {
 } from "contracts/interop/InteropErrors.sol";
 import {MessageRootIsZero} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
-import {INTEROP_ROOT_WRITERS_FEATURE, SERVICE_TRANSACTION_SENDER} from "contracts/common/Config.sol";
+import {SERVICE_TRANSACTION_SENDER} from "contracts/common/Config.sol";
+import {INTEROP_ROOT_WRITERS_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {
     L2_BOOTLOADER_ADDRESS,
     L2_BRIDGEHUB_ADDR,

@@ -12,7 +12,7 @@ import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 
-import {Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
+import {L2_DA_COMMITMENT_SCHEME, Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
 import {ISelfDescribingFacet} from "contracts/state-transition/chain-interfaces/ISelfDescribingFacet.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
@@ -66,6 +66,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
     L1MessageRoot internal messageroot;
     PermissionlessValidator internal permissionlessValidator;
     address internal rollupL1DAValidator;
+    RollupDAManager internal rollupDAManager;
     address internal diamondInit;
     address internal governor;
     address internal admin;
@@ -136,6 +137,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         );
         diamondInit = address(new DiamondInit());
         genesisUpgradeContract = new L1GenesisUpgrade();
+        rollupDAManager = new RollupDAManager();
 
         facetCuts.push(
             Diamond.FacetCut({
@@ -147,7 +149,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         );
         facetCuts.push(
             Diamond.FacetCut({
-                facet: address(new AdminFacet(block.chainid, RollupDAManager(address(0)))),
+                facet: address(new AdminFacet(block.chainid, rollupDAManager)),
                 action: Diamond.Action.Add,
                 isFreezable: false,
                 selectors: Utils.getAdminSelectors()
@@ -252,6 +254,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         }
 
         rollupL1DAValidator = Utils.deployL1RollupDAValidatorBytecode();
+        rollupDAManager.updateDAPair(rollupL1DAValidator, L2_DA_COMMITMENT_SCHEME, true);
     }
 
     /// @dev The release the fixture CTM is initialized with — and so the version it starts at and

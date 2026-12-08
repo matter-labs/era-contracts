@@ -187,7 +187,8 @@ Slot `uint256(member)` IS that contract's row; a slot whose `implNew` is zero is
 upgraded" statement**. The length check means every contract of the domain HAS a slot and none can
 be smuggled in, and the enum — being the same one deployment uses — is the single naming scheme end
 to end. `ProxyUpgradeRowLib.toRows` flattens the array into the `ProxyUpgradeRow[]` the executors
-apply, dropping the inert slots, so the executors never recompile when the inventory grows.
+apply, dropping the inert slots. An executor has its domain's inventory length compiled in and checks it
+again after the engine returns, so a member appended to the enum needs a new executor.
 
 **What the length check does not give you.** It guarantees the SLOTS exist, not that preparation
 populated every intended change: an inert slot is the same bytes whether the upgrade deliberately
@@ -212,9 +213,14 @@ A row never carries calldata. Its `callInitializeUpgrade` BOOLEAN is the entire 
 surface: when set, the apply performs `upgradeAndCall` with the FIXED, argument-less
 `IProxyUpgradeInitializable.initializeUpgrade()` selector. Everything the reinitializer needs
 lives in the new implementation's own audited code — constants, or immutables on L1, both settled
-by the deployment governance reviewed. A manifest cannot route the init call to an arbitrary function or
+by the deployment governance reviewed — or in the live state of contracts the release reviews. It must be safe
+to replay: a reinitializer version, or an idempotent call such as the native token vault storing the
+Bridgehub's sender. A manifest cannot route the init call to an arbitrary function or
 smuggle arguments into it; a wrong reinitialization value is a missing line in an audited contract
-diff, never a wrong byte in offchain-authored data.
+diff, never a wrong byte in offchain-authored data. Which rows set the flag is part of the reviewed
+release too: protocol-ops holds every participating row's flag to its slot's
+(`Inventory::reinitializes` in `protocol-ops/src/upgrade_verification/registry/rows.rs`), so a release
+that adds or drops a reinitializing row changes it there with its prepare.
 
 ### Follow-up calls: the pinned upgrade engine
 
@@ -273,7 +279,7 @@ Their wiring setters accept the owner and the contract's _upgrade authority_: th
 
 | Contract               | Setters                                                            |
 | ---------------------- | ------------------------------------------------------------------ |
-| `L1Bridgehub`          | `setAddresses`, `setAddressesV31`                                  |
+| `L1Bridgehub`          | `setAddresses`                                                     |
 | `CTMDeploymentTracker` | `setCtmAssetHandlerAddressOnL1`                                    |
 | `L1ChainAssetHandler`  | `setAddresses`                                                     |
 | `L1Nullifier`          | `setL1NativeTokenVault`, `setL1AssetRouter`, `setL1InteropHandler` |

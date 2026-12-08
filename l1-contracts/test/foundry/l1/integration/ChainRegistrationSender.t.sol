@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {Vm} from "forge-std/Vm.sol";
 
 import {L2TransactionRequestTwoBridgesOuter} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {INTEROP_ROOT_WRITERS_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
@@ -26,14 +27,12 @@ import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
 
 import {LogFinder} from "test-utils/LogFinder.sol";
 
-/// @notice The interop peer whitelist and the chain features of `ChainRegistrationSender`. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/interop-gating.md#chain-features}.
+/// @notice The interop peer whitelist and writer feature of `ChainRegistrationSender`. See
+/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/chain-features.md}.
 contract ChainRegistrationSenderTests is InteropGatingDeployer {
     using LogFinder for Vm.Log[];
 
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
-    /// @dev A feature nothing reads; the gate takes any id.
-    bytes32 internal constant TEST_FEATURE = keccak256("testFeature");
 
     uint256 internal chainId;
     uint256 internal peerChainId;
@@ -366,43 +365,21 @@ contract ChainRegistrationSenderTests is InteropGatingDeployer {
         );
     }
 
-    /// @notice Enabling a feature queues a service transaction setting it on the chain's own L2 Bridgehub, and on no
-    /// other chain; disabling it sends the new value the same way.
-    function test_setChainFeatureEnabled_pushesToOwnChain() public {
-        address owner = addresses.chainRegistrationSender.owner();
+    function test_setChainFeatureEnabled_queuesWriterFeatureOnOwnChain() public {
+        address governance = addresses.bridgehub.owner();
         uint256 peerPriorityTxs = IGetters(getZKChainAddress(peerChainId)).getTotalPriorityTxs();
 
-        vm.expectEmit(true, true, false, true, address(addresses.chainRegistrationSender));
-        emit IChainRegistrationSender.ChainFeatureSet(chainId, TEST_FEATURE, true);
         vm.recordLogs();
-        vm.prank(owner);
-        addresses.chainRegistrationSender.setChainFeatureEnabled(chainId, TEST_FEATURE, true);
+        vm.prank(governance);
+        addresses.chainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_ROOT_WRITERS_FEATURE, true);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        assertTrue(addresses.chainRegistrationSender.isChainFeatureEnabled(chainId, TEST_FEATURE));
+        assertTrue(addresses.chainRegistrationSender.isChainFeatureEnabled(chainId, INTEROP_ROOT_WRITERS_FEATURE));
         assertEq(
             _priorityTxCalldata(logs, chainId),
-            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (TEST_FEATURE, true))
+            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (INTEROP_ROOT_WRITERS_FEATURE, true))
         );
         assertEq(IGetters(getZKChainAddress(peerChainId)).getTotalPriorityTxs(), peerPriorityTxs);
-
-        vm.recordLogs();
-        vm.prank(owner);
-        addresses.chainRegistrationSender.setChainFeatureEnabled(chainId, TEST_FEATURE, false);
-        logs = vm.getRecordedLogs();
-
-        assertFalse(addresses.chainRegistrationSender.isChainFeatureEnabled(chainId, TEST_FEATURE));
-        assertEq(
-            _priorityTxCalldata(logs, chainId),
-            abi.encodeCall(IL2Bridgehub.setChainFeatureEnabled, (TEST_FEATURE, false))
-        );
-    }
-
-    /// @notice A chain's admin can't enable a feature for its own chain.
-    function test_setChainFeatureEnabled_revertWhen_chainAdmin() public {
-        vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, chainAdmin));
-        addresses.chainRegistrationSender.setChainFeatureEnabled(chainId, TEST_FEATURE, true);
     }
 
     function _peers(uint256 _peerChainId) internal pure returns (uint256[] memory peers) {
