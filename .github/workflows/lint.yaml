@@ -68,3 +68,23 @@ jobs:
 
       - name: Check for typos
         uses: crate-ci/typos@master
+
+  # The job to require on the base branch, like `pre-merge-verified` in pre-merge-checks.yaml. It always
+  # runs, and it passes only if every job of this workflow passed. Requiring the jobs one by one would
+  # not work: GitHub counts a skipped required check as passed, so a failed job would hide behind the
+  # skipped jobs that wait for it. Every new job goes into `needs`.
+  lint-verified:
+    needs: [lint, codespell, protocol-ops-fmt, protocol-ops-clippy, typos]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if ! jq -e 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null; then
+            echo "::error::not every job of this workflow passed, see the list above."
+            exit 1
+          fi
