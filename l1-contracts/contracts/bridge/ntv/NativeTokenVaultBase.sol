@@ -221,7 +221,7 @@ abstract contract NativeTokenVaultBase is
         uint256 _chainId,
         bytes32 _assetId,
         bytes calldata _data
-    ) internal returns (address receiver, uint256 amount) {
+    ) internal virtual returns (address receiver, uint256 amount) {
         bool _isBridgedToken = originChainId[_assetId] != block.chainid;
         // Either it was bridged before, therefore address is not zero, or it is first time bridging and standard erc20 will be deployed
         address token = tokenAddress[_assetId];
@@ -429,7 +429,7 @@ abstract contract NativeTokenVaultBase is
         uint256 _chainId,
         bytes32 _assetId,
         address _originalCaller
-    ) internal {
+    ) internal virtual {
         // Note, that in order to track `totalPreV31TotalSupply` correctly in L2AssetTracker,
         // we have to call _handleBridgeToChain before any balance changes will be performed.
         if (_assetId == _getBaseTokenAssetId()) {

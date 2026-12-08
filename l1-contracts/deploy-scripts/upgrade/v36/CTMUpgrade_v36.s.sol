@@ -100,9 +100,11 @@ contract CTMUpgrade_v36 is DefaultCTMUpgrade {
         if (UpgradeHelperLib.isPatchEdge(getOldProtocolVersion(), getNewProtocolVersion())) {
             return members;
         }
-        members = new string[](2);
+        members = new string[](4);
         members[0] = "AdminFacet";
-        // Genesis records the base token's own decimals.
-        members[1] = "L1GenesisUpgrade";
+        // Both now compute the batch commitment through `ZKsyncOSBatchCommitment`: same behaviour, new code.
+        members[1] = "CommitterFacet";
+        members[2] = "GettersFacet";
+        members[3] = "L1GenesisUpgrade";
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {stdError} from "forge-std/StdError.sol";
 import {ERC20} from "@openzeppelin/contracts-v4/token/ERC20/ERC20.sol";
 import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
@@ -859,6 +860,121 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
                 "chain without interop untouched"
             );
         }
+    }
+
+    /*//////////////////////////////////////////////////////////////
+            Assets of other chains on a writer source's vault
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice On a writer source, an asset of a third chain that a chain locked toward it arrives as a mint the
+    /// source never deposited: the cap refuses it until the owner sets the chain's backfill for that asset, and then
+    /// allows at most that much more than the source sent to the chain, counting both directions.
+    /// See {protocol-docs/interop-gating.md#per-chain-balance-cap}.
+    function test_assetOfAThirdChain_mintedUpToTheBackfill() public {
+        (bytes32 assetId, ChainBalanceBridgedToken token) = _registerBridgedToken(THIRD_CHAIN_ID);
+        _expectWithdrawalExceeds({
+            _chainId: OTHER_CHAIN_ID,
+            _assetId: assetId,
+            _token: address(token),
+            _amount: 50,
+            _totalWithdrawn: 50,
+            _limit: 0
+        });
+        assertEq(token.totalSupply(), 0, "nothing minted without the owner's backfill");
+
+        _setChainBalanceBackfill(OTHER_CHAIN_ID, assetId, 100);
+        _withdraw(OTHER_CHAIN_ID, assetId, address(token), 100);
+        assertEq(token.balanceOf(owner), 100);
+        _expectWithdrawalExceeds({
+            _chainId: OTHER_CHAIN_ID,
+            _assetId: assetId,
+            _token: address(token),
+            _amount: 1,
+            _totalWithdrawn: 101,
+            _limit: 100
+        });
+
+        // What goes back to the chain is counted as a deposit, and can come out again. The helper deposits from
+        // `owner` with fresh tokens, so the minted ones move out of the way first.
+        vm.prank(owner);
+        token.transfer(makeAddr("elsewhere"), 100);
+        _depositBridgedToken(assetId, token, OTHER_CHAIN_ID, 40);
+        assertEq(nativeTokenVault.chainTotalDeposited(OTHER_CHAIN_ID, assetId), 40);
+        _withdraw(OTHER_CHAIN_ID, assetId, address(token), 40);
+        assertEq(nativeTokenVault.chainTotalWithdrawn(OTHER_CHAIN_ID, assetId), 140, "the backfill plus the deposits");
+    }
+
+    /// @notice The backfill recommended for a writer link, `type(uint128).max`, keeps transfers working in both
+    /// directions however often they go back and forth, with the counters adding up.
+    /// See {protocol-docs/interop-gating.md#the-cap-on-a-writer-source}.
+    function test_writerLinkBackfill_uint128Max_keepsRoundTripsWorking() public {
+        (bytes32 assetId, ChainBalanceBridgedToken token) = _registerBridgedToken(THIRD_CHAIN_ID);
+        uint256 backfill = type(uint128).max;
+        _setChainBalanceBackfill(OTHER_CHAIN_ID, assetId, backfill);
+        uint256[3] memory amounts = [uint256(100), 1e30, 7];
+
+        uint256 total;
+        for (uint256 i = 0; i < amounts.length; ++i) {
+            _withdraw(OTHER_CHAIN_ID, assetId, address(token), amounts[i]);
+            // The helper deposits fresh tokens from `owner`, so the minted ones move out of the way first.
+            vm.prank(owner);
+            token.transfer(makeAddr("elsewhere"), amounts[i]);
+            _depositBridgedToken(assetId, token, OTHER_CHAIN_ID, amounts[i]);
+            total += amounts[i];
+
+            assertEq(nativeTokenVault.chainTotalWithdrawn(OTHER_CHAIN_ID, assetId), total);
+            assertEq(nativeTokenVault.chainTotalDeposited(OTHER_CHAIN_ID, assetId), total);
+        }
+        // Everything came back, so the whole backfill is still there to mint, and no more.
+        _withdraw(OTHER_CHAIN_ID, assetId, address(token), backfill);
+        _expectWithdrawalExceeds({
+            _chainId: OTHER_CHAIN_ID,
+            _assetId: assetId,
+            _token: address(token),
+            _amount: 1,
+            _totalWithdrawn: total + backfill + 1,
+            _limit: total + backfill
+        });
+    }
+
+    /// @notice Documents why a writer link's backfill must be bounded: with `type(uint256).max`, the cap's sum of the
+    /// backfill and the deposits overflows once anything went back to the chain, and the chain's transfers of the
+    /// asset revert for good, since the backfill can't be changed.
+    function test_writerLinkBackfill_uint256Max_bricksTheAssetAfterADeposit() public {
+        (bytes32 assetId, ChainBalanceBridgedToken token) = _registerBridgedToken(THIRD_CHAIN_ID);
+        _setChainBalanceBackfill(OTHER_CHAIN_ID, assetId, type(uint256).max);
+        _withdraw(OTHER_CHAIN_ID, assetId, address(token), 100);
+        vm.prank(owner);
+        token.transfer(makeAddr("elsewhere"), 100);
+        _depositBridgedToken(assetId, token, OTHER_CHAIN_ID, 1);
+
+        bytes memory mintData = _mintData(address(token), 1);
+        vm.prank(address(assetRouter));
+        vm.expectRevert(stdError.arithmeticError);
+        nativeTokenVault.bridgeMint(OTHER_CHAIN_ID, assetId, mintData);
+
+        // And the backfill can't be lowered to repair it.
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(ChainBalanceBackfillAlreadySet.selector, OTHER_CHAIN_ID, assetId));
+        nativeTokenVault.setChainBalanceBackfill(OTHER_CHAIN_ID, _assetIdArray(assetId), _amountArray(1));
+    }
+
+    /// @notice The backfill of one asset raises the cap of that asset only: the chain's releases of an asset native
+    /// to L1 stay bounded by its deposits.
+    function test_backfillOfAnAssetOfAThirdChain_leavesL1NativeAssetCapped() public {
+        (bytes32 assetId, ) = _registerBridgedToken(THIRD_CHAIN_ID);
+        _setChainBalanceBackfill(OTHER_CHAIN_ID, assetId, 1000);
+        _depositNativeTestToken(THIRD_CHAIN_ID, 100);
+        _depositNativeTestToken(OTHER_CHAIN_ID, 30);
+
+        _expectWithdrawalExceeds({
+            _chainId: OTHER_CHAIN_ID,
+            _assetId: tokenAssetId,
+            _token: address(testToken),
+            _amount: 31,
+            _totalWithdrawn: 31,
+            _limit: 30
+        });
     }
 
     /*//////////////////////////////////////////////////////////////

@@ -60,7 +60,8 @@ returns `bridgeMintData`; the destination-side handler's `bridgeMint` consumes t
 ### Deposit initiation (source side)
 
 - `bridgehubDeposit` (L1, called only by the Bridgehub via `requestL2TransactionTwoBridges`) or
-  `initiateIndirectCall` (L2, called only by the `InteropCenter`) decode the user data. Only encoding
+  `initiateIndirectCall` (L2, called only by the `InteropCenter`; L1, called only by the `L1InteropCenter`, see
+  [below](#one-way-bundles-and-the-deposit-accounting)) decode the user data. Only encoding
   version `0x01` (`NEW_ENCODING_VERSION`) is supported for asset transfers; depositing the destination
   chain's base token through this path is rejected (`AssetIdNotSupported`).
 - The router calls `bridgeBurn` on the handler and builds the destination calldata:
@@ -72,8 +73,9 @@ returns `bridgeMintData`; the destination-side handler's `bridgeMint` consumes t
   `L1Nullifier.bridgehubConfirmL2TransactionForwarded`; the nullifier records
   `depositHappened[chainId][l2TxHash] = txDataHash` (rejecting duplicates).
 - For L2 -> L2 the `InteropCallStarter` targets the L2 asset router (same address on every ZK chain); for an
-  L2 -> L1 withdrawal it targets the known `L1_ASSET_ROUTER` address instead — the `finalizeDeposit`
-  calldata is identical. The bridged amount travels inside that calldata, not as call value: the returned
+  L2 -> L1 withdrawal it targets the known `L1_ASSET_ROUTER` address instead, and for a chain the L2 has interop
+  counterparts for, the counterparts' asset router ({protocol-docs/interop.md#counterpart-addressing}) — the
+  `finalizeDeposit` calldata is identical. The bridged amount travels inside that calldata, not as call value: the returned
   starter merely echoes the requested `interopCallValue` (always zero for an indirect call) so the
   InteropCenter's `IndirectCallValueMismatch` check passes.
 - `bridgehubDepositBaseToken` lets the Bridgehub (L1) / `InteropCenter` (L2) acquire the destination
@@ -122,6 +124,35 @@ only. Triggering it requires any contract to exist at exactly the alias of the c
 ~2^160 grind unless one party deliberately deploys both); stealing the refund additionally requires
 controlling the doubly-aliased address on L2.
 
+### One-way bundles and the deposit accounting
+
+A one-way bundle from an L1 ({protocol-docs/interop.md#one-way-bundles-from-an-l1}) moves an asset with the
+accounting of a deposit, on both sides, without being a priority transaction.
+
+- **L1.** `L1AssetRouter.initiateIndirectCall(chainId, originalCaller, data)` is callable only by
+  `l1InteropCenter` and takes the second-bridge data of a deposit. It checks the asset handler as a deposit does
+  ({protocol-docs/interop-gating.md#asset-handler-restriction}), runs the same `bridgeBurn`, and returns the
+  `finalizeDeposit` call for the destination's asset router. The vault's `bridgeBurn` does its accounting
+  whichever way it is reached: `bridgedOut` for an L1-native asset and `chainTotalDeposited` (or the interop
+  pool). The router also checks that the chain settles on this L1, whatever its caller checked, and refuses a
+  zero receiver for a vault asset: the bridged token could not mint to it, and a bundle has no refund. The
+  destination's base token is refused as for a deposit, and ETH can't be sent, since there is no value.
+- **What is not recorded.** Nothing is written to `L1Nullifier.depositHappened`, and `claimFailedDeposit` does not
+  apply: a bundle does not fail, it waits until someone executes it. A transfer whose mint can never succeed
+  stays locked, as an L2 -> L1 withdrawal that can never be finalized does.
+- **L2.** The mint goes through `finalizeDeposit` and the vault like any other, so the asset tracker's
+  `handleFinalizeBridgingOnL2` counts it in `totalSuccessfulDepositsFromL1`, which it does only while the chain
+  settles on L1. A bundle of L1 is therefore executable only while the chain settles on L1 (`NotSettlingOnL1`):
+  executed on another settlement layer it would be in L1's `chainTotalDeposited` and missing from the L2's
+  counter for good. Between the send and the execution a bundle is "deposited on L1, not yet successful on L2",
+  the same class as an unprocessed priority deposit; a future settlement-layer migration that reads
+  `interopInfo` has to treat it so.
+- **Same token.** The first transfer of an asset deploys its bridged token from the mint data, at the address a
+  deposit through the Bridgehub would deploy it at.
+
+`setL1InteropCenter` sets the caller of `initiateIndirectCall`; the owner or the upgrade authority can replace it
+({protocol-docs/interop.md#replacing-the-counterparts}).
+
 ### Finalization (destination side)
 
 `finalizeDeposit(sourceChainId, assetId, transferData)` is the finalization entry point: there is no
@@ -138,9 +169,10 @@ Authorization:
   chain's interop handler (`L2InteropHandler` system contract on L2, configured `l1InteropHandler` on L1)
   while executing an interop bundle. `receiveMessage` re-invokes the payload via a self-call and enforces:
   - the ERC-7930 sender is the asset-router counterpart on the source chain
-    (`_isValidInteropSender`): on L1, any non-L1 chain with sender `L2_ASSET_ROUTER_ADDR`; on L2, any
-    non-L1 chain with sender equal to this router's own address (identical on all ZK chains; interop is
-    only initiated on L2s, never on L1);
+    (`_isValidInteropSender`): on L1, any non-L1 chain with sender `L2_ASSET_ROUTER_ADDR`; on L2, for a chain
+    the L2 has interop counterparts for ({protocol-docs/interop.md#counterpart-addressing}), exactly the
+    counterparts' asset router, and otherwise any non-L1 chain with sender equal to this router's own address
+    (identical on all ZK chains);
   - the payload selector is exactly `finalizeDeposit` and the payload is long enough;
   - the message sender's chain ID equals the payload's `_sourceChainId`. Under the honest-proof trust
     model these are always equal, but the check guarantees a payload can never finalize a deposit under a
@@ -148,7 +180,9 @@ Authorization:
   - Reverts of the inner call are bubbled up verbatim so callers can react to specific errors (e.g. the
     TBM flow retries withdrawals on `InsufficientChainBalance`).
 - On L2, `finalizeDeposit` is additionally callable by the aliased L1 asset router (L1 -> L2 deposits) and
-  rejects the chain's own base-token asset ID. On L1 it is `onlySelf`, i.e. reachable only through
+  rejects the chain's own base-token asset ID. An asset whose handler is not the native token vault is refused
+  from, and in `initiateIndirectCall` toward, a counterpart other than L1 (`AssetHandlerNotAllowed`): only the
+  vault applies the rules of that link ([L2 Asset Tracker](#l2-asset-tracker)). On L1 it is `onlySelf`, i.e. reachable only through
   `receiveMessage`'s self-call.
 - Replay protection is the interop handler's `bundleStatus` mapping: a bundle executes at most once.
 
@@ -160,13 +194,14 @@ tokens) and rejects fee-on-transfer tokens (`TokensWithFeesNotSupported`).
 - `originChainId` / `tokenAddress` / `assetId` mappings are always populated atomically. A token is
   **native** if `originChainId[assetId] == block.chainid`, otherwise **bridged**.
 - `bridgeBurn`: for a native token, escrows it in the vault (`safeTransferFrom`); for a bridged token,
-  burns it via `IBridgedStandardToken.bridgeBurn`. Zero amounts are rejected. It returns
+  burns it via `IBridgedStandardToken.bridgeBurn`, except toward a writer source that is not the asset's origin,
+  where the L2 vault escrows it too ([L2 Asset Tracker](#l2-asset-tracker)). Zero amounts are rejected. It returns
   `bridgeMintData = (originalCaller, remoteReceiver, originToken, amount, erc20Metadata)`. Bridging
   a natively-registered WETH is forbidden (`BurningNativeWETHNotSupported`); WETH can only be registered in
   the _L1_ NTV, so all WETH-related operations are restricted to L1 deposits to keep future logic upgrades easy.
-- `bridgeMint`: for a bridged token, mints it, deploying the token contract on first bridging; for a native
-  token, releases escrowed funds (`_withdrawFunds`; on L1 the ETH base token is sent with a raw call, ERC20s
-  with `safeTransfer`). Chain-balance bookkeeping is decreased **before** funds are handed out so that a
+- `bridgeMint`: for a bridged token, mints it, deploying the token contract on first bridging, except from a
+  writer source that is not the asset's origin, where the L2 vault releases what it escrowed; for a native token, releases escrowed funds
+  (`_withdrawFunds`; on L1 the ETH base token is sent with a raw call, ERC20s with `safeTransfer`). Chain-balance bookkeeping is decreased **before** funds are handed out so that a
   malicious token or ETH recipient cannot overwrite the transient values from `L1Nullifier`.
   The mint amount's correctness is guaranteed by the ZK proofs of the sending chain (plus 2FA on ZKsync OS
   chains). On L1, chains without interop are additionally capped at what was deposited into them, chains
@@ -256,8 +291,9 @@ for any asset that still has a legacy amount.
 
 `L2AssetTracker` is chain-local, write-mostly bookkeeping. Correctness of transfers is guaranteed by ZK
 proofs (plus 2FA on ZKsync OS chains), not by these balances — no bridging decision consults them, and the
-mappings may be removed later (do not rely on them). The former `AssetTrackerBase`, `L1AssetTracker` and
-`GWAssetTracker` (cross-chain token-balance migration) were removed; only L2 bookkeeping remains, and the
+mappings may be removed later (do not rely on them). The exception is the rules of writer links below, which
+transfers depend on. The former `AssetTrackerBase`, `L1AssetTracker` and `GWAssetTracker` (cross-chain
+token-balance migration) were removed; only L2 bookkeeping remains, and the
 contract keeps `Ownable2StepUpgradeable`/`PausableUpgradeable` (unused on L2) plus deprecated slots purely
 to preserve the deployed storage layout.
 
@@ -280,6 +316,32 @@ to preserve the deployed storage layout.
     re-credit `handleFinalizeBridgingOnL2` performs there is nothing to reverse: the destination was not L1,
     and the base token is never native to the chain (so it has no `chainBalance` at all). Both invariants
     are asserted, for every asset — the vault asks before disbursing a failed transfer.
+- **The rules of writer links.** The same hooks decide how an asset crosses the link with a writer source, a
+  chain whose roots come from an interop root writer (`L2InteropRootStorage.isWriterSource`,
+  {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}). Unlike the bookkeeping above, transfers
+  depend on them:
+  - outbound to a writer source: the asset must not be the chain's base token (`OneWayAssetOriginNotAllowed`);
+    the base-token burn of `BaseTokenHolder` reaches the same check. An asset whose origin is not that source
+    is added to `lockedForWriterSource[source][assetId]`, and `handleInitiateBridgingOnL2` returns `true`: the
+    vault escrows the token instead of burning it;
+  - inbound from a writer source: an asset whose origin is not that source is taken out of
+    `lockedForWriterSource[source][assetId]` (`InsufficientChainBalance` if less is locked), and
+    `handleFinalizeBridgingOnL2` returns `true`: the vault releases the token instead of minting it. A zero
+    amount is refused (`AmountMustBeGreaterThanZero`): it would release nothing, and only let a root deploy
+    the bridged token of any asset with the metadata it carries;
+  - outbound to L1: the asset's origin must not be a writer source (`OneWayAssetOriginNotAllowed`).
+
+  The origin is the one the vault authenticated from the asset id, so a root a writer forged mints only assets of
+  its own source, and releases only what is locked for that source. Transfers of a writer source's asset between
+  other chains are not restricted. A deposit from L1 and a withdrawal of an asset of L1 or of this chain make no
+  extra call. `assertRecoveryIsAccountingNeutral` also refuses a writer source as the destination
+  (`RecoveryToOneWayDestinationNotSupported`): a one-way transfer is never recovered.
+
+  The other counters treat a writer source as any chain other than L1. A token native to this chain leaves
+  `chainBalance` when it is locked, as toward any chain, and returns when it is released; `interopInfo` counts
+  only transfers with L1. Locking burns nothing and releasing mints nothing, so the supply of a third chain's
+  asset on this chain never exceeds what arrived from elsewhere.
+
 - `interopInfo` (`totalWithdrawalsToL1`, `totalSuccessfulDepositsFromL1`) is the L2-side accounting a
   settlement-layer migration would need to compute the amount to keep on L1. Nothing consumes it in this
   release, but `totalWithdrawalsToL1` must stay append-only for that use.

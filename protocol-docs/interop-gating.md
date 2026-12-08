@@ -79,9 +79,53 @@ instead, and these counters stop.
 
 - Assets native to the chain are not tracked. The chain mints them anyway, so a forged withdrawal of one only
   affects the holders of that chain's token.
+- On a writer source, the assets of third chains are capped through the backfill
+  ([below](#the-cap-on-a-writer-source)).
 - For L1-native assets, the global `bridgedOut` check ({protocol-docs/bridging.md#native-token-vault}) still applies
   first, to all chains.
 - Only the vault applies the cap. Hence the [asset handler restriction](#asset-handler-restriction).
+
+### The cap on a writer source
+
+A [writer source](interop.md#one-way-bundles-with-a-writer-source) runs this vault, and a chain C that has it as
+a writer source is registered in its Bridgehub. C sends the source two kinds of assets the source never sent it:
+
+- tokens native to C, which are not tracked, as for any chain: the source mints them with no bound, trusting C's
+  batch roots;
+- bridged tokens of a third chain, which C locked for the source. They are tracked, and the cap refuses them until
+  the source's owner sets C's [backfill](#backfill) for the asset. The backfill is then the most the source mints
+  of that asset for C beyond what it sent to C. What the source can still mint is
+  `chainBalanceBackfill + chainTotalDeposited - chainTotalWithdrawn` for C and the asset.
+
+This uses the backfill for something it was not made for, so a writer link has these operating requirements:
+
+- **Before the first transfer.** The source's owner sets C's backfill for an asset before C sends it. A transfer
+  beyond what the source can still mint reverts on the source with `ChainBalanceExceeded`. It is not lost: it
+  waits, and executes once the backfill is set or enough has gone back to C. But a one-way send is never
+  refunded on C, so whoever sends from C, a client or an operator, checks what the source can still mint first.
+- **Who sends toward the source.** Nothing on C refuses a send the source has no room for, and anyone who
+  transacts on C can call `InteropCenter.sendBundle` toward the source. So either only parties that check the
+  source first send from C, as on a chain where only the operator's own contracts transact and clients don't,
+  or the chain accepts that a user's mistaken send waits on the source until its owner sets the backfill,
+  possibly for good.
+- **A fresh vault.** The source deploys its vault fresh. A vault upgraded in place marks every chain registered
+  before the upgrade as pending its backfill, and caps none of them until the owner marks them backfilled.
+- **Set once.** The backfill can never be raised, lowered or removed (`ChainBalanceBackfillAlreadySet`).
+- **Bounded.** The cap adds `chainTotalDeposited` to the backfill, so a backfill of `type(uint256).max` makes
+  every transfer of the asset from C overflow and revert once anything has gone back to C, for good. Set at most
+  `type(uint128).max`: it is above the supply of any token, so it bounds nothing in practice, and the deposits
+  can't come near the `2^256 - 2^128` left before an overflow. A smaller value limits what the source trusts
+  C's batch roots with.
+- **No interop for C on the source.** With interop enabled for C, C's transfers would count against the
+  [interop pool](#interop-pool), and anyone could call `moveChainBalanceToInteropPool`, adding C's backfill to
+  what every chain with interop can withdraw.
+- **Keep the backfill.** The link depends on `setChainBalanceBackfill` and `chainBalanceBackfill` in
+  `L1NativeTokenVault`, so they stay while a writer link runs, even once no chain is pending its backfill.
+- **The source's own assets.** The owner sets no backfill for them: their releases stay bounded by what was
+  deposited into C.
+- **Two writer sources.** If C also has a writer source S1, an asset native to S1 reaches C through S1's writer.
+  A backfill another source sets for that asset trusts S1's writer too, not only C's batch roots: a forged root
+  of S1 mints the asset on C, and C can then lock it toward the other source.
 
 ## Interop pool
 
@@ -116,7 +160,8 @@ The counters start at zero when the cap is introduced, while chains already hold
 the cap marks every chain registered so far as pending its backfill (`chainBalanceBackfillPending`), from the vault's
 `initializeUpgrade`, which only the proxy admin can call (`upgradeToAndCall`), once; chains registered later are
 capped from creation. The vault owner (governance) supplies a pending chain's pre-upgrade balance as
-`chainBalanceBackfill[chainId][assetId]` and then closes the chain's window:
+`chainBalanceBackfill[chainId][assetId]` and then closes the chain's window. A writer source also uses the backfill
+for the chains it serves ([the cap on a writer source](#the-cap-on-a-writer-source)), so it outlives the upgrade:
 
 - `setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
   (`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several
@@ -219,9 +264,59 @@ while the chain's diamond reports an older protocol version than `CHAIN_FEATURES
 reports that version, the chain's L2 runs the upgrade transaction before any later service transaction. Calling
 `setChainFeatureEnabled` again sends the value again.
 
-No feature is gated yet: no contract reads an id. A feature brings its id, by convention the `keccak256` of its name,
-and the check that reads it with the upgrade that ships it, without changing `ChainRegistrationSender` or
-`L2Bridgehub`. Neither checks the id, so setting one that nothing reads has no effect.
+A feature brings its id, by convention the `keccak256` of its name, and the check that reads it with the upgrade that
+ships it, without changing `ChainRegistrationSender` or `L2Bridgehub`. Neither checks the id, so setting one that
+nothing reads has no effect. The gated features:
+
+| Feature id                                                         | Gates                                                                                                                                                                                                  |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `INTEROP_ROOT_WRITERS_FEATURE` (`keccak256("InteropRootWriters")`) | the chain's interop root writers ({protocol-docs/interop.md#interop-root-writers}), and its interop counterparts for a writer source ({protocol-docs/interop.md#one-way-bundles-with-a-writer-source}) |
+| `L1_TO_L2_INTEROP_FEATURE` (`keccak256("L1ToL2Interop")`)          | the chain's interop counterparts for its own L1 ([below](#one-way-bundles-from-an-l1))                                                                                                                 |
+
+## One-way bundles from an L1
+
+One-way bundles from an L1 to a chain ({protocol-docs/interop.md#one-way-bundles-from-an-l1}) are off for every
+chain until three switches are set, by two parties:
+
+| Switch                                        | Where                                     | Who                                                                  |
+| --------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
+| the chain feature `L1_TO_L2_INTEROP_FEATURE`  | `ChainRegistrationSender`, then the chain | the owner or the Bridgehub admin                                     |
+| the chain's interop counterparts for L1       | `ChainRegistrationSender`, then the chain | the chain's admin, once the feature is enabled                       |
+| `L1InteropCenter.destinationEnabled[chainId]` | L1                                        | the owner of the `L1InteropCenter`; the chain's admin can disable it |
+
+- The first two reach the chain as service transactions and need the chain to run v0.37.0
+  (`INTEROP_COUNTERPARTS_MIN_PROTOCOL_VERSION`, `InteropCounterpartsNotSupported`). Without counterparts the chain
+  executes no bundle (`InteropCounterpartsNotSet`), and it also re-reads the feature at execution
+  (`ChainFeatureNotEnabled`), so each party has a switch that stops the bundles already sent. The owner and the
+  Bridgehub admin can remove the counterparts too.
+- The third stops new sends on L1; the chain's admin can switch it off as well, but only the owner switches it on.
+  **Enable a destination only after its counterparts are set**: a bundle sent before waits on the chain until they
+  are, and a bundle has no refund. Sends also stop while the chain's deposits are paused for a migration.
+- The order is: the chain on v0.37.0, the feature, the counterparts, then the destination.
+
+Dormancy. After the upgrade, on a chain where nothing was set: `L2InteropHandler.executeBundle` reverts at the
+counterparts lookup; the `InteropCenter` has no new destination, since a non-atomic send to anything but L1 still
+reverts with `NonAtomicSendUnsupported`; `L2AssetRouter` keeps its sender rule and its destination; the asset
+tracker's rules of writer links read `isWriterSource`, false for every chain. The cost is two static calls on an
+atomic asset transfer, at the send and again at the receive: the asset router reads the counterparts and the asset
+tracker reads `isWriterSource`, at the receive only for an asset not native to the sending chain. A deposit from L1 and a withdrawal to L1 of an asset of L1 or of the chain itself
+make no extra call. On L1,
+`sendLocalMessage` and `L1AssetRouter.initiateIndirectCall` each accept one caller, and that caller sends to no
+chain.
+
+What a bundle from L1 bypasses, compared to a deposit through the Bridgehub. It mints the same token with the same
+accounting ({protocol-docs/bridging.md#one-way-bundles-and-the-deposit-accounting}), but it is not a priority
+transaction:
+
+- the chain's **transaction filterer** is not consulted. A chain that relies on one to control what is deposited
+  must not set the counterparts;
+- pausing the Bridgehub does not stop it; pausing the `L1InteropCenter` or the `L1AssetRouter` does;
+- the chain's node chooses when to import an L1 root and whether to include the execution: there is no forced
+  inclusion. The bundle stays executable by anyone.
+
+A writer source has the same switches on its own side of the link, with the roles of its own deployment; on the
+chain's side the feature is `INTEROP_ROOT_WRITERS_FEATURE` and the counterparts come second to the writer
+({protocol-docs/interop.md#counterpart-addressing}).
 
 ## Governance procedure
 

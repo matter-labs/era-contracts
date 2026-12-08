@@ -9,6 +9,7 @@ import {IBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/IBeacon.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
+import {IBridgedStandardToken} from "../interfaces/IBridgedStandardToken.sol";
 import {IL2NativeTokenVault} from "./IL2NativeTokenVault.sol";
 import {NativeTokenVaultBase} from "./NativeTokenVaultBase.sol";
 
@@ -27,7 +28,9 @@ import {
     AssetIdNotSupported,
     ChainIdMismatch,
     EmptyAddress,
-    InvalidCaller
+    InvalidCaller,
+    NonEmptyMsgValue,
+    TokensWithFeesNotSupported
 } from "../../common/L1ContractErrors.sol";
 
 import {IAssetRouterBase} from "../asset-router/IAssetRouterBase.sol";
@@ -276,13 +279,84 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
             : keccak256(abi.encode(_tokenOriginChainId, _l1Token));
     }
 
+    /// @dev The base vault escrows a token native to this chain and burns a bridged one. Toward a writer source the
+    /// asset tracker may answer that a bridged token is locked here instead.
+    /// See {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
+    function _getTokenAndBridgeToChain(
+        bool _isBridgedToken,
+        address _tokenAddress,
+        uint256 _depositAmount,
+        uint256 _chainId,
+        bytes32 _assetId,
+        address _originalCaller
+    ) internal override {
+        if (!_isBridgedToken || _assetId == BASE_TOKEN_ASSET_ID) {
+            super._getTokenAndBridgeToChain({
+                _isBridgedToken: _isBridgedToken,
+                _tokenAddress: _tokenAddress,
+                _depositAmount: _depositAmount,
+                _chainId: _chainId,
+                _assetId: _assetId,
+                _originalCaller: _originalCaller
+            });
+            return;
+        }
+        bool isLocked = L2_ASSET_TRACKER.handleInitiateBridgingOnL2(
+            _chainId,
+            _assetId,
+            _depositAmount,
+            originChainId[_assetId]
+        );
+        require(msg.value == 0, NonEmptyMsgValue());
+        if (isLocked) {
+            uint256 depositedAmount = _depositFunds(_originalCaller, IERC20(_tokenAddress), _depositAmount);
+            require(depositedAmount == _depositAmount, TokensWithFeesNotSupported());
+        } else {
+            IBridgedStandardToken(_tokenAddress).bridgeBurn(_originalCaller, _depositAmount);
+        }
+    }
+
+    /// @dev The base vault releases a token native to this chain and mints a bridged one. From a writer source the
+    /// asset tracker may answer that a bridged token is released from this vault instead.
+    /// See {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
+    function _bridgeMintToken(
+        uint256 _chainId,
+        bytes32 _assetId,
+        bytes calldata _data
+    ) internal override returns (address receiver, uint256 amount) {
+        address token = tokenAddress[_assetId];
+        // A token this vault never registered was never locked here, so the tracker never answers that it is
+        // released, and the base mints it.
+        if (token == address(0) || originChainId[_assetId] == block.chainid) {
+            return super._bridgeMintToken(_chainId, _assetId, _data);
+        }
+        // slither-disable-next-line unused-return
+        (, receiver, , amount, ) = DataEncoding.decodeBridgeMintData(_data);
+        bool isReleased = L2_ASSET_TRACKER.handleFinalizeBridgingOnL2({
+            _fromChainId: _chainId,
+            _assetId: _assetId,
+            _amount: amount,
+            _tokenOriginChainId: originChainId[_assetId],
+            _tokenAddress: token
+        });
+        if (isReleased) {
+            _withdrawFunds(_assetId, receiver, token, amount);
+        } else {
+            IBridgedStandardToken(token).bridgeMint(receiver, amount);
+        }
+    }
+
     function _handleBridgeToChain(uint256 _chainid, bytes32 _assetId, uint256 _amount) internal virtual override {
         // GW->L2 txs are not allowed and GW-bound transactions go through L1, so no GW-specific
         // handling is needed here (same for `_handleBridgeFromChain` below).
+        // A token native to this chain is escrowed whether it is locked for a writer source or not.
+        // slither-disable-next-line unused-return
         L2_ASSET_TRACKER.handleInitiateBridgingOnL2(_chainid, _assetId, _amount, originChainId[_assetId]);
     }
 
     function _handleBridgeFromChain(uint256 _chainId, bytes32 _assetId, uint256 _amount) internal virtual override {
+        // A token native to this chain is released whether it was locked for a writer source or not.
+        // slither-disable-next-line unused-return
         L2_ASSET_TRACKER.handleFinalizeBridgingOnL2({
             _fromChainId: _chainId,
             _assetId: _assetId,

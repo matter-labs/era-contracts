@@ -30,6 +30,11 @@ interface IL2AssetTracker {
     /// bridging decision consults. May be removed in the future — don't rely on it.
     function chainBalance(uint256 _chainId, bytes32 _assetId) external view returns (uint256);
 
+    /// @notice The amount of `_assetId` the native token vault holds for the writer source `_chainId`: locked when it
+    /// went to the source, released when it comes back. Transfers depend on it, unlike `chainBalance`.
+    /// See {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
+    function lockedForWriterSource(uint256 _chainId, bytes32 _assetId) external view returns (uint256);
+
     /// @notice Whether the token's `chainBalance` and pre-v31 supply snapshot are initialized.
     function isAssetRegistered(bytes32 _assetId) external view returns (bool);
 
@@ -49,12 +54,13 @@ interface IL2AssetTracker {
     /// @param _assetId The bridged asset id.
     /// @param _amount The transferred amount.
     /// @param _tokenOriginChainId Origin chain id of the bridged token.
+    /// @return isLocked Whether the vault must lock a token not native to this chain instead of burning it.
     function handleInitiateBridgingOnL2(
         uint256 _toChainId,
         bytes32 _assetId,
         uint256 _amount,
         uint256 _tokenOriginChainId
-    ) external;
+    ) external returns (bool isLocked);
 
     /// @notice Base-token counterpart of `handleInitiateBridgingOnL2`.
     /// @param _maybeToBlockChainId The destination chain id of the transfer.
@@ -85,13 +91,14 @@ interface IL2AssetTracker {
     /// @param _amount The amount of tokens being bridged in.
     /// @param _tokenOriginChainId The chain ID where the token was originally created.
     /// @param _tokenAddress The contract address of the token on this chain.
+    /// @return isReleased Whether the vault must release a token not native to this chain instead of minting it.
     function handleFinalizeBridgingOnL2(
         uint256 _fromChainId,
         bytes32 _assetId,
         uint256 _amount,
         uint256 _tokenOriginChainId,
         address _tokenAddress
-    ) external;
+    ) external returns (bool isReleased);
 
     /// @notice Eagerly registers a pre-v31 (legacy) token, storing its total-supply snapshot before its
     /// first post-v31 bridge operation. Permissionless; no-op if already registered.

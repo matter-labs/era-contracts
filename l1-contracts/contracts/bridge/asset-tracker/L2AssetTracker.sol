@@ -10,11 +10,13 @@ import {
     L2_BASE_TOKEN_HOLDER_ADDR,
     L2_BASE_TOKEN_SYSTEM_CONTRACT,
     L2_COMPLEX_UPGRADER_ADDR,
+    L2_INTEROP_ROOT_STORAGE,
     L2_NATIVE_TOKEN_VAULT,
     L2_NATIVE_TOKEN_VAULT_ADDR,
     L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT
 } from "../../common/l2-helpers/L2ContractInterfaces.sol";
 import {
+    AmountMustBeGreaterThanZero,
     AssetIdNotRegistered,
     BaseTokenNativeToThisChain,
     ChainBalanceMustBeZeroBeforeMigration,
@@ -26,9 +28,11 @@ import {
 import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 import {IL2AssetTracker, SavedTotalSupply} from "./IL2AssetTracker.sol";
 import {MAX_TOKEN_BALANCE} from "../../common/Config.sol";
+import {OneWayAssetOriginNotAllowed, RecoveryToOneWayDestinationNotSupported} from "../../interop/InteropErrors.sol";
 
 /// @notice Chain-local, write-mostly token bookkeeping; correctness of transfers is guaranteed by ZK
-/// proofs, not by these balances. See {protocol-docs/bridging.md#l2-asset-tracker}.
+/// proofs, not by these balances, except for the rules of writer links.
+/// See {protocol-docs/bridging.md#l2-asset-tracker}.
 /// @dev Inherits Ownable2StepUpgradeable and PausableUpgradeable (unused on L2) purely to preserve the
 /// storage layout of the already-deployed L2AssetTracker: they occupy slots 0-200 via the former shared
 /// AssetTrackerBase, so the tracker state below must stay at slots 201+.
@@ -63,6 +67,9 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
     /// enforced it on L1), so this release has no backfill entry point left.
     // slither-disable-next-line unused-state
     bool private __DEPRECATED_needBaseTokenTotalSupplyBackfill;
+
+    /// @inheritdoc IL2AssetTracker
+    mapping(uint256 chainId => mapping(bytes32 assetId => uint256 amount)) public override lockedForWriterSource;
 
     modifier onlyUpgrader() {
         if (msg.sender != L2_COMPLEX_UPGRADER_ADDR) {
@@ -139,8 +146,8 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
         bytes32 _assetId,
         uint256 _amount,
         uint256 _tokenOriginChainId
-    ) external onlyL2NativeTokenVault {
-        _handleInitiateBridgingOnL2Inner(_toChainId, _assetId, _amount, _tokenOriginChainId);
+    ) external onlyL2NativeTokenVault returns (bool isLocked) {
+        isLocked = _handleInitiateBridgingOnL2Inner(_toChainId, _assetId, _amount, _tokenOriginChainId);
     }
 
     function _handleInitiateBridgingOnL2Inner(
@@ -148,9 +155,28 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
         bytes32 _assetId,
         uint256 _amount,
         uint256 _tokenOriginChainId
-    ) internal {
+    ) internal returns (bool isLocked) {
         address tokenAddress = _tryGetTokenAddress(_assetId);
         _registerLegacyTokenIfNeeded(_assetId, tokenAddress);
+
+        // The rules of writer links, see {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
+        if (_toChainId == L1_CHAIN_ID) {
+            if (_tokenOriginChainId != L1_CHAIN_ID && _tokenOriginChainId != block.chainid) {
+                require(
+                    !L2_INTEROP_ROOT_STORAGE.isWriterSource(_tokenOriginChainId),
+                    OneWayAssetOriginNotAllowed(_toChainId, _assetId, _tokenOriginChainId)
+                );
+            }
+        } else if (L2_INTEROP_ROOT_STORAGE.isWriterSource(_toChainId)) {
+            require(
+                _assetId != BASE_TOKEN_ASSET_ID,
+                OneWayAssetOriginNotAllowed(_toChainId, _assetId, _tokenOriginChainId)
+            );
+            if (_tokenOriginChainId != _toChainId) {
+                lockedForWriterSource[_toChainId][_assetId] += _amount;
+                isLocked = true;
+            }
+        }
 
         if (_tokenOriginChainId == block.chainid) {
             // chainBalance is only tracked for native tokens.
@@ -177,6 +203,10 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
         // L2->L1 withdrawals are never revertable: `totalWithdrawalsToL1` must stay append-only.
         // See {protocol-docs/bridging.md#l2-asset-tracker}.
         require(_toChainId != L1_CHAIN_ID, RecoverToL1NotSupported());
+        require(
+            !L2_INTEROP_ROOT_STORAGE.isWriterSource(_toChainId),
+            RecoveryToOneWayDestinationNotSupported(_toChainId)
+        );
         // The base token never originates from this chain, so there is no chainBalance to re-credit;
         // for every other asset the re-credit happens through `handleFinalizeBridgingOnL2`.
         if (_assetId == BASE_TOKEN_ASSET_ID) {
@@ -196,7 +226,20 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
         uint256 _amount,
         uint256 _tokenOriginChainId,
         address _tokenAddress
-    ) external onlyL2NativeTokenVault {
+    ) external onlyL2NativeTokenVault returns (bool isReleased) {
+        // The rules of writer links, see {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
+        if (
+            _fromChainId != L1_CHAIN_ID &&
+            _tokenOriginChainId != _fromChainId &&
+            L2_INTEROP_ROOT_STORAGE.isWriterSource(_fromChainId)
+        ) {
+            // A zero amount would let a root of the source deploy the bridged token of any asset.
+            require(_amount != 0, AmountMustBeGreaterThanZero());
+            uint256 locked = lockedForWriterSource[_fromChainId][_assetId];
+            require(locked >= _amount, InsufficientChainBalance(_fromChainId, _assetId, _amount));
+            lockedForWriterSource[_fromChainId][_assetId] = locked - _amount;
+            isReleased = true;
+        }
         _handleFinalizeBridgingOnL2Inner({
             _fromChainId: _fromChainId,
             _assetId: _assetId,

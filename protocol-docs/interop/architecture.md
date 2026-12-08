@@ -24,9 +24,10 @@ refunds of bundles sent before the upgrade.
 | `L2AssetRouter`           | L2    | Produces indirect asset-transfer calls and implements timeout recovery.        |
 | `AtomicFlowManager`       | L2    | Commits, accepts, finalizes, and authorizes recovery for atomic L2 -> L2 legs. |
 | `L2InteropCommitmentTree` | L2    | Stores the append-only indexed tree of flow-bound participation values.        |
-| `L2InteropRootStorage`    | L2    | Stores bootloader-imported settlement roots and timestamps.                    |
+| `L2InteropRootStorage`    | L2    | Stores imported settlement roots and timestamps, and writer-added roots.                    |
 | `L2InteropHandler`        | L2    | Accepts, verifies, and executes or unbundles atomic L2 -> L2 bundles.          |
 | `L1InteropHandler`        | L1    | Proves and finalizes restricted L2 -> L1 withdrawal bundles.                   |
+| `L1InteropCenter`         | L1    | Sends one-way bundles from L1 as local messages of the message root.           |
 | `MessageRoot`             | L1    | Aggregates per-chain batch roots and authenticates imported dependencies.      |
 | `BaseTokenHolder` / NTV   | L2    | Account for destination call value and cross-base-token movement.              |
 
@@ -114,10 +115,12 @@ root commits to its L2-to-L1 logs and its atomic IMT begin/end roots. Updating a
 shared aggregate root and records a timestamped `historicalRoot`.
 
 The destination server obtains the necessary Merkle paths and supplies dependency roots to its
-bootloader. The bootloader is the only writer to `L2InteropRootStorage`. Imported roots do not become
-trusted merely because the destination operator supplied them: when that destination batch executes,
-`ExecutorFacet` compares every imported root and timestamp against settlement-layer history and checks
-the committed rolling hash.
+bootloader. The bootloader is the only writer of settlement-layer roots to `L2InteropRootStorage`.
+Imported roots do not become trusted merely because the destination operator supplied them: when that
+destination batch executes, `ExecutorFacet` compares every imported root and timestamp against
+settlement-layer history and checks the committed rolling hash. The roots of chains outside the
+ecosystem come from [interop root writers](../interop.md#interop-root-writers) instead, skip this
+check, and are only as trustworthy as the writer.
 
 Proof service availability is a liveness concern, not a safety exception. Any party with the settled
 data may reconstruct proofs. Atomic IMT leaves are additionally recorded as mandatory L2-to-L1 logs so
@@ -241,7 +244,8 @@ soundness, liveness, and recovery limitations are documented in {protocol-docs/a
 Interop built-ins are force-deployed and initialized through the ZKsync OS genesis/upgrade process.
 They use fixed L2 addresses and do not use constructors or immutables. `L1InteropHandler` is the
 exception: it is an L1 proxy whose implementation has immutable references to `MessageRoot` and the
-canonical L1 asset router.
+canonical L1 asset router. So is `L1InteropCenter`, with immutable references to the Bridgehub and
+to the attribute parser deployed next to it on L1.
 
 The protocol requires ZKsync OS bootloader support for timestamped dependency-root import and batch
 commitments to atomic IMT roots. Atomic flows are L1-settlement-only, and every participating chain

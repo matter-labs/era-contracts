@@ -72,7 +72,8 @@ interface IL1NativeTokenVault is INativeTokenVaultBase, IL1AssetDeploymentTracke
     function chainBalanceBackfillPending(uint256 _chainId) external view returns (bool);
 
     /// @notice Sets the backfill of `_chainId` for each asset, once per chain and asset, and adds it to the interop
-    /// pool for an asset already moved there. Not for `INTEROP_POOL_CHAIN_ID`. See {protocol-docs/interop-gating.md#backfill}.
+    /// pool for an asset already moved there. Not for `INTEROP_POOL_CHAIN_ID`. See {protocol-docs/interop-gating.md#backfill};
+    /// a writer source depends on it too, see {protocol-docs/interop-gating.md#the-cap-on-a-writer-source}.
     /// @param _chainId The chain to set the backfill for.
     /// @param _assetIds The assets to set the backfill for.
     /// @param _amounts The backfill amounts, one per entry of `_assetIds`.
