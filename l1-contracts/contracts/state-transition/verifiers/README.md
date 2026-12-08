@@ -118,8 +118,8 @@ zero.
 
 ## The Airbender v3 side
 
-The same deploy deploys the setup data contract from `GkrWhirVerifier.setup.json`,
-then `ZKsyncOSAirbenderV3Verifier`, which deploys the vendored `GkrWhirVerifier`
+The same deploy deploys the setup data contract from the imported `setup.json`,
+then `ZKsyncOSAirbenderV3Verifier`, which deploys the imported `GkrWhirVerifier`
 over the setup data contract with itself as the verifier's registry, then a
 second ZKsync OS verifier of the same lane with that adapter as its PLONK
 sub-verifier, and wires the last one as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
@@ -135,40 +135,37 @@ the envelope its ZKsync OS verifier expects, with the adapter's
 `GkrWhirVerifier` call recorded in the adapter beforehand, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 
-Two files here are copied byte for byte from zksync-airbender#612
-(`84e1ec28d`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
+`GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
+publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`
+holds two of those files, copied byte for byte from zksync-airbender#612
+(`8082d4d2e`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
 
-- `GkrWhirVerifier.sol` (from `src/`; sha256
-  `fe4aac252b04f86dfbe944244f35ec3b177fad55e82a43b51f186046882dbe67`);
-- `GkrWhirVerifier.setup.json` (upstream's `setup.json`; sha256
-  `bd9b510d4031070880ebbb15f4ba019ceea716f695b3ea7a8e0a25fb35ecc975`): the
-  setup data contract's init code, its runtime hash and the wrap program's
-  final PC, which the adapter passes to `GkrWhirVerifier`'s constructor next to
-  itself, as the registry, and the setup data contract.
+- `verifier.json`: the verifier's creation code (no constructor arguments),
+  its runtime with the immutables zeroed, the compiler settings (solc 0.8.38,
+  Osaka, via-IR, one optimizer run, no metadata) and the sha256 of its source
+  and of `setup.json`;
+- `setup.json`: the setup data contract's init code, its runtime hash and the
+  wrap program's final PC, which the adapter passes to `GkrWhirVerifier`'s
+  constructor next to itself, as the registry, and the setup data contract.
 
-zksync-airbender is Matter Labs' own and licenses the generated verifier
-MIT OR Apache-2.0, so the root `LICENSE-MIT` covers it and no separate notice
-ships with it. Keep both files byte-identical to upstream; lint and
-formatting skip them. Only the Ethproofs soundness mode is integrated.
-
-The default Foundry profile builds `GkrWhirVerifier.sol` through the
-`airbender-v3-verifier` compiler profile of `foundry.toml`, which applies to
-that file only: via-IR, one optimizer run and no metadata hash, as upstream
-builds it, but with this repository's solc 0.8.28 and EVM version instead of
-upstream's 0.8.38 and Osaka, since one pinned solc compiles every file. The
-generated code does not compile without via-IR. The runtime is upstream's
-20,235 bytes byte for byte, followed by a 13-byte metadata trailer (INVALID and
-the CBOR solc version, which a per-file setting cannot drop): 20,248 bytes.
+`DeployCTM` reads both. `scripts/check-airbender-v3-verifier.sh` (run by CI)
+checks that they are upstream's at the commit it records and that upstream's
+source there compiles to that creation code and runtime with the recorded
+settings, see
+[docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
+Lint and formatting skip them. Only the Ethproofs soundness mode is integrated.
 
 To update them:
 
-1. Copy both files unmodified from the zksync-airbender commit and record the
-   commit and sha256s above.
-2. `forge build`, then run
+1. Copy both files unmodified from the zksync-airbender commit, set
+   `UPSTREAM_COMMIT` in `scripts/check-airbender-v3-verifier.sh` and run it.
+2. Run
    `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`:
    its failures report the new creation code's keccak256, the runtime's
    keccak256 with the immutables zeroed and its length, and the setup init
-   code and runtime hashes and final PC, for the test's pins.
+   code and runtime hashes and final PC, for the test's pins; update the
+   immutable offsets from `verifier.json`'s `immutable_references` and
+   `AirbenderV3Pins` in protocol-ops.
 3. Replace the real-proof fixture under
    `test/foundry/l1/integration/fixtures/airbender-v3/` with the commit's
    `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its

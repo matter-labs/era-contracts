@@ -3,16 +3,14 @@
 The multi-proof verifier requires an Airbender v3 (GKR + WHIR) proof next to the Airbender proof,
 whatever the chain's ZiSK switch ({docs/multi-proof-verification.md}). The proof L1 receives is the
 "L1 wrap" of the last recursion layer, checked by `GkrWhirVerifier`, a contract that zksync-airbender
-generates (`verifier_evm`) and this repository vendors unmodified, together with the setup data
-contract it reads.
+generates and builds (`verifier_evm`). This repository does not compile it: it imports upstream's
+build as a bytecode artifact, together with the setup data contract it reads (see
+[Provenance](#provenance)).
 
 ## Contracts
 
-- `GkrWhirVerifier` (`l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.sol`, from
-  zksync-airbender#612 at `84e1ec28d`) is built by the default Foundry profile through a compiler
-  profile restricted to that file: via-IR, one optimizer run and no metadata hash, as upstream
-  builds it, on the repository's solc 0.8.28 and Prague target instead of upstream's 0.8.38 and
-  Osaka. Its runtime is upstream's byte for byte, plus a 13-byte metadata trailer. It takes the raw proof as calldata, without an ABI selector, and returns
+- `GkrWhirVerifier` is upstream's build (solc 0.8.38, Osaka, via-IR, one optimizer run, no
+  metadata), deployed from the creation code in `verifier.json`. It takes the raw proof as calldata, without an ABI selector, and returns
   `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
   It does not check which program the recursion proved. Its constructor keeps four values as
   immutables: the registry, the setup data contract, that contract's runtime hash and the wrap
@@ -21,8 +19,8 @@ contract it reads.
   registry with `markVerified(publicInput, auxInput)` before returning it.
 - The setup data contract holds the wrap program's setup (a STOP byte, the setup frontier, the setup
   cap image and the GKR term table), which `GkrWhirVerifier` reads with EXTCODECOPY. It is not
-  Solidity: its init code is `contract.initcode` of upstream's `setup.json`, vendored next to the
-  verifier as `GkrWhirVerifier.setup.json`, which also records its runtime hash and the final PC.
+  Solidity: its init code is `contract.initcode` of upstream's `setup.json`, which also records its
+  runtime hash and the final PC.
 - `ZKsyncOSAirbenderV3Verifier` (the adapter) is `GkrWhirVerifier`'s registry. Its constructor takes
   the verifier's creation code, the setup data contract, the setup runtime hash and the final PC,
   and deploys `GkrWhirVerifier` itself with CREATE2 (zero salt) with the adapter as the registry, so
@@ -36,13 +34,13 @@ contract it reads.
   four accepted values (never zero), and it holds a record of `(publicInput, chainHash)`. It does
   not call `GkrWhirVerifier`.
 
-`DeployCTM` deploys the setup data contract, the adapter (with the creation code of the vendored
-artifact and the values from `GkrWhirVerifier.setup.json`), which deploys `GkrWhirVerifier`, and the adapter's
-`ZKsyncOSVerifier`, each through the deterministic CREATE2 factory under the run's salt. It records
+`DeployCTM` deploys the setup data contract, the adapter (with the creation code from
+`verifier.json` and the values from `setup.json`), which deploys `GkrWhirVerifier`, and the
+adapter's `ZKsyncOSVerifier`, each through the deterministic CREATE2 factory under the run's salt. It records
 `GKR_WHIR_VERIFIER` as `gkr_whir_verifier_addr`.
 
 Each runtime fits EIP-170's 24,576 bytes, so all of them deploy on Osaka: `GkrWhirVerifier` is
-20,248 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
+20,235 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
 verifier's creation code and stays within EIP-3860's 49,152 bytes (`ZKsyncOSAirbenderV3VerifierTest`
 checks all three).
 
@@ -82,17 +80,42 @@ commits to the `GkrWhirVerifier` code hash, which covers its immutables (the ada
 the setup data contract, the setup runtime hash and the final PC), and to the four values.
 `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
 
+## Provenance
+
+`l1-contracts/deploy-scripts/ctm/airbender-v3/` holds two files zksync-airbender publishes next to
+the generated verifier (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied
+byte for byte from zksync-airbender#612 (`8082d4d2e`):
+
+- `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
+  with the immutables zeroed and their offsets, the compiler settings, the constructor inputs and
+  the sha256 of the source and of `setup.json`;
+- `setup.json`: the setup data contract's init code, its runtime hash and the wrap program's final
+  PC.
+
+`l1-contracts/scripts/check-airbender-v3-verifier.sh`, which CI runs
+(`check-airbender-v3-verifier`), checks both files against upstream's at the recorded commit,
+checks upstream's `GkrWhirVerifier.sol` there against the recorded source hash, and compiles it
+with the recorded settings (Foundry fetches the recorded solc): the result must be the imported
+creation code and runtime byte for byte. Set `AIRBENDER_DIR` to a local zksync-airbender clone to
+read upstream from it instead of GitHub. To verify a deployed `GkrWhirVerifier` on a block explorer,
+submit upstream's `GkrWhirVerifier.sol` at that commit with the settings `verifier.json` records
+(solc 0.8.38, Osaka, via-IR, one optimizer run, `appendCBOR: false`, `bytecodeHash: none`) and
+the constructor arguments the adapter passed.
+
+To update the verifier, copy both files from the new zksync-airbender commit, set
+`UPSTREAM_COMMIT` in the script, run it, and re-pin `ZKsyncOSAirbenderV3VerifierTest` and
+`protocol-ops` (see below).
+
 ## Review
 
-`GkrWhirVerifier` is built into `l1-contracts/out` with the other L1 contracts; the setup data
-contract is not Solidity, so it is outside `l1-contracts/out` and `AllContractsHashes.json`.
-`ZKsyncOSAirbenderV3VerifierTest` pins the keccak256 of the verifier's
-creation code and of its runtime with the immutables zeroed, the runtime's length, the setup data
-contract's init code and runtime hashes and the final PC, so a change to a vendored source or to the
-verifier's compiler settings (`foundry.toml`'s `airbender-v3-verifier` compiler profile) fails the
-suite until it is re-pinned. The runtime pin is upstream's: the test strips the metadata trailer
-before hashing. The test also verifies upstream's real proof fixture with this build. It also checks that the
-immutables hold the constructor arguments in declaration order.
+`GkrWhirVerifier` and the setup data contract are not built from this repository's sources, so
+they are outside `l1-contracts/out` and `AllContractsHashes.json`. `ZKsyncOSAirbenderV3VerifierTest`
+pins the keccak256 of the verifier's creation code and of its runtime with the immutables zeroed
+(upstream's `creation_code_keccak256` and `runtime_code_immutables_zeroed_keccak256`), the
+runtime's length and the immutables' offsets, the setup data contract's init code and runtime
+hashes and the final PC, so a change to an imported artifact fails the suite until it is
+re-pinned. It verifies upstream's real proof fixture with the deployed verifier, and checks that
+the immutables hold the constructor arguments in declaration order.
 
 `protocol-ops`' upgrade verification decodes the adapter's recorded constructor arguments: the
 creation code must hash to the pinned one, the setup data contract must be the recorded one, the setup
