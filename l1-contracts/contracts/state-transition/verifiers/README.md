@@ -120,7 +120,7 @@ zero.
 
 The same deploy deploys `ZKsyncOSAirbenderV3Registry`, the setup data contract
 from the vendored `setup.json`, the vendored `GkrWhirVerifier` over both, then
-`ZKsyncOSAirbenderV3Verifier` over it, then a second ZKsync OS verifier of the
+`ZKsyncOSAirbenderV3Verifier` over the verifier and the registry, then a second ZKsync OS verifier of the
 same lane with that adapter as its PLONK sub-verifier, and wires the last one
 as `MultiProofVerifier.AIRBENDER_V3_VERIFIER`
 ([docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md)).
