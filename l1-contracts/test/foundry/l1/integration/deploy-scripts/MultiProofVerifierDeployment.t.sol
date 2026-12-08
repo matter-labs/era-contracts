@@ -96,27 +96,15 @@ contract MultiProofVerifierDeploymentTest is Test {
             addresses.multiProof.gkrWhirVerifier,
             "adapter wraps the vendored verifier"
         );
-        assertEq(
-            address(ZKsyncOSAirbenderV3Verifier(addresses.multiProof.airbenderV3Adapter).REGISTRY()),
-            addresses.multiProof.gkrWhirVerifierRegistry,
-            "adapter reads the verifier's registry"
-        );
     }
 
-    /// @dev `GkrWhirVerifier` is built over the registry and the setup data contract of the vendored
-    ///      `setup.json`; its constructor rejects a setup data contract whose code hash is not the manifest's.
-    function testFuzz_airbenderV3_registryAndSetupData(bool _testnet) public {
+    /// @dev The adapter deploys `GkrWhirVerifier` over itself, as the registry, and the setup data contract of the
+    ///      vendored `setup.json`; the verifier's constructor rejects a setup data contract whose code hash is not the
+    ///      manifest's.
+    function testFuzz_airbenderV3_verifierAndSetupData(bool _testnet) public {
         deployer.deployMultiProofLane(owner, _testnet);
         CTMDeployedAddresses memory addresses = deployer.getAddresses();
 
-        string memory registryArtifact = vm.readFile(
-            string.concat(vm.projectRoot(), "/out/ZKsyncOSAirbenderV3Registry.sol/ZKsyncOSAirbenderV3Registry.json")
-        );
-        assertEq(
-            addresses.multiProof.gkrWhirVerifierRegistry.code,
-            vm.parseJsonBytes(registryArtifact, ".deployedBytecode.object"),
-            "registry"
-        );
         string memory manifest = vm.readFile(
             string.concat(vm.projectRoot(), "/contracts-vendored/airbender-v3/setup.json")
         );
@@ -125,7 +113,22 @@ contract MultiProofVerifierDeploymentTest is Test {
             vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
             "setup data contract of the vendored manifest"
         );
-        assertGt(addresses.multiProof.gkrWhirVerifier.code.length, 0, "verifier deployed over both");
+        address adapter = addresses.multiProof.airbenderV3Adapter;
+        bytes memory initCode = bytes.concat(
+            vm.getCode("out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json"),
+            abi.encode(
+                adapter,
+                addresses.multiProof.gkrWhirVerifierSetupData,
+                vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
+                uint32(vm.parseJsonUint(manifest, ".final_pc"))
+            )
+        );
+        assertEq(
+            addresses.multiProof.gkrWhirVerifier,
+            vm.computeCreate2Address(bytes32(0), keccak256(initCode), adapter),
+            "verifier deployed by the adapter, with the adapter as its registry"
+        );
+        assertGt(addresses.multiProof.gkrWhirVerifier.code.length, 0, "verifier deployed");
     }
 
     /// @dev The testnet lane puts `MultiProofTestnetVerifier` in the CTM, over
@@ -231,10 +234,6 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_verifier_addr"),
             addresses.multiProof.airbenderVerifier
-        );
-        assertEq(
-            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_registry_addr"),
-            addresses.multiProof.gkrWhirVerifierRegistry
         );
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_setup_data_addr"),

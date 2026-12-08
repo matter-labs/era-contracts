@@ -3,15 +3,15 @@
 pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
-import {AddressHasNoCode, InvalidProofFormat, ZeroAddress} from "../../common/L1ContractErrors.sol";
+import {DeployFailed, InvalidProofFormat, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
-import {ZKsyncOSAirbenderV3Registry} from "./ZKsyncOSAirbenderV3Registry.sol";
 
 /// @title ZKsync OS Airbender v3 verifier
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Accepts an Airbender v3 statement of a ZKsync OS batch range that the vendored `GkrWhirVerifier` recorded in
-/// its registry, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier` holds it as `PLONK_VERIFIER`.
+/// @notice Deploys the vendored `GkrWhirVerifier` with itself as its registry, records the statements it verifies, and
+/// accepts a recorded statement of a ZKsync OS batch range, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier`
+/// holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
     /// TODO: set the four chain hashes from the ZKsync OS program this release proves
@@ -24,30 +24,60 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     /// @notice Accepted recursion chain hash of a multi-batch proof.
     bytes32 public constant AGGREGATED_CHAIN_HASH = bytes32(0);
 
-    /// @notice The vendored GKR/WHIR L1 wrap verifier, the only reporter whose records count.
-    address public immutable GKR_WHIR_VERIFIER;
-    /// @notice The registry `GKR_WHIR_VERIFIER` records the statements it accepts in.
-    ZKsyncOSAirbenderV3Registry public immutable REGISTRY;
+    /// @notice Emitted when `GKR_WHIR_VERIFIER` records the statement `(publicInput, auxInput)`.
+    event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
 
-    /// @param _gkrWhirVerifier The deployed `GkrWhirVerifier`.
-    /// @param _registry The `ZKsyncOSAirbenderV3Registry` that `_gkrWhirVerifier` was constructed with.
-    constructor(address _gkrWhirVerifier, address _registry) {
-        if (_gkrWhirVerifier == address(0) || _registry == address(0)) {
-            revert ZeroAddress();
+    /// @notice The vendored GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
+    address public immutable GKR_WHIR_VERIFIER;
+
+    /// @dev Whether `GKR_WHIR_VERIFIER` verified a statement, by `keccak256(abi.encode(publicInput, auxInput))`.
+    mapping(bytes32 statementKey => bool verified) internal verifiedStatements;
+
+    /// @notice Deploys `GKR_WHIR_VERIFIER` with CREATE2 and a zero salt, with this contract as its registry.
+    /// @param _gkrWhirVerifierCreationCode `GkrWhirVerifier`'s creation code, without constructor arguments.
+    /// @param _setupData The setup data contract `GkrWhirVerifier` reads its setup from.
+    /// @param _setupRuntimeHash The setup data contract's runtime hash.
+    /// @param _finalPc The wrap program's final PC.
+    constructor(
+        bytes memory _gkrWhirVerifierCreationCode,
+        address _setupData,
+        bytes32 _setupRuntimeHash,
+        uint32 _finalPc
+    ) {
+        bytes memory initCode = bytes.concat(
+            _gkrWhirVerifierCreationCode,
+            abi.encode(address(this), _setupData, _setupRuntimeHash, _finalPc)
+        );
+        address verifier;
+        assembly {
+            verifier := create2(0, add(initCode, 0x20), mload(initCode), 0)
         }
-        if (_gkrWhirVerifier.code.length == 0) {
-            revert AddressHasNoCode(_gkrWhirVerifier);
+        if (verifier == address(0) || verifier.code.length == 0) {
+            revert DeployFailed();
         }
-        if (_registry.code.length == 0) {
-            revert AddressHasNoCode(_registry);
+        GKR_WHIR_VERIFIER = verifier;
+    }
+
+    /// @notice Records that `GKR_WHIR_VERIFIER` verified `(_publicInput, _auxInput)`.
+    /// @dev `GkrWhirVerifier`'s `IVerificationRegistry.markVerified(bytes32 publicInput, bytes32 auxInput)`.
+    /// @param _publicInput The verified public input.
+    /// @param _auxInput The verified auxiliary input: the recursion chain hash.
+    function markVerified(bytes32 _publicInput, bytes32 _auxInput) external {
+        if (msg.sender != GKR_WHIR_VERIFIER) {
+            revert Unauthorized(msg.sender);
         }
-        GKR_WHIR_VERIFIER = _gkrWhirVerifier;
-        REGISTRY = ZKsyncOSAirbenderV3Registry(_registry);
+        verifiedStatements[keccak256(abi.encode(_publicInput, _auxInput))] = true;
+        emit MarkedVerified(_publicInput, _auxInput);
+    }
+
+    /// @notice Whether `GKR_WHIR_VERIFIER` verified `(_publicInput, _auxInput)`.
+    function isVerified(bytes32 _publicInput, bytes32 _auxInput) public view returns (bool) {
+        return verifiedStatements[keccak256(abi.encode(_publicInput, _auxInput))];
     }
 
     /// @inheritdoc IVerifier
     /// @param _publicInputs The folded batch-range public input, shifted by `PUBLIC_INPUT_SHIFT`.
-    /// @param _proof `[publicInput, chainHash]`: the statement `GKR_WHIR_VERIFIER` recorded.
+    /// @param _proof `[publicInput, chainHash]`: the statement `GKR_WHIR_VERIFIER` verified.
     function verify(uint256[] calldata _publicInputs, uint256[] calldata _proof) external view returns (bool) {
         if (_proof.length != 2) {
             revert InvalidProofFormat();
@@ -60,14 +90,14 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
         return
             (uint256(publicInput) >> PUBLIC_INPUT_SHIFT) == _publicInputs[0] &&
             _isAcceptedChainHash(chainHash) &&
-            REGISTRY.isVerified(keccak256(abi.encode(GKR_WHIR_VERIFIER, publicInput, chainHash)));
+            isVerified(publicInput, chainHash);
     }
 
     /// @inheritdoc IVerifier
-    /// @dev Commits to the verifier code, whose immutables pin the registry, the wrap setup (the setup data contract
-    /// and its runtime hash) and the wrap program's final PC, to the registry read, and to the accepted chain hashes.
+    /// @dev Commits to the verifier code, whose immutables pin this contract as the registry, the wrap setup (the setup
+    /// data contract and its runtime hash) and the wrap program's final PC, and to the accepted chain hashes.
     function verificationKeyHash() external view returns (bytes32) {
-        return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, address(REGISTRY), _acceptedChainHashes()));
+        return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, _acceptedChainHashes()));
     }
 
     /// @notice The accepted recursion chain hashes: single-batch with zero, one, two or more unrolled layers, then

@@ -94,7 +94,6 @@ pub struct L1StateTransitionOutput {
     pub zisk_verifier_addr: Option<Address>,
     pub zisk_snark_verifier_addr: Option<Address>,
     pub zisk_testnet_verifier_addr: Option<Address>,
-    pub gkr_whir_verifier_registry_addr: Option<Address>,
     pub gkr_whir_verifier_setup_data_addr: Option<Address>,
     pub gkr_whir_verifier_addr: Option<Address>,
     pub airbender_v3_adapter_addr: Option<Address>,

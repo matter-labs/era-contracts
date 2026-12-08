@@ -28,6 +28,7 @@ import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters
 import {MigratorFacet} from "contracts/state-transition/chain-deps/facets/Migrator.sol";
 import {CommitterFacet} from "contracts/state-transition/chain-deps/facets/Committer.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
+import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
 
 import {CTMDeployedAddresses, Config, DeployCTMUtils} from "./DeployCTMUtils.s.sol";
 import {CoreContract} from "../ecosystem/CoreContract.sol";
@@ -217,11 +218,11 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
     /// @param _zksyncOSVerifierName The ZKsync OS verifier the Airbender component uses, so that both get the same
     /// testnet mock support.
     function deployAirbenderV3Verifiers(string memory _zksyncOSVerifierName) internal {
-        // `GkrWhirVerifier` takes its registry and setup data contract as constructor arguments, so both go first.
-        ctmAddresses.multiProof.gkrWhirVerifierRegistry = deploySimpleContract("ZKsyncOSAirbenderV3Registry");
         ctmAddresses.multiProof.gkrWhirVerifierSetupData = deploySimpleContract("GkrWhirVerifierSetupData");
-        ctmAddresses.multiProof.gkrWhirVerifier = deploySimpleContract("GkrWhirVerifier");
         ctmAddresses.multiProof.airbenderV3Adapter = deploySimpleContract("ZKsyncOSAirbenderV3Verifier");
+        ctmAddresses.multiProof.gkrWhirVerifier = ZKsyncOSAirbenderV3Verifier(
+            ctmAddresses.multiProof.airbenderV3Adapter
+        ).GKR_WHIR_VERIFIER();
         // `getCreationCalldata` gives a ZKsync OS verifier the PLONK sub-verifier, so this one is passed the adapter
         // here.
         ctmAddresses.multiProof.airbenderV3Verifier = deployViaCreate2AndNotify(
@@ -370,11 +371,6 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
                 ctmAddresses.multiProof.ziskTestnetVerifier
             );
         }
-        vm.serializeAddress(
-            "state_transition",
-            "gkr_whir_verifier_registry_addr",
-            ctmAddresses.multiProof.gkrWhirVerifierRegistry
-        );
         vm.serializeAddress(
             "state_transition",
             "gkr_whir_verifier_setup_data_addr",

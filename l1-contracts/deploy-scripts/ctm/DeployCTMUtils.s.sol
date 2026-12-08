@@ -247,21 +247,17 @@ abstract contract DeployCTMUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "PilfflonkVerifier")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Registry")) {
-            return abi.encode();
         } else if (compareStrings(contractName, "GkrWhirVerifierSetupData")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
             (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
             return
                 abi.encode(
-                    ctmAddresses.multiProof.gkrWhirVerifierRegistry,
+                    BytecodeUtils.readAirbenderV3VerifierBytecodeL1(),
                     ctmAddresses.multiProof.gkrWhirVerifierSetupData,
                     setupRuntimeHash,
                     finalPc
                 );
-        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
-            return abi.encode(ctmAddresses.multiProof.gkrWhirVerifier, ctmAddresses.multiProof.gkrWhirVerifierRegistry);
         } else if (compareStrings(contractName, "ZiskVerifier")) {
             return abi.encode(ctmAddresses.multiProof.ziskSnarkVerifier);
         } else if (compareStrings(contractName, "ZiskTestnetVerifier")) {
