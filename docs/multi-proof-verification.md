@@ -2,11 +2,12 @@
 
 For ZKsync OS chains, `getProofMode()` on the chain diamond reports the accepted real proof type:
 
-| Verifier                | ZiSK disable mask | Accepted real proof                      |
-| ----------------------- | ----------------- | ---------------------------------------- |
-| Airbender-only verifier | 0 or 4            | Type 2: Airbender                        |
-| Multi-proof verifier    | 0                 | Type 7: Airbender, Airbender v3 and ZiSK |
-| Multi-proof verifier    | 4                 | Type 6: Airbender and Airbender v3       |
+| Verifier             | ZiSK disable mask | Accepted real proof                      |
+| -------------------- | ----------------- | ---------------------------------------- |
+| Multi-proof verifier | 0                 | Type 7: Airbender, Airbender v3 and ZiSK |
+| Multi-proof verifier | 4                 | Type 6: Airbender and Airbender v3       |
+
+From v34, `DeployCTM` registers the multi-proof verifier for every chain, so Airbender v3 is required (type 6 or 7) and an Airbender-only (type 2) proof is not accepted.
 
 A multi-proof verifier rejects type 7 when ZiSK is disabled and type 6 when ZiSK is enabled. A submitted ZiSK component is never silently ignored. Airbender and Airbender v3 are mandatory in both modes. Airbender v3 has no `ProofSystem` identifier, so no chain admin call can disable it; only a protocol upgrade to a verifier without it can. The disable mask alone does not identify the deployed verifier; clients should use `getProofMode()` to select their encoding.
 
@@ -20,7 +21,7 @@ The setter still has the ABI selector of `setProofSystemStatus(uint8,bool)`, but
 
 Proof mode is read from the chain at verification time, so chains sharing a verifier remain independent. The executor calls `verify`, which uses the calling diamond's mask. The testnet wrapper forwards the original diamond address through `verifyForChain`; this explicit-context helper is for verification composition and does not settle batches or modify chain state. Its real-proof path follows the same mode. Empty and type-3 mock proofs remain explicit testnet bypasses and are not advertised by `getProofMode()`.
 
-Platform clients can query the getter initially and refresh it after `NewDisabledProofSystems` or a verifier/protocol upgrade. The server must compose a standalone type-2 Airbender proof for an Airbender-only verifier, and for a multi-proof verifier a type-6 or type-7 envelope, as the chain's ZiSK bit selects.
+Platform clients can query the getter initially and refresh it after `NewDisabledProofSystems` or a verifier/protocol upgrade. The server must compose a type-6 or type-7 envelope, as the chain's ZiSK bit selects.
 
 ## Rollout
 
