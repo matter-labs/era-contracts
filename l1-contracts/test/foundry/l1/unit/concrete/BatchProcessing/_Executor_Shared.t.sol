@@ -446,7 +446,6 @@ contract ExecutorTest is UtilsCallMockerTest {
         admin.setTokenMultiplier(1, 1);
         vm.prank(address(owner));
         admin.setDAValidatorPair(address(rollupL1DAValidator), L2_DA_COMMITMENT_SCHEME);
-
         // Allow to call executor directly, without going through ValidatorTimelock
         vm.prank(address(chainTypeManager));
         admin.setValidator(address(validator), true);

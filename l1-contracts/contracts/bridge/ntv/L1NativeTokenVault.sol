@@ -38,8 +38,6 @@ import {
     AssetNotNativeToL1,
     ChainBalanceAlreadyInInteropPool,
     ChainBalanceBackfillAlreadySet,
-    ChainBalanceBackfillNotPending,
-    ChainBalanceBackfillPending,
     ChainBalanceExceeded,
     OnlyFailureStatusAllowed,
     WrongCounterpart
@@ -48,7 +46,8 @@ import {ILegacyL1AssetTracker} from "../asset-tracker/ILegacyL1AssetTracker.sol"
 
 import {IBridgehubBase} from "../../core/bridgehub/IBridgehubBase.sol";
 import {InteropNotEnabled} from "../../core/bridgehub/L1BridgehubErrors.sol";
-import {IL1MessageRoot} from "../../core/message-root/IL1MessageRoot.sol";
+import {IChainRegistrationSender} from "../../core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "../../core/chain-registration/ChainFeatures.sol";
 import {IProxyUpgradeInitializable} from "../../upgrades/registry/IUpgradeInit.sol";
 
 /// @author Matter Labs
@@ -104,8 +103,14 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     /// @inheritdoc IL1NativeTokenVault
     mapping(uint256 chainId => mapping(bytes32 assetId => bool moved)) public chainBalanceInInteropPool;
 
+    /// @dev v0.35.0's pending-backfill flags, which the vault no longer reads: governance must finish every v0.35.0
+    /// backfill before the v0.36.0 core upgrade, whose prepare reads this slot to check it. See
+    /// {protocol-docs/interop-gating.md#backfill}.
+    // slither-disable-next-line uninitialized-state
+    mapping(uint256 chainId => bool pending) internal __DEPRECATED_chainBalanceBackfillPending;
+
     /// @inheritdoc IL1NativeTokenVault
-    mapping(uint256 chainId => bool pending) public chainBalanceBackfillPending;
+    IChainRegistrationSender public chainRegistrationSender;
 
     /*//////////////////////////////////////////////////////////////
                             INTERNAL FUNCTIONS
@@ -239,16 +244,8 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     }
 
     /// @inheritdoc IL1NativeTokenVault
-    function markBackfilled(uint256 _chainId) external onlyOwner {
-        require(chainBalanceBackfillPending[_chainId], ChainBalanceBackfillNotPending(_chainId));
-        chainBalanceBackfillPending[_chainId] = false;
-        emit ChainMarkedBackfilled(_chainId);
-    }
-
-    /// @inheritdoc IL1NativeTokenVault
     function moveChainBalanceToInteropPool(uint256 _chainId, bytes32 _assetId) external {
-        require(_messageRoot().isInteropEnabled(_chainId), InteropNotEnabled(_chainId));
-        require(!chainBalanceBackfillPending[_chainId], ChainBalanceBackfillPending(_chainId));
+        require(chainRegistrationSender.isChainFeatureEnabled(_chainId, INTEROP_FEATURE), InteropNotEnabled(_chainId));
         require(!chainBalanceInInteropPool[_chainId][_assetId], ChainBalanceAlreadyInInteropPool(_chainId, _assetId));
 
         uint256 amount = _netChainBalance(_chainId, _assetId, chainBalanceBackfill[_chainId][_assetId]);
@@ -285,16 +282,18 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     }
 
     /// @inheritdoc IProxyUpgradeInitializable
-    /// @dev Marks every chain registered before the upgrade as pending its backfill.
-    /// See {protocol-docs/interop-gating.md#backfill}.
-    /// @dev Only the proxy admin, i.e. through `upgradeToAndCall`: a vault deployed after the upgrade is at version 1 too.
-    function initializeUpgrade() external reinitializer(2) {
+    /// @dev Stores the Bridgehub's current chain registration sender. See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    /// @dev Only the proxy admin, i.e. through `upgradeToAndCall`. It has no reinitializer version: it only re-reads the
+    /// Bridgehub, so every patch that swaps the vault rebinds it.
+    function initializeUpgrade() external {
         require(msg.sender == StorageSlot.getAddressSlot(ERC1967_ADMIN_SLOT).value, Unauthorized(msg.sender));
-        uint256[] memory chainIds = IBridgehubBase(address(L1_NULLIFIER.BRIDGE_HUB())).getAllZKChainChainIDs();
-        uint256 chainIdsLength = chainIds.length;
-        for (uint256 i = 0; i < chainIdsLength; ++i) {
-            chainBalanceBackfillPending[chainIds[i]] = true;
-        }
+        _syncChainRegistrationSender();
+    }
+
+    /// @inheritdoc IL1NativeTokenVault
+    /// @dev Governance calls it whenever the Bridgehub's sender changes (`setAddresses`).
+    function syncChainRegistrationSender() external onlyOwner {
+        _syncChainRegistrationSender();
     }
 
     /// @inheritdoc IL1NativeTokenVault
@@ -447,12 +446,10 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         (bool tracked, uint256 balanceChainId) = _trackedBalance(_chainId, assetOriginChainId);
         if (tracked) {
             uint256 newWithdrawn = chainTotalWithdrawn[balanceChainId][_assetId] + _amount;
-            if (!chainBalanceBackfillPending[balanceChainId]) {
-                uint256 limit = chainTotalDeposited[balanceChainId][_assetId] +
-                    chainBalanceBackfill[balanceChainId][_assetId];
-                if (newWithdrawn > limit) {
-                    revert ChainBalanceExceeded(_chainId, _assetId, newWithdrawn, limit);
-                }
+            uint256 limit = chainTotalDeposited[balanceChainId][_assetId] +
+                chainBalanceBackfill[balanceChainId][_assetId];
+            if (newWithdrawn > limit) {
+                revert ChainBalanceExceeded(_chainId, _assetId, newWithdrawn, limit);
             }
             chainTotalWithdrawn[balanceChainId][_assetId] = newWithdrawn;
         }
@@ -469,9 +466,9 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         uint256 _chainId,
         uint256 _assetOriginChainId
     ) internal view returns (bool tracked, uint256 balanceChainId) {
-        IL1MessageRoot messageRoot = _messageRoot();
-        if (messageRoot.isInteropEnabled(_chainId)) {
-            return (!messageRoot.isInteropEnabled(_assetOriginChainId), INTEROP_POOL_CHAIN_ID);
+        IChainRegistrationSender sender = chainRegistrationSender;
+        if (sender.isChainFeatureEnabled(_chainId, INTEROP_FEATURE)) {
+            return (!sender.isChainFeatureEnabled(_assetOriginChainId, INTEROP_FEATURE), INTEROP_POOL_CHAIN_ID);
         }
         return (_assetOriginChainId != _chainId, _chainId);
     }
@@ -487,8 +484,11 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         return balance > withdrawn ? balance - withdrawn : 0;
     }
 
-    /// @notice Returns the L1 message root, which records the chains with interop.
-    function _messageRoot() internal view returns (IL1MessageRoot) {
-        return IL1MessageRoot(address(IBridgehubBase(address(L1_NULLIFIER.BRIDGE_HUB())).messageRoot()));
+    /// @notice Stores the Bridgehub's current chain registration sender.
+    function _syncChainRegistrationSender() internal {
+        address sender = IBridgehubBase(address(L1_NULLIFIER.BRIDGE_HUB())).chainRegistrationSender();
+        require(sender != address(0), ZeroAddress());
+        emit ChainRegistrationSenderUpdated(address(chainRegistrationSender), sender);
+        chainRegistrationSender = IChainRegistrationSender(sender);
     }
 }

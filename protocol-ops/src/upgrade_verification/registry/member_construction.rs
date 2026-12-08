@@ -201,7 +201,13 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
             ("_l1AssetRouter", EcosystemProxy("L1AssetRouter")),
         ],
     ),
-    ("ChainRegistrationSender", &[("_bridgehub", Bridgehub)]),
+    (
+        "ChainRegistrationSender",
+        &[
+            ("_bridgehub", Bridgehub),
+            ("_messageRoot", EcosystemProxy("L1MessageRoot")),
+        ],
+    ),
     (
         "ChainTypeManager",
         &[

@@ -9,7 +9,8 @@ import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {INativeTokenVaultBase} from "contracts/bridge/ntv/INativeTokenVaultBase.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
-import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {TxStatus} from "contracts/common/Messaging.sol";
@@ -39,7 +40,7 @@ contract RecordingAssetHandler {
 
 /// @notice The L1 asset router lets chains without interop use only the native token vault and the chain asset
 /// handler. See {protocol-docs/interop-gating.md#asset-handler-restriction}.
-/// @dev The router is isolated from the Bridgehub and the message root: it only reads the chain asset handler,
+/// @dev The router is isolated from the Bridgehub and sender: it only reads the chain asset handler,
 /// the chain's base token and the chain's interop flag from them, which are mocked.
 contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     enum EntryPoint {
@@ -61,7 +62,7 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     address internal owner = makeAddr("owner");
     address internal bridgehub = makeAddr("bridgehub");
     address internal nullifier = makeAddr("nullifier");
-    address internal messageRoot = makeAddr("messageRoot");
+    address internal chainRegistrationSender = makeAddr("chainRegistrationSender");
     address internal depositor = makeAddr("depositor");
 
     bytes32 internal nativeTokenVaultAssetId;
@@ -92,7 +93,11 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
             abi.encodeCall(IBridgehubBase.chainAssetHandler, ()),
             abi.encode(address(chainAssetHandler))
         );
-        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.messageRoot, ()), abi.encode(messageRoot));
+        vm.mockCall(
+            bridgehub,
+            abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()),
+            abi.encode(chainRegistrationSender)
+        );
         // None of the assets moved here is the chains' base token, which `bridgehubDeposit` rejects.
         vm.mockCall(
             bridgehub,
@@ -160,7 +165,11 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     }
 
     function _mockInteropEnabled(uint256 _chainId, bool _enabled) internal {
-        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.isInteropEnabled, (_chainId)), abi.encode(_enabled));
+        vm.mockCall(
+            chainRegistrationSender,
+            abi.encodeCall(IChainRegistrationSender.isChainFeatureEnabled, (_chainId, INTEROP_FEATURE)),
+            abi.encode(_enabled)
+        );
     }
 
     function _expectNotAllowed(EntryPoint _entryPoint, uint256 _chainId, bytes32 _assetId, address _handler) internal {

@@ -155,10 +155,9 @@ struct TransitionManifest {
 /// @param callInitializeUpgrade Whether the swap reinitializes. There is NO calldata and NO
 ///        data anywhere on the row: `true` executes `upgradeAndCall` with the FIXED,
 ///        argument-less `IProxyUpgradeInitializable.initializeUpgrade()` selector (`false` is a
-///        plain `ProxyAdmin.upgrade`). Whatever the reinitializer needs lives in the audited
-///        implementation itself — constants, or immutables on L1 (see {IUpgradeInit.sol}). A
-///        manifest can therefore never route the init call to an arbitrary function or smuggle
-///        arguments into it.
+///        plain `ProxyAdmin.upgrade`). What the reinitializer reads is settled by the reviewed
+///        deployment (see {IUpgradeInit.sol}). A manifest can therefore never route the init call
+///        to an arbitrary function or smuggle arguments into it.
 /// @dev No admin field: a row is always applied through the applying contract's bound
 ///      `ProxyAdmin`, which administers every proxy of its domain — the `ServerNotifier` included
 ///      (see {docs/upgrade-operations.md}).

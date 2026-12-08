@@ -21,7 +21,6 @@ import {
 } from "contracts/common/L1ContractErrors.sol";
 
 contract MakePermanentRollupTest is AdminTest {
-    RollupDAManager internal rollupDAManager;
     address internal l1DAValidator;
 
     function getExtendedAdminSelectors() internal pure returns (bytes4[] memory) {

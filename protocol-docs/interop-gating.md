@@ -6,20 +6,21 @@ Interop is opt-in at two levels:
   normally only after the chain has permanently required its second proof system.
 - A chain's admin chooses its interop peers on L1. Both chains of a pair must be enabled.
 
-|                   | Disabled chain (default)                                                                                       | Enabled chain                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| L1 escrow         | capped once backfilled: the chain can withdraw only what was deposited into it ([cap](#per-chain-balance-cap)) | capped together: the enabled chains can withdraw only what was deposited into them ([pool](#interop-pool)) |
-| Interop peers     | none can be whitelisted                                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
-| L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction))                 | any                                                                                                        |
+|                   | Disabled chain (default)                                                                       | Enabled chain                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| L1 escrow         | capped: the chain can withdraw only what was deposited into it ([cap](#per-chain-balance-cap)) | capped together: the enabled chains can withdraw only what was deposited into them ([pool](#interop-pool)) |
+| Interop peers     | none can be whitelisted                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
+| L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction)) | any                                                                                                        |
 
-Separately, the ecosystem opts single chains into protocol features ([chain features](#chain-features)).
+Enabling a chain is one of the ecosystem's per-chain switches, which all go through `ChainRegistrationSender`
+([Chain features](./chain-features.md)).
 
 ## Safety argument
 
 Moving a chain's balance into the [interop pool](#interop-pool) at enabling already requires governance to trust the
 chain's whole history, so forged interop state is covered by the same attestation. An enabled chain's broken prover
-can lose the pool, but not the escrow of disabled chains. Before enabling, and once it is [backfilled](#backfill), a
-disabled chain's broken prover can only lose funds deposited into that chain:
+can lose the pool, but not the escrow of disabled chains. Before enabling, a disabled chain's broken prover can only
+lose funds deposited into that chain:
 
 - the [cap](#per-chain-balance-cap) stops it from withdrawing more than was deposited into it;
 - the [asset handler restriction](#asset-handler-restriction) keeps it away from L1 handlers that don't apply the cap;
@@ -50,14 +51,18 @@ out of the chain admin's hands.
 
 ## Enabling interop
 
-`L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)` is callable only by the Bridgehub owner. It
-requires the chain to be registered and no longer pending its [backfill](#backfill) (`ChainBalanceBackfillPending`).
-It is one-way: there is no way to disable interop again (`InteropAlreadyEnabled`). `isInteropEnabled(chainId)` reads
-the result.
+The Bridgehub owner enables interop for a chain with
+`ChainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)).
+The sender requires the chain to be registered. Enabling is one-way: there is no way to disable interop again
+(`InteropCannotBeDisabled`, and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and
+`isChainFeatureEnabled(chainId, INTEROP_FEATURE)` reads it
+([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
 
-With `requireSecondProofSystem`, the chain must also permanently require its second proof system
-(`SecondProofSystemNotRequired`) and be in multi-proof mode right now, so not during an emergency ZiSK-off
-(`NotMultiProofMode`). Governance enables without it only a chain it trusts for reasons checked offchain.
+The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
+multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
+a chain it trusts for reasons checked offchain, by setting `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` for the chain
+before enabling it. The waiver then stays readable as a record of whether governance skipped those checks; it is
+unset for chains enabled before v36.
 
 These checks are necessary, not sufficient: governance enables a chain only after the checks in
 [Before enabling](#before-enabling).
@@ -72,10 +77,8 @@ the vault since the cap was introduced:
   withdrawals and claimed failed deposits.
 
 A withdrawal or failed-deposit claim that would make `chainTotalWithdrawn` exceed
-`chainTotalDeposited + chainBalanceBackfill` reverts with `ChainBalanceExceeded`, unless the chain is pending its
-[backfill](#backfill): its balance from before the upgrade is not known yet, so its withdrawals are not capped, but they
-still count in `chainTotalWithdrawn`. Once the chain is enabled, its flows count in the [interop pool](#interop-pool)
-instead, and these counters stop.
+`chainTotalDeposited + chainBalanceBackfill` reverts with `ChainBalanceExceeded`. Once the chain is enabled, its
+flows count in the [interop pool](#interop-pool) instead, and these counters stop.
 
 - Assets native to the chain are not tracked. The chain mints them anyway, so a forged withdrawal of one only
   affects the holders of that chain's token.
@@ -103,32 +106,28 @@ its own: the moved balances bring theirs.
   later stops being tracked from then on.
 - A chain's balance from before it was enabled stays outside the pool until
   `moveChainBalanceToInteropPool(chainId, assetId)` adds it, `chainTotalDeposited + chainBalanceBackfill -
-chainTotalWithdrawn`, to the pool's deposits. A negative balance, possible only for withdrawals made while the chain
-  was pending its backfill, moves zero: the pool doesn't take on the chain's deficit. Anyone can call it, once per
-  chain and asset (`ChainBalanceAlreadyInInteropPool`), after the chain is enabled and once it is no longer pending
-  its [backfill](#backfill) (`ChainBalanceBackfillPending`).
+chainTotalWithdrawn`, to the pool's deposits. A negative balance, possible only for withdrawals made while v0.35.0
+  left the chain uncapped ([backfill](#backfill)), moves zero: the pool doesn't take on the chain's deficit. Anyone can
+  call it, once per chain and asset (`ChainBalanceAlreadyInInteropPool`), after the chain is enabled.
 - Until the move, the chain's withdrawals draw only on the pool and may revert, so the chain is backfilled before
   enabling and the balance is moved right after ([Order per chain](#order-per-chain)).
 
 ## Backfill
 
-The counters start at zero when the cap is introduced, while chains already hold escrow. The upgrade that introduces
-the cap marks every chain registered so far as pending its backfill (`chainBalanceBackfillPending`), from the vault's
-`initializeUpgrade`, which only the proxy admin can call (`upgradeToAndCall`), once; chains registered later are
-capped from creation. The vault owner (governance) supplies a pending chain's pre-upgrade balance as
-`chainBalanceBackfill[chainId][assetId]` and then closes the chain's window:
+The counters started at zero when v0.35.0 introduced the cap, while chains already held escrow. v0.35.0 left every
+chain registered by then uncapped, as pending its backfill, until the vault owner (governance) supplied its
+pre-upgrade balance as `chainBalanceBackfill[chainId][assetId]` and marked it backfilled. v0.36.0 drops the pending
+state and caps every chain, so governance finishes every v0.35.0 backfill before the v0.36.0 core upgrade, whose
+prepare refuses while the vault still marks any chain pending. An asset whose backfill was missed is then capped at
+what was deposited since v0.35.0: withdrawals of its older escrow revert with `ChainBalanceExceeded` until governance
+sets the backfill, and nothing is lost.
 
-- `setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
-  (`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several
-  calls. It refuses `INTEROP_POOL_CHAIN_ID` (`InvalidChainId`), which has no backfill.
-- `markBackfilled(chainId)` ends the chain's pending state (`ChainBalanceBackfillNotPending` otherwise), which caps
-  it in every asset from then on.
-
-While a chain is pending, it is not capped ([cap](#per-chain-balance-cap)), it can't be
-[enabled](#enabling-interop), and its balances can't move to the pool.
-A backfill set on a chain that is not pending raises its cap at once, so governance can still add an asset it missed.
-If the asset was already moved to the pool, the pool's deposits grow instead, by what the move would have added with
-the backfill set: the chain's own counters no longer change once it is enabled.
+`setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
+(`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several calls.
+It refuses `INTEROP_POOL_CHAIN_ID` (`InvalidChainId`), which has no backfill. A backfill raises the chain's cap at
+once, so governance can still add an asset it missed. If the asset was already moved to the pool, the pool's deposits
+grow instead, by what the move would have added with the backfill set: the chain's own counters no longer change once
+it is enabled.
 The amounts are in [Backfill amounts](#backfill-amounts).
 
 ## Asset handler restriction
@@ -201,28 +200,6 @@ chain's batches are as provable as any other. The filter has to cover refunds to
 broken prover could forge "present" toward one chain and "absent" toward another, so that one chain finalizes the
 flow while another refunds it, and a leg is paid twice.
 
-## Chain features
-
-Some protocol features are opt-in per chain, so that the ecosystem knows which chains use them and can change or
-remove a feature that turns out not to be needed. `ChainRegistrationSender` keeps `isChainFeatureEnabled` per chain
-and per feature id, a `bytes32` the feature's consumer defines. Only the owner or the Bridgehub admin sets it, with
-`setChainFeatureEnabled`; a chain that wants a feature asks for it offchain, as for enabling interop.
-
-Each change of `isChainFeatureEnabled` is also sent to the chain's own `L2Bridgehub` as a service transaction
-(`setChainFeatureEnabled`), where the chain's contracts read it with `L2Bridgehub.isChainFeatureEnabled`. A chain
-only ever reads its own features, so nothing is sent to other chains. A feature gates only what the chain itself
-does; a chain never has to know whether its peers enabled one.
-
-The service transaction would fail on a chain whose L2 doesn't have `setChainFeatureEnabled` yet, leaving the
-feature off on L2 while L1 shows it enabled. So `setChainFeatureEnabled` reverts with `ChainFeaturesNotSupported`
-while the chain's diamond reports an older protocol version than `CHAIN_FEATURES_MIN_PROTOCOL_VERSION`. Once it
-reports that version, the chain's L2 runs the upgrade transaction before any later service transaction. Calling
-`setChainFeatureEnabled` again sends the value again.
-
-No feature is gated yet: no contract reads an id. A feature brings its id, by convention the `keccak256` of its name,
-and the check that reads it with the upgrade that ships it, without changing `ChainRegistrationSender` or
-`L2Bridgehub`. Neither checks the id, so setting one that nothing reads has no effect.
-
 ## Governance procedure
 
 ### Legacy registrations
@@ -253,22 +230,23 @@ unbacked.
 
 ### Before enabling
 
-Before `enableInterop(X)`:
+Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
   - the interop X finalized or refunded while it was disabled;
-- set X's backfill for every asset X holds, then mark X backfilled (`enableInterop` refuses X until then).
+- check that X's backfill is set for every asset X holds.
 
 ### Order per chain
 
 1. Chain upgrade.
 2. Governance deregisters the chain's legacy pairs.
-3. Governance sets the chain's backfill and marks it backfilled.
+3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
+   can still be set later ([backfill](#backfill)).
 4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
-5. Governance calls `enableInterop`.
+5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
 
@@ -299,8 +277,6 @@ affected users can't withdraw it.
 - Enabled chains stay in the pool, even after an emergency ZiSK-off.
 - Assets native to an enabled chain are not tracked by the pool ([interop pool](#interop-pool)).
 - Pre-upgrade history is trusted.
-- A chain registered before the upgrade is not capped until governance marks it backfilled, so governance does that
-  soon after the chain's upgrade.
 - The CTM, the upgrade contracts and the verifier code are trusted.
 - Disabled chains' L2->L1 messages stay verifiable, so apps that accept them take on that chain's prover risk.
 - Custom-handler deposits to disabled chains would be stranded ([restriction](#asset-handler-restriction)). There

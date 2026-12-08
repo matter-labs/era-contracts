@@ -292,6 +292,23 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
     }
 
+    function test_scheduleAndApplyDefaults() public {
+        vm.startPrank(getters.getAdmin());
+        admin.setPubdataContent(PubdataContent.LOGS_ONLY);
+        admin.setZKsyncOSL1TxFiltering(true);
+        vm.stopPrank();
+
+        bytes[] memory update = _list(_pubdataContentChange(PubdataContent.FULL_PUBDATA));
+        update = _append(update, _filteringChange(false));
+        uint256 timestamp = block.timestamp + DELAY;
+        _schedule(update, timestamp);
+        vm.warp(timestamp);
+        _applyThroughTimelock(update);
+
+        assertEq(uint8(getters.getPubdataContent()), uint8(PubdataContent.FULL_PUBDATA));
+        assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
+    }
+
     function test_RevertWhen_scheduleFilteringWithPriorityModeAllowed() public {
         _requestPriorityOp();
         _allowPriorityMode();
