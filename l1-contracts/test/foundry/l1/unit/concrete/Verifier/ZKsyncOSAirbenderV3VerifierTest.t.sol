@@ -5,14 +5,25 @@ import {Test} from "forge-std/Test.sol";
 
 import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
 import {ZKsyncOSAirbenderV3Registry} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Registry.sol";
+import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVerifier.sol";
+import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";
+import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {
     AddressHasNoCode,
+    AirbenderV3VerificationFailed,
     EmptyProofLength,
     InvalidProofFormat,
     UnexpectedVerifierOutputLength,
     ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
-import {PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
+import {
+    DisabledProofSystems,
+    PUBLIC_INPUT_SHIFT,
+    ZISK_SNARK_PROOF_LENGTH,
+    ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_PLONK_VERIFICATION_TYPE
+} from "contracts/common/Config.sol";
 
 /// @notice Accepts the chain hashes it is constructed with instead of the production ones.
 contract ZKsyncOSAirbenderV3VerifierHarness is ZKsyncOSAirbenderV3Verifier {
@@ -37,6 +48,13 @@ contract FixedOutputVerifier {
 
     fallback(bytes calldata) external returns (bytes memory) {
         return output;
+    }
+}
+
+/// @notice Accepts every proof, standing in for the Airbender and ZiSK sub-verifiers of a multi-proof.
+contract AcceptingVerifier {
+    function verify(uint256[] calldata, uint256[] calldata) external pure returns (bool) {
+        return true;
     }
 }
 
@@ -79,6 +97,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     uint32 internal finalPc;
     address internal gkrWhirVerifier;
     bytes internal proofBytes;
+    /// @dev The ZiSK switch this contract reports to `MultiProofVerifier`, standing in for the chain.
+    bool internal ziskDisabled;
 
     /// @dev Deploys as `DeployCTM.deployVerifiers` does: the registry, the setup data contract from the vendored
     /// `setup.json`, then the verifier over both and the manifest's program values.
@@ -191,6 +211,40 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         tampered[tampered.length / 2] ^= 0x01;
         vm.expectRevert();
         verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(tampered));
+    }
+
+    /// The fixture as the Airbender v3 section of a multi-proof, in both modes: `MultiProofVerifier` hands the rest
+    /// of the proof to the Airbender v3 `ZKsyncOSVerifier`, whose one-batch fold is the fixture's public input.
+    function testFuzz_MultiProofVerifierAcceptsTheFixtureAsItsAirbenderV3Section(bool _ziskDisabled) public {
+        ziskDisabled = _ziskDisabled;
+        IVerifier accepting = IVerifier(address(new AcceptingVerifier()));
+        IVerifier airbenderV3 = new ZKsyncOSVerifier(_harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH)));
+        MultiProofVerifier multiProof = new MultiProofVerifier(accepting, accepting, airbenderV3);
+
+        uint256[] memory section = _proof(proofBytes);
+        uint256 ziskLength = _ziskDisabled ? 0 : ZISK_SNARK_PROOF_LENGTH;
+        // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, section]`.
+        uint256[] memory proof = new uint256[](6 + ziskLength + section.length);
+        proof[0] = _ziskDisabled
+            ? ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE
+            : ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
+        proof[2] = 1;
+        proof[4 + ziskLength] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
+        for (uint256 i = 0; i < section.length; ++i) {
+            proof[6 + ziskLength + i] = section[i];
+        }
+        uint256[] memory publicInputs = new uint256[](1);
+        publicInputs[0] = uint256(FIXTURE_PUBLIC_INPUT);
+        assertTrue(multiProof.verify(publicInputs, proof));
+
+        publicInputs[0] = uint256(1) << 100;
+        vm.expectRevert(AirbenderV3VerificationFailed.selector);
+        multiProof.verify(publicInputs, proof);
+    }
+
+    /// @dev Read by `MultiProofVerifier` from its caller, the chain in production.
+    function disabledProofSystems() external view returns (DisabledProofSystems memory) {
+        return DisabledProofSystems({boojum: false, airbender: false, zisk: ziskDisabled});
     }
 
     function test_AcceptsEveryPinnedChainHash() public {
