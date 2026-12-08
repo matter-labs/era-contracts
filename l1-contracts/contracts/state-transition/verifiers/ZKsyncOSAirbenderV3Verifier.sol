@@ -15,15 +15,22 @@ import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 /// holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
-    /// TODO: set the four chain hashes from the ZKsync OS program this release proves
+    /// TODO: set the six chain hashes from the ZKsync OS and aggregator programs this release proves
     /// (`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`). A zero hash accepts no proof.
     bytes32 public constant SINGLE_BATCH_CHAIN_HASH_0 = bytes32(0);
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took one unrolled recursion layer.
     bytes32 public constant SINGLE_BATCH_CHAIN_HASH_1 = bytes32(0);
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took two or more unrolled layers.
     bytes32 public constant SINGLE_BATCH_CHAIN_HASH_2 = bytes32(0);
-    /// @notice Accepted recursion chain hash of a multi-batch proof.
-    bytes32 public constant AGGREGATED_CHAIN_HASH = bytes32(0);
+    /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took no unrolled recursion
+    /// layer.
+    bytes32 public constant AGGREGATED_CHAIN_HASH_0 = bytes32(0);
+    /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took one unrolled recursion
+    /// layer.
+    bytes32 public constant AGGREGATED_CHAIN_HASH_1 = bytes32(0);
+    /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took two or more unrolled
+    /// layers.
+    bytes32 public constant AGGREGATED_CHAIN_HASH_2 = bytes32(0);
 
     /// @notice Emitted when `GKR_WHIR_VERIFIER` records the statement `(publicInput, auxInput)`.
     event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
@@ -102,9 +109,17 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     }
 
     /// @notice The accepted recursion chain hashes: single-batch with zero, one, two or more unrolled layers, then
-    /// multi-batch.
-    function _acceptedChainHashes() internal view virtual returns (bytes32[4] memory) {
-        return [SINGLE_BATCH_CHAIN_HASH_0, SINGLE_BATCH_CHAIN_HASH_1, SINGLE_BATCH_CHAIN_HASH_2, AGGREGATED_CHAIN_HASH];
+    /// aggregated with zero, one, two or more unrolled layers in the aggregator proof.
+    function _acceptedChainHashes() internal view virtual returns (bytes32[6] memory) {
+        return
+            [
+                SINGLE_BATCH_CHAIN_HASH_0,
+                SINGLE_BATCH_CHAIN_HASH_1,
+                SINGLE_BATCH_CHAIN_HASH_2,
+                AGGREGATED_CHAIN_HASH_0,
+                AGGREGATED_CHAIN_HASH_1,
+                AGGREGATED_CHAIN_HASH_2
+            ];
     }
 
     /// @notice Whether `_chainHash` is one of the accepted recursion chain hashes. A zero hash is never accepted.
@@ -112,7 +127,7 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
         if (_chainHash == bytes32(0)) {
             return false;
         }
-        bytes32[4] memory accepted = _acceptedChainHashes();
+        bytes32[6] memory accepted = _acceptedChainHashes();
         uint256 count = accepted.length;
         for (uint256 i = 0; i < count; ++i) {
             if (_chainHash == accepted[i]) {

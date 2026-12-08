@@ -24,19 +24,19 @@ import {
 
 /// @notice Accepts the chain hashes it is constructed with instead of the production ones.
 contract ZKsyncOSAirbenderV3VerifierHarness is ZKsyncOSAirbenderV3Verifier {
-    bytes32[4] internal accepted;
+    bytes32[6] internal accepted;
 
     constructor(
         bytes memory _gkrWhirVerifierCreationCode,
         address _setupData,
         bytes32 _setupRuntimeHash,
         uint32 _finalPc,
-        bytes32[4] memory _accepted
+        bytes32[6] memory _accepted
     ) ZKsyncOSAirbenderV3Verifier(_gkrWhirVerifierCreationCode, _setupData, _setupRuntimeHash, _finalPc) {
         accepted = _accepted;
     }
 
-    function _acceptedChainHashes() internal view override returns (bytes32[4] memory) {
+    function _acceptedChainHashes() internal view override returns (bytes32[6] memory) {
         return accepted;
     }
 }
@@ -278,7 +278,14 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
 
     function test_AcceptsEveryPinnedChainHash() public {
         bytes32 publicInput = keccak256("folded batch range");
-        bytes32[4] memory pins = [keccak256("0"), keccak256("1"), keccak256("2+"), keccak256("aggregated")];
+        bytes32[6] memory pins = [
+            keccak256("0"),
+            keccak256("1"),
+            keccak256("2+"),
+            keccak256("aggregated 0"),
+            keccak256("aggregated 1"),
+            keccak256("aggregated 2+")
+        ];
         ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
         for (uint256 i = 0; i < pins.length; ++i) {
             vm.prank(verifier.GKR_WHIR_VERIFIER());
@@ -301,10 +308,29 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     }
 
     function test_VerificationKeyHashCommitsToCodeAndChainHashes() public {
-        bytes32[4] memory pins = _accepting(FIXTURE_CHAIN_HASH);
+        bytes32[6] memory pins = _accepting(FIXTURE_CHAIN_HASH);
         assertEq(adapter.verificationKeyHash(), keccak256(abi.encodePacked(gkrWhirVerifier.codehash, pins)));
-        pins[3] = keccak256("another aggregated chain");
-        assertTrue(_harness(pins).verificationKeyHash() != adapter.verificationKeyHash());
+        for (uint256 i = 1; i < pins.length; ++i) {
+            bytes32[6] memory other = _accepting(FIXTURE_CHAIN_HASH);
+            other[i] = keccak256(abi.encode("another chain", i));
+            assertTrue(_harness(other).verificationKeyHash() != adapter.verificationKeyHash());
+        }
+    }
+
+    /// The fixture's statement in each aggregated slot alone: an aggregated chain hash accepts on its own.
+    function test_AcceptsTheFixtureInEveryAggregatedSlot() public {
+        for (uint256 i = 3; i < 6; ++i) {
+            bytes32[6] memory pins;
+            pins[i] = FIXTURE_CHAIN_HASH;
+            ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
+            _verifyDirectlyOn(verifier.GKR_WHIR_VERIFIER(), proofBytes);
+            assertTrue(
+                verifier.verify(
+                    _publicInputs(FIXTURE_PUBLIC_INPUT),
+                    _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)
+                )
+            );
+        }
     }
 
     // --- The statement as a multi-proof's Airbender v3 section ---
@@ -372,7 +398,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     }
 
     /// @dev An adapter accepting `_accepted`, over its own verifier of the vendored setup.
-    function _harness(bytes32[4] memory _accepted) internal returns (ZKsyncOSAirbenderV3Verifier) {
+    function _harness(bytes32[6] memory _accepted) internal returns (ZKsyncOSAirbenderV3Verifier) {
         return
             new ZKsyncOSAirbenderV3VerifierHarness(
                 _verifierCreationCode(),
@@ -401,7 +427,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         statement[1] = uint256(_chainHash);
     }
 
-    function _accepting(bytes32 _chainHash) internal pure returns (bytes32[4] memory accepted) {
+    function _accepting(bytes32 _chainHash) internal pure returns (bytes32[6] memory accepted) {
         accepted[0] = _chainHash;
     }
 
