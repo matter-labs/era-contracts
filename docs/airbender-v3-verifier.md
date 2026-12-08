@@ -84,7 +84,7 @@ the setup data contract, the setup runtime hash and the final PC), and to the fo
 
 `l1-contracts/deploy-scripts/ctm/airbender-v3/` holds two files zksync-airbender publishes next to
 the generated verifier (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied
-byte for byte from zksync-airbender#612 (`8082d4d2e`):
+byte for byte from zksync-airbender#612 (`b25070d27`):
 
 - `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
   with the immutables zeroed and their offsets, the compiler settings, the constructor inputs and

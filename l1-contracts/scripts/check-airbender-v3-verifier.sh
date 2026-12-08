@@ -11,7 +11,7 @@ set -euo pipefail
 
 UPSTREAM_REPO="matter-labs/zksync-airbender"
 # zksync-airbender#612. Re-point to the merge commit once it lands.
-UPSTREAM_COMMIT="8082d4d2e1e07e7e3064a46811c798370d1966aa"
+UPSTREAM_COMMIT="b25070d2760974e601ea10fb755ebeffb5db7d25"
 UPSTREAM_DIR="verifier_evm/generated_contracts/ethproofs_soundcalc/merged"
 
 ARTIFACTS="$(cd "$(dirname "$0")/../deploy-scripts/ctm/airbender-v3" && pwd)"

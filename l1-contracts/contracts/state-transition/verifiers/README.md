@@ -138,7 +138,7 @@ the envelope its ZKsync OS verifier expects, with the adapter's
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`
 holds two of those files, copied byte for byte from zksync-airbender#612
-(`8082d4d2e`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
+(`b25070d27`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
 
 - `verifier.json`: the verifier's creation code (no constructor arguments),
   its runtime with the immutables zeroed, the compiler settings (solc 0.8.38,

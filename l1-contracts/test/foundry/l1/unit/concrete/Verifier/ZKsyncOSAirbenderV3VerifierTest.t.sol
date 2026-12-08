@@ -49,7 +49,7 @@ contract AcceptingVerifier {
 }
 
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
-    /// @dev The Airbender v3 artifacts zksync-airbender publishes (#612, 84e1ec28d), imported unmodified.
+    /// @dev The Airbender v3 artifacts zksync-airbender publishes (#612, b25070d27), imported unmodified.
     string internal constant VERIFIER_ARTIFACT = "deploy-scripts/ctm/airbender-v3/verifier.json";
     string internal constant SETUP_MANIFEST = "deploy-scripts/ctm/airbender-v3/setup.json";
     /// @dev Upstream's pinned build of the verifier: its creation code, its runtime with the four immutables zeroed and
