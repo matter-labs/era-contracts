@@ -155,8 +155,7 @@ jobs:
 
       - name: Run anvil
         run: |
-          # Glamsterdam's EIP-7954 code size limit: the Airbender v3 `GkrWhirVerifier` exceeds EIP-170.
-          anvil --code-size-limit 65536 > anvil.log 2>&1 &
+          anvil > anvil.log 2>&1 &
 
           ANVIL_READY=0
           for i in {1..10}; do
@@ -208,7 +207,6 @@ jobs:
             --broadcast \
             --slow \
             --private-key $ANVIL_PRIVATE_KEY \
-            --disable-code-size-limit \
             --sig "runWithBridgehub(address,bool)" $BRIDGEHUB "false"
 
       - name: Run DeployErc20 script

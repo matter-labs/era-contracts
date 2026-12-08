@@ -316,9 +316,6 @@ function runProtocolOps(args: string[], extraEnv?: Record<string, string>): void
     env: {
       ...process.env,
       ...extraEnv,
-      // The harness L1 runs Glamsterdam's EIP-7954 code size limit, which the release's `GkrWhirVerifier` needs, so
-      // protocol-ops' forge scripts and L1 forks opt into it; by default they keep the target network's rules.
-      PROTOCOL_OPS_EIP7954_CODE_SIZE_LIMIT: "1",
       PROTOCOL_CONTRACTS_ROOT: contractsRootDir,
     },
   });
