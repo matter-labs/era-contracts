@@ -96,9 +96,14 @@ contract MultiProofVerifierDeploymentTest is Test {
             addresses.multiProof.gkrWhirVerifier,
             "adapter wraps the vendored verifier"
         );
+        assertEq(
+            address(ZKsyncOSAirbenderV3Verifier(addresses.multiProof.airbenderV3Adapter).REGISTRY()),
+            addresses.multiProof.gkrWhirVerifierRegistry,
+            "adapter reads the verifier's registry"
+        );
     }
 
-    /// @dev `GkrWhirVerifier` is built over the stateless registry and the setup data contract of the vendored
+    /// @dev `GkrWhirVerifier` is built over the registry and the setup data contract of the vendored
     ///      `setup.json`; its constructor rejects a setup data contract whose code hash is not the manifest's.
     function testFuzz_airbenderV3_registryAndSetupData(bool _testnet) public {
         deployer.deployMultiProofLane(owner, _testnet);
@@ -110,7 +115,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             addresses.multiProof.gkrWhirVerifierRegistry.code,
             vm.parseJsonBytes(registryArtifact, ".deployedBytecode.object"),
-            "stateless registry"
+            "registry"
         );
         string memory manifest = vm.readFile(
             string.concat(vm.projectRoot(), "/contracts-vendored/airbender-v3/setup.json")

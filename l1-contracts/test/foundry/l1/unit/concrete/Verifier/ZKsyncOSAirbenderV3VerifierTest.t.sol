@@ -11,9 +11,7 @@ import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.s
 import {
     AddressHasNoCode,
     AirbenderV3VerificationFailed,
-    EmptyProofLength,
     InvalidProofFormat,
-    UnexpectedVerifierOutputLength,
     ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 import {
@@ -29,7 +27,11 @@ import {
 contract ZKsyncOSAirbenderV3VerifierHarness is ZKsyncOSAirbenderV3Verifier {
     bytes32[4] internal accepted;
 
-    constructor(address _gkrWhirVerifier, bytes32[4] memory _accepted) ZKsyncOSAirbenderV3Verifier(_gkrWhirVerifier) {
+    constructor(
+        address _gkrWhirVerifier,
+        address _registry,
+        bytes32[4] memory _accepted
+    ) ZKsyncOSAirbenderV3Verifier(_gkrWhirVerifier, _registry) {
         accepted = _accepted;
     }
 
@@ -38,32 +40,10 @@ contract ZKsyncOSAirbenderV3VerifierHarness is ZKsyncOSAirbenderV3Verifier {
     }
 }
 
-/// @notice Returns fixed bytes for any calldata, standing in for the generated verifier.
-contract FixedOutputVerifier {
-    bytes internal output;
-
-    constructor(bytes memory _output) {
-        output = _output;
-    }
-
-    fallback(bytes calldata) external returns (bytes memory) {
-        return output;
-    }
-}
-
 /// @notice Accepts every proof, standing in for the Airbender and ZiSK sub-verifiers of a multi-proof.
 contract AcceptingVerifier {
     function verify(uint256[] calldata, uint256[] calldata) external pure returns (bool) {
         return true;
-    }
-}
-
-/// @notice A registry that records every report, as zksync-airbender's `TestRegistry` does.
-contract RecordingRegistry {
-    uint256 public count;
-
-    function markVerified(bytes32, bytes32) external {
-        ++count;
     }
 }
 
@@ -91,7 +71,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev EIP-170's runtime size limit, which Osaka (mainnet) enforces.
     uint256 internal constant EIP170_LIMIT = 24_576;
 
-    address internal registry;
+    ZKsyncOSAirbenderV3Registry internal registry;
     address internal setupData;
     bytes32 internal setupRuntimeHash;
     uint32 internal finalPc;
@@ -103,12 +83,12 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev Deploys as `DeployCTM.deployVerifiers` does: the registry, the setup data contract from the vendored
     /// `setup.json`, then the verifier over both and the manifest's program values.
     function setUp() public {
-        registry = address(new ZKsyncOSAirbenderV3Registry());
+        registry = new ZKsyncOSAirbenderV3Registry();
         string memory manifest = vm.readFile(SETUP_MANIFEST);
         setupData = _create(vm.parseJsonBytes(manifest, ".contract.initcode"));
         setupRuntimeHash = vm.parseJsonBytes32(manifest, ".contract.runtime_hash");
         finalPc = uint32(vm.parseJsonUint(manifest, ".final_pc"));
-        gkrWhirVerifier = _deployGkrWhirVerifier(registry);
+        gkrWhirVerifier = _deployGkrWhirVerifier(address(registry));
         proofBytes = vm.parseBytes(string.concat("0x", vm.readFile(PROOF_FIXTURE)));
     }
 
@@ -147,7 +127,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         uint256[][] memory slots = _immutableSlots();
         uint32 le = (finalPc << 24) | ((finalPc & 0xff00) << 8) | ((finalPc & 0xff0000) >> 8) | (finalPc >> 24);
         bytes32[4] memory expected = [
-            bytes32(uint256(uint160(registry))),
+            bytes32(uint256(uint160(address(registry)))),
             bytes32(uint256(uint160(setupData))),
             setupRuntimeHash,
             bytes32(bytes4(le))
@@ -166,75 +146,170 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         }
     }
 
-    function test_RegistryAcceptsReportsUnderStaticcall() public view {
-        (bool success, bytes memory result) = registry.staticcall(
-            abi.encodeWithSignature("markVerified(bytes32,bytes32)", FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)
-        );
-        assertTrue(success);
-        assertEq(result.length, 0);
+    // --- The first transaction: the direct verifier call records the statement ---
+
+    function test_DirectVerifierCallRecordsTheStatement() public {
+        assertFalse(_recorded(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+        vm.expectEmit(address(registry));
+        emit ZKsyncOSAirbenderV3Registry.MarkedVerified(gkrWhirVerifier, FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        bytes memory result = _verifyDirectly(proofBytes);
+        assertEq(result, abi.encode(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+        assertTrue(_recorded(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
     }
 
-    /// `IVerifier.verify` is `view`, so the verifier's report reaches its registry under STATICCALL.
-    function test_ARegistryThatWritesStateFailsEveryProof() public {
-        address recording = _deployGkrWhirVerifier(address(new RecordingRegistry()));
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(recording, _accepting(FIXTURE_CHAIN_HASH));
+    function test_DirectVerifierCallRevertsOnATamperedProofAndRecordsNothing() public {
+        bytes memory tampered = bytes.concat(proofBytes);
+        tampered[tampered.length / 2] ^= 0x01;
+        (bool success, ) = gkrWhirVerifier.call(tampered);
+        assertFalse(success);
+        assertFalse(_recorded(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+    }
+
+    /// The verifier records every statement it accepts, so it cannot run in a read-only context: a proof must be
+    /// submitted in a transaction of its own.
+    function test_DirectVerifierCallFailsUnderStaticcall() public view {
+        (bool success, ) = gkrWhirVerifier.staticcall(proofBytes);
+        assertFalse(success);
+    }
+
+    function test_RegistryKeysEachRecordByItsReporter() public {
+        address reporter = makeAddr("reporter");
+        vm.prank(reporter);
+        registry.markVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        assertTrue(registry.isVerified(keccak256(abi.encode(reporter, FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))));
+        assertFalse(_recorded(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+    }
+
+    // --- The second transaction: the adapter accepts a recorded statement ---
+
+    function test_AcceptsTheRecordedFixtureStatement() public {
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(FIXTURE_CHAIN_HASH));
         uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
-        uint256[] memory proof = _proof(proofBytes);
-        vm.expectRevert();
-        // The state write halts the registry, which then consumes all the gas it was given: bound it.
-        verifier.verify{gas: 50_000_000}(publicInputs, proof);
+        uint256[] memory statement = _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        assertFalse(verifier.verify(publicInputs, statement), "not recorded yet");
+        _verifyDirectly(proofBytes);
+        assertTrue(verifier.verify(publicInputs, statement));
     }
 
-    function test_AcceptsTheFixtureProof() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
-        assertTrue(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(proofBytes)));
+    /// A record counts only when the trusted verifier made it: anyone can call the registry.
+    function test_RejectsAStatementRecordedByAnotherCaller() public {
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(FIXTURE_CHAIN_HASH));
+        registry.markVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        assertFalse(
+            verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
+        );
     }
 
     function test_RejectsAnotherPublicInput() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
-        assertFalse(verifier.verify(_publicInputs(bytes32(uint256(1) << 100)), _proof(proofBytes)));
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(FIXTURE_CHAIN_HASH));
+        _verifyDirectly(proofBytes);
+        uint256[] memory statement = _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        assertFalse(verifier.verify(_publicInputs(bytes32(uint256(1) << 100)), statement));
+        // The same batch input with another statement word below the shift is not the recorded statement.
+        assertFalse(
+            verifier.verify(
+                _publicInputs(FIXTURE_PUBLIC_INPUT),
+                _statement(bytes32(uint256(FIXTURE_PUBLIC_INPUT) | 1), FIXTURE_CHAIN_HASH)
+            )
+        );
     }
 
     function test_RejectsAnUnacceptedChainHash() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(keccak256("another program")));
-        assertFalse(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(proofBytes)));
+        _verifyDirectly(proofBytes);
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(keccak256("another program")));
+        assertFalse(
+            verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
+        );
     }
 
     function test_ProductionChainHashesAcceptNothingYet() public {
-        ZKsyncOSAirbenderV3Verifier verifier = new ZKsyncOSAirbenderV3Verifier(gkrWhirVerifier);
-        assertFalse(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(proofBytes)));
+        _verifyDirectly(proofBytes);
+        ZKsyncOSAirbenderV3Verifier verifier = new ZKsyncOSAirbenderV3Verifier(gkrWhirVerifier, address(registry));
+        assertFalse(
+            verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
+        );
+        // The unset (zero) chain hashes accept no statement either, even a recorded one.
+        vm.prank(gkrWhirVerifier);
+        registry.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
+        assertFalse(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, bytes32(0))));
     }
 
-    function test_RevertsOnATamperedProof() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
-        bytes memory tampered = bytes.concat(proofBytes);
-        tampered[tampered.length / 2] ^= 0x01;
-        vm.expectRevert();
-        verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(tampered));
+    function test_AcceptsEveryPinnedChainHash() public {
+        bytes32 publicInput = keccak256("folded batch range");
+        bytes32[4] memory pins = [keccak256("0"), keccak256("1"), keccak256("2+"), keccak256("aggregated")];
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
+        for (uint256 i = 0; i < pins.length; ++i) {
+            vm.prank(gkrWhirVerifier);
+            registry.markVerified(publicInput, pins[i]);
+            assertTrue(verifier.verify(_publicInputs(publicInput), _statement(publicInput, pins[i])));
+        }
     }
 
-    /// The fixture as the Airbender v3 section of a multi-proof, in both modes: `MultiProofVerifier` hands the rest
-    /// of the proof to the Airbender v3 `ZKsyncOSVerifier`, whose one-batch fold is the fixture's public input.
-    function testFuzz_MultiProofVerifierAcceptsTheFixtureAsItsAirbenderV3Section(bool _ziskDisabled) public {
+    function testFuzz_RejectsAnyOtherProofLength(uint8 _length) public {
+        vm.assume(_length != 2);
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(FIXTURE_CHAIN_HASH));
+        uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
+        uint256[] memory proof = new uint256[](_length);
+        vm.expectRevert(InvalidProofFormat.selector);
+        verifier.verify(publicInputs, proof);
+    }
+
+    function test_RejectsSeveralPublicInputs() public {
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(_accepting(FIXTURE_CHAIN_HASH));
+        _verifyDirectly(proofBytes);
+        assertFalse(verifier.verify(new uint256[](2), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)));
+    }
+
+    function test_ConstructorRejectsAMissingVerifierOrRegistry() public {
+        vm.expectRevert(ZeroAddress.selector);
+        new ZKsyncOSAirbenderV3Verifier(address(0), address(registry));
+        vm.expectRevert(ZeroAddress.selector);
+        new ZKsyncOSAirbenderV3Verifier(gkrWhirVerifier, address(0));
+        address noCode = makeAddr("no code");
+        vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, noCode));
+        new ZKsyncOSAirbenderV3Verifier(noCode, address(registry));
+        vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, noCode));
+        new ZKsyncOSAirbenderV3Verifier(gkrWhirVerifier, noCode);
+    }
+
+    function test_VerificationKeyHashCommitsToCodeRegistryAndChainHashes() public {
+        bytes32[4] memory pins = _accepting(FIXTURE_CHAIN_HASH);
+        ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
+        assertEq(
+            verifier.verificationKeyHash(),
+            keccak256(abi.encodePacked(gkrWhirVerifier.codehash, address(registry), pins))
+        );
+        pins[3] = keccak256("another aggregated chain");
+        assertTrue(_harness(pins).verificationKeyHash() != verifier.verificationKeyHash());
+    }
+
+    // --- The statement as a multi-proof's Airbender v3 section ---
+
+    /// After the direct verifier call, `MultiProofVerifier` hands the rest of the proof, the statement in a ZKsync OS
+    /// envelope, to the Airbender v3 `ZKsyncOSVerifier`, whose one-batch fold is the fixture's public input.
+    function testFuzz_MultiProofVerifierAcceptsTheRecordedStatementAsItsAirbenderV3Section(bool _ziskDisabled) public {
         ziskDisabled = _ziskDisabled;
         IVerifier accepting = IVerifier(address(new AcceptingVerifier()));
-        IVerifier airbenderV3 = new ZKsyncOSVerifier(_harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH)));
+        IVerifier airbenderV3 = new ZKsyncOSVerifier(_harness(_accepting(FIXTURE_CHAIN_HASH)));
         MultiProofVerifier multiProof = new MultiProofVerifier(accepting, accepting, airbenderV3);
 
-        uint256[] memory section = _proof(proofBytes);
         uint256 ziskLength = _ziskDisabled ? 0 : ZISK_SNARK_PROOF_LENGTH;
-        // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, section]`.
-        uint256[] memory proof = new uint256[](6 + ziskLength + section.length);
+        // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, publicInput, chainHash]`.
+        uint256[] memory proof = new uint256[](8 + ziskLength);
         proof[0] = _ziskDisabled
             ? ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE
             : ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
         proof[2] = 1;
         proof[4 + ziskLength] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
-        for (uint256 i = 0; i < section.length; ++i) {
-            proof[6 + ziskLength + i] = section[i];
-        }
+        proof[6 + ziskLength] = uint256(FIXTURE_PUBLIC_INPUT);
+        proof[7 + ziskLength] = uint256(FIXTURE_CHAIN_HASH);
         uint256[] memory publicInputs = new uint256[](1);
         publicInputs[0] = uint256(FIXTURE_PUBLIC_INPUT);
+
+        vm.expectRevert(AirbenderV3VerificationFailed.selector);
+        multiProof.verify(publicInputs, proof);
+
+        _verifyDirectly(proofBytes);
         assertTrue(multiProof.verify(publicInputs, proof));
 
         publicInputs[0] = uint256(1) << 100;
@@ -245,61 +320,6 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev Read by `MultiProofVerifier` from its caller, the chain in production.
     function disabledProofSystems() external view returns (DisabledProofSystems memory) {
         return DisabledProofSystems({boojum: false, airbender: false, zisk: ziskDisabled});
-    }
-
-    function test_AcceptsEveryPinnedChainHash() public {
-        bytes32 publicInput = keccak256("folded batch range");
-        bytes32[4] memory pins = [keccak256("0"), keccak256("1"), keccak256("2+"), keccak256("aggregated")];
-        for (uint256 i = 0; i < pins.length; ++i) {
-            address statement = address(new FixedOutputVerifier(abi.encode(publicInput, pins[i])));
-            ZKsyncOSAirbenderV3Verifier verifier = _harness(statement, pins);
-            assertTrue(verifier.verify(_publicInputs(publicInput), _proof(hex"00")));
-        }
-    }
-
-    function test_RejectsMalformedVerifierOutput() public {
-        address statement = address(new FixedOutputVerifier(abi.encode(FIXTURE_PUBLIC_INPUT)));
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(statement, _accepting(FIXTURE_CHAIN_HASH));
-        vm.expectRevert(abi.encodeWithSelector(UnexpectedVerifierOutputLength.selector, 32));
-        verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _proof(hex"00"));
-    }
-
-    function test_RejectsMalformedProofWords() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
-        uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
-
-        vm.expectRevert(EmptyProofLength.selector);
-        verifier.verify(publicInputs, new uint256[](1));
-
-        uint256[] memory proof = _proof(proofBytes);
-        proof[0] += 32;
-        vm.expectRevert(InvalidProofFormat.selector);
-        verifier.verify(publicInputs, proof);
-
-        proof[0] = 0;
-        vm.expectRevert(InvalidProofFormat.selector);
-        verifier.verify(publicInputs, proof);
-    }
-
-    function test_RejectsSeveralPublicInputs() public {
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, _accepting(FIXTURE_CHAIN_HASH));
-        assertFalse(verifier.verify(new uint256[](2), _proof(proofBytes)));
-    }
-
-    function test_ConstructorRejectsAMissingVerifier() public {
-        vm.expectRevert(ZeroAddress.selector);
-        new ZKsyncOSAirbenderV3Verifier(address(0));
-        address noCode = makeAddr("no code");
-        vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, noCode));
-        new ZKsyncOSAirbenderV3Verifier(noCode);
-    }
-
-    function test_VerificationKeyHashCommitsToCodeAndChainHashes() public {
-        bytes32[4] memory pins = _accepting(FIXTURE_CHAIN_HASH);
-        ZKsyncOSAirbenderV3Verifier verifier = _harness(gkrWhirVerifier, pins);
-        assertEq(verifier.verificationKeyHash(), keccak256(abi.encodePacked(gkrWhirVerifier.codehash, pins)));
-        pins[3] = keccak256("another aggregated chain");
-        assertTrue(_harness(gkrWhirVerifier, pins).verificationKeyHash() != verifier.verificationKeyHash());
     }
 
     /// @dev A `deployedBytecode.immutableReferences` entry; `vm.parseJson` orders its fields by name.
@@ -347,11 +367,27 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         }
     }
 
-    function _harness(
-        address _gkrWhirVerifier,
-        bytes32[4] memory _accepted
-    ) internal returns (ZKsyncOSAirbenderV3Verifier) {
-        return new ZKsyncOSAirbenderV3VerifierHarness(_gkrWhirVerifier, _accepted);
+    function _harness(bytes32[4] memory _accepted) internal returns (ZKsyncOSAirbenderV3Verifier) {
+        return new ZKsyncOSAirbenderV3VerifierHarness(gkrWhirVerifier, address(registry), _accepted);
+    }
+
+    /// @dev The first transaction: the raw proof straight to `GkrWhirVerifier`'s fallback.
+    function _verifyDirectly(bytes memory _proofBytes) internal returns (bytes memory result) {
+        bool success;
+        (success, result) = gkrWhirVerifier.call(_proofBytes);
+        assertTrue(success, "GkrWhirVerifier rejected the proof");
+    }
+
+    /// @dev Whether the registry holds a record of the statement by the verifier.
+    function _recorded(bytes32 _publicInput, bytes32 _chainHash) internal view returns (bool) {
+        return registry.isVerified(keccak256(abi.encode(gkrWhirVerifier, _publicInput, _chainHash)));
+    }
+
+    /// @dev The adapter's proof words: `[publicInput, chainHash]`.
+    function _statement(bytes32 _publicInput, bytes32 _chainHash) internal pure returns (uint256[] memory statement) {
+        statement = new uint256[](2);
+        statement[0] = uint256(_publicInput);
+        statement[1] = uint256(_chainHash);
     }
 
     function _accepting(bytes32 _chainHash) internal pure returns (bytes32[4] memory accepted) {
@@ -361,20 +397,5 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     function _publicInputs(bytes32 _publicInput) internal pure returns (uint256[] memory publicInputs) {
         publicInputs = new uint256[](1);
         publicInputs[0] = uint256(_publicInput) >> PUBLIC_INPUT_SHIFT;
-    }
-
-    /// @dev `[byteLength, data...]`, the data packed big-endian into words and zero-padded.
-    function _proof(bytes memory _bytes) internal pure returns (uint256[] memory proof) {
-        uint256 words = (_bytes.length + 31) / 32;
-        proof = new uint256[](words + 1);
-        proof[0] = _bytes.length;
-        bytes memory padded = bytes.concat(_bytes, new bytes(words * 32 - _bytes.length));
-        for (uint256 i = 0; i < words; ++i) {
-            uint256 word;
-            assembly {
-                word := mload(add(add(padded, 0x20), mul(i, 0x20)))
-            }
-            proof[i + 1] = word;
-        }
     }
 }
