@@ -533,6 +533,25 @@ mod tests {
         assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
     }
 
+    /// A listed chain is checked against the chains the named upgrade applies to, read from L1
+    /// before anything is prepared: the URL does not answer.
+    #[tokio::test]
+    async fn a_run_reads_which_listed_chains_a_named_upgrade_applies_to() {
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let out = tempfile::tempdir().unwrap();
+        let args = workflow_args(&[
+            ("--chains", "5790"),
+            ("--upgrade", "v0.33.2-verifier"),
+            ("--l1-rpc-url", "http://127.0.0.1:1"),
+            ("--out", out.path().to_str().unwrap()),
+        ]);
+        let err = format!("{:#}", run(args).await.unwrap_err());
+        assert!(err.contains("bridgehub.getAllZKChainChainIDs()"), "{err}");
+        assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    }
+
     /// `eligible` stands in for the L1 read, which `eligible_chains` tests against a mocked L1.
     #[tokio::test]
     async fn a_named_upgrade_takes_only_listed_chains_it_applies_to() {

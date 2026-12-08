@@ -245,20 +245,24 @@ mod tests {
         }
     }
 
-    /// Over a mocked L1, so the getter each chain's read goes to is what is checked. Every chain
-    /// is behind its CTM on v36, which commits for each departure what its edge commits: a
-    /// transition from v35 on, a cut hash before it; the other getter reads zero.
+    /// Over a mocked L1, so the getter each chain's read goes to is what is checked. Both CTMs are
+    /// on v36 and commit for each departure what its edge commits: a transition from v35 on, a cut
+    /// hash before it; the other getter reads zero.
     #[tokio::test]
     async fn a_chains_version_picks_the_commitment_read() {
         const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
         const CTM: Address = Address::repeat_byte(0xC0);
+        const OTHER_CTM: Address = Address::repeat_byte(0xC1);
         let (cut_hash, transition) = (B256::repeat_byte(0xC7), Address::repeat_byte(0x7A));
-        // (chain id, version, its CTM's upgradeCutHash, upgradeTransition)
+        // (chain id, its CTM, version, the CTM's upgradeCutHash, upgradeTransition)
         let chains = [
-            (1, V35, B256::ZERO, transition),
-            (2, V35 | 1, cut_hash, Address::ZERO),
-            (3, V34_2, cut_hash, Address::ZERO),
-            (4, V33_2, B256::ZERO, transition),
+            (1, CTM, V35, B256::ZERO, transition),
+            (2, CTM, V35 | 1, cut_hash, Address::ZERO),
+            (3, CTM, V34_2, cut_hash, Address::ZERO),
+            (4, CTM, V33_2, B256::ZERO, transition),
+            // On its CTM's version: not behind, whatever is committed.
+            (5, CTM, V36, B256::ZERO, transition),
+            (6, OTHER_CTM, V35, B256::ZERO, transition),
         ];
         let l1 = KeyedL1::default();
         l1.answer(
@@ -266,12 +270,14 @@ mod tests {
             BridgehubAbi::getAllZKChainChainIDsCall {},
             chains.map(|(id, ..)| U256::from(id)).to_vec(),
         );
-        l1.answer(
-            CTM,
-            IChainTypeManagerAbi::protocolVersionCall {},
-            U256::from(V36),
-        );
-        for (id, version, cut_hash, transition) in chains {
+        for ctm in [CTM, OTHER_CTM] {
+            l1.answer(
+                ctm,
+                IChainTypeManagerAbi::protocolVersionCall {},
+                U256::from(V36),
+            );
+        }
+        for (id, ctm, version, cut_hash, transition) in chains {
             let (chain_id, version) = (U256::from(id), U256::from(version));
             let diamond = Address::with_last_byte(id);
             l1.answer(
@@ -282,30 +288,50 @@ mod tests {
             l1.answer(
                 BRIDGEHUB,
                 BridgehubAbi::chainTypeManagerCall { chainId: chain_id },
-                CTM,
+                ctm,
             );
             l1.answer(diamond, ZkChainAbi::getProtocolVersionCall {}, version);
             l1.answer(
-                CTM,
+                ctm,
                 IChainTypeManagerAbi::upgradeCutHashCall {
                     _protocolVersion: version,
                 },
                 cut_hash,
             );
             l1.answer(
-                CTM,
+                ctm,
                 IChainTypeManagerAbi::upgradeTransitionCall {
                     _oldProtocolVersion: version,
                 },
                 transition,
             );
         }
-        let behind = Requirement::BehindItsCtm { ctms: None };
+        let eligible = |requirement| {
+            let provider = l1.provider();
+            async move {
+                chains_meeting(&provider, BRIDGEHUB, &requirement)
+                    .await
+                    .unwrap()
+            }
+        };
         assert_eq!(
-            chains_meeting(&l1.provider(), BRIDGEHUB, &behind)
-                .await
-                .unwrap(),
+            eligible(Requirement::BehindItsCtm { ctms: None }).await,
+            [1, 3, 6]
+        );
+        assert_eq!(
+            eligible(Requirement::BehindItsCtm {
+                ctms: Some(vec![CTM])
+            })
+            .await,
             [1, 3]
+        );
+        assert_eq!(
+            eligible(Requirement::Version {
+                old: U256::from(V35),
+                ctms: vec![CTM]
+            })
+            .await,
+            [1]
         );
     }
 
