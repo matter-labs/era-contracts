@@ -169,8 +169,8 @@ Shards resolve only the contracts their own specs touched, so their file and lin
 the union takes the max hit count per line and per function. Denominators do not matter here —
 `scripts/merge-coverage.ts` rebases everything onto the Foundry LCOV. The union itself is
 covered by `test/unit/lcov-merge.test.ts`. `yarn test:unit` runs every suite under `test/unit/`
-(48 cases, ~4s), and takes a substring to narrow it: `yarn test:unit trace` runs only the trace
-guard. CI runs the whole set in the jobs that depend on it.
+and takes a substring to narrow it: `yarn test:unit trace` runs only the trace
+guard. CI runs the whole set in the first Anvil coverage group for each revision it measures.
 
 Two coverage runs can coexist: pass `--port-offset N` or export `ANVIL_INTEROP_PORT_OFFSET=N`
 (the flag wins) and both the Anvil ports and the output paths move with it — shard reports go to
@@ -187,18 +187,12 @@ Tracing multiplies Anvil's memory and CPU cost, so cap the concurrency on small 
 `ANVIL_INTEROP_MAX_PARALLEL_WORKERS`. If coverage runs start failing with RPC errors mid-spec,
 lower it before looking anywhere else.
 
-CI splits the specs across a small number of runners and shards in-process within each. A
-runner costs the same whether it uses one core or four, so parallelism inside a job is free
-while extra jobs are not — measured, one-spec-per-runner spent ~43 runner-minutes to reach
-~7.0m wall clock, two groups reach ~7.5m for ~14. The groups are listed by hand in the
-`coverage-anvil` matrix; `coverage-report` fails if the specs the groups report having run are
-not exactly the specs on disk, so a spec left out of the matrix cannot pass unnoticed.
-
-`l1-contracts-ci.yaml` then runs a `coverage-anvil` matrix job per group, each uploading its
-`anvil-lcov.info`. The `coverage-report` job downloads them and unions them with
-`yarn merge:shards <dir>` (`merge-shard-lcov.ts`), which walks the directory for
-`anvil-lcov.info` files and fails if it finds none — a group that produced nothing must not
-pass as "these specs added no coverage". Both union paths use the same `lcov-merge.ts`.
+CI uses `.github/scripts/coverage/plan.js` to split specs into three groups, with one
+`coverage-anvil` runner per group and up to four workers per runner. Each group uploads its
+`anvil-lcov.info`. The `coverage-merge` job downloads the artifacts and runs
+`yarn merge:shards <dir>` (`merge-shard-lcov.ts`) to union the reports. The script fails if it
+finds no reports or if the reported specs differ from the specs on disk. Both the local
+and CI unions use `lcov-merge.ts`.
 
 ## Environment Variables
 
