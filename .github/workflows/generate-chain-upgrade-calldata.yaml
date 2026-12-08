@@ -17,7 +17,7 @@ on:
         type: string
         default: ""
       chains:
-        description: "Chain ids, comma-separated, or `eligible`. With `upgrade` set: only chains whose CTM is the `ctm` of upgrade-envs/<upgrade>/<env>.toml, else one of the env's CTMs; of those, the chains on the input's `old_protocol_version`, or, when it sets none, the chains behind their CTM whose CTM holds a cut for their version. With `upgrade` blank: every chain behind its CTM with such a cut, whatever its CTM. No eligible chain = nothing to do."
+        description: "Comma-separated chain IDs or `eligible`. A named `upgrade` limits eligibility to its configured CTM, or the environment's CTMs if it names none. If it specifies `old_protocol_version`, eligibility uses that exact version. Otherwise, eligible chains must be behind their CTM with a committed upgrade from their version (a cut hash before v35, a registry transition from v35). Listed IDs must be eligible when `upgrade` is set. With `chains: eligible`, an empty result produces no bundles."
         required: true
         type: string
         default: "eligible"
