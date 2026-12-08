@@ -6,13 +6,21 @@ use serde_json::json;
 
 use crate::common::ethereum::get_provider;
 
+/// Block gas limit of the anvil forks this tool starts. The forked block's own limit (60M on
+/// Sepolia) is too low: scripts like bridgehub multicalls exceed it and would spuriously run out
+/// of gas.
+///
+/// Not `--disable-block-gas-limit`, which sets the limit to `u64::MAX`. Anvil gives a call that
+/// names no gas the block gas limit, and since v1.10 a fork of a chain past Glamsterdam (EIP-8037;
+/// Sepolia) refuses a gas limit above `u32::MAX`, so every such `eth_call` failed there with
+/// "Transaction gas limit is greater than the block gas limit".
+pub const FORK_BLOCK_GAS_LIMIT: u64 = u32::MAX as u64;
+
 /// Configure an Anvil fork for impersonated Forge simulations.
 pub(crate) fn simulation_fork(fork_url: &str) -> Anvil {
     Anvil::new()
-        // Deployment scripts can need more gas than the parent block allows.
-        // Disabling the block limit makes eth_call use u64::MAX, which Amsterdam rejects.
         .arg("--gas-limit")
-        .arg(u32::MAX.to_string())
+        .arg(FORK_BLOCK_GAS_LIMIT.to_string())
         .arg("--auto-impersonate")
         .fork(fork_url)
 }
