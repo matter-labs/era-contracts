@@ -138,7 +138,7 @@ the envelope its ZKsync OS verifier expects, with the adapter's
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`
 holds two of those files, copied byte for byte from zksync-airbender#612
-(`b25070d27`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
+(`811de37bc`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
 
 - `verifier.json`: the verifier's creation code (no constructor arguments),
   its runtime with the immutables zeroed, the compiler settings (solc 0.8.38,
@@ -148,16 +148,18 @@ holds two of those files, copied byte for byte from zksync-airbender#612
   wrap program's final PC, which the adapter passes to `GkrWhirVerifier`'s
   constructor next to itself, as the registry, and the setup data contract.
 
-`DeployCTM` reads both. `scripts/check-airbender-v3-verifier.sh` (run by CI)
-checks that they are upstream's at the commit it records and that upstream's
-source there compiles to that creation code and runtime with the recorded
-settings, see
+`DeployCTM` reads both. `ZKsyncOSAirbenderV3Verifier` implements upstream's
+registry interface, vendored from the same commit as
+`contracts/vendor/airbender-v3/IVerificationRegistry.sol`.
+`scripts/check-airbender-v3-verifier.sh` (run by CI) checks that the three
+files are upstream's at the commit it records and that upstream's source there
+compiles to that creation code and runtime with the recorded settings, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 Lint and formatting skip them. Only the Ethproofs soundness mode is integrated.
 
 To update them:
 
-1. Copy both files unmodified from the zksync-airbender commit, set
+1. Copy the three files unmodified from the zksync-airbender commit, set
    `UPSTREAM_COMMIT` in `scripts/check-airbender-v3-verifier.sh` and run it.
 2. Run
    `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`:

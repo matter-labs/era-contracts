@@ -21,7 +21,9 @@ build as a bytecode artifact, together with the setup data contract it reads (se
   cap image and the GKR term table), which `GkrWhirVerifier` reads with EXTCODECOPY. It is not
   Solidity: its init code is `contract.initcode` of upstream's `setup.json`, which also records its
   runtime hash and the final PC.
-- `ZKsyncOSAirbenderV3Verifier` (the adapter) is `GkrWhirVerifier`'s registry. Its constructor takes
+- `ZKsyncOSAirbenderV3Verifier` (the adapter) is `GkrWhirVerifier`'s registry: it implements
+  upstream's `IVerificationRegistry`, vendored unmodified as
+  `l1-contracts/contracts/vendor/airbender-v3/IVerificationRegistry.sol`. Its constructor takes
   the verifier's creation code, the setup data contract, the setup runtime hash and the final PC,
   and deploys `GkrWhirVerifier` itself with CREATE2 (zero salt) with the adapter as the registry, so
   neither needs the other's address in advance; `GKR_WHIR_VERIFIER` is that deployment. Its
@@ -84,7 +86,7 @@ the setup data contract, the setup runtime hash and the final PC), and to the fo
 
 `l1-contracts/deploy-scripts/ctm/airbender-v3/` holds two files zksync-airbender publishes next to
 the generated verifier (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied
-byte for byte from zksync-airbender#612 (`b25070d27`):
+byte for byte from zksync-airbender#612 (`811de37bc`):
 
 - `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
   with the immutables zeroed and their offsets, the compiler settings, the constructor inputs and
@@ -92,8 +94,13 @@ byte for byte from zksync-airbender#612 (`b25070d27`):
 - `setup.json`: the setup data contract's init code, its runtime hash and the wrap program's final
   PC.
 
+The registry interface `GkrWhirVerifier` calls, `IVerificationRegistry.sol`, is upstream's file
+from the same commit, vendored unmodified into `l1-contracts/contracts/vendor/airbender-v3/` and
+compiled with the other L1 contracts; `verifier.json` records its sha256.
+
 `l1-contracts/scripts/check-airbender-v3-verifier.sh`, which CI runs
-(`check-airbender-v3-verifier`), checks both files against upstream's at the recorded commit,
+(`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded commit
+and against the hashes `verifier.json` records,
 checks upstream's `GkrWhirVerifier.sol` there against the recorded source hash, and compiles it
 with the recorded settings (Foundry fetches the recorded solc): the result must be the imported
 creation code and runtime byte for byte. Set `AIRBENDER_DIR` to a local zksync-airbender clone to

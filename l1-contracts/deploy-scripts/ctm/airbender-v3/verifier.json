@@ -2,7 +2,11 @@
   "contract": "GkrWhirVerifier",
   "source": {
     "path": "src/GkrWhirVerifier.sol",
-    "sha256": "22e6223510213da3b08efcda14c8345cd4d0d1c90cdc9252c65e4959cee06257"
+    "sha256": "3702ac28d35e92112383046351ac25b99ddc8b325b794a0b5cf8c4b7bc13f2b7"
+  },
+  "interface": {
+    "path": "src/IVerificationRegistry.sol",
+    "sha256": "267c099ada61a4a86ef5eb48d532b78ef9f377344dd214b26bf8458f40c448f7"
   },
   "setup": {
     "path": "setup.json",
@@ -41,22 +45,22 @@
   "runtime_code_immutables_zeroed_keccak256": "0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c",
   "immutable_references": [
     {
-      "ast_id": 15,
+      "name": "setupData",
       "start": 16,
       "length": 32
     },
     {
-      "ast_id": 17,
+      "name": "setupRuntimeHash",
       "start": 55,
       "length": 32
     },
     {
-      "ast_id": 19,
+      "name": "finalPcWord",
       "start": 145,
       "length": 32
     },
     {
-      "ast_id": 13,
+      "name": "verificationRegistry",
       "start": 11097,
       "length": 32
     }

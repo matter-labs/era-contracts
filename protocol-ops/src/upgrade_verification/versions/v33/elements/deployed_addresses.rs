@@ -1113,7 +1113,7 @@ fn verify_ctm_base_provenance(
 
 const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
 
-/// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender#612 (`b25070d27`) publishes,
+/// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender#612 (`811de37bc`) publishes,
 /// imported unmodified into `l1-contracts/deploy-scripts/ctm/airbender-v3/` (`verifier.json`, `setup.json`).
 #[derive(Debug)]
 struct AirbenderV3Pins {

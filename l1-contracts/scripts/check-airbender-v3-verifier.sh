@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Checks the imported Airbender v3 L1 verifier artifacts (deploy-scripts/ctm/airbender-v3/) against
-# zksync-airbender at the commit they come from:
-#   1. verifier.json and setup.json are byte-identical to upstream's at that commit;
+# Checks the imported Airbender v3 L1 verifier artifacts (deploy-scripts/ctm/airbender-v3/) and the
+# vendored registry interface (contracts/vendor/airbender-v3/) against zksync-airbender at the commit
+# they come from:
+#   1. verifier.json, setup.json and IVerificationRegistry.sol are byte-identical to upstream's at
+#      that commit, and the latter two have the sha256 verifier.json records;
 #   2. upstream's GkrWhirVerifier.sol there has the source sha256 verifier.json records;
 #   3. compiling it with the settings verifier.json records yields exactly its creation code and its
 #      runtime with the immutables zeroed.
@@ -11,10 +13,11 @@ set -euo pipefail
 
 UPSTREAM_REPO="matter-labs/zksync-airbender"
 # zksync-airbender#612. Re-point to the merge commit once it lands.
-UPSTREAM_COMMIT="b25070d2760974e601ea10fb755ebeffb5db7d25"
+UPSTREAM_COMMIT="811de37bc703e4a7440fa66a1b41b9dc5fa7d7e0"
 UPSTREAM_DIR="verifier_evm/generated_contracts/ethproofs_soundcalc/merged"
 
 ARTIFACTS="$(cd "$(dirname "$0")/../deploy-scripts/ctm/airbender-v3" && pwd)"
+VENDOR="$(cd "$(dirname "$0")/../contracts/vendor/airbender-v3" && pwd)"
 VERIFIER="$ARTIFACTS/verifier.json"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -45,8 +48,18 @@ done
 }
 
 SOURCE="$(jq -r .source.path "$VERIFIER")"
-mkdir -p "$WORK/build/$(dirname "$SOURCE")"
+INTERFACE="$(jq -r .interface.path "$VERIFIER")"
+mkdir -p "$WORK/build/$(dirname "$SOURCE")" "$WORK/build/$(dirname "$INTERFACE")"
 fetch "$SOURCE" "$WORK/build/$SOURCE"
+fetch "$INTERFACE" "$WORK/build/$INTERFACE"
+cmp -s "$WORK/build/$INTERFACE" "$VENDOR/$(basename "$INTERFACE")" || {
+  echo "contracts/vendor/airbender-v3/$(basename "$INTERFACE") differs from upstream's $INTERFACE" >&2
+  exit 1
+}
+[ "$(sha256 "$WORK/build/$INTERFACE")" = "$(jq -r .interface.sha256 "$VERIFIER")" ] || {
+  echo "$INTERFACE does not match verifier.json's interface.sha256" >&2
+  exit 1
+}
 [ "$(sha256 "$WORK/build/$SOURCE")" = "$(jq -r .source.sha256 "$VERIFIER")" ] || {
   echo "$SOURCE does not match verifier.json's source.sha256" >&2
   exit 1
