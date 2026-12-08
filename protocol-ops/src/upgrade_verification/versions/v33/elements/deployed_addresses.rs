@@ -14,8 +14,8 @@ use crate::upgrade_verification::{
 };
 
 use alloy::{
-    primitives::{Address, FixedBytes, U256},
-    sol_types::{SolCall, SolConstructor},
+    primitives::{b256, keccak256, Address, FixedBytes, U256},
+    sol_types::{SolCall, SolConstructor, SolValue},
 };
 use serde::Deserialize;
 
@@ -112,9 +112,6 @@ mod ctm_signatures {
         }
         contract V34ZiskTestnetVerifier {
             constructor(address _innerVerifier);
-        }
-        contract V34ZKsyncOSAirbenderV3Verifier {
-            constructor(address _gkrWhirVerifier, address _registry);
         }
         contract V34MultiProofVerifier {
             constructor(
@@ -1095,7 +1092,116 @@ fn verify_ctm_base_provenance(
     if let Some(error) = layout.error {
         result.report_error(&error);
     }
+    let v3 = &layout.airbender_v3_adapter;
+    if let Some(args) =
+        result.expect_create2_file(verifiers, &v3.adapter, AIRBENDER_V3_ADAPTER_FILE)
+    {
+        match check_airbender_v3_adapter(v3, &args, &AirbenderV3Pins::VENDORED) {
+            Ok(()) => result.report_ok(&format!(
+                "{AIRBENDER_V3_ADAPTER_FILE} at {:#x} deploys the pinned GkrWhirVerifier at {:#x}",
+                v3.adapter, v3.gkr_whir_verifier
+            )),
+            Err(error) => result.report_error(&format!(
+                "{AIRBENDER_V3_ADAPTER_FILE} at {:#x}: {error}",
+                v3.adapter
+            )),
+        }
+    }
 
+    Ok(())
+}
+
+const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
+
+/// The vendored Airbender v3 verifier the adapter must deploy: zksync-airbender#609 (`1132405b5`),
+/// `l1-contracts/contracts-vendored/airbender-v3/`.
+#[derive(Debug)]
+struct AirbenderV3Pins {
+    /// keccak256 of `GkrWhirVerifier`'s creation code, without constructor arguments.
+    creation_code_keccak256: FixedBytes<32>,
+    /// The setup data contract's runtime hash (`setup.json` `contract.runtime_hash`).
+    setup_runtime_hash: FixedBytes<32>,
+    /// The wrap program's final PC (`setup.json` `final_pc`).
+    final_pc: u32,
+}
+
+impl AirbenderV3Pins {
+    /// Kept in sync with `ZKsyncOSAirbenderV3VerifierTest` and `setup.json` by this module's tests.
+    const VENDORED: Self = Self {
+        creation_code_keccak256: b256!(
+            "e459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727"
+        ),
+        setup_runtime_hash: b256!(
+            "ad8ed6c0df059aa4706acd69c7b17aee4c8ae9efac001db3dfc3e8baaf0140bd"
+        ),
+        final_pc: 275_060,
+    };
+}
+
+/// The Airbender v3 adapter's recorded addresses.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ExpectedAirbenderV3Adapter {
+    adapter: Address,
+    setup_data: Address,
+    gkr_whir_verifier: Address,
+}
+
+/// Holds the adapter's constructor arguments `(creationCode, setupData, setupRuntimeHash, finalPc)`
+/// to the pinned verifier and the recorded setup data contract, and the recorded
+/// `gkr_whir_verifier_addr` to the address the adapter's constructor CREATE2s it at (zero salt,
+/// the adapter as the verifier's registry).
+fn check_airbender_v3_adapter(
+    expected: &ExpectedAirbenderV3Adapter,
+    constructor_args: &[u8],
+    pins: &AirbenderV3Pins,
+) -> std::result::Result<(), String> {
+    type Args = (
+        alloy::sol_types::sol_data::Bytes,
+        alloy::sol_types::sol_data::Address,
+        alloy::sol_types::sol_data::FixedBytes<32>,
+        alloy::sol_types::sol_data::Uint<32>,
+    );
+    let (creation_code, setup_data, setup_runtime_hash, final_pc) =
+        <Args as alloy::sol_types::SolType>::abi_decode_params(constructor_args)
+            .map_err(|error| format!("undecodable constructor arguments: {error}"))?;
+    if keccak256(&creation_code) != pins.creation_code_keccak256 {
+        return Err(format!(
+            "GkrWhirVerifier creation code hashes to {}, not the pinned {}",
+            keccak256(&creation_code),
+            pins.creation_code_keccak256
+        ));
+    }
+    if setup_data != expected.setup_data {
+        return Err(format!(
+            "setup data contract is {setup_data:#x}, not gkr_whir_verifier_setup_data_addr {:#x}",
+            expected.setup_data
+        ));
+    }
+    if setup_runtime_hash != pins.setup_runtime_hash || final_pc != pins.final_pc {
+        return Err(format!(
+            "setup runtime hash {setup_runtime_hash} and final PC {final_pc} are not the pinned {} and {}",
+            pins.setup_runtime_hash, pins.final_pc
+        ));
+    }
+    let mut init_code = creation_code.to_vec();
+    init_code.extend(
+        (
+            expected.adapter,
+            setup_data,
+            setup_runtime_hash,
+            U256::from(final_pc),
+        )
+            .abi_encode_params(),
+    );
+    let deployed = expected
+        .adapter
+        .create2(FixedBytes::ZERO, keccak256(&init_code));
+    if deployed != expected.gkr_whir_verifier {
+        return Err(format!(
+            "deploys GkrWhirVerifier at {deployed:#x}, not gkr_whir_verifier_addr {:#x}",
+            expected.gkr_whir_verifier
+        ));
+    }
     Ok(())
 }
 
@@ -1111,6 +1217,9 @@ struct ExpectedDeployment {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ExpectedVerifierLayout {
     deployments: Vec<ExpectedDeployment>,
+    /// The Airbender v3 adapter, whose constructor arguments carry the verifier's creation code
+    /// and which deploys the verifier itself.
+    airbender_v3_adapter: ExpectedAirbenderV3Adapter,
     /// A mismatch between two recorded addresses that no deployment check would catch.
     error: Option<String>,
 }
@@ -1124,11 +1233,11 @@ struct ExpectedVerifierLayout {
 ///   required: only `ctm init` takes an operator's range verifier (`zisk_range_verifier_addr`),
 ///   an upgrade always deploys the two;
 /// - off mainnet, `zisk_testnet_verifier_addr`, wrapping the range verifier;
-/// - the Airbender v3 component ({docs/airbender-v3-verifier.md}): `gkr_whir_verifier_registry_addr`,
-///   the registry; `airbender_v3_adapter_addr`, over `gkr_whir_verifier_addr` and the registry; and
-///   `airbender_v3_verifier_addr`, a ZKsync OS verifier of the Airbender one's lane over the adapter.
-///   `GkrWhirVerifier` and its setup data contract are built outside `AllContractsHashes.json`, so
-///   no CREATE2 deployment is recognized as either and their addresses are not checked here;
+/// - the Airbender v3 component ({docs/airbender-v3-verifier.md}): `airbender_v3_adapter_addr`,
+///   which deploys `gkr_whir_verifier_addr` itself over `gkr_whir_verifier_setup_data_addr`
+///   ([`check_airbender_v3_adapter`]), and `airbender_v3_verifier_addr`, a ZKsync OS verifier of
+///   the Airbender one's lane over the adapter. The setup data contract is not Solidity and not in
+///   `AllContractsHashes.json`: the verifier's constructor holds its code to the pinned runtime hash;
 /// - `multi_proof_verifier_addr`, over the Airbender verifier, the range verifier (the testnet
 ///   wrapper off mainnet) and the Airbender v3 verifier;
 /// - `verifier_addr`, the one chains use: the multi-proof verifier itself on mainnet, its testnet
@@ -1183,27 +1292,16 @@ fn expected_verifier_layout(
         wrapper
     };
 
-    let airbender_v3_registry = address("gkr_whir_verifier_registry_addr")?;
-    expect(
-        airbender_v3_registry,
-        "l1-contracts/ZKsyncOSAirbenderV3Registry",
-        Vec::new(),
-    );
-    let airbender_v3_adapter = address("airbender_v3_adapter_addr")?;
-    expect(
-        airbender_v3_adapter,
-        "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-        V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((
-            address("gkr_whir_verifier_addr")?,
-            airbender_v3_registry,
-        ))
-        .abi_encode(),
-    );
+    let airbender_v3_adapter = ExpectedAirbenderV3Adapter {
+        adapter: address("airbender_v3_adapter_addr")?,
+        setup_data: address("gkr_whir_verifier_setup_data_addr")?,
+        gkr_whir_verifier: address("gkr_whir_verifier_addr")?,
+    };
     let airbender_v3 = address("airbender_v3_verifier_addr")?;
     expect(
         airbender_v3,
         zksync_os_verifier_file,
-        V33ZKsyncOSVerifier::constructorCall::new((airbender_v3_adapter,)).abi_encode(),
+        V33ZKsyncOSVerifier::constructorCall::new((airbender_v3_adapter.adapter,)).abi_encode(),
     );
 
     let multi_proof = address("multi_proof_verifier_addr")?;
@@ -1230,6 +1328,7 @@ fn expected_verifier_layout(
                 .abi_encode(),
         });
     }
+    layout.airbender_v3_adapter = airbender_v3_adapter;
 
     Ok(layout)
 }
@@ -1238,8 +1337,12 @@ fn expected_verifier_layout(
 mod tests {
     use alloy::sol_types::SolConstructor;
 
-    use super::{expected_verifier_layout, ExpectedDeployment};
-    use alloy::primitives::Address;
+    use super::{
+        check_airbender_v3_adapter, expected_verifier_layout, AirbenderV3Pins,
+        ExpectedAirbenderV3Adapter, ExpectedDeployment,
+    };
+    use alloy::primitives::{keccak256, Address, FixedBytes, U256};
+    use alloy::sol_types::SolValue;
 
     const PLONK: Address = Address::repeat_byte(0x01);
     const AIRBENDER: Address = Address::repeat_byte(0x02);
@@ -1248,18 +1351,24 @@ mod tests {
     const ZISK_TESTNET: Address = Address::repeat_byte(0x05);
     const MULTI_PROOF: Address = Address::repeat_byte(0x06);
     const MULTI_PROOF_TESTNET: Address = Address::repeat_byte(0x07);
-    const V3_REGISTRY: Address = Address::repeat_byte(0x08);
+    const V3_SETUP: Address = Address::repeat_byte(0x08);
     const GKR_WHIR: Address = Address::repeat_byte(0x09);
     const V3_ADAPTER: Address = Address::repeat_byte(0x0a);
     const AIRBENDER_V3: Address = Address::repeat_byte(0x0b);
 
     /// The Airbender v3 component's entries, the same on every lane.
     const AIRBENDER_V3_ENTRIES: [(&str, Address); 4] = [
-        ("gkr_whir_verifier_registry_addr", V3_REGISTRY),
+        ("gkr_whir_verifier_setup_data_addr", V3_SETUP),
         ("gkr_whir_verifier_addr", GKR_WHIR),
         ("airbender_v3_adapter_addr", V3_ADAPTER),
         ("airbender_v3_verifier_addr", AIRBENDER_V3),
     ];
+
+    const V3_ADAPTER_LAYOUT: ExpectedAirbenderV3Adapter = ExpectedAirbenderV3Adapter {
+        adapter: V3_ADAPTER,
+        setup_data: V3_SETUP,
+        gkr_whir_verifier: GKR_WHIR,
+    };
 
     /// A `[ctms.<flavor>]` table whose `state_transition` holds `entries`.
     fn ctm(entries: &[(&str, Address)]) -> toml::Value {
@@ -1312,12 +1421,6 @@ mod tests {
                 deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
                 deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
                 deployment(ZISK_TESTNET, "l1-contracts/ZiskTestnetVerifier", &[ZISK]),
-                deployment(V3_REGISTRY, "l1-contracts/ZKsyncOSAirbenderV3Registry", &[]),
-                deployment(
-                    V3_ADAPTER,
-                    "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-                    &[GKR_WHIR, V3_REGISTRY]
-                ),
                 deployment(
                     AIRBENDER_V3,
                     "l1-contracts/ZKsyncOSTestnetVerifier",
@@ -1336,6 +1439,7 @@ mod tests {
             ]
         );
         assert_eq!(layout.error, None);
+        assert_eq!(layout.airbender_v3_adapter, V3_ADAPTER_LAYOUT);
     }
 
     // Mainnet has no testnet wrappers: chains use the multi-proof verifier itself, which takes the
@@ -1363,12 +1467,6 @@ mod tests {
                 deployment(AIRBENDER, "l1-contracts/ZKsyncOSVerifier", &[PLONK]),
                 deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
                 deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
-                deployment(V3_REGISTRY, "l1-contracts/ZKsyncOSAirbenderV3Registry", &[]),
-                deployment(
-                    V3_ADAPTER,
-                    "l1-contracts/ZKsyncOSAirbenderV3Verifier",
-                    &[GKR_WHIR, V3_REGISTRY]
-                ),
                 deployment(AIRBENDER_V3, "l1-contracts/ZKsyncOSVerifier", &[V3_ADAPTER]),
                 deployment(
                     MULTI_PROOF,
@@ -1378,6 +1476,7 @@ mod tests {
             ]
         );
         assert_eq!(layout.error, None);
+        assert_eq!(layout.airbender_v3_adapter, V3_ADAPTER_LAYOUT);
 
         // Any other `verifier_addr` is an error: no deployment check covers it on mainnet.
         let error = with_verifier(MULTI_PROOF_TESTNET).error.unwrap();
@@ -1444,7 +1543,7 @@ mod tests {
         .unwrap_err();
         assert!(
             format!("{error:#}")
-                .contains("ctms.zksync_os.state_transition.gkr_whir_verifier_registry_addr"),
+                .contains("ctms.zksync_os.state_transition.airbender_v3_adapter_addr"),
             "{error:#}"
         );
     }
@@ -1485,13 +1584,6 @@ mod tests {
                 V34MultiProofVerifier::constructorCall::new((a, a, a)).abi_encode(),
             ),
             (
-                "ZKsyncOSAirbenderV3Verifier",
-                include_str!(
-                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol"
-                ),
-                V34ZKsyncOSAirbenderV3Verifier::constructorCall::new((a, a)).abi_encode(),
-            ),
-            (
                 "MultiProofTestnetVerifier",
                 include_str!(
                     "../../../../../../l1-contracts/contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol"
@@ -1508,15 +1600,129 @@ mod tests {
                 .0;
             assert_eq!(encoded.len(), params.split(',').count() * 32, "{name}");
         }
-        // PilfflonkVerifier and ZKsyncOSAirbenderV3Registry are deployed with no arguments.
+        // PilfflonkVerifier is deployed with no arguments.
         assert!(!include_str!(
             "../../../../../../l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol"
         )
         .contains("constructor("));
-        assert!(!include_str!(
-            "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Registry.sol"
+        // `check_airbender_v3_adapter` decodes the adapter's arguments as
+        // `(bytes, address, bytes32, uint32)`.
+        let adapter = include_str!(
+            "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol"
+        );
+        let params: Vec<&str> = adapter
+            .split_once("constructor(")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0
+            .split(',')
+            .map(|param| param.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(params, ["bytes", "address", "bytes32", "uint32"]);
+    }
+
+    /// The adapter's constructor arguments for `creation_code` and the address it deploys the
+    /// verifier at, with `pins` matching that code.
+    fn adapter_fixture(
+        creation_code: &[u8],
+    ) -> (Vec<u8>, ExpectedAirbenderV3Adapter, AirbenderV3Pins) {
+        let pins = AirbenderV3Pins {
+            creation_code_keccak256: keccak256(creation_code),
+            setup_runtime_hash: FixedBytes::repeat_byte(0x5e),
+            final_pc: 275_060,
+        };
+        let args = (
+            creation_code.to_vec(),
+            V3_SETUP,
+            pins.setup_runtime_hash,
+            U256::from(pins.final_pc),
         )
-        .contains("constructor("));
+            .abi_encode_params();
+        let mut init_code = creation_code.to_vec();
+        init_code.extend(
+            (
+                V3_ADAPTER,
+                V3_SETUP,
+                pins.setup_runtime_hash,
+                U256::from(pins.final_pc),
+            )
+                .abi_encode_params(),
+        );
+        let expected = ExpectedAirbenderV3Adapter {
+            adapter: V3_ADAPTER,
+            setup_data: V3_SETUP,
+            gkr_whir_verifier: V3_ADAPTER.create2(FixedBytes::ZERO, keccak256(&init_code)),
+        };
+        (args, expected, pins)
+    }
+
+    #[test]
+    fn airbender_v3_adapter_deploys_the_pinned_verifier() {
+        let (args, expected, pins) = adapter_fixture(b"verifier creation code");
+        check_airbender_v3_adapter(&expected, &args, &pins).unwrap();
+    }
+
+    #[test]
+    fn airbender_v3_adapter_mismatches_are_refused() {
+        let (args, expected, pins) = adapter_fixture(b"verifier creation code");
+
+        let (other_code, ..) = adapter_fixture(b"another verifier");
+        let error = check_airbender_v3_adapter(&expected, &other_code, &pins).unwrap_err();
+        assert!(error.contains("creation code"), "{error}");
+
+        let other_setup = ExpectedAirbenderV3Adapter {
+            setup_data: Address::repeat_byte(0xee),
+            ..expected
+        };
+        let error = check_airbender_v3_adapter(&other_setup, &args, &pins).unwrap_err();
+        assert!(
+            error.contains("gkr_whir_verifier_setup_data_addr"),
+            "{error}"
+        );
+
+        let other_pc = AirbenderV3Pins {
+            final_pc: pins.final_pc + 1,
+            ..pins
+        };
+        let error = check_airbender_v3_adapter(&expected, &args, &other_pc).unwrap_err();
+        assert!(error.contains("final PC"), "{error}");
+
+        let other_verifier = ExpectedAirbenderV3Adapter {
+            gkr_whir_verifier: Address::repeat_byte(0xee),
+            ..expected
+        };
+        let error = check_airbender_v3_adapter(&other_verifier, &args, &pins).unwrap_err();
+        assert!(error.contains("gkr_whir_verifier_addr"), "{error}");
+
+        let error = check_airbender_v3_adapter(&expected, &args[..64], &pins).unwrap_err();
+        assert!(error.contains("undecodable"), "{error}");
+    }
+
+    // The pins mirror the vendored `setup.json` and the adapter test's creation-code pin.
+    #[test]
+    fn airbender_v3_pins_match_the_vendored_sources() {
+        let pins = AirbenderV3Pins::VENDORED;
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../l1-contracts/contracts-vendored/airbender-v3/setup.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest["contract"]["runtime_hash"].as_str().unwrap(),
+            pins.setup_runtime_hash.to_string()
+        );
+        assert_eq!(
+            manifest["final_pc"].as_u64().unwrap(),
+            u64::from(pins.final_pc)
+        );
+        let adapter_test = include_str!(
+            "../../../../../../l1-contracts/test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol"
+        );
+        assert!(adapter_test.contains(&format!(
+            "CREATION_CODE_KECCAK256 =\n        {}",
+            pins.creation_code_keccak256
+        )));
     }
 
     #[test]
