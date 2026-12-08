@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
+import {IVerificationRegistry} from "../../vendor/airbender-v3/IVerificationRegistry.sol";
 import {DeployFailed, InvalidProofFormat, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 
@@ -12,7 +13,7 @@ import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 /// @notice Deploys the vendored `GkrWhirVerifier` with itself as its registry, records the statements it verifies, and
 /// accepts a recorded statement of a ZKsync OS batch range, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier`
 /// holds it as `PLONK_VERIFIER`.
-contract ZKsyncOSAirbenderV3Verifier is IVerifier {
+contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
     /// TODO: set the four chain hashes from the ZKsync OS program this release proves
     /// (`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`). A zero hash accepts no proof.
@@ -59,10 +60,10 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier {
     }
 
     /// @notice Records that `GKR_WHIR_VERIFIER` verified `(_publicInput, _auxInput)`.
-    /// @dev `GkrWhirVerifier`'s `IVerificationRegistry.markVerified(bytes32 publicInput, bytes32 auxInput)`.
+    /// @dev Upstream's `IVerificationRegistry`, which `GkrWhirVerifier` reports every statement it accepts to.
     /// @param _publicInput The verified public input.
     /// @param _auxInput The verified auxiliary input: the recursion chain hash.
-    function markVerified(bytes32 _publicInput, bytes32 _auxInput) external {
+    function markVerified(bytes32 _publicInput, bytes32 _auxInput) external override {
         if (msg.sender != GKR_WHIR_VERIFIER) {
             revert Unauthorized(msg.sender);
         }
