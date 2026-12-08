@@ -36,19 +36,13 @@ library BytecodeUtils {
         return readFoundryBytecodeL1(_fileName, _contractName);
     }
 
-    /// @notice Creation code of the vendored Airbender v3 `GkrWhirVerifier`, built by the `airbender-v3-verifier`
-    /// Foundry profile into `l1-contracts/out-airbender-v3/`.
-    function readAirbenderV3VerifierBytecodeL1() internal view returns (bytes memory) {
-        return readFoundryBytecode("/../l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json");
-    }
-
     /// @notice Creation code of the setup data contract the vendored Airbender v3 `GkrWhirVerifier` reads its setup
-    /// from: the `contract.initcode` of the vendored `setup.json`, which takes no constructor arguments.
+    /// from: the `contract.initcode` of `GkrWhirVerifier.setup.json`, which takes no constructor arguments.
     function readAirbenderV3SetupDataBytecodeL1() internal view returns (bytes memory) {
         return vm.parseJsonBytes(readAirbenderV3SetupManifest(), ".contract.initcode");
     }
 
-    /// @notice The vendored `GkrWhirVerifier`'s program values from the vendored `setup.json`: the setup data
+    /// @notice The vendored `GkrWhirVerifier`'s program values from `GkrWhirVerifier.setup.json`: the setup data
     /// contract's runtime hash and the wrap program's final PC.
     function readAirbenderV3ProgramValues() internal view returns (bytes32 setupRuntimeHash, uint32 finalPc) {
         string memory manifest = readAirbenderV3SetupManifest();
@@ -58,10 +52,16 @@ library BytecodeUtils {
         finalPc = uint32(pc);
     }
 
-    /// @notice The vendored Airbender v3 setup manifest, zksync-airbender's `setup.json` for `GkrWhirVerifier`.
+    /// @notice The vendored Airbender v3 setup manifest, zksync-airbender's `setup.json` for `GkrWhirVerifier`, kept next
+    /// to it as `GkrWhirVerifier.setup.json`.
     function readAirbenderV3SetupManifest() private view returns (string memory) {
         return
-            vm.readFile(string.concat(vm.projectRoot(), "/../l1-contracts/contracts-vendored/airbender-v3/setup.json"));
+            vm.readFile(
+                string.concat(
+                    vm.projectRoot(),
+                    "/../l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.setup.json"
+                )
+            );
     }
 
     function readFoundryBytecodeL1(

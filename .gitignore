@@ -6,14 +6,12 @@ artifacts-forge/
 artifacts/
 build/
 cache-forge/
-cache-forge-airbender-v3/
 cache/
 foundry.lock
 node_modules/
 # also match node_modules symlinks (the trailing-slash pattern only matches real directories)
 node_modules
 out/
-out-airbender-v3/
 target/
 work/
 tools/verifier-gen/data/*.sol

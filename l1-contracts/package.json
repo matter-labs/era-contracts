@@ -30,8 +30,7 @@
     "yaml": "^2.7.0"
   },
   "scripts": {
-    "build:foundry": "forge build && yarn build:airbender-v3-verifier && yarn copy-to-zkstack-out",
-    "build:airbender-v3-verifier": "FOUNDRY_PROFILE=airbender-v3-verifier forge build",
+    "build:foundry": "forge build && yarn copy-to-zkstack-out",
     "build:anvil-interop-dev-artifacts": "ts-node test/anvil-interop/build-dev-artifacts.ts",
     "clean:foundry": "forge clean",
     "test:hardhat": "yarn test:hardhat:interop",

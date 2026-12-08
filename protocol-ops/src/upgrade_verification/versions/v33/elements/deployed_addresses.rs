@@ -1113,23 +1113,24 @@ fn verify_ctm_base_provenance(
 
 const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
 
-/// The vendored Airbender v3 verifier the adapter must deploy: zksync-airbender#609 (`1132405b5`),
-/// `l1-contracts/contracts-vendored/airbender-v3/`.
+/// The vendored Airbender v3 verifier the adapter must deploy: zksync-airbender#612 (`84e1ec28d`),
+/// `l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.{sol,setup.json}`, built by the default Foundry
+/// profile.
 #[derive(Debug)]
 struct AirbenderV3Pins {
     /// keccak256 of `GkrWhirVerifier`'s creation code, without constructor arguments.
     creation_code_keccak256: FixedBytes<32>,
-    /// The setup data contract's runtime hash (`setup.json` `contract.runtime_hash`).
+    /// The setup data contract's runtime hash (`GkrWhirVerifier.setup.json` `contract.runtime_hash`).
     setup_runtime_hash: FixedBytes<32>,
-    /// The wrap program's final PC (`setup.json` `final_pc`).
+    /// The wrap program's final PC (`GkrWhirVerifier.setup.json` `final_pc`).
     final_pc: u32,
 }
 
 impl AirbenderV3Pins {
-    /// Kept in sync with `ZKsyncOSAirbenderV3VerifierTest` and `setup.json` by this module's tests.
+    /// Kept in sync with `ZKsyncOSAirbenderV3VerifierTest` and `GkrWhirVerifier.setup.json` by this module's tests.
     const VENDORED: Self = Self {
         creation_code_keccak256: b256!(
-            "e459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727"
+            "41d7eed3afc4ec79fb2267e3fe3694c57aebcb79d8b7a5a08eb0b0a9b97ca955"
         ),
         setup_runtime_hash: b256!(
             "ad8ed6c0df059aa4706acd69c7b17aee4c8ae9efac001db3dfc3e8baaf0140bd"
@@ -1700,12 +1701,12 @@ mod tests {
         assert!(error.contains("undecodable"), "{error}");
     }
 
-    // The pins mirror the vendored `setup.json` and the adapter test's creation-code pin.
+    // The pins mirror `GkrWhirVerifier.setup.json` and the adapter test's creation-code pin.
     #[test]
     fn airbender_v3_pins_match_the_vendored_sources() {
         let pins = AirbenderV3Pins::VENDORED;
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../l1-contracts/contracts-vendored/airbender-v3/setup.json"
+            "../../../../../../l1-contracts/contracts/state-transition/verifiers/GkrWhirVerifier.setup.json"
         ))
         .unwrap();
         assert_eq!(

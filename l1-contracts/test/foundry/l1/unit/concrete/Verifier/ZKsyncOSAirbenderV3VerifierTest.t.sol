@@ -49,15 +49,16 @@ contract AcceptingVerifier {
 }
 
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
-    string internal constant VERIFIER_ARTIFACT = "out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json";
-    string internal constant SETUP_MANIFEST = "contracts-vendored/airbender-v3/setup.json";
-    /// @dev The bytecode upstream generated for the vendored sources (zksync-airbender#609, 1132405b5): the verifier's
-    /// creation code, its runtime with the four immutables zeroed, and the setup data contract's init code and runtime.
-    /// A mismatch means a vendored source or the `airbender-v3-verifier` profile changed: re-pin in the same change.
-    bytes32 internal constant RUNTIME_KECCAK256 = 0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c;
+    string internal constant VERIFIER_ARTIFACT = "out/GkrWhirVerifier.sol/GkrWhirVerifier.json";
+    string internal constant SETUP_MANIFEST = "contracts/state-transition/verifiers/GkrWhirVerifier.setup.json";
+    /// @dev The vendored sources (zksync-airbender#612, 84e1ec28d) as this repository builds them (`foundry.toml`'s
+    /// `airbender-v3-verifier` compiler profile): the verifier's creation code, its runtime with the four immutables
+    /// zeroed, and the setup data contract's init code and runtime (upstream's, deployed from `setup.json`).
+    /// A mismatch means a vendored source or the verifier's compiler settings changed: re-pin in the same change.
+    bytes32 internal constant RUNTIME_KECCAK256 = 0x1c1f37c978838a95c52377cb39a79e1dbb2a85a59989bac7ad124363b895c303;
     bytes32 internal constant CREATION_CODE_KECCAK256 =
-        0xe459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727;
-    uint256 internal constant RUNTIME_LENGTH = 20_235;
+        0x41d7eed3afc4ec79fb2267e3fe3694c57aebcb79d8b7a5a08eb0b0a9b97ca955;
+    uint256 internal constant RUNTIME_LENGTH = 20_248;
     bytes32 internal constant SETUP_INITCODE_KECCAK256 =
         0x3f7bcec24a97b99474c7d16c1457837601f2c7bd02c2604bae662d7b046d1eab;
     bytes32 internal constant SETUP_RUNTIME_KECCAK256 =
@@ -84,8 +85,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev The ZiSK switch this contract reports to `MultiProofVerifier`, standing in for the chain.
     bool internal ziskDisabled;
 
-    /// @dev Deploys as `DeployCTM.deployAirbenderV3Verifiers` does: the setup data contract from the vendored
-    /// `setup.json`, then the adapter, which deploys the verifier.
+    /// @dev Deploys as `DeployCTM.deployAirbenderV3Verifiers` does: the setup data contract from
+    /// `GkrWhirVerifier.setup.json`, then the adapter, which deploys the verifier.
     function setUp() public {
         string memory manifest = vm.readFile(SETUP_MANIFEST);
         setupData = _create(vm.parseJsonBytes(manifest, ".contract.initcode"));

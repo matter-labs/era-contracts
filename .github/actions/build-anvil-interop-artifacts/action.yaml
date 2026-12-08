@@ -35,7 +35,7 @@ runs:
     - name: Build l1-contracts artifacts (no CBOR metadata for determinism)
       shell: bash
       working-directory: l1-contracts
-      run: FOUNDRY_PROFILE=anvil-interop forge build && yarn build:airbender-v3-verifier
+      run: FOUNDRY_PROFILE=anvil-interop forge build
 
     - name: Install anvil-interop dependencies
       shell: bash

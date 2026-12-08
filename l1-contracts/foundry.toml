@@ -25,8 +25,7 @@ fs_permissions = [
     { access = "read", path = "./script-config" },
     { access = "read", path = "./upgrade-envs/" },
     { access = "read", path = "./out" },
-    { access = "read", path = "./out-airbender-v3" },
-    { access = "read", path = "./contracts-vendored/airbender-v3/" },
+    { access = "read", path = "./contracts/state-transition/verifiers/GkrWhirVerifier.setup.json" },
     { access = "read", path = "../configs/genesis/" },
     { access = "read", path = "../configs/" },
 ]
@@ -48,6 +47,16 @@ optimizer_runs = 9999999
 # TODO(X): the latest foundry disallows reverts that happen inside the internal calls and we should fix tests that rely
 # on such reverts
 allow_internal_expect_revert = true
+# The Airbender v3 L1 verifier (zksync-airbender's generated `GkrWhirVerifier`) is built as close to upstream's tested
+# settings (solc 0.8.38, osaka, via-IR, 1 optimizer run, no metadata) as one pinned solc allows: via-IR (it does not
+# compile without), 1 run, and no metadata hash, on this profile's solc and EVM version. Everything else keeps the
+# settings above. `bytecode_hash` takes the variant name ("None") in these entries.
+additional_compiler_profiles = [
+  { name = "airbender-v3-verifier", via_ir = true, optimizer = true, optimizer_runs = 1, bytecode_hash = "None" },
+]
+compilation_restrictions = [
+  { paths = "contracts/state-transition/verifiers/GkrWhirVerifier.sol", via_ir = true, optimizer_runs = 1, bytecode_hash = "None" },
+]
 
 
 # Profile for anvil-interop state generation: disables CBOR metadata to produce
@@ -76,20 +85,3 @@ depth = 10000
 
 [lint]
 lint_on_build = false
-
-# The vendored Airbender v3 L1 verifier (contracts-vendored/airbender-v3), built with the compiler settings it is
-# generated and tested with upstream. It has its own sources and output so the default profile stays unchanged.
-[profile.airbender-v3-verifier]
-src = "contracts-vendored/airbender-v3"
-out = "out-airbender-v3"
-cache_path = "cache-forge-airbender-v3"
-test = "contracts-vendored/airbender-v3"
-script = "contracts-vendored/airbender-v3"
-libs = []
-solc_version = "0.8.38"
-evm_version = "osaka"
-via_ir = true
-optimizer = true
-optimizer_runs = 1
-cbor_metadata = false
-bytecode_hash = "none"
