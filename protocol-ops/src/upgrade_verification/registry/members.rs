@@ -129,6 +129,10 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
         "ZKsyncOSAirbenderV3Verifier.sol",
         "ZKsyncOSAirbenderV3Verifier",
     ),
+    (
+        "ZKsyncOSAirbenderV3Registry.sol",
+        "ZKsyncOSAirbenderV3Registry",
+    ),
     ("ZiskTestnetVerifier.sol", "ZiskTestnetVerifier"),
     ("ZiskVerifier.sol", "ZiskVerifier"),
     ("DefaultUpgrade.sol", "DefaultUpgrade"),
@@ -185,7 +189,8 @@ impl SubVerifierGetter {
 pub(crate) enum SubVerifierKind {
     Reviewed(&'static [&'static str]),
     PinnedBackend,
-    /// The vendored Airbender v3 `GkrWhirVerifier`, pinned by its runtime ([`super::external_backends`]).
+    /// The vendored Airbender v3 `GkrWhirVerifier`, pinned by its runtime and immutables
+    /// ([`super::external_backends`]).
     PinnedGkrWhirVerifier,
 }
 

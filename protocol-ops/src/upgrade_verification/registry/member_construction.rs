@@ -37,9 +37,11 @@ use crate::common::forge::scripts::member_deployments::{
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{
-    canonical_create2_address, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY, GKR_WHIR_VERIFIER,
+    canonical_create2_address, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY, GKR_WHIR_SETUP_DATA,
+    GKR_WHIR_VERIFIER,
 };
 use super::ecosystem_binding::ReviewedBridgehub;
+use super::external_backends::GKR_WHIR_REGISTRY;
 use super::members::SubVerifierGetter;
 use super::provenance::{classify_code, CodeVerdict};
 use super::rows::{discover_slot_proxy, CtmImmutable, CtmImmutableExpectations, Inventory};
@@ -138,6 +140,7 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
         "ZKsyncOSAirbenderV3Verifier",
         &[("_gkrWhirVerifier", SubVerifier(SubVerifierGetter::GkrWhir))],
     ),
+    ("ZKsyncOSAirbenderV3Registry", &[]),
     (
         "ZiskTestnetVerifier",
         &[("_innerVerifier", SubVerifier(SubVerifierGetter::Inner))],
@@ -731,10 +734,12 @@ pub(super) async fn expect_member_construction<P: Provider>(
     .await
 }
 
-/// Holds the vendored `GkrWhirVerifier` at `address`, whose runtime its pin judges, to its
-/// construction record when the package records one: the record must derive `address` from the
-/// pinned creation code. Without a record nothing more is needed, as the verifier takes no
-/// constructor arguments and its runtime is pinned.
+/// Holds the vendored `GkrWhirVerifier` at `address`, whose runtime and immutables its pin judges,
+/// to its construction record when the package records one: the record must derive `address` from
+/// the pinned creation code and the recorded arguments. The registry and setup data contract those
+/// arguments name are held to their own records when the package records them, as the same run
+/// deploys them first. Without a record nothing more is needed: the constructor only writes its
+/// arguments into the immutables, which the pin judges.
 pub(super) fn expect_gkr_whir_verifier_construction(
     build: &ReviewedBuild,
     result: &mut VerificationResult,
@@ -747,7 +752,37 @@ pub(super) fn expect_gkr_whir_verifier_construction(
     };
     review.consulted.borrow_mut().insert(address);
     let contract = GKR_WHIR_VERIFIER.1;
-    derive(build, result, label, address, &[contract], contract, record);
+    let Some(args) = derive(build, result, label, address, &[contract], contract, record) else {
+        return;
+    };
+    for (param, dependency) in [
+        ("registry", GKR_WHIR_REGISTRY),
+        ("setup", GKR_WHIR_SETUP_DATA.1),
+    ] {
+        let Some(DynSolValue::Address(at)) = args
+            .iter()
+            .find(|(name, _)| name == param)
+            .map(|(_, value)| value)
+        else {
+            result.report_error(&format!(
+                "{label} at {address}: the {contract} constructor takes no `{param}` address, so \
+                 the {dependency} it was built over cannot be found"
+            ));
+            continue;
+        };
+        if let Some(dependency_record) = review.records.get(at) {
+            review.consulted.borrow_mut().insert(*at);
+            derive(
+                build,
+                result,
+                &format!("{label}'s {param}"),
+                *at,
+                &[dependency],
+                dependency,
+                dependency_record,
+            );
+        }
+    }
 }
 
 /// The record's factory, contract and arguments, and the address they derive: the decoded
@@ -1087,26 +1122,77 @@ mod tests {
     }
 
     /// The pinned `GkrWhirVerifier` is held to its record when the package records one (and the
-    /// record is then consulted); without a record its runtime pin is all it needs.
+    /// record is then consulted), and so are the registry and setup data contract its recorded
+    /// arguments name; without a record its runtime pin is all it needs.
     #[test]
     fn a_recorded_gkr_whir_verifier_is_held_to_its_creation_code() {
         let (file, name) = GKR_WHIR_VERIFIER;
+        let setup_data = GKR_WHIR_SETUP_DATA.1;
         let build = ReviewedBuild::from_artifacts(
             CodeIdentity::empty(),
-            vec![(file, name, creation(name), Vec::new(), Vec::new())],
+            vec![
+                (file, name, creation(name), Vec::new(), Vec::new()),
+                (
+                    "ZKsyncOSAirbenderV3Registry.sol",
+                    GKR_WHIR_REGISTRY,
+                    creation(GKR_WHIR_REGISTRY),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                (
+                    GKR_WHIR_SETUP_DATA.0,
+                    setup_data,
+                    creation(setup_data),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            ],
+        )
+        .with_constructor(
+            name,
+            &[
+                ("registry", "address"),
+                ("setup", "address"),
+                ("setupHash", "bytes32"),
+                ("finalPc", "uint32"),
+            ],
         );
         let env = env(None, None, &[]);
-        let recorded = record(name, Vec::new());
-        let lands_at = landing(&recorded);
-        for (records, address, errors) in [
-            (at(lands_at, recorded.clone()), lands_at, 0),
-            (at(OTHER, recorded.clone()), OTHER, 1),
-            (MemberDeployments::default(), OTHER, 0),
+        let registry = record(GKR_WHIR_REGISTRY, Vec::new());
+        let setup = record(setup_data, Vec::new());
+        let verifier = |registry: Address, setup: Address| {
+            record(
+                name,
+                (registry, setup, B256::repeat_byte(0x5E), 275_060u32).abi_encode_params(),
+            )
+        };
+        let built = verifier(landing(&registry), landing(&setup));
+        let lands_at = landing(&built);
+        let with_dependencies: MemberDeployments = [
+            (lands_at, built.clone()),
+            (landing(&registry), registry.clone()),
+            (landing(&setup), setup.clone()),
+        ]
+        .into_iter()
+        .collect();
+        let over_misrecorded_setup: MemberDeployments = [
+            (lands_at, built.clone()),
+            (landing(&setup), registry.clone()),
+        ]
+        .into_iter()
+        .collect();
+        for (records, address, errors, consulted) in [
+            (with_dependencies, lands_at, 0, 3),
+            (at(lands_at, built.clone()), lands_at, 0, 1),
+            (over_misrecorded_setup, lands_at, 1, 2),
+            (at(OTHER, built.clone()), OTHER, 1, 1),
+            (MemberDeployments::default(), OTHER, 0, 0),
         ] {
             let review = MemberReview::new(&records, &env, None, None);
             let mut result = VerificationResult::default();
             expect_gkr_whir_verifier_construction(&build, &mut result, &review, "it", address);
             assert_eq!(result.errors, errors, "{address}");
+            assert_eq!(review.consulted.borrow().len(), consulted, "{address}");
             assert_eq!(
                 review.consulted.borrow().contains(&address),
                 records.contains_key(&address)

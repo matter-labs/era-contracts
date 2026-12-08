@@ -66,7 +66,8 @@ use alloy::primitives::{keccak256, Address, Bytes, B256};
 use alloy::sol_types::SolValue;
 
 use crate::upgrade_verification::constants::{
-    AIRBENDER_V3_VERIFIER_ARTIFACT_PATH, ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR,
+    AIRBENDER_V3_SETUP_MANIFEST_PATH, AIRBENDER_V3_VERIFIER_ARTIFACT_PATH,
+    ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR,
 };
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
@@ -103,13 +104,17 @@ pub(crate) const REVIEWED_PROXY: (&str, &str) = (
 
 /// One contract as the reviewed commit builds it.
 pub(crate) struct ReviewedArtifact {
-    /// `<File>.sol` under `l1-contracts/out` (`out-airbender-v3` for [`GKR_WHIR_VERIFIER`]).
+    /// `<File>.sol` under `l1-contracts/out` (`out-airbender-v3` for [`GKR_WHIR_VERIFIER`],
+    /// the vendored `setup.json` for [`GKR_WHIR_SETUP_DATA`]).
     artifact_file: &'static str,
     creation_code: Bytes,
     /// The deployed bytecode, with every constructor-set immutable slot zeroed.
     runtime: Bytes,
     /// The byte ranges of `runtime` the constructor fills in (`immutableReferences`).
     immutables: Vec<Range<usize>>,
+    /// The same ranges by immutable, in declaration order; loaded for [`GKR_WHIR_VERIFIER`] only,
+    /// whose immutables [`super::external_backends`] reads one by one.
+    declared_immutables: Vec<Vec<Range<usize>>>,
     /// The constructor's parameters, by name and type, in declaration order (none when the
     /// contract declares no constructor).
     constructor_inputs: Vec<(String, DynSolType)>,
@@ -131,6 +136,11 @@ impl ReviewedArtifact {
     /// How many immutable slots the comparison in [`Self::is_runtime_of`] leaves out.
     pub(crate) fn immutable_slots(&self) -> usize {
         self.immutables.len()
+    }
+
+    /// Each immutable's byte ranges in the runtime, in declaration order (empty unless loaded).
+    pub(crate) fn declared_immutables(&self) -> &[Vec<Range<usize>>] {
+        &self.declared_immutables
     }
 
     /// Whether `live` is this artifact's deployed bytecode with its immutable slots filled in —
@@ -168,8 +178,8 @@ pub(crate) struct ReviewedBuild {
     /// The pinned `ZiskVerifier` Plonk backends ([`super::external_backends`]), or why they could
     /// not be read — reported only when a backend is reached.
     zisk_backends: Result<ZiskBackendPins, String>,
-    /// The pinned Airbender v3 `GkrWhirVerifier` runtimes ([`super::external_backends`]), or why they
-    /// could not be read — reported only when such a verifier is reached.
+    /// The pinned Airbender v3 `GkrWhirVerifier`s and setups ([`super::external_backends`]), or why
+    /// they could not be read — reported only when such a verifier is reached.
     gkr_whir_verifiers: Result<GkrWhirVerifierPins, String>,
 }
 
@@ -212,18 +222,49 @@ impl ReviewedBuild {
     }
 
     /// The build with the Airbender v3 verifier pins `pins` (or why they could not be read), and
-    /// with the vendored `GkrWhirVerifier`'s creation code where a pin records it.
+    /// with the vendored `GkrWhirVerifier` and setup data contract where a pin records their
+    /// creation code.
     pub(crate) fn with_gkr_whir_verifiers(
         mut self,
         pins: Result<GkrWhirVerifierPins, String>,
     ) -> Self {
         self.loaded
             .insert(GKR_WHIR_VERIFIER.1, load_gkr_whir_verifier(pins.as_ref()));
+        self.loaded.insert(
+            GKR_WHIR_SETUP_DATA.1,
+            load_gkr_whir_setup_data(pins.as_ref()),
+        );
         self.gkr_whir_verifiers = pins;
         self
     }
 
-    /// The pinned Airbender v3 `GkrWhirVerifier` runtimes, or why none can be consulted.
+    /// The build with the pins `pins` and a `GkrWhirVerifier` of zeroed `runtime` whose immutables
+    /// lie at `declared`, for tests that judge a verifier without a compiled repository on disk.
+    #[cfg(test)]
+    pub(crate) fn with_gkr_whir_artifact(
+        mut self,
+        pins: Result<GkrWhirVerifierPins, String>,
+        runtime: Vec<u8>,
+        declared: Vec<Vec<Range<usize>>>,
+    ) -> Self {
+        let mut immutables: Vec<Range<usize>> = declared.iter().flatten().cloned().collect();
+        immutables.sort_by_key(|range| range.start);
+        self.loaded.insert(
+            GKR_WHIR_VERIFIER.1,
+            Ok(ReviewedArtifact {
+                artifact_file: GKR_WHIR_VERIFIER.0,
+                creation_code: Bytes::new(),
+                runtime: Bytes::from(runtime),
+                immutables,
+                declared_immutables: declared,
+                constructor_inputs: Vec::new(),
+            }),
+        );
+        self.gkr_whir_verifiers = pins;
+        self
+    }
+
+    /// The pinned Airbender v3 `GkrWhirVerifier`s and setups, or why none can be consulted.
     pub(crate) fn gkr_whir_verifiers(&self) -> Result<&GkrWhirVerifierPins, &str> {
         self.gkr_whir_verifiers.as_ref().map_err(String::as_str)
     }
@@ -253,6 +294,7 @@ impl ReviewedBuild {
                     creation_code: Bytes::from(creation_code),
                     runtime: Bytes::from(runtime),
                     immutables,
+                    declared_immutables: Vec::new(),
                     constructor_inputs: Vec::new(),
                 }),
             );
@@ -297,9 +339,13 @@ impl ReviewedBuild {
 /// `l1-contracts/out` and `AllContractsHashes.json`.
 pub(crate) const GKR_WHIR_VERIFIER: (&str, &str) = ("GkrWhirVerifier.sol", "GkrWhirVerifier");
 
-/// `GkrWhirVerifier`'s creation code, held to the pinned creation-code hash rather than to the
-/// hashes file. Only the creation code is loaded: the deployed runtime is not the artifact's (its
-/// constructor builds it), and [`super::external_backends`] judges it by its own pin.
+/// The setup data contract the vendored Airbender v3 verifier reads its setup from: no Solidity
+/// artifact, but the init code in the vendored `setup.json` (`contract.initcode`).
+pub(crate) const GKR_WHIR_SETUP_DATA: (&str, &str) = ("setup.json", "GkrWhirVerifierSetupData");
+
+/// `GkrWhirVerifier`'s artifact, held to the pinned creation-code hash rather than to the hashes
+/// file. [`super::external_backends`] judges a deployed runtime by its own pin, locating the
+/// immutables through the artifact's `immutableReferences`.
 fn load_gkr_whir_verifier(
     pins: Result<&GkrWhirVerifierPins, &String>,
 ) -> Result<ReviewedArtifact, String> {
@@ -334,13 +380,71 @@ fn gkr_whir_verifier_artifact(
             pins.path().display()
         ));
     }
+    let runtime = bytecode_object(json, "deployedBytecode", path)?;
+    let declared_immutables =
+        declared_immutables(json, runtime.len()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(ReviewedArtifact {
         artifact_file: GKR_WHIR_VERIFIER.0,
         creation_code,
-        runtime: Bytes::new(),
-        immutables: Vec::new(),
+        runtime,
+        immutables: flatten_immutables(&declared_immutables),
+        declared_immutables,
         constructor_inputs: constructor_inputs(json)
             .map_err(|e| format!("{}: {e}", path.display()))?,
+    })
+}
+
+/// The setup data contract's init code from the vendored `setup.json`, held to the pinned init
+/// code hash. Only the init code is loaded: it takes no constructor arguments, and
+/// [`super::external_backends`] judges its runtime by the pinned runtime hash.
+fn load_gkr_whir_setup_data(
+    pins: Result<&GkrWhirVerifierPins, &String>,
+) -> Result<ReviewedArtifact, String> {
+    let pins =
+        pins.map_err(|why| format!("the Airbender v3 verifier pins cannot be read ({why})"))?;
+    let path = repo_relative_path(AIRBENDER_V3_SETUP_MANIFEST_PATH);
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {} ({e})", path.display()))?;
+    let json: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("{} is not valid JSON ({e})", path.display()))?;
+    gkr_whir_setup_data_artifact(&json, &path, pins)
+}
+
+/// The setup data contract of the manifest `json` read from `path`, if `pins` records its init
+/// code.
+fn gkr_whir_setup_data_artifact(
+    json: &serde_json::Value,
+    path: &std::path::Path,
+    pins: &GkrWhirVerifierPins,
+) -> Result<ReviewedArtifact, String> {
+    let init_code: Bytes = json
+        .get("contract")
+        .and_then(|c| c.get("initcode"))
+        .and_then(|i| i.as_str())
+        .ok_or_else(|| format!("{} has no contract.initcode", path.display()))?
+        .parse()
+        .map_err(|e| {
+            format!(
+                "{} has an unparsable contract.initcode ({e})",
+                path.display()
+            )
+        })?;
+    if !pins.pins_setup_initcode(&init_code) {
+        return Err(format!(
+            "{} has setup init code {}, which {} does not pin: the working tree is not the \
+             reviewed commit",
+            path.display(),
+            keccak256(&init_code),
+            pins.path().display()
+        ));
+    }
+    Ok(ReviewedArtifact {
+        artifact_file: GKR_WHIR_SETUP_DATA.0,
+        creation_code: init_code,
+        runtime: Bytes::new(),
+        immutables: Vec::new(),
+        declared_immutables: Vec::new(),
+        constructor_inputs: Vec::new(),
     })
 }
 
@@ -428,6 +532,7 @@ fn load_one(
         creation_code,
         runtime,
         immutables,
+        declared_immutables: Vec::new(),
         constructor_inputs,
     })
 }
@@ -468,6 +573,22 @@ fn immutable_ranges(
     json: &serde_json::Value,
     runtime_len: usize,
 ) -> Result<Vec<Range<usize>>, String> {
+    Ok(flatten_immutables(&declared_immutables(json, runtime_len)?))
+}
+
+/// Every range of `declared`, sorted by start.
+fn flatten_immutables(declared: &[Vec<Range<usize>>]) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = declared.iter().flatten().cloned().collect();
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
+/// The `deployedBytecode.immutableReferences` byte ranges of each immutable, by ascending AST id —
+/// the declaration order of the immutables — all inside the deployed bytecode.
+fn declared_immutables(
+    json: &serde_json::Value,
+    runtime_len: usize,
+) -> Result<Vec<Vec<Range<usize>>>, String> {
     let Some(references) = json
         .get("deployedBytecode")
         .and_then(|d| d.get("immutableReferences"))
@@ -477,8 +598,12 @@ fn immutable_ranges(
     let references = references
         .as_object()
         .ok_or("deployedBytecode.immutableReferences is not an object")?;
-    let mut ranges = Vec::new();
-    for occurrences in references.values() {
+    let mut declared = Vec::new();
+    for (id, occurrences) in references {
+        let id: u64 = id
+            .parse()
+            .map_err(|_| format!("an immutableReferences key `{id}` is not an AST id"))?;
+        let mut ranges = Vec::new();
         for occurrence in occurrences
             .as_array()
             .ok_or("an immutableReferences entry is not an array")?
@@ -500,9 +625,10 @@ fn immutable_ranges(
             }
             ranges.push(start..start + length);
         }
+        declared.push((id, ranges));
     }
-    ranges.sort_by_key(|range| range.start);
-    Ok(ranges)
+    declared.sort_by_key(|(id, _)| *id);
+    Ok(declared.into_iter().map(|(_, ranges)| ranges).collect())
 }
 
 fn artifact_path(file: &str, short_name: &str) -> PathBuf {
@@ -659,22 +785,42 @@ pub(crate) mod constructor_args {
 mod tests {
     use super::*;
 
+    /// A `GkrWhirVerifier` artifact of `creation_code` whose 4-byte runtime holds two 1-byte
+    /// immutables, the second declared first in the runtime.
     fn gkr_whir_json(creation_code: &str) -> serde_json::Value {
         serde_json::json!({
-            "abi": [{"type": "constructor", "inputs": [], "stateMutability": "nonpayable"}],
+            "abi": [{
+                "type": "constructor",
+                "inputs": [
+                    {"name": "registry", "type": "address", "internalType": "address"},
+                    {"name": "finalPc", "type": "uint32", "internalType": "uint32"}
+                ],
+                "stateMutability": "nonpayable"
+            }],
             "bytecode": {"object": creation_code},
+            "deployedBytecode": {
+                "object": "0x00ab00cd",
+                "immutableReferences": {
+                    "13": [{"start": 2, "length": 1}],
+                    "15": [{"start": 0, "length": 1}]
+                }
+            },
         })
     }
 
-    /// The vendored verifier's creation code is reviewed when a pin records its hash, and only then.
+    /// The vendored verifier is reviewed when a pin records its creation code, and only then; its
+    /// runtime and immutables, by declaration, come from the artifact.
     #[test]
+    #[allow(clippy::single_range_in_vec_init)]
     fn the_gkr_whir_verifier_creation_code_is_held_to_its_pin() {
-        let pins = GkrWhirVerifierPins::of_creation_code(&[0x60, 0x01]);
+        let pins = GkrWhirVerifierPins::of_creation_code(&[0x60, 0x01], &[]);
         let path = std::path::Path::new("GkrWhirVerifier.json");
         let artifact = gkr_whir_verifier_artifact(&gkr_whir_json("0x6001"), path, &pins).unwrap();
         assert_eq!(artifact.creation_code().as_ref(), &[0x60, 0x01]);
-        assert!(artifact.constructor_inputs().is_empty());
-        assert!(!artifact.is_runtime_of(&[0x60, 0x01]));
+        assert_eq!(artifact.constructor_inputs().len(), 2);
+        assert!(artifact.is_runtime_of(&[0x11, 0xab, 0x22, 0xcd]));
+        assert!(!artifact.is_runtime_of(&[0x11, 0xab, 0x22, 0xce]));
+        assert_eq!(artifact.declared_immutables(), &[vec![2..3], vec![0..1]]);
 
         let Err(why) = gkr_whir_verifier_artifact(&gkr_whir_json("0x6002"), path, &pins) else {
             panic!("an unpinned creation code was admitted");
@@ -682,15 +828,40 @@ mod tests {
         assert!(why.contains("does not pin"), "{why}");
     }
 
-    /// Without readable pins no deployment of the verifier can be reviewed.
+    /// The setup data contract's init code is read from the manifest and reviewed when a pin
+    /// records its hash, and only then.
+    #[test]
+    fn the_gkr_whir_setup_init_code_is_held_to_its_pin() {
+        let pins = GkrWhirVerifierPins::of_creation_code(&[], &[0x61, 0x00]);
+        let path = std::path::Path::new("setup.json");
+        let manifest = |init: &str| serde_json::json!({"contract": {"initcode": init}});
+        let artifact = gkr_whir_setup_data_artifact(&manifest("0x6100"), path, &pins).unwrap();
+        assert_eq!(artifact.creation_code().as_ref(), &[0x61, 0x00]);
+        assert!(artifact.constructor_inputs().is_empty());
+
+        let Err(why) = gkr_whir_setup_data_artifact(&manifest("0x6101"), path, &pins) else {
+            panic!("an unpinned setup init code was admitted");
+        };
+        assert!(why.contains("does not pin"), "{why}");
+        let Err(why) =
+            gkr_whir_setup_data_artifact(&serde_json::json!({"contract": {}}), path, &pins)
+        else {
+            panic!("a manifest without init code was admitted");
+        };
+        assert!(why.contains("no contract.initcode"), "{why}");
+    }
+
+    /// Without readable pins no deployment of the verifier or its setup can be reviewed.
     #[test]
     fn unreadable_gkr_whir_pins_leave_the_verifier_unreviewed() {
         let build = ReviewedBuild::from_parts(&[])
             .with_gkr_whir_verifiers(Err("cannot read the pins".to_string()));
-        let Err(why) = build.get(GKR_WHIR_VERIFIER.1) else {
-            panic!("the verifier was reviewed without pins");
-        };
-        assert!(why.contains("cannot read the pins"), "{why}");
+        for name in [GKR_WHIR_VERIFIER.1, GKR_WHIR_SETUP_DATA.1] {
+            let Err(why) = build.get(name) else {
+                panic!("{name} was reviewed without pins");
+            };
+            assert!(why.contains("cannot read the pins"), "{why}");
+        }
     }
 
     const SALT_A: B256 = B256::repeat_byte(0xA1);
@@ -708,6 +879,7 @@ mod tests {
     /// artifact without immutables has none, and a reference outside the bytecode is refused
     /// rather than masking nothing.
     #[test]
+    #[allow(clippy::single_range_in_vec_init)]
     fn immutable_references_become_byte_ranges() {
         let json = serde_json::json!({
             "deployedBytecode": {
@@ -720,6 +892,11 @@ mod tests {
         assert_eq!(
             immutable_ranges(&json, 72).unwrap(),
             vec![0..2, 4..36, 40..72]
+        );
+        assert_eq!(
+            declared_immutables(&json, 72).unwrap(),
+            vec![vec![0..2], vec![4..36, 40..72]],
+            "by ascending AST id, not by key order"
         );
         assert!(immutable_ranges(&json, 71).is_err());
         assert!(

@@ -24,7 +24,8 @@ use crate::upgrade_verification::constants::{
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
-use super::construction::ReviewedBuild;
+use super::construction::{ReviewedBuild, GKR_WHIR_VERIFIER};
+use super::provenance::{classify_code, CodeVerdict};
 
 /// One pinned backend and how it was built.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -179,21 +180,35 @@ pub(super) async fn judge_zisk_backend<P: Provider>(
     Ok(())
 }
 
-/// One pinned Airbender v3 `GkrWhirVerifier` runtime and how it is built. Its constructor appends
-/// the embedded setup to the code it returns, so no artifact describes the runtime; it has no
-/// immutables, so one pin serves every L1.
+/// One pinned Airbender v3 `GkrWhirVerifier` and the setup data contract it reads its setup from,
+/// and how both are built. The verifier's constructor writes four immutables (the registry, the
+/// setup data contract, that contract's runtime hash and the wrap program's final PC), so its
+/// runtime is pinned with them zeroed and [`judge_gkr_whir_verifier`] holds each to the pin. The
+/// setup data contract has no constructor and no immutables, so its runtime hash serves every L1.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GkrWhirVerifierPin {
+    /// The keccak256 of the deployed runtime with its immutables zeroed: the artifact's
+    /// `deployedBytecode`.
     pub(crate) runtime_keccak256: B256,
-    /// The keccak256 of the creation code the vendored source compiles to: the init code a
-    /// deployer plan may sign for `GkrWhirVerifier`, which takes no constructor arguments.
+    /// The keccak256 of the creation code the vendored source compiles to: what a deployer plan
+    /// may sign for `GkrWhirVerifier`, followed by its constructor arguments.
     pub(crate) creation_code_keccak256: B256,
     /// Bytes; informational.
     pub(crate) runtime_length: u64,
+    /// The keccak256 of the setup data contract's runtime: the verifier's `setupHash` argument.
+    pub(crate) setup_runtime_keccak256: B256,
+    /// The keccak256 of the setup data contract's init code (`contract.initcode` of
+    /// `setup_source`): what a deployer plan may sign for it.
+    pub(crate) setup_initcode_keccak256: B256,
+    /// The wrap program's final PC: the verifier's `finalPc` argument.
+    pub(crate) final_pc: u32,
     /// The vendored source, from the repository root.
     pub(crate) source: String,
     pub(crate) source_sha256: String,
+    /// The vendored setup manifest, from the repository root.
+    pub(crate) setup_source: String,
+    pub(crate) setup_source_sha256: String,
     pub(crate) upstream: String,
     pub(crate) compiler: String,
     /// The upgrade envs it applies to; every env when absent.
@@ -244,9 +259,10 @@ impl GkrWhirVerifierPins {
         })
     }
 
-    /// Pins over the given runtimes, for tests.
+    /// Pins over the given zeroed runtimes, with setup runtime `setup` and final PC `final_pc`,
+    /// for tests.
     #[cfg(test)]
-    pub(crate) fn of(runtimes: &[&[u8]]) -> Self {
+    pub(crate) fn of(runtimes: &[&[u8]], setup: &[u8], final_pc: u32) -> Self {
         Self {
             path: PathBuf::from(AIRBENDER_V3_VERIFIER_PIN_PATH),
             env: None,
@@ -256,8 +272,13 @@ impl GkrWhirVerifierPins {
                     runtime_keccak256: keccak256(runtime),
                     creation_code_keccak256: B256::ZERO,
                     runtime_length: runtime.len() as u64,
+                    setup_runtime_keccak256: keccak256(setup),
+                    setup_initcode_keccak256: B256::ZERO,
+                    final_pc,
                     source: "test".to_string(),
                     source_sha256: "test".to_string(),
+                    setup_source: "test".to_string(),
+                    setup_source_sha256: "test".to_string(),
                     upstream: "test".to_string(),
                     compiler: "test".to_string(),
                     envs: None,
@@ -266,11 +287,12 @@ impl GkrWhirVerifierPins {
         }
     }
 
-    /// One pin recording `creation_code`, for tests.
+    /// One pin recording `creation_code` and the setup init code `setup_initcode`, for tests.
     #[cfg(test)]
-    pub(crate) fn of_creation_code(creation_code: &[u8]) -> Self {
-        let mut pins = Self::of(&[b"runtime"]);
+    pub(crate) fn of_creation_code(creation_code: &[u8], setup_initcode: &[u8]) -> Self {
+        let mut pins = Self::of(&[b"runtime"], b"setup", 0);
         pins.pins[0].creation_code_keccak256 = keccak256(creation_code);
+        pins.pins[0].setup_initcode_keccak256 = keccak256(setup_initcode);
         pins
     }
 
@@ -288,15 +310,53 @@ impl GkrWhirVerifierPins {
             .any(|pin| pin.creation_code_keccak256 == hash)
     }
 
+    /// Whether a pin that applies records `init_code` as the setup data contract's init code.
+    pub(crate) fn pins_setup_initcode(&self, init_code: &[u8]) -> bool {
+        let hash = keccak256(init_code);
+        self.pins
+            .iter()
+            .any(|pin| pin.setup_initcode_keccak256 == hash)
+    }
+
     /// The pin file these pins were read from.
     pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
 }
 
+/// The registry a `GkrWhirVerifier` reports to must run the reviewed build of this contract.
+pub(crate) const GKR_WHIR_REGISTRY: &str = "ZKsyncOSAirbenderV3Registry";
+
+/// `GkrWhirVerifier`'s immutables, in declaration order.
+const GKR_WHIR_IMMUTABLES: [&str; 4] = [
+    "registry",
+    "setup data contract",
+    "setup runtime hash",
+    "final PC",
+];
+
+/// The word `GkrWhirVerifier`'s constructor stores for the final PC `final_pc`: its little-endian
+/// u32, left-aligned.
+fn final_pc_word(final_pc: u32) -> B256 {
+    let mut word = B256::ZERO;
+    word[..4].copy_from_slice(&final_pc.to_le_bytes());
+    word
+}
+
+/// The address an immutable word holds, if its upper 12 bytes are zero.
+fn word_address(word: B256) -> Option<Address> {
+    word[..12]
+        .iter()
+        .all(|byte| *byte == 0)
+        .then(|| Address::from_slice(&word[12..]))
+}
+
 /// Reports whether the code at `address` — `label`, the verifier a `ZKsyncOSAirbenderV3Verifier`
-/// names — is a pinned Airbender v3 `GkrWhirVerifier`. No code, unreadable pins, no applicable pin
-/// and code no pin describes are each an error.
+/// names — is a pinned Airbender v3 `GkrWhirVerifier`: its runtime with the immutables zeroed is
+/// pinned, and its immutables name a reviewed `ZKsyncOSAirbenderV3Registry`, a setup data contract
+/// running the pinned setup runtime, that runtime's hash and the pinned final PC. No code,
+/// unreadable pins or build, no applicable pin, code no pin describes and each immutable that
+/// does not hold are each an error.
 pub(super) async fn judge_gkr_whir_verifier<P: Provider>(
     provider: &P,
     build: &ReviewedBuild,
@@ -333,31 +393,146 @@ pub(super) async fn judge_gkr_whir_verifier<P: Provider>(
         ));
         return Ok(());
     }
-    let hash = keccak256(&code);
-    match pins.pinned(hash) {
-        Some(pin) => result.report_ok(&format!(
-            "{label} at {address} runs the pinned Airbender v3 GkrWhirVerifier (keccak256 {hash}; \
-             {} sha256 {}; {})",
-            pin.source, pin.source_sha256, pin.upstream
-        )),
-        None => result.report_error(&format!(
-            "{label} at {address} runs code with keccak256 {hash} ({} bytes), which is not the \
-             pinned Airbender v3 GkrWhirVerifier ({}): a different source, setup or compiler setup \
-             would check every proof",
+    let declared = match build.get(GKR_WHIR_VERIFIER.1) {
+        Ok(artifact) => artifact.declared_immutables(),
+        Err(why) => {
+            result.report_error(&format!(
+                "{label} at {address}: the vendored GkrWhirVerifier build is unavailable ({why}), so \
+                 its immutables cannot be located and the verifier is unverified"
+            ));
+            return Ok(());
+        }
+    };
+    if declared.len() != GKR_WHIR_IMMUTABLES.len()
+        || declared
+            .iter()
+            .flatten()
+            .any(|range| range.end > code.len() || range.len() != 32)
+    {
+        result.report_error(&format!(
+            "{label} at {address} runs {} bytes of code that the vendored GkrWhirVerifier's {} \
+             immutables ({}) do not fit: it is not the pinned Airbender v3 GkrWhirVerifier",
+            code.len(),
+            declared.len(),
+            GKR_WHIR_IMMUTABLES.join(", ")
+        ));
+        return Ok(());
+    }
+    let mut masked = code.to_vec();
+    for range in declared.iter().flatten() {
+        masked[range.clone()].fill(0);
+    }
+    let hash = keccak256(&masked);
+    let Some(pin) = pins.pinned(hash) else {
+        result.report_error(&format!(
+            "{label} at {address} runs code whose keccak256 with the immutables zeroed is {hash} \
+             ({} bytes), which is not the pinned Airbender v3 GkrWhirVerifier ({}): a different \
+             source or compiler setup would check every proof",
             code.len(),
             pins.pins
                 .iter()
                 .map(|pin| pin.runtime_keccak256.to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
+        ));
+        return Ok(());
+    };
+
+    let mut values = Vec::with_capacity(declared.len());
+    for (name, ranges) in GKR_WHIR_IMMUTABLES.iter().zip(declared) {
+        let mut words = ranges
+            .iter()
+            .map(|range| B256::from_slice(&code[range.clone()]));
+        let first = words.next().unwrap_or_default();
+        if words.any(|word| word != first) {
+            result.report_error(&format!(
+                "{label} at {address} holds different values in the slots of its {name} immutable"
+            ));
+            return Ok(());
+        }
+        values.push(first);
+    }
+    let [registry, setup, setup_hash, final_pc] = [values[0], values[1], values[2], values[3]];
+    let errors = result.errors;
+
+    match word_address(registry) {
+        None => result.report_error(&format!(
+            "{label} at {address} reports to {registry}, which is not an address"
         )),
+        Some(registry) => {
+            let registry_code = provider.get_code_at(registry).await?;
+            match classify_code(build, &registry_code, &[GKR_WHIR_REGISTRY]) {
+                CodeVerdict::Reviewed { .. } => {}
+                verdict => result.report_error(&format!(
+                    "{label} at {address} reports to {registry}, which does not run the reviewed \
+                     {GKR_WHIR_REGISTRY} ({}): every proof's report reaches it under STATICCALL, so \
+                     a registry that writes state or reverts fails every proof",
+                    describe(verdict)
+                )),
+            }
+        }
+    }
+    if setup_hash != pin.setup_runtime_keccak256 {
+        result.report_error(&format!(
+            "{label} at {address} expects setup runtime hash {setup_hash}, not the pinned {}: it \
+             checks proofs against another setup",
+            pin.setup_runtime_keccak256
+        ));
+    }
+    match word_address(setup) {
+        None => result.report_error(&format!(
+            "{label} at {address} reads its setup from {setup}, which is not an address"
+        )),
+        Some(setup) => {
+            let setup_code = provider.get_code_at(setup).await?;
+            let setup_code_hash = keccak256(&setup_code);
+            if setup_code.is_empty() || setup_code_hash != pin.setup_runtime_keccak256 {
+                result.report_error(&format!(
+                    "{label} at {address} reads its setup from {setup}, whose code ({} bytes, \
+                     keccak256 {setup_code_hash}) is not the pinned setup data contract ({}): the \
+                     verifier rejects every proof",
+                    setup_code.len(),
+                    pin.setup_runtime_keccak256
+                ));
+            }
+        }
+    }
+    if final_pc != final_pc_word(pin.final_pc) {
+        result.report_error(&format!(
+            "{label} at {address} expects final PC word {final_pc}, not the pinned final PC {}: it \
+             checks proofs of another program",
+            pin.final_pc
+        ));
+    }
+    if result.errors == errors {
+        result.report_ok(&format!(
+            "{label} at {address} runs the pinned Airbender v3 GkrWhirVerifier (keccak256 {hash} with \
+             the immutables zeroed; {} sha256 {}; {}), reporting to a reviewed {GKR_WHIR_REGISTRY} \
+             and reading the pinned setup (runtime keccak256 {}, final PC {})",
+            pin.source,
+            pin.source_sha256,
+            pin.upstream,
+            pin.setup_runtime_keccak256,
+            pin.final_pc
+        ));
     }
     Ok(())
+}
+
+/// A non-reviewed [`CodeVerdict`], for a report.
+fn describe(verdict: CodeVerdict<'_>) -> String {
+    match verdict {
+        CodeVerdict::Reviewed { name, .. } => format!("it runs {name}"),
+        CodeVerdict::OtherContract(name) => format!("it runs {name}"),
+        CodeVerdict::Unknown => "it runs code the build cannot name".to_string(),
+        CodeVerdict::Unverifiable(why) => format!("its build is unavailable: {why}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upgrade_verification::constants::AIRBENDER_V3_SETUP_MANIFEST_PATH;
     use crate::upgrade_verification::registry::provenance::CodeIdentity;
     use alloy::primitives::Bytes;
     use alloy::providers::ProviderBuilder;
@@ -513,8 +688,9 @@ mod tests {
         assert!(result.has_error("cannot be read"));
     }
 
-    /// The committed Airbender v3 verifier pin names the vendored source as it is committed: a
-    /// re-vendoring that does not re-pin fails here, in the same change.
+    /// The committed Airbender v3 verifier pin names the vendored sources as they are committed,
+    /// and the setup values the vendored manifest records: a re-vendoring that does not re-pin
+    /// fails here, in the same change.
     #[test]
     fn the_committed_gkr_whir_pin_matches_the_vendored_source() {
         let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
@@ -526,27 +702,111 @@ mod tests {
             assert!(pin.envs.is_none(), "the committed pin applies to every env");
             assert_ne!(pin.runtime_keccak256, B256::ZERO);
             assert_ne!(pin.creation_code_keccak256, B256::ZERO);
-            let source = std::fs::read(root.join(&pin.source)).unwrap();
+            for (source, sha256) in [
+                (&pin.source, &pin.source_sha256),
+                (&pin.setup_source, &pin.setup_source_sha256),
+            ] {
+                let bytes = std::fs::read(root.join(source)).unwrap();
+                assert_eq!(
+                    *sha256,
+                    alloy::hex::encode(Sha256::digest(&bytes)),
+                    "{source} changed: rebuild the verifier and re-pin it"
+                );
+            }
+            assert_eq!(pin.setup_source, AIRBENDER_V3_SETUP_MANIFEST_PATH);
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.join(&pin.setup_source)).unwrap())
+                    .unwrap();
+            let init: alloy::primitives::Bytes = manifest["contract"]["initcode"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(pin.setup_initcode_keccak256, keccak256(&init));
             assert_eq!(
-                pin.source_sha256,
-                alloy::hex::encode(Sha256::digest(&source)),
-                "{} changed: rebuild the verifier and re-pin it",
-                pin.source
+                pin.setup_runtime_keccak256.to_string(),
+                manifest["contract"]["runtime_hash"].as_str().unwrap()
+            );
+            assert_eq!(
+                u64::from(pin.final_pc),
+                manifest["final_pc"].as_u64().unwrap()
             );
         }
     }
 
-    const PINNED_GKR_WHIR: &[u8] = b"the pinned GkrWhirVerifier runtime";
+    /// The constructor's encoding: `bytes32(bytes4(byteswap(finalPc)))`.
+    #[test]
+    fn the_final_pc_word_is_its_little_endian_u32_left_aligned() {
+        let word = final_pc_word(0x0004_3274);
+        assert_eq!(&word[..4], &[0x74, 0x32, 0x04, 0x00]);
+        assert!(word[4..].iter().all(|byte| *byte == 0));
+    }
 
+    const REGISTRY: Address = Address::repeat_byte(0x7E);
+    const SETUP: Address = Address::repeat_byte(0x5E);
+    const REGISTRY_RUNTIME: &[u8] = b"the reviewed ZKsyncOSAirbenderV3Registry runtime";
+    const SETUP_RUNTIME: &[u8] = b"the pinned setup data contract runtime";
+    const FINAL_PC: u32 = 275_060;
+
+    /// A zeroed `GkrWhirVerifier` runtime of five words whose immutables, in declaration order,
+    /// are words 3, 0, 1 and 2.
+    fn gkr_whir_layout() -> (Vec<u8>, Vec<Vec<std::ops::Range<usize>>>) {
+        let declared = [96..128, 0..32, 32..64, 64..96].map(|range| Vec::from([range]));
+        let mut runtime = vec![0xC0; 5 * 32];
+        for range in declared.iter().flatten() {
+            runtime[range.clone()].fill(0);
+        }
+        (runtime, declared.to_vec())
+    }
+
+    /// The layout's runtime with `words` written into its immutables, in declaration order.
+    fn gkr_whir_code(words: [B256; 4]) -> Vec<u8> {
+        let (mut code, declared) = gkr_whir_layout();
+        for (ranges, word) in declared.iter().zip(words) {
+            for range in ranges {
+                code[range.clone()].copy_from_slice(word.as_slice());
+            }
+        }
+        code
+    }
+
+    /// The immutables a correct deployment writes.
+    fn good_words() -> [B256; 4] {
+        [
+            REGISTRY.into_word(),
+            SETUP.into_word(),
+            keccak256(SETUP_RUNTIME),
+            final_pc_word(FINAL_PC),
+        ]
+    }
+
+    fn gkr_whir_pins() -> GkrWhirVerifierPins {
+        GkrWhirVerifierPins::of(&[&gkr_whir_layout().0], SETUP_RUNTIME, FINAL_PC)
+    }
+
+    /// Judges a verifier at `BACKEND`, the provider answering the code reads with `codes` in
+    /// order: the verifier, then its registry and its setup data contract.
     async fn judge_gkr_whir(
-        code: &[u8],
+        codes: &[&[u8]],
         pins: Result<GkrWhirVerifierPins, String>,
     ) -> VerificationResult {
         let asserter = Asserter::new();
-        asserter.push_success(&Bytes::copy_from_slice(code));
+        for code in codes {
+            asserter.push_success(&Bytes::copy_from_slice(code));
+        }
         let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
-        let build = ReviewedBuild::from_artifacts(CodeIdentity::empty(), Vec::new())
-            .with_gkr_whir_verifiers(pins);
+        let (runtime, declared) = gkr_whir_layout();
+        let build = ReviewedBuild::from_artifacts(
+            CodeIdentity::empty(),
+            vec![(
+                "ZKsyncOSAirbenderV3Registry.sol",
+                GKR_WHIR_REGISTRY,
+                Vec::new(),
+                REGISTRY_RUNTIME.to_vec(),
+                Vec::new(),
+            )],
+        )
+        .with_gkr_whir_artifact(pins, runtime, declared);
         let mut result = VerificationResult::default();
         judge_gkr_whir_verifier(&provider, &build, &mut result, "the verifier", BACKEND)
             .await
@@ -557,9 +817,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_pinned_gkr_whir_verifier_passes() {
+        let code = gkr_whir_code(good_words());
         let result = judge_gkr_whir(
-            PINNED_GKR_WHIR,
-            Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR])),
+            &[&code, REGISTRY_RUNTIME, SETUP_RUNTIME],
+            Ok(gkr_whir_pins()),
         )
         .await;
         assert_eq!((result.errors, result.warnings), (0, 0));
@@ -567,22 +828,83 @@ mod tests {
 
     #[tokio::test]
     async fn other_gkr_whir_verifier_code_fails() {
-        let result = judge_gkr_whir(
-            b"a verifier that accepts anything",
-            Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR])),
-        )
-        .await;
+        let mut code = gkr_whir_code(good_words());
+        *code.last_mut().unwrap() ^= 1;
+        let result = judge_gkr_whir(&[&code], Ok(gkr_whir_pins())).await;
         assert_eq!(result.errors, 1);
         assert!(result.has_error("which is not the pinned Airbender v3 GkrWhirVerifier"));
+        let short = judge_gkr_whir(&[&code[..100]], Ok(gkr_whir_pins())).await;
+        assert!(short.has_error("do not fit"));
+    }
+
+    /// Each immutable is held to the pin: a registry that is not the reviewed one, a setup data
+    /// contract running other code, another setup hash and another final PC each fail.
+    #[tokio::test]
+    async fn each_wrong_gkr_whir_immutable_fails() {
+        let other_registry = judge_gkr_whir(
+            &[
+                &gkr_whir_code(good_words()),
+                b"a registry that writes state",
+                SETUP_RUNTIME,
+            ],
+            Ok(gkr_whir_pins()),
+        )
+        .await;
+        assert_eq!(other_registry.errors, 1);
+        assert!(other_registry.has_error("does not run the reviewed ZKsyncOSAirbenderV3Registry"));
+
+        let other_setup = judge_gkr_whir(
+            &[
+                &gkr_whir_code(good_words()),
+                REGISTRY_RUNTIME,
+                b"another setup",
+            ],
+            Ok(gkr_whir_pins()),
+        )
+        .await;
+        assert_eq!(other_setup.errors, 1);
+        assert!(other_setup.has_error("is not the pinned setup data contract"));
+
+        let mut words = good_words();
+        words[2] = keccak256(b"another setup");
+        let other_hash = judge_gkr_whir(
+            &[&gkr_whir_code(words), REGISTRY_RUNTIME, SETUP_RUNTIME],
+            Ok(gkr_whir_pins()),
+        )
+        .await;
+        assert_eq!(other_hash.errors, 1);
+        assert!(other_hash.has_error("expects setup runtime hash"));
+
+        let mut words = good_words();
+        words[3] = final_pc_word(FINAL_PC + 4);
+        let other_pc = judge_gkr_whir(
+            &[&gkr_whir_code(words), REGISTRY_RUNTIME, SETUP_RUNTIME],
+            Ok(gkr_whir_pins()),
+        )
+        .await;
+        assert_eq!(other_pc.errors, 1);
+        assert!(other_pc.has_error("expects final PC word"));
+
+        let mut words = good_words();
+        words[0] = B256::repeat_byte(0xFF);
+        let not_an_address =
+            judge_gkr_whir(&[&gkr_whir_code(words), SETUP_RUNTIME], Ok(gkr_whir_pins())).await;
+        assert_eq!(not_an_address.errors, 1);
+        assert!(not_an_address.has_error("which is not an address"));
     }
 
     #[tokio::test]
     async fn an_unpinned_or_missing_gkr_whir_verifier_fails() {
-        let unpinned = judge_gkr_whir(PINNED_GKR_WHIR, Ok(GkrWhirVerifierPins::of(&[]))).await;
+        let code = gkr_whir_code(good_words());
+        let unpinned = judge_gkr_whir(
+            &[&code],
+            Ok(GkrWhirVerifierPins::of(&[], SETUP_RUNTIME, FINAL_PC)),
+        )
+        .await;
         assert!(unpinned.has_error("pins none"));
-        let missing = judge_gkr_whir(&[], Ok(GkrWhirVerifierPins::of(&[PINNED_GKR_WHIR]))).await;
+        let missing = judge_gkr_whir(&[&[]], Ok(gkr_whir_pins())).await;
         assert!(missing.has_error("has NO code"));
-        let unreadable = judge_gkr_whir(PINNED_GKR_WHIR, Err("cannot read".to_string())).await;
+        let unreadable = judge_gkr_whir(&[&code], Err("cannot read".to_string())).await;
         assert!(unreadable.has_error("cannot be read"));
     }
 }
