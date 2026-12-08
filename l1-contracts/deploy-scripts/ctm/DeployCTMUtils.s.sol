@@ -14,6 +14,7 @@ import {Utils} from "../utils/Utils.sol";
 import {L2DACommitmentScheme, ROLLUP_L2_DA_COMMITMENT_SCHEME} from "contracts/common/Config.sol";
 
 import {BytecodeInfoCache} from "../utils/bytecode/BytecodeInfoCache.sol";
+import {BytecodeUtils} from "../utils/bytecode/BytecodeUtils.s.sol";
 import {SystemContractsProcessing} from "../upgrade/SystemContractsProcessing.s.sol";
 import {CoreOnGatewayHelper} from "../ecosystem/CoreOnGatewayHelper.sol";
 import {L2EcosystemContract, L2SystemContract} from "../ecosystem/CoreContract.sol";
@@ -377,8 +378,19 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
             return abi.encode();
         } else if (compareStrings(contractName, "ZKsyncOSVerifierPlonk")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Registry")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifierSetupData")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifier")) {
+            (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
+            return
+                abi.encode(
+                    ctmAddresses.gkrWhirVerifierRegistry,
+                    ctmAddresses.gkrWhirVerifierSetupData,
+                    setupRuntimeHash,
+                    finalPc
+                );
         } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
             return abi.encode(ctmAddresses.gkrWhirVerifier);
         } else if (compareStrings(contractName, "ZiskVerifier")) {

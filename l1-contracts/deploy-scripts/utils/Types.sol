@@ -100,6 +100,10 @@ struct CTMDeployedAddresses {
     MultiProofAddresses multiProof;
     /// @notice The vendored Airbender v3 `GkrWhirVerifier` behind the `VerifierPlonk` adapter.
     address gkrWhirVerifier;
+    /// @notice The setup data contract `gkrWhirVerifier` reads its setup from.
+    address gkrWhirVerifierSetupData;
+    /// @notice The registry `gkrWhirVerifier` reports each verified statement to.
+    address gkrWhirVerifierRegistry;
 }
 
 struct ChainCreationParamsConfig {

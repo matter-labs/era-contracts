@@ -31,6 +31,28 @@ library BytecodeUtils {
         return readFoundryBytecode("/../l1-contracts/out-airbender-v3/GkrWhirVerifier.sol/GkrWhirVerifier.json");
     }
 
+    /// @notice Creation code of the setup data contract the vendored Airbender v3 `GkrWhirVerifier` reads its setup
+    /// from: the `contract.initcode` of the vendored `setup.json`, which takes no constructor arguments.
+    function readAirbenderV3SetupDataBytecodeL1() internal view returns (bytes memory) {
+        return vm.parseJsonBytes(readAirbenderV3SetupManifest(), ".contract.initcode");
+    }
+
+    /// @notice The vendored `GkrWhirVerifier`'s program values from the vendored `setup.json`: the setup data
+    /// contract's runtime hash and the wrap program's final PC.
+    function readAirbenderV3ProgramValues() internal view returns (bytes32 setupRuntimeHash, uint32 finalPc) {
+        string memory manifest = readAirbenderV3SetupManifest();
+        setupRuntimeHash = vm.parseJsonBytes32(manifest, ".contract.runtime_hash");
+        uint256 pc = vm.parseJsonUint(manifest, ".final_pc");
+        require(pc <= type(uint32).max, "setup.json final_pc exceeds uint32");
+        finalPc = uint32(pc);
+    }
+
+    /// @notice The vendored Airbender v3 setup manifest, zksync-airbender's `setup.json` for `GkrWhirVerifier`.
+    function readAirbenderV3SetupManifest() private view returns (string memory) {
+        return
+            vm.readFile(string.concat(vm.projectRoot(), "/../l1-contracts/contracts-vendored/airbender-v3/setup.json"));
+    }
+
     function readFoundryBytecodeL1(
         string memory fileName,
         string memory contractName

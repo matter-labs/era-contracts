@@ -286,6 +286,16 @@
             "name": "gkrWhirVerifier",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "gkrWhirVerifierSetupData",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "gkrWhirVerifierRegistry",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }
