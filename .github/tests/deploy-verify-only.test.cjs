@@ -1,89 +1,524 @@
+// Tests for `.github/workflows/deploy-ecosystem-upgrade.yaml`: which job may read a deployer key,
+// what the provenance gate accepts, and that bundle text is parsed, never evaluated. Steps run
+// here with stubs for forge, curl and protocol_ops; nothing touches a network or a key.
 const assert = require("node:assert/strict");
-const { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
 const YAML = require("yaml");
 
-const workflow = YAML.parse(readFileSync(join(__dirname, "../workflows/deploy-ecosystem-upgrade.yaml"), "utf8"));
-const steps = workflow.jobs.deploy.steps;
-const verification = steps.find((step) => step.name === "Verify contracts on Etherscan");
+const workflowsDir = join(__dirname, "../workflows");
+const readWorkflow = (name) => YAML.parse(readFileSync(join(workflowsDir, name), "utf8"));
+const workflow = readWorkflow("deploy-ecosystem-upgrade.yaml");
+const { resolve, deploy, check, etherscan } = workflow.jobs;
+const stepOf = (job, name) => {
+  const step = job.steps.find((s) => s.name === name);
+  assert.ok(step, `no step '${name}'`);
+  return step;
+};
 
-test("verification-only mode cannot load signing keys, broadcast, or overwrite receipts", () => {
-  assert.equal(workflow.on.workflow_dispatch.inputs.verify_only.default, false);
-  for (const name of [
-    "Select + mask RPC and deployer key (L1 from the bundle)",
-    "Broadcast deployer bundles to L1",
-    "Initialize or restore the deployment receipt journal",
-  ]) {
-    assert.equal(steps.find((step) => step.name === name).if, "${{ !inputs.verify_only }}");
-  }
-  assert.equal(
-    steps.find((step) => step.name === "Upload transactions.txt + executed log").if,
-    "${{ always() && !inputs.verify_only }}"
-  );
-  assert.equal(verification["continue-on-error"], "${{ !inputs.verify_only }}");
-  const network = steps.find((step) => step.name === "Select Etherscan network for verification only");
-  assert.equal(network.if, "${{ inputs.verify_only }}");
-  assert.doesNotMatch(network.run, /DEPLOYER_PK|PRIVATE_KEY|upgrade-broadcast/);
-});
+const A1 = "0x1111111111111111111111111111111111111111";
+const A2 = "0x2222222222222222222222222222222222222222";
+const A3 = "0x3333333333333333333333333333333333333333";
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
 
-function runVerification(log, key, { forge = ":", env = {} } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "verify-only-test-"));
+function withDir(prefix, body) {
+  const directory = mkdtempSync(join(tmpdir(), prefix));
   try {
-    if (log !== null) writeFileSync(join(directory, "extra-verification-logs.txt"), log);
-    mkdirSync(join(directory, "l1-contracts"));
-    // No Etherscan: forge is a stub, and sleep is stubbed so retries return at once.
-    return spawnSync("bash", ["-c", `forge() { ${forge}; }\nsleep() { :; }\n` + verification.run], {
-      encoding: "utf8",
-      cwd: join(directory, "l1-contracts"),
-      env: { ...process.env, ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory, ...env },
-    });
+    return body(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-test("missing key, missing log, and empty verification list fail closed", () => {
-  for (const [log, key] of [
-    ["forge verify-contract good Example\n", ""],
-    [null, "test-placeholder"],
-    ["", "test-placeholder"],
+function runStep(step, { env = {}, cwd, prelude = "" } = {}) {
+  return spawnSync("bash", ["-c", `${prelude}\n${step.run}`], {
+    encoding: "utf8",
+    cwd,
+    env: { ...process.env, ...env },
+  });
+}
+
+// ─── Which job holds what ─────────────────────────────────────────────────────
+
+test("only the deploy job can read a deployer key, in the environment of the bundle's L1", () => {
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name !== "deploy") assert.doesNotMatch(JSON.stringify(job), /DEPLOYER_PRIVATE_KEY/, name);
+  }
+  assert.doesNotMatch(JSON.stringify(resolve), /secrets\./, "resolve reads no secret");
+  assert.equal(
+    deploy.environment,
+    "${{ needs.resolve.outputs.l1_network == 'mainnet' && 'deploy-mainnet' || 'deploy-sepolia' }}",
+  );
+  const readers = deploy.steps.filter((s) => JSON.stringify(s.env ?? {}).includes("DEPLOYER_PRIVATE_KEY"));
+  assert.deepEqual(
+    readers.map((s) => s.name),
+    ["Broadcast deployer bundles to L1"],
+  );
+  // The same condition picks the environment and the key, so a mainnet bundle never gets the
+  // Sepolia key (no `a && b || c` fallthrough on an empty secret).
+  assert.equal(
+    readers[0].env.DEPLOYER_KEY,
+    "${{ secrets[format('DEPLOYER_PRIVATE_KEY_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}",
+  );
+});
+
+test("the deploy job installs, builds and checks out nothing", () => {
+  for (const step of deploy.steps) {
+    if (step.uses) assert.match(step.uses, /^actions\/(download|upload)-artifact@[0-9a-f]{40}$/, step.name);
+    if (step.run) assert.doesNotMatch(step.run, /\b(yarn|npm|npx|cargo|forge|cast|rustup|git)\b/, step.name);
+  }
+});
+
+test("verification-only mode skips the deploy job and fails on verification errors", () => {
+  assert.equal(workflow.on.workflow_dispatch.inputs.verify_only.default, false);
+  assert.equal(deploy.if, "${{ !inputs.verify_only }}");
+  for (const name of [
+    "Download the prior deploy receipt journal",
+    "Initialize or restore the deployment receipt journal",
+    "Upload the receipt journal for the deploy job",
   ]) {
-    assert.equal(runVerification(log, key).status, 1);
+    assert.match(stepOf(resolve, name).if, /^\$\{\{ !inputs\.verify_only( |\}\})/, name);
+  }
+  assert.equal(stepOf(deploy, "Upload transactions.txt + executed log").if, "${{ always() }}");
+  assert.equal(etherscan["continue-on-error"], "${{ !inputs.verify_only }}");
+  assert.match(etherscan.if, /inputs\.verify_only \|\| needs\.deploy\.result == 'success'/);
+});
+
+test("actions are pinned, checkouts keep no credentials, and scripts take values through env", () => {
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const step of job.steps) {
+      if (step.uses && !step.uses.startsWith("./")) assert.match(step.uses, /@[0-9a-f]{40}$/, `${name}: ${step.uses}`);
+      if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with["persist-credentials"], false, name);
+      if (step.run) assert.doesNotMatch(step.run, /\$\{\{/, `${name}: ${step.name}`);
+    }
   }
 });
 
-// Without these two guards a verification-only run would pass with contracts left unverified.
-test("a failed verification fails the step", () => {
-  const log = "forge verify-contract 0x1 Good\nforge verify-contract 0x2 Bad\n";
-  assert.equal(runVerification(log, "test-placeholder", { forge: '[[ "$*" != *Bad* ]]' }).status, 1);
+test("generation reads no deployer key and no typed RPC, and needs the deployer address", () => {
+  const generate = readFileSync(join(workflowsDir, "generate-ecosystem-upgrade-calldata.yaml"), "utf8");
+  assert.doesNotMatch(generate, /secrets\.DEPLOYER_PRIVATE_KEY/);
+  const inputs = YAML.parse(generate).on.workflow_dispatch.inputs;
+  assert.equal(inputs.l1_rpc_url, undefined);
+  assert.equal(inputs.deployer_address.required, true);
+  assert.equal(existsSync(join(workflowsDir, "execute-deployer-safe-bundles.yaml")), false);
 });
 
-test("only a forge-script bundle may come without a verification log", () => {
-  for (const kind of ["verifier-only", "prepare-all", ""]) {
-    assert.equal(runVerification(null, "test-placeholder", { env: { UPGRADE_KIND: kind } }).status, 1, kind);
+test("every workflow declares its token permissions", () => {
+  for (const name of readdirSync(workflowsDir).filter((f) => f.endsWith(".yaml"))) {
+    const parsed = readWorkflow(name);
+    const jobs = Object.values(parsed.jobs ?? {});
+    assert.ok(parsed.permissions || jobs.every((job) => job.permissions || job.uses), name);
   }
-  assert.equal(runVerification(null, "test-placeholder", { env: { UPGRADE_KIND: "forge-script" } }).status, 0);
 });
 
-test("the deployer key never reaches $GITHUB_ENV, and only the select and broadcast steps read it", () => {
-  for (const step of steps.filter((step) => step.run)) {
-    assert.doesNotMatch(step.run, /DEPLOYER_PK/, step.name);
-    assert.doesNotMatch(step.run, /echo\s+"[A-Z_]+=\$pk"/, step.name);
+// ─── The provenance gate ──────────────────────────────────────────────────────
+
+const GENERATION = ".github/workflows/generate-ecosystem-upgrade-calldata.yaml";
+const DEPLOY = ".github/workflows/deploy-ecosystem-upgrade.yaml";
+const gateScript = resolve.steps[0].with.script;
+
+async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
+  const generation = {
+    path: GENERATION,
+    event: "workflow_dispatch",
+    conclusion: "success",
+    head_sha: SHA_A,
+    html_url: "https://github.com/o/r/actions/runs/10",
+  };
+  const allRuns = { 10: generation, ...runs };
+  const failures = [];
+  const exported = {};
+  const github = {
+    rest: {
+      actions: {
+        getWorkflowRun: async ({ run_id }) => {
+          if (!allRuns[run_id]) throw new Error(`Not Found: run ${run_id}`);
+          return { data: allRuns[run_id] };
+        },
+        listJobsForWorkflowRun: Symbol("listJobsForWorkflowRun"),
+        getReviewsForRun: async () => ({ data: reviews }),
+      },
+      repos: {
+        compareCommitsWithBasehead: async ({ basehead }) => {
+          assert.ok(diff, `unexpected compare ${basehead}`);
+          return { data: diff };
+        },
+      },
+    },
+    paginate: async () => jobs ?? [{ id: 1, name: "verify-bundle-handoff", conclusion: "success", html_url: "u" }],
+  };
+  const core = {
+    setFailed: (message) => failures.push(message),
+    exportVariable: (name, value) => (exported[name] = value),
+    info: () => {},
+  };
+  const context = { repo: { owner: "o", repo: "r" } };
+  const fakeProcess = {
+    env: {
+      GENERATE_RUN_ID: "10",
+      RESUME_DEPLOY_RUN_ID: "",
+      VERIFY_ONLY: "false",
+      RUN_VERIFY: "true",
+      GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_SHA: SHA_A,
+      GITHUB_ACTOR: "alice",
+      GITHUB_TRIGGERING_ACTOR: "alice",
+      ...env,
+    },
+  };
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  await new AsyncFunction("github", "context", "core", "process", gateScript)(github, context, core, fakeProcess);
+  return { failure: failures.join("\n"), exported };
+}
+
+const outputsOnly = {
+  status: "ahead",
+  total_commits: 1,
+  files: [{ filename: "l1-contracts/upgrade-envs/v0.33.0-atomic-interop/output/mainnet/ecosystem.toml" }],
+};
+
+test("a generation run of this commit passes the gate", async () => {
+  const { failure, exported } = await runGate();
+  assert.equal(failure, "");
+  assert.equal(exported.GENERATE_HEAD_SHA, SHA_A);
+  assert.equal(exported.GENERATE_RUN_URL, "https://github.com/o/r/actions/runs/10");
+});
+
+test("commits after the generation commit may only add generated outputs", async () => {
+  assert.equal((await runGate({ env: { GITHUB_SHA: SHA_B }, diff: outputsOnly })).failure, "");
+  const outputFile = (i) => ({ filename: `l1-contracts/upgrade-envs/x/output/${i}` });
+  for (const [label, diff, reason] of [
+    [
+      "a code change",
+      { ...outputsOnly, files: [...outputsOnly.files, { filename: "protocol-ops/src/main.rs" }] },
+      /change more than generated outputs.*protocol-ops\/src\/main\.rs/,
+    ],
+    [
+      "a rename out of outputs",
+      { ...outputsOnly, files: [{ ...outputFile("a"), previous_filename: ".github/workflows/x.yaml" }] },
+      /change more than generated outputs/,
+    ],
+    [
+      "a workflow edit",
+      { ...outputsOnly, files: [{ filename: ".github/workflows/deploy-ecosystem-upgrade.yaml" }] },
+      /change more than generated outputs/,
+    ],
+    ["a diverged commit", { status: "diverged", files: [] }, /not an ancestor/],
+    ["a commit behind the generation", { status: "behind", files: [] }, /not an ancestor/],
+    ["a truncated file list", { status: "ahead", files: Array.from({ length: 300 }, (_, i) => outputFile(i)) }, /too many files/],
+  ]) {
+    const { failure } = await runGate({ env: { GITHUB_SHA: SHA_B }, diff });
+    assert.match(failure, reason, label);
   }
-  const readers = steps
-    .filter((step) => Object.values(step.env ?? {}).some((value) => String(value).includes("DEPLOYER_PRIVATE_KEY")))
-    .map((step) => step.name);
-  assert.deepEqual(readers, [
-    "Select + mask RPC and deployer key (L1 from the bundle)",
-    "Broadcast deployer bundles to L1",
+});
+
+test("only a successful, proven generation run is accepted", async () => {
+  const generation = (fields) => ({ runs: { 10: { path: GENERATION, event: "workflow_dispatch", conclusion: "success", head_sha: SHA_A, ...fields } } });
+  for (const [options, reason] of [
+    [generation({ path: DEPLOY }), /expected .*generate-ecosystem-upgrade-calldata/],
+    [generation({ event: "push" }), /successful workflow_dispatch run/],
+    [generation({ conclusion: "failure" }), /successful workflow_dispatch run/],
+    [{ jobs: [] }, /no single successful verify-bundle-handoff/],
+    [{ jobs: [{ id: 1, name: "verify-bundle-handoff", conclusion: "failure" }] }, /no single successful verify-bundle-handoff/],
+    [{ env: { GENERATE_RUN_ID: "10a" } }, /generate_run_id must be a positive integer/],
+    [{ env: { GENERATE_RUN_ID: "11" } }, /Not Found/],
+  ]) {
+    assert.match((await runGate(options)).failure, reason, JSON.stringify(options));
+  }
+});
+
+test("a person dispatches, once, and verify-only runs restore nothing", async () => {
+  for (const [env, reason] of [
+    [{ GITHUB_ACTOR: "matterlabs-bots[bot]" }, /a person must dispatch/],
+    [{ GITHUB_TRIGGERING_ACTOR: "github-actions[bot]" }, /a person must dispatch/],
+    [{ GITHUB_ACTOR: "" }, /a person must dispatch/],
+    [{ GITHUB_RUN_ATTEMPT: "2" }, /Do not re-run/],
+    [{ VERIFY_ONLY: "true", RESUME_DEPLOY_RUN_ID: "20" }, /verify_only requires/],
+    [{ VERIFY_ONLY: "true", RUN_VERIFY: "false" }, /verify_only requires/],
+  ]) {
+    assert.match((await runGate({ env })).failure, reason, JSON.stringify(env));
+  }
+});
+
+test("a resumed journal comes from a deploy run a reviewer approved", async () => {
+  const resumeRun = { path: DEPLOY, event: "workflow_dispatch", html_url: "https://github.com/o/r/actions/runs/20" };
+  const resume = (reviews, run = resumeRun) => runGate({ env: { RESUME_DEPLOY_RUN_ID: "20" }, runs: { 20: run }, reviews });
+  const review = (state, ...names) => ({ state, environments: names.map((name) => ({ name })) });
+
+  const ok = await resume([review("approved", "deploy-mainnet")]);
+  assert.equal(ok.failure, "");
+  assert.equal(ok.exported.RESUME_RUN_URL, resumeRun.html_url);
+  assert.equal(ok.exported.RESUME_APPROVED_ENVIRONMENTS, "deploy-mainnet");
+
+  assert.match((await resume([])).failure, /no approved deploy job/);
+  assert.match((await resume([review("rejected", "deploy-mainnet")])).failure, /no approved deploy job/);
+  assert.match((await resume([review("approved", "copilot")])).failure, /no approved deploy job/);
+  assert.match((await resume([], { ...resumeRun, path: GENERATION })).failure, /must be a workflow_dispatch run of/);
+});
+
+test("the resume run's approved environment must be this run's", () => {
+  const network = stepOf(resolve, "Select the L1 (and so the deploy environment) from the bundle");
+  withDir("network-test-", (directory) => {
+    const meta = (chainId, deployer = A1) =>
+      writeFileSync(join(directory, "bundle-metadata.json"), JSON.stringify({ l1: { chain_id: chainId }, deployer_address: deployer }));
+    const run = (env) => {
+      const output = join(directory, "out");
+      writeFileSync(output, "");
+      const result = runStep(network, { env: { DEPLOY_BUNDLE_DIR: directory, GITHUB_OUTPUT: output, ENVIRONMENT: "mainnet", ...env } });
+      return { ...result, output: readFileSync(output, "utf8") };
+    };
+    meta(1);
+    const plain = run({});
+    assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+    assert.match(plain.output, /^l1_network=mainnet$/m);
+    assert.match(plain.output, new RegExp(`^deployer_address=${A1}$`, "m"));
+    assert.equal(run({ RESUME_APPROVED_ENVIRONMENTS: "deploy-mainnet" }).status, 0);
+    const other = run({ RESUME_APPROVED_ENVIRONMENTS: "deploy-sepolia" });
+    assert.equal(other.status, 1);
+    assert.match(other.stdout, /approved for deploy-sepolia, not deploy-mainnet/);
+    meta(5);
+    assert.equal(run({}).status, 1);
+    meta(1, "0x12");
+    assert.equal(run({}).status, 1);
+  });
+});
+
+// ─── The bundle the deploy job receives ───────────────────────────────────────
+
+function runProvenance(overrides = {}, metadataOverrides = {}) {
+  return withDir("provenance-test-", (workspace) => {
+    const bin = join(workspace, "protocol-ops/target/release");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "protocol_ops"), '#!/bin/sh\n[ "$1" = dev ] && echo prepare-all\nexit 0\n');
+    chmodSync(join(bin, "protocol_ops"), 0o755);
+    const bundle = join(workspace, "deploy-inputs/bundle");
+    mkdirSync(bundle, { recursive: true });
+    const metadata = {
+      contracts_commit: SHA_A,
+      generated_by: { workflow_run: "https://github.com/o/r/actions/runs/10" },
+      env: "stage",
+      contracts_worktree_dirty: false,
+      upgrade: "v0.33.0-atomic-interop",
+      ...metadataOverrides,
+    };
+    writeFileSync(join(bundle, "bundle-metadata.json"), JSON.stringify(metadata));
+    writeFileSync(join(workspace, "out"), "");
+    writeFileSync(join(workspace, "env"), "");
+    const result = runStep(stepOf(resolve, "Validate the deploy bundle and its provenance"), {
+      env: {
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_OUTPUT: join(workspace, "out"),
+        GITHUB_ENV: join(workspace, "env"),
+        GENERATE_RUN_URL: metadata.generated_by.workflow_run,
+        GENERATE_HEAD_SHA: SHA_A,
+        ENVIRONMENT: "stage",
+        ...overrides,
+      },
+    });
+    return { ...result, output: readFileSync(join(workspace, "out"), "utf8") };
+  });
+}
+
+test("the bundle must come from the proven run, commit and environment, from a clean tree", () => {
+  const ok = runProvenance();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.output, /^bundle_dir=\.\/bundle$/m);
+  assert.match(ok.output, /^upgrade_kind=prepare-all$/m);
+  assert.match(ok.output, /^bundle_digest=[0-9a-f]{64}$/m);
+  for (const [overrides, metadata, reason] of [
+    [{ GENERATE_RUN_URL: "https://github.com/o/r/actions/runs/11" }, {}, /does not match proven run/],
+    [{ GENERATE_HEAD_SHA: SHA_B }, {}, /does not match generation head/],
+    [{ ENVIRONMENT: "mainnet" }, {}, /does not match requested env/],
+    [{}, { contracts_worktree_dirty: true }, /dirty or unknown worktree/],
+    [{}, { upgrade: "../permanent-values" }, /names no valid upgrade/],
+  ]) {
+    const result = runProvenance(overrides, metadata);
+    assert.equal(result.status, 1, JSON.stringify([overrides, metadata]));
+    assert.match(result.stdout, reason);
+  }
+});
+
+const treeDigest = (directory) =>
+  spawnSync("bash", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"], {
+    cwd: directory,
+    encoding: "utf8",
+  }).stdout.trim();
+
+function runDeployCheck(tamper = () => {}) {
+  return withDir("deploy-check-test-", (workspace) => {
+    const temp = join(workspace, "tmp");
+    mkdirSync(join(temp, "bin"), { recursive: true });
+    writeFileSync(join(temp, "bin/protocol_ops"), "binary");
+    mkdirSync(join(workspace, "deploy-inputs/bundle"), { recursive: true });
+    writeFileSync(join(workspace, "deploy-inputs/bundle/bundle-metadata.json"), "{}");
+    mkdirSync(join(workspace, "deploy-result"));
+    writeFileSync(join(workspace, "deploy-result/resume-metadata.json"), "{}");
+    const expected = {
+      PROTOCOL_OPS_SHA256: spawnSync("sha256sum", [join(temp, "bin/protocol_ops")], { encoding: "utf8" }).stdout.split(" ")[0],
+      BUNDLE_DIGEST: treeDigest(join(workspace, "deploy-inputs")),
+      JOURNAL_DIGEST: treeDigest(join(workspace, "deploy-result")),
+    };
+    tamper(workspace, temp);
+    writeFileSync(join(workspace, "env"), "");
+    return runStep(stepOf(deploy, "Check the binary, bundle and journal are the ones resolve checked"), {
+      env: { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, GITHUB_ENV: join(workspace, "env"), BUNDLE_DIR: "./bundle", ...expected },
+    });
+  });
+}
+
+test("the deploy job refuses a binary, bundle or journal other than the ones resolve checked", () => {
+  const ok = runDeployCheck();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const [label, tamper] of [
+    ["binary", (_, temp) => writeFileSync(join(temp, "bin/protocol_ops"), "other")],
+    ["bundle file", (workspace) => writeFileSync(join(workspace, "deploy-inputs/bundle/bundle-metadata.json"), "{ }")],
+    ["extra bundle file", (workspace) => writeFileSync(join(workspace, "deploy-inputs/bundle/extra"), "")],
+    ["journal", (workspace) => writeFileSync(join(workspace, "deploy-result/deploy-executed.json"), "{}")],
+  ]) {
+    assert.notEqual(runDeployCheck(tamper).status, 0, label);
+  }
+});
+
+test("the RPC must serve the bundle's chain", () => {
+  withDir("rpc-test-", (directory) => {
+    writeFileSync(join(directory, "bundle-metadata.json"), JSON.stringify({ l1: { chain_id: 1 } }));
+    const run = (reply, rpc = "https://rpc.invalid/key") =>
+      runStep(stepOf(deploy, "Check the L1 RPC serves the bundle's chain"), {
+        prelude: `curl() { printf '%s' '${reply}'; }`,
+        cwd: directory,
+        env: { DEPLOY_BUNDLE_DIR: directory, L1_RPC_URL: rpc, L1_NETWORK: "mainnet" },
+      });
+    assert.equal(run('{"result":"0x1"}').status, 0);
+    assert.equal(run('{"result":"0xaa36a7"}').status, 1);
+    assert.equal(run('{"error":{"code":-32000}}').status, 1);
+    assert.equal(run('{"result":"0x1; touch pwned"}').status, 1);
+    assert.equal(existsSync(join(directory, "pwned")), false);
+    assert.equal(run('{"result":"0x1"}', "").status, 1);
+  });
+});
+
+test("the broadcast passes the key by variable name, never on the command line", () => {
+  withDir("broadcast-test-", (directory) => {
+    const stub = join(directory, "protocol_ops");
+    writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > "${directory}/argv"\n`);
+    chmodSync(stub, 0o755);
+    const key = `0x${"5a".repeat(32)}`;
+    const run = (deployerKey) =>
+      runStep(stepOf(deploy, "Broadcast deployer bundles to L1"), {
+        env: {
+          PROTOCOL_OPS: stub,
+          DEPLOY_BUNDLE_DIR: directory,
+          DEPLOY_OUTDIR: directory,
+          L1_RPC_URL: "https://rpc.invalid",
+          L1_NETWORK: "mainnet",
+          DEPLOYER_ADDR: A1,
+          DEPLOYER_KEY: deployerKey,
+          MAX_GAS_PRICE_GWEI: "500",
+        },
+      });
+    const result = run(key);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const argv = readFileSync(join(directory, "argv"), "utf8").split("\n");
+    const keyEnv = argv.indexOf(`${A1}=DEPLOYER_KEY`);
+    assert.notEqual(keyEnv, -1, argv.join(" "));
+    assert.equal(argv[keyEnv - 1], "--key-env");
+    assert.ok(!argv.join(" ").includes(key.slice(2)));
+    assert.ok(!argv.includes("--key"));
+    assert.equal(run("").status, 1);
+  });
+});
+
+// ─── Etherscan: bundle text is parsed, never evaluated ────────────────────────
+
+const verification = stepOf(etherscan, "Verify contracts on Etherscan");
+
+function runVerification(log, { key = "test-placeholder", kind } = {}) {
+  return withDir("verify-only-test-", (directory) => {
+    if (log !== null) writeFileSync(join(directory, "extra-verification-logs.txt"), log);
+    mkdirSync(join(directory, "l1-contracts"));
+    mkdirSync(join(directory, "da-contracts"));
+    // forge records where and how it ran; `flaky` fails once, `bad` always.
+    const prelude = `forge() {
+      printf '%s|%s\\n' "$(basename "$PWD")" "$*" >> "$DEPLOY_BUNDLE_DIR/calls"
+      if [[ "$*" == *flaky* ]] && [ ! -f "$DEPLOY_BUNDLE_DIR/retried" ]; then
+        touch "$DEPLOY_BUNDLE_DIR/retried"
+        return 1
+      fi
+      [[ "$*" != *bad* ]]
+    }
+    sleep() { :; }`;
+    const env = { ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory, UPGRADE: "u", UPGRADE_KIND: kind ?? "" };
+    const result = runStep(verification, { cwd: join(directory, "l1-contracts"), prelude, env });
+    const calls = join(directory, "calls");
+    return {
+      ...result,
+      pwned: existsSync(join(directory, "pwned")) || existsSync(join(directory, "l1-contracts", "pwned")),
+      calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
+    };
+  });
+}
+
+const tail = "--chain mainnet --watch --retries 8 --delay 20";
+
+test("each logged contract is verified once, from the package that builds it", () => {
+  const result = runVerification(
+    `noise\nforge verify-contract ${A1} Good\n` +
+      `[log] forge verify-contract ${A1} Good\n` +
+      `forge verify-contract ${A2} RollupL1DAValidator --constructor-args 0x1234\n` +
+      `forge verify-contract ${A3} CommitterFacet --constructor-args 0x\n`,
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /3 succeeded, 0 failed/);
+  assert.deepEqual(result.calls, [
+    `l1-contracts|verify-contract ${A1} Good ${tail}`,
+    `da-contracts|verify-contract ${A2} RollupL1DAValidator --constructor-args 0x1234 ${tail}`,
+    `l1-contracts|verify-contract ${A3} CommitterFacet --constructor-args 0x ${tail}`,
   ]);
 });
 
-test("run scripts take dispatch inputs through env, never by expression expansion", () => {
-  for (const step of steps.filter((step) => step.run)) {
-    assert.doesNotMatch(step.run, /\$\{\{\s*inputs\./, step.name);
+test("a failure is retried, counted once, and fails the step without skipping the rest", () => {
+  const flaky = runVerification(`forge verify-contract ${A1} flaky\n`);
+  assert.equal(flaky.status, 0, flaky.stderr);
+  assert.equal(flaky.calls.length, 2);
+  const bad = runVerification(`forge verify-contract ${A1} bad\nforge verify-contract ${A2} Good\n`);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /1 succeeded, 1 failed/);
+  assert.equal(bad.calls.filter((call) => call.includes("bad")).length, 3);
+  assert.equal(bad.calls.filter((call) => call.includes("Good")).length, 1);
+});
+
+test("a log line of any other shape means nothing from the log runs", () => {
+  for (const line of [
+    `forge verify-contract ${A1} Good; touch "$DEPLOY_BUNDLE_DIR/pwned"`,
+    `forge verify-contract ${A1} $(touch "$DEPLOY_BUNDLE_DIR/pwned")`,
+    `forge verify-contract ${A1} Good --constructor-args 0x12\`touch pwned\``,
+    `forge verify-contract ${A1} Good --constructor-args 0x123`,
+    `forge verify-contract ${A1} Good --constructor-args 0x12 --flatten`,
+    `forge verify-contract ${A1} Good --verifier zksync`,
+    `forge verify-contract Good Example`,
+  ]) {
+    const result = runVerification(`forge verify-contract ${A2} Good\n${line}\n`);
+    assert.equal(result.status, 1, line);
+    assert.match(result.stdout, /nothing from this log is run/, line);
+    assert.deepEqual(result.calls, [], line);
+    assert.equal(result.pwned, false, line);
   }
+});
+
+test("a missing key, a missing or empty log fail closed; only a forge-script bundle may log nothing", () => {
+  assert.equal(runVerification(`forge verify-contract ${A1} Good\n`, { key: "" }).status, 1);
+  assert.equal(runVerification("").status, 1);
+  assert.equal(runVerification("no verification lines\n").status, 1);
+  for (const kind of ["verifier-only", "prepare-all", ""]) assert.equal(runVerification(null, { kind }).status, 1, kind);
+  assert.equal(runVerification(null, { kind: "forge-script" }).status, 0);
+});
+
+test("the post-broadcast check gets no key and runs only for upgrades that declare one", () => {
+  assert.equal(check.if, "${{ needs.resolve.outputs.upgrade_kind != 'prepare-all' }}");
+  assert.deepEqual(check.needs, ["resolve", "deploy"]);
+  assert.doesNotMatch(JSON.stringify(check), /DEPLOYER_PRIVATE_KEY/);
 });

@@ -1313,7 +1313,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     // env name. Confirm the endpoint agrees BEFORE anything is signed: the deployer address
     // is baked into some init code, so the same key is valid on every chain and a wrong
     // `--rpc` would otherwise receive real, correctly signed transactions. Mirrors the
-    // `cast chain-id` preflight the Deploy workflow runs before it exports any secret.
+    // `eth_chainId` preflight the Deploy workflow runs before it reads the deployer key.
     if let ReplayMode::Broadcast { rpc_url, .. } | ReplayMode::Verify { rpc_url } = &mode {
         let actual = get_provider(rpc_url)?
             .get_chain_id()

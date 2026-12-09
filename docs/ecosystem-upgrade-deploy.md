@@ -168,6 +168,7 @@ CREATE2 deployments.
 ```bash
 OUT=l1-contracts/upgrade-envs/v0.31.0-interopB/output/mainnet
 DEPLOYER_ADDR=$(cast wallet address --private-key "$DEPLOYER_KEY")
+export DEPLOYER_KEY   # read by --key-env, which keeps it off the command line
 
 # Broadcast the deployer bundles → writes ./deploy-result/transactions.txt, this
 # deployment's journal. Keep it out of $OUT: the committed $OUT/transactions.txt
@@ -175,54 +176,77 @@ DEPLOYER_ADDR=$(cast wallet address --private-key "$DEPLOYER_KEY")
 ./protocol-ops/target/release/protocol_ops ecosystem upgrade-broadcast \
   --manifest "$OUT/prepare/manifest.json" \
   --l1-rpc-url <l1-rpc> \
-  --key "${DEPLOYER_ADDR}=${DEPLOYER_KEY}" \
+  --key-env "${DEPLOYER_ADDR}=DEPLOYER_KEY" \
   --skip-unkeyed \
   --max-gas-price-gwei 500 \
   --out ./deploy-result/deploy-executed.json
 
-# Verify on Etherscan — replay the logged forge verify-contract commands VERBATIM.
-# Step 1 already wrote the exact `--constructor-args <hex>` for every contract
-# (from the CREATE2 init code it deployed), so nothing is guessed.
+# Verify on Etherscan — the logged forge verify-contract lines. Step 1 already
+# wrote the exact `--constructor-args <hex>` for every contract (from the CREATE2
+# init code it deployed), so nothing is guessed. The lines are parsed, never
+# evaluated: the log is bundle text. (bash, for BASH_REMATCH.)
 cd l1-contracts
 export ETHERSCAN_API_KEY   # forge reads it from the env
+line='^forge verify-contract (0x[0-9a-fA-F]{40}) ([A-Za-z_][A-Za-z0-9_]*)( --constructor-args (0x([0-9a-fA-F]{2})*))?$'
 grep 'forge verify-contract' \
-    "upgrade-envs/v0.31.0-interopB/output/mainnet/extra-verification-logs.txt" | sort -u |
+    "upgrade-envs/v0.31.0-interopB/output/mainnet/extra-verification-logs.txt" |
+  sed 's/^.*forge verify-contract/forge verify-contract/' | sort -u |
   while IFS= read -r cmd; do
-    cmd="forge verify-contract${cmd#*forge verify-contract}"
-    eval "$cmd --chain mainnet --watch --retries 8 --delay 20" || true
+    [[ "$cmd" =~ $line ]] || { echo "not a verification line, not run: $cmd"; continue; }
+    args=(verify-contract "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+    [ -z "${BASH_REMATCH[3]}" ] || args+=(--constructor-args "${BASH_REMATCH[4]}")
+    root=.   # da-contracts builds these two
+    case "${BASH_REMATCH[2]}" in EIP7702Checker|RollupL1DAValidator) root=../da-contracts ;; esac
+    (cd "$root" && forge "${args[@]}" --chain mainnet --watch --retries 8 --delay 20) || true
   done
 ```
 
-**In CI:** run the **`Ecosystem Upgrade: Deploy + Verify (v31)`** workflow
+**In CI:** run the **`Ecosystem Upgrade: Deploy + Verify`** workflow
 (`deploy-ecosystem-upgrade.yaml`) with `generate_run_id` = the step-1 run to pull
 the deploy bundle from. It uploads `transactions.txt` as
-`ecosystem-upgrade-deploy-result-<env>`. The selected generation run must be a
-successful manual run of `generate-ecosystem-upgrade-calldata.yaml`, and its
-`verify-bundle-handoff` job must have succeeded. The downloaded bundle's strict
-metadata must also identify that exact run, commit, and environment; diagnostic
-artifacts from failed generation runs and metadata-free legacy bundles are
-rejected before any secret is selected.
+`ecosystem-upgrade-deploy-result-<env>`.
+
+- **Dispatch it on the commit step 1 ran**, or on that commit plus the outputs
+  step 1's `commit_outputs` committed. Any other change since the generation is
+  refused: regenerate on the new commit.
+- **A person dispatches it, and a second person approves it.** Only the `deploy`
+  job reads a deployer key, and it runs in the `deploy-mainnet` or
+  `deploy-sepolia` GitHub environment, which waits for a reviewer other than the
+  dispatcher. A run dispatched by a bot is refused.
+- **The selected generation run must be a successful manual run** of
+  `generate-ecosystem-upgrade-calldata.yaml`, and its `verify-bundle-handoff` job
+  must have succeeded. The downloaded bundle's strict metadata must also identify
+  that exact run, commit, and environment; diagnostic artifacts from failed
+  generation runs and metadata-free legacy bundles are rejected by the keyless
+  `resolve` job, before anyone is asked to approve.
+- **The `deploy` job installs and builds nothing.** It runs the `protocol_ops`
+  binary `resolve` built (after checking its sha256) on the bundle `resolve`
+  checked (after checking its digest), so no dependency, build script or cache
+  runs next to the key.
 
 Which L1 it signs against comes from the bundle's `bundle-metadata.json`
-(`l1.chain_id`), **not** from the `environment` name: chain ID `1` uses
-`L1_RPC_URL_MAINNET` + `DEPLOYER_PRIVATE_KEY_MAINNET`, while `11155111` uses the
-`_SEPOLIA` pair. Before exporting either secret to later steps, the job requires
-`cast chain-id` against that RPC to equal the bundle's chain ID. It also refuses
-to start if the key's address isn't the deployer the bundle was prepared for,
-since `--skip-unkeyed` would otherwise drop every bundle and report success
-having deployed nothing. `ETHERSCAN_API_KEY` is optional (verify only).
+(`l1.chain_id`), **not** from the `environment` name: chain ID `1` uses the
+`deploy-mainnet` environment, `L1_RPC_URL_MAINNET` and
+`DEPLOYER_PRIVATE_KEY_MAINNET`, while `11155111` uses `deploy-sepolia` and the
+`_SEPOLIA` pair. Before reading the key, the job requires `eth_chainId` from that
+RPC to equal the bundle's chain ID. `protocol_ops` refuses a key that does not sign
+as the deployer the bundle was prepared for, since `--skip-unkeyed` would
+otherwise drop every bundle and report success having deployed nothing.
+`ETHERSCAN_API_KEY` is optional (verify only).
 
 > A single deployer bundle can revert mid-way (e.g. RPC 429). The broadcast is
 > idempotent, so retry it with the same journal — already-deployed /
 > already-transferred txs are skipped and it resumes. Locally, reuse the same
 > `--out` path. In CI, dispatch a new deploy run with `resume_deploy_run_id` set
-> to the failed deploy run; the workflow validates and restores that run's
-> partial result artifact before broadcasting. Do not use GitHub's plain
+> to the failed deploy run, whose `deploy` job a reviewer approved for the same
+> environment; the workflow validates and restores that run's partial result
+> artifact before broadcasting. Do not use GitHub's plain
 > “re-run failed jobs” button, which cannot add the resume input.
 >
 > With a journal, a resume skips every call the journal proves already mined —
-> matched on target, calldata and value, then confirmed by the on-chain
-> receipt's sender, target and status — so ownership transfers that already
+> matched on target, calldata and value, then confirmed against the mined
+> transaction (sender, target, calldata, value) and its receipt's status, one
+> mined transaction per skipped call — so ownership transfers that already
 > moved off the deployer are skipped too, not re-sent into a revert. Without a
 > journal only CREATE2 deploys whose address has code and a few revert
 > signatures (already-published bytecodes, already-scheduled governance ops)
