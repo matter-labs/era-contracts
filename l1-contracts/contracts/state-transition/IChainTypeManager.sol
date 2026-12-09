@@ -162,6 +162,8 @@ interface IChainTypeManager {
 
     function deactivatePriorityMode(uint256 _chainId) external;
 
+    function setPriorityModeTransactionFilterer(uint256 _chainId, address _priorityModeTransactionFilterer) external;
+
     /// @notice The upgrade cut committed for chains departing from `_oldProtocolVersion`, composed
     ///         from the transition this CTM pinned for that edge. Chains read it here instead of
     ///         being handed cut bytes.

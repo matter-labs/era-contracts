@@ -658,6 +658,18 @@ contract ChainTypeManager is IChainTypeManager, ReentrancyGuard, Ownable2StepUpg
         IZKChain(getZKChain(_chainId)).deactivatePriorityMode();
     }
 
+    /// @notice Sets the specified chain's Priority Mode transaction filterer: staged until the chain opts in to
+    /// Priority Mode, live in both modes after. See
+    /// {protocol-docs/system/contracts/chain_management/stage1.md#criteria-to-activate-priority-mode}.
+    /// @param _chainId the chainId of the chain
+    /// @param _priorityModeTransactionFilterer the filterer, or zero for no filtering
+    function setPriorityModeTransactionFilterer(
+        uint256 _chainId,
+        address _priorityModeTransactionFilterer
+    ) external onlyOwner {
+        IZKChain(getZKChain(_chainId)).setPriorityModeTransactionFilterer(_priorityModeTransactionFilterer);
+    }
+
     /// @notice deploys a full set of chains contracts
     /// @param _chainId the chain's id
     /// @param _admin the chain's admin address

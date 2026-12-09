@@ -578,6 +578,24 @@
   },
   {
     "type": "function",
+    "name": "setPriorityModeTransactionFilterer",
+    "inputs": [
+      {
+        "name": "_chainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "_priorityModeTransactionFilterer",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setPriorityTxMaxGasLimit",
     "inputs": [
       {

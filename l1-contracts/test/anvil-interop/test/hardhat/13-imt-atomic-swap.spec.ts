@@ -270,7 +270,8 @@ describe("13 - IMT atomic swap A <-> B (bundle model)", function () {
     // the identical bundle assembly (including the simulated, discarded indirect-call burn) without the atomic
     // append, returning the exact bundleHash the real send will emit. The prediction MUST carry the same salt
     // the real send uses, since the bundleHash commits to the `interopBundleSalt` attribute.
-    return staticPreviewHash(interopCenter, source.provider, source.user.address, "previewBundleHash", [
+    // `fee` is the value `sendAtomicLeg` sends with the leg.
+    return staticPreviewHash(interopCenter, source.provider, source.user.address, fee, "previewBundleHash", [
       encodeEvmChain(dest.chainId),
       [bridgeCallStarter(source, amount, recipient)],
       [interopBundleSaltAttr(salt)],

@@ -284,20 +284,16 @@ function extractRevertData(_err: unknown): string | undefined {
  * revert) and decode the hash out of the `InteropPreviewHash` reason.
  *
  * Two `eth_call` details make the assembly faithful:
- *  - The InteropCenter's balance is overridden to a large value so it can fund the forwarded
- *    `indirectCallMessageValue` of a cross-base-token indirect leg (msg.value is not forwarded to a preview);
- *    the forwarded amount is fixed by the call, so the predicted hash is identical to the real send's.
+ *  - `_value` is the real send's `msg.value`: an indirect leg's `indirectCallMessageValue` is spent during the
+ *    preview too ({protocol-docs/interop.md#bundle-hash-preview}).
  *  - `_from` MUST be the address that will submit the real send: the preview derives the bundle salt and each
  *    call's `from` from `msg.sender`, so a mismatch would predict a different hash.
- * The state override and the reverted assembly are both discarded with the call; nothing persists.
  */
-// ~3.4e38 wei — far larger than any interop value leg, so the InteropCenter can always fund the
-// forwarded `indirectCallMessageValue` during the read-only preview.
-const PREVIEW_INTEROP_CENTER_BALANCE_OVERRIDE = "0xffffffffffffffffffffffffffffffff";
 export async function staticPreviewHash(
   _interopCenter: Contract,
   _provider: providers.JsonRpcProvider,
   _from: string,
+  _value: BigNumber,
   _fnName: "previewBundleHash" | "previewMessageHash",
   _args: unknown[]
 ): Promise<string> {
@@ -305,9 +301,8 @@ export async function staticPreviewHash(
   let revertData: string | undefined;
   try {
     await _provider.send("eth_call", [
-      { to: INTEROP_CENTER_ADDR, from: _from, data },
+      { to: INTEROP_CENTER_ADDR, from: _from, data, value: ethers.utils.hexValue(_value) },
       "latest",
-      { [INTEROP_CENTER_ADDR]: { balance: PREVIEW_INTEROP_CENTER_BALANCE_OVERRIDE } },
     ]);
     throw new Error(`${_fnName} was expected to revert with InteropPreviewHash (quoter pattern) but returned`);
   } catch (e) {
@@ -478,6 +473,7 @@ export async function sendInteropBundle(options: SendBundleOptions): Promise<Int
       interopCenter,
       options.sourceProvider,
       wallet.address,
+      options.value || ethers.constants.Zero,
       "previewBundleHash",
       [destinationChainIdBytes, options.callStarters, baseAttributes]
     );
@@ -551,6 +547,7 @@ export async function simulateInteropBundle(options: SendBundleOptions): Promise
       interopCenter,
       options.sourceProvider,
       wallet.address,
+      options.value || ethers.constants.Zero,
       "previewBundleHash",
       [destinationChainIdBytes, options.callStarters, baseAttributes]
     );
@@ -593,6 +590,7 @@ export async function sendInteropMessage(options: SendMessageOptions): Promise<I
     interopCenter,
     options.sourceProvider,
     wallet.address,
+    options.value || ethers.constants.Zero,
     "previewMessageHash",
     [options.recipient, options.payload, baseAttributes]
   );

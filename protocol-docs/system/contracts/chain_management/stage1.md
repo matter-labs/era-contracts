@@ -60,6 +60,12 @@ ever being set to a non-zero price: the limit treats an unset multiplier as a ze
 opt-in requires can be a free service transaction, which is not priced, so it does not show that the
 multiplier is set.
 
+Opt-in also hands the chain's L1 → L2 transaction filterer to ZK Governance. It installs the Priority Mode
+filterer (none unless governance set one), and from then on the admin's `setTransactionFilterer` reverts.
+Governance sets the Priority Mode filterer with `ChainTypeManager.setPriorityModeTransactionFilterer`.
+Before opt-in this only stages it for opt-in. After opt-in it replaces the live filterer at once, in normal
+mode as well as in Priority Mode, and deactivating Priority Mode leaves it in place.
+
 After opt-in, the objective censorship signal is an unprocessed priority operation whose recorded
 request timestamp is at least `PRIORITY_EXPIRATION` old. Once that condition is met, any account can
 activate Priority Mode on L1 through `AdminFacet.activatePriorityMode`. Activation reverts all batches
@@ -108,6 +114,10 @@ function deactivatePriorityMode() external onlyPriorityMode onlyChainTypeManager
   emit PriorityModeDeactivated();
 }
 ```
+
+Deactivation does not touch the priority queue. While a priority transaction older than `PRIORITY_EXPIRATION`
+is still unprocessed, anyone can call `activatePriorityMode` again right away. So settle that backlog through
+`PermissionlessValidator` first, and deactivate once no expired transaction is left.
 
 ## Exit window
 
