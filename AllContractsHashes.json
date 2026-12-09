@@ -410,9 +410,9 @@
   {
     "contractName": "l1-contracts/GatewayCTMDeployerVerifiers",
     "evmBytecodePath": "/l1-contracts/out/GatewayCTMDeployerVerifiers.sol/GatewayCTMDeployerVerifiers.json",
-    "evmBytecodeHash": "0xeb61ce7926ca847e1f02456c03abb7cb1da0f5a03f5c7a6db36c0112056f59f1",
-    "evmDeployedBytecodeHash": "0x484a493f07c43459d5d34d2abfdc9a16f31b1f9026568e7f9ec411b9c6e63e1e",
-    "evmDeployedBytecodeBlakeHash": "0x3dcbaf162e9bbdcbed1369799ceeeaf0542f614e508b67ea9a1c845d4a752c5a",
+    "evmBytecodeHash": "0xc8d04df7741abfe5ea7cb683d1ee1c2ce6c6365247a1f8d9009b4f45cd5553fe",
+    "evmDeployedBytecodeHash": "0x9d12c837d77c864840ca16ced9ce100cbf0d04d7a68f7e5a7f690d6183f77b75",
+    "evmDeployedBytecodeBlakeHash": "0x80bef34eb8ff1d567bbe099dfeca27545955b7746e554e18cda151b134bef657",
     "evmDeployedBytecodeLength": 256
   },
   {
@@ -1202,9 +1202,9 @@
   {
     "contractName": "l1-contracts/ZKsyncOSVerifierPlonk",
     "evmBytecodePath": "/l1-contracts/out/ZKsyncOSVerifierPlonk.sol/ZKsyncOSVerifierPlonk.json",
-    "evmBytecodeHash": "0x80bb654467c26ab66cc4ed59b436b3e0755e074d31e4bc4d5978a5b32c702541",
-    "evmDeployedBytecodeHash": "0x9a2ea6957f6fa0afbaa3c93fecdf096f0635f0aa9a8227b5ff244e754886fc04",
-    "evmDeployedBytecodeBlakeHash": "0x4090dc6681b80f3a2a58ea30355ef99b9d268ad5eb294f6647e77f9b564e99e3",
+    "evmBytecodeHash": "0xcbe89637a375d3456f73bec003e50b9197fe54848cac64d5454b454f01aef7c3",
+    "evmDeployedBytecodeHash": "0x84219c6c61cea937e3fe8b0dcbba8c6dd82cfe56ea98381a39faa034bd771248",
+    "evmDeployedBytecodeBlakeHash": "0xa5d025aea984dba7fd79df6eb2359138267934cce2cae72f848f6133ee834754",
     "evmDeployedBytecodeLength": 17225
   },
   {
