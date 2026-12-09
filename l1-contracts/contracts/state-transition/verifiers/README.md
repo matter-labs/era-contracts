@@ -155,6 +155,11 @@ imports. CI checks that the committed file matches the data file, not that the
 hashes match the programs, see
 [Updating the chain hashes](../../../../docs/airbender-v3-verifier.md#updating-the-chain-hashes).
 
+The adapter's `verificationKeyHash()` is `keccak256` over the creation code's
+keccak256, the setup runtime hash, the final PC and the six chain hashes, so it
+is the same on every network; see
+[Accepted chain hashes](../../../../docs/airbender-v3-verifier.md#accepted-chain-hashes).
+
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it. `contracts/vendor/airbender-v3/` holds
 upstream's files, taken unmodified at the pinned commit, zksync-airbender#612

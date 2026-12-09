@@ -86,10 +86,22 @@ The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with ev
 aggregator program. They are zero until a release fills them, and a zero value accepts nothing.
 `markVerified` checks the chain hash when the verifier reports a statement, so a new set of values
 needs a new adapter, whose records start empty.
-`verificationKeyHash()` commits to the `GkrWhirVerifier` code hash, which covers its immutables (the
-adapter as its registry, the setup data contract, the setup runtime hash and the final PC), and to
-the six values. `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash
-only.
+
+`verificationKeyHash()` is the same on every network. The adapter's constructor computes it once,
+from deployment-independent inputs only, and keeps it as an immutable:
+
+```solidity
+keccak256(abi.encodePacked(keccak256(creationCode), setupRuntimeHash, finalPc, chainHashes))
+```
+
+The 260-byte preimage is the keccak256 of `GkrWhirVerifier`'s creation code without constructor
+arguments (`verifier.json`'s `creation_code_keccak256`), the setup data contract's runtime hash, the
+wrap program's final PC as 4 big-endian bytes, and the six accepted chain hashes, 32 bytes each,
+in the order `SINGLE_BATCH_CHAIN_HASH_0` to `_2`, then `AGGREGATED_CHAIN_HASH_0` to `_2`. The first three are the values `AirbenderV3Pins` in
+`protocol-ops` pins, so tooling can recompute the hash from them and the data file. It does not
+commit to `GkrWhirVerifier`'s code hash: its immutables hold the adapter's and the setup data
+contract's addresses, which depend on the deployment's CREATE2 salt.
+`MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
 
 ### Updating the chain hashes
 

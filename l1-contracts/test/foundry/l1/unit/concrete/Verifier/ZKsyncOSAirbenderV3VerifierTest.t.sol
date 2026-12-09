@@ -27,18 +27,51 @@ import {
 contract ZKsyncOSAirbenderV3VerifierHarness is ZKsyncOSAirbenderV3Verifier {
     bytes32[6] internal accepted;
 
+    /// @dev The base constructor reads `_acceptedChainHashes()` for the verification key hash, so `_accepted` is
+    /// stored while its arguments are evaluated, before it runs.
     constructor(
         bytes memory _gkrWhirVerifierCreationCode,
         address _setupData,
         bytes32 _setupRuntimeHash,
         uint32 _finalPc,
         bytes32[6] memory _accepted
-    ) ZKsyncOSAirbenderV3Verifier(_gkrWhirVerifierCreationCode, _setupData, _setupRuntimeHash, _finalPc) {
-        accepted = _accepted;
-    }
+    )
+        ZKsyncOSAirbenderV3Verifier(
+            _storeAccepted(_gkrWhirVerifierCreationCode, _accepted),
+            _setupData,
+            _setupRuntimeHash,
+            _finalPc
+        )
+    {}
 
     function _acceptedChainHashes() internal view override returns (bytes32[6] memory) {
         return accepted;
+    }
+
+    /// @dev Stores `_accepted` and returns `_creationCode` unchanged.
+    function _storeAccepted(bytes memory _creationCode, bytes32[6] memory _accepted) private returns (bytes memory) {
+        accepted = _accepted;
+        return _creationCode;
+    }
+}
+
+/// @notice Deploys an adapter with CREATE2 from its own address, standing in for another network's deployer.
+contract AdapterDeployer {
+    function deploy(
+        bytes32 _salt,
+        bytes memory _creationCode,
+        address _setupData,
+        bytes32 _setupRuntimeHash,
+        uint32 _finalPc
+    ) external returns (ZKsyncOSAirbenderV3Verifier) {
+        return new ZKsyncOSAirbenderV3Verifier{salt: _salt}(_creationCode, _setupData, _setupRuntimeHash, _finalPc);
+    }
+}
+
+/// @notice Another contract for a different creation code in the verification key hash tests.
+contract OtherAcceptingVerifier {
+    function verify(uint256[] calldata, uint256[] calldata) external pure returns (bool) {
+        return false;
     }
 }
 
@@ -333,13 +366,97 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertFalse(adapter.verify(new uint256[](2), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
-    function test_VerificationKeyHashCommitsToCodeAndChainHashes() public {
-        bytes32[6] memory pins = _accepting(FIXTURE_CHAIN_HASH);
-        assertEq(adapter.verificationKeyHash(), keccak256(abi.encodePacked(gkrWhirVerifier.codehash, pins)));
-        for (uint256 i = 1; i < pins.length; ++i) {
-            bytes32[6] memory other = _accepting(FIXTURE_CHAIN_HASH);
+    /// The documented preimage: the creation code's keccak256 (`verifier.json`'s `creation_code_keccak256`), the setup
+    /// runtime hash, the final PC as 4 big-endian bytes and the six accepted chain hashes, 260 bytes.
+    function test_VerificationKeyHashIsTheDocumentedPreimage() public {
+        bytes memory preimage = abi.encodePacked(
+            CREATION_CODE_KECCAK256,
+            SETUP_RUNTIME_KECCAK256,
+            uint32(FINAL_PC),
+            _accepting(FIXTURE_CHAIN_HASH)
+        );
+        assertEq(preimage.length, 260);
+        assertEq(adapter.verificationKeyHash(), keccak256(preimage));
+
+        ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
+            _verifierCreationCode(),
+            setupData,
+            setupRuntimeHash,
+            finalPc
+        );
+        bytes32[6] memory productionChainHashes = [
+            production.SINGLE_BATCH_CHAIN_HASH_0(),
+            production.SINGLE_BATCH_CHAIN_HASH_1(),
+            production.SINGLE_BATCH_CHAIN_HASH_2(),
+            production.AGGREGATED_CHAIN_HASH_0(),
+            production.AGGREGATED_CHAIN_HASH_1(),
+            production.AGGREGATED_CHAIN_HASH_2()
+        ];
+        assertEq(
+            production.verificationKeyHash(),
+            keccak256(
+                abi.encodePacked(
+                    CREATION_CODE_KECCAK256,
+                    SETUP_RUNTIME_KECCAK256,
+                    uint32(FINAL_PC),
+                    productionChainHashes
+                )
+            )
+        );
+    }
+
+    /// Two deployments with different deployers, salts and setup data contracts deploy verifiers with different code
+    /// hashes, since the immutables hold those addresses, but report the same verification key hash.
+    function test_VerificationKeyHashDoesNotDependOnTheDeployment() public {
+        ZKsyncOSAirbenderV3Verifier first = new ZKsyncOSAirbenderV3Verifier(
+            _verifierCreationCode(),
+            setupData,
+            setupRuntimeHash,
+            finalPc
+        );
+        address otherSetupData = _create(vm.parseJsonBytes(vm.readFile(SETUP_MANIFEST), ".contract.initcode"));
+        assertTrue(otherSetupData != setupData);
+        ZKsyncOSAirbenderV3Verifier second = new AdapterDeployer().deploy(
+            keccak256("another network's salt"),
+            _verifierCreationCode(),
+            otherSetupData,
+            setupRuntimeHash,
+            finalPc
+        );
+
+        assertTrue(address(first) != address(second));
+        assertTrue(first.GKR_WHIR_VERIFIER().codehash != second.GKR_WHIR_VERIFIER().codehash);
+        assertEq(first.verificationKeyHash(), second.verificationKeyHash());
+        // So does a harness, over its own chain hashes.
+        assertEq(_harness(_accepting(FIXTURE_CHAIN_HASH)).verificationKeyHash(), adapter.verificationKeyHash());
+    }
+
+    /// Each input moves the hash: the creation code, the setup runtime hash, the final PC and every chain hash slot.
+    /// A stand-in creation code deploys without checking the setup, so the setup values can vary freely.
+    function test_VerificationKeyHashChangesWithEveryInput() public {
+        bytes memory code = type(AcceptingVerifier).creationCode;
+        bytes32 hash = keccak256("setup runtime");
+        uint32 pc = 1234;
+        bytes32[6] memory chains = [
+            keccak256("0"),
+            keccak256("1"),
+            keccak256("2+"),
+            keccak256("aggregated 0"),
+            keccak256("aggregated 1"),
+            keccak256("aggregated 2+")
+        ];
+        bytes32 base = _harnessOver(code, hash, pc, chains).verificationKeyHash();
+        assertEq(base, keccak256(abi.encodePacked(keccak256(code), hash, pc, chains)));
+
+        assertTrue(
+            _harnessOver(type(OtherAcceptingVerifier).creationCode, hash, pc, chains).verificationKeyHash() != base
+        );
+        assertTrue(_harnessOver(code, keccak256("another setup"), pc, chains).verificationKeyHash() != base);
+        assertTrue(_harnessOver(code, hash, pc + 1, chains).verificationKeyHash() != base);
+        for (uint256 i = 0; i < chains.length; ++i) {
+            bytes32[6] memory other = chains;
             other[i] = keccak256(abi.encode("another chain", i));
-            assertTrue(_harness(other).verificationKeyHash() != adapter.verificationKeyHash());
+            assertTrue(_harnessOver(code, hash, pc, other).verificationKeyHash() != base);
         }
     }
 
@@ -426,6 +543,16 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
             slots[i] = new uint256[](1);
             slots[i][0] = offsets[i];
         }
+    }
+
+    /// @dev An adapter accepting `_accepted`, over its own deployment of `_creationCode` with the given setup values.
+    function _harnessOver(
+        bytes memory _creationCode,
+        bytes32 _setupRuntimeHash,
+        uint32 _finalPc,
+        bytes32[6] memory _accepted
+    ) internal returns (ZKsyncOSAirbenderV3Verifier) {
+        return new ZKsyncOSAirbenderV3VerifierHarness(_creationCode, setupData, _setupRuntimeHash, _finalPc, _accepted);
     }
 
     /// @dev An adapter accepting `_accepted`, over its own verifier of the imported setup.

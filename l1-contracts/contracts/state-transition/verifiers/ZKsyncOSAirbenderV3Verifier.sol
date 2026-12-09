@@ -49,10 +49,14 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice The imported GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
     address public immutable GKR_WHIR_VERIFIER;
 
+    /// @dev `verificationKeyHash()`, computed by the constructor from deployment-independent inputs only.
+    bytes32 internal immutable VERIFICATION_KEY_HASH;
+
     /// @dev Whether `GKR_WHIR_VERIFIER` verified a public input under an accepted chain hash.
     mapping(bytes32 publicInput => bool verified) internal verifiedPublicInputs;
 
-    /// @notice Deploys `GKR_WHIR_VERIFIER` with CREATE2 and a zero salt, with this contract as its registry.
+    /// @notice Deploys `GKR_WHIR_VERIFIER` with CREATE2 and a zero salt, with this contract as its registry, and
+    /// computes the verification key hash.
     /// @param _gkrWhirVerifierCreationCode `GkrWhirVerifier`'s creation code, without constructor arguments.
     /// @param _setupData The setup data contract `GkrWhirVerifier` reads its setup from.
     /// @param _setupRuntimeHash The setup data contract's runtime hash.
@@ -75,6 +79,14 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
             revert DeployFailed();
         }
         GKR_WHIR_VERIFIER = verifier;
+        VERIFICATION_KEY_HASH = keccak256(
+            abi.encodePacked(
+                keccak256(_gkrWhirVerifierCreationCode),
+                _setupRuntimeHash,
+                _finalPc,
+                _acceptedChainHashes()
+            )
+        );
     }
 
     /// @notice Records that `GKR_WHIR_VERIFIER` verified `_publicInput` under the recursion chain hash `_auxInput`,
@@ -123,14 +135,21 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     }
 
     /// @inheritdoc IVerifier
-    /// @dev Commits to the verifier code, whose immutables pin this contract as the registry, the wrap setup (the setup
-    /// data contract and its runtime hash) and the wrap program's final PC, and to the accepted chain hashes.
+    /// @dev `keccak256(abi.encodePacked(keccak256(creationCode), setupRuntimeHash, finalPc, chainHashes))`: the
+    /// 32-byte keccak256 of `GkrWhirVerifier`'s creation code without constructor arguments (`verifier.json`'s
+    /// `creation_code_keccak256`), the 32-byte setup data contract runtime hash, the wrap program's final PC as 4
+    /// big-endian bytes, and the six accepted chain hashes of `_acceptedChainHashes()`, 32 bytes each in that order:
+    /// 260 bytes. Every input is independent of the deployment, so the hash is the same on every network, unlike the
+    /// verifier's code hash, whose immutables hold this contract's and the setup data contract's addresses. The
+    /// constructor computes it once.
     function verificationKeyHash() external view returns (bytes32) {
-        return keccak256(abi.encodePacked(GKR_WHIR_VERIFIER.codehash, _acceptedChainHashes()));
+        return VERIFICATION_KEY_HASH;
     }
 
     /// @notice The accepted recursion chain hashes: single-batch with zero, one, two or more unrolled layers, then
     /// aggregated with zero, one, two or more unrolled layers in the aggregator proof.
+    /// @dev The constructor reads it for the verification key hash, so an override must not depend on state its own
+    /// constructor sets.
     function _acceptedChainHashes() internal view virtual returns (bytes32[6] memory) {
         return
             [
