@@ -11,7 +11,7 @@ interface IZKsyncOSVerifier {
     /// @param _disabledProofSystems The calling chain's disabled proof systems.
     /// @return The accepted real proof type: 2 for Airbender alone, 6 for Airbender and Airbender v3, 7 for
     /// Airbender, Airbender v3 and ZiSK, 8 for Airbender v3 alone, or 9 for Airbender v3 and ZiSK. Types 8 and 9
-    /// are for a chain that opted out of Airbender, which a multi-proof verifier allows only while its owner lets
+    /// are for a chain that opted out of Airbender v2, which a multi-proof verifier allows only while its owner lets
     /// chains do so.
     function getProofMode(uint8 _disabledProofSystems) external view returns (uint256);
 

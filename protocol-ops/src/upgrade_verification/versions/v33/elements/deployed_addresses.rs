@@ -119,7 +119,7 @@ mod ctm_signatures {
                 address _ziskRangeVerifier,
                 address _airbenderV3Verifier,
                 address _owner,
-                bool _airbenderOptional
+                bool _airbenderV2Optional
             );
         }
         contract V34MultiProofTestnetVerifier {
@@ -1243,7 +1243,7 @@ struct ExpectedVerifierLayout {
 ///   `AllContractsHashes.json`: the verifier's constructor holds its code to the pinned runtime hash;
 /// - `multi_proof_verifier_addr`, over the Airbender verifier, the range verifier (the testnet
 ///   wrapper off mainnet) and the Airbender v3 verifier, owned by CTM governance
-///   (`admin.ecosystem_admin_addr`) with `airbenderOptional` off: an upgrade never lets chains opt
+///   (`admin.ecosystem_admin_addr`) with `airbenderV2Optional` off: an upgrade never lets chains opt
 ///   out of Airbender, only a later governance call does;
 /// - `verifier_addr`, the one chains use: the multi-proof verifier itself on mainnet, its testnet
 ///   wrapper elsewhere.
@@ -1402,7 +1402,7 @@ mod tests {
     }
 
     /// The multi-proof verifier over `sub_verifiers`, owned by `GOVERNANCE`, with
-    /// `airbenderOptional` off.
+    /// `airbenderV2Optional` off.
     fn multi_proof_deployment(sub_verifiers: [Address; 3]) -> ExpectedDeployment {
         let [airbender, zisk_range, airbender_v3] = sub_verifiers;
         ExpectedDeployment {

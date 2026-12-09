@@ -427,18 +427,18 @@ contract MultiProofVerifierTest is Test {
         assertTrue(testnetVerifier.verify(_singlePublicInputs(), _type7Proof(0, 2)));
     }
 
-    // --- Opting out of Airbender ---
+    // --- Opting out of Airbender v2 ---
 
     uint8 internal constant AIRBENDER_BIT = uint8(1 << uint8(ProofSystem.Airbender));
     uint8 internal constant ZISK_BIT = uint8(1 << uint8(ProofSystem.Zisk));
 
     function test_constructor_setsOwnerAndInitialGate() public {
         assertEq(verifier.owner(), address(this));
-        assertFalse(verifier.airbenderOptional());
+        assertFalse(verifier.airbenderV2Optional());
 
         address governance = makeAddr("ctmGovernance");
         vm.expectEmit(false, false, false, true);
-        emit MultiProofVerifier.AirbenderOptionalSet(false, true);
+        emit MultiProofVerifier.AirbenderV2OptionalSet(false, true);
         MultiProofVerifier carried = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
@@ -447,7 +447,7 @@ contract MultiProofVerifierTest is Test {
             true
         );
         assertEq(carried.owner(), governance);
-        assertTrue(carried.airbenderOptional());
+        assertTrue(carried.airbenderV2Optional());
     }
 
     function test_constructor_rejectsZeroOwner() public {
@@ -461,31 +461,31 @@ contract MultiProofVerifierTest is Test {
         );
     }
 
-    function testFuzz_setAirbenderOptional_onlyOwner(address _caller, bool _value) public {
+    function testFuzz_setAirbenderV2Optional_onlyOwner(address _caller, bool _value) public {
         vm.assume(_caller != address(this));
         vm.prank(_caller);
         vm.expectRevert("Ownable: caller is not the owner");
-        verifier.setAirbenderOptional(_value);
-        assertFalse(verifier.airbenderOptional());
+        verifier.setAirbenderV2Optional(_value);
+        assertFalse(verifier.airbenderV2Optional());
     }
 
-    function test_setAirbenderOptional_emitsAndSets() public {
+    function test_setAirbenderV2Optional_emitsAndSets() public {
         vm.expectEmit(address(verifier));
-        emit MultiProofVerifier.AirbenderOptionalSet(false, true);
-        verifier.setAirbenderOptional(true);
-        assertTrue(verifier.airbenderOptional());
+        emit MultiProofVerifier.AirbenderV2OptionalSet(false, true);
+        verifier.setAirbenderV2Optional(true);
+        assertTrue(verifier.airbenderV2Optional());
 
         vm.expectEmit(address(verifier));
-        emit MultiProofVerifier.AirbenderOptionalSet(true, false);
-        verifier.setAirbenderOptional(false);
-        assertFalse(verifier.airbenderOptional());
+        emit MultiProofVerifier.AirbenderV2OptionalSet(true, false);
+        verifier.setAirbenderV2Optional(false);
+        assertFalse(verifier.airbenderV2Optional());
     }
 
     /// @dev Every mask under both gate values: the ZiSK bit is always allowed,
     ///      the Airbender bit only while the gate is on, anything else never.
-    function testFuzz_getProofMode_everyMaskAndGate(uint8 _mask, bool _airbenderOptional) public {
-        verifier.setAirbenderOptional(_airbenderOptional);
-        uint8 allowed = _airbenderOptional ? ZISK_BIT | AIRBENDER_BIT : ZISK_BIT;
+    function testFuzz_getProofMode_everyMaskAndGate(uint8 _mask, bool _airbenderV2Optional) public {
+        verifier.setAirbenderV2Optional(_airbenderV2Optional);
+        uint8 allowed = _airbenderV2Optional ? ZISK_BIT | AIRBENDER_BIT : ZISK_BIT;
         if (_mask & ~allowed != 0) {
             vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, _mask));
             verifier.getProofMode(_mask);
@@ -514,7 +514,7 @@ contract MultiProofVerifierTest is Test {
         vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT | ZISK_BIT));
         verifier.getProofMode(AIRBENDER_BIT | ZISK_BIT);
 
-        verifier.setAirbenderOptional(true);
+        verifier.setAirbenderV2Optional(true);
         assertEq(verifier.getProofMode(0), 7);
         assertEq(verifier.getProofMode(ZISK_BIT), 6);
         assertEq(verifier.getProofMode(AIRBENDER_BIT), 9);
@@ -558,7 +558,7 @@ contract MultiProofVerifierTest is Test {
 
     /// @dev A chain that did not opt out never takes a type without Airbender.
     function testFuzz_airbenderRequired_rejectsTheTypesWithoutAirbender(bool _withZisk, bool _gate) public {
-        verifier.setAirbenderOptional(_gate);
+        verifier.setAirbenderV2Optional(_gate);
         disabledProofSystemsMask = _withZisk ? 0 : ZISK_BIT;
         for (uint256 i = 0; i < 2; ++i) {
             uint256[] memory proof = _withoutAirbenderProof(i == 0);
@@ -570,14 +570,14 @@ contract MultiProofVerifierTest is Test {
     /// @dev Turning the gate off again makes an opted-out chain fail, whatever
     ///      it submits, until its admin enables Airbender again.
     function testFuzz_airbenderOptedOut_failsOnceTheGateIsOff(bool _withZisk) public {
-        verifier.setAirbenderOptional(true);
+        verifier.setAirbenderV2Optional(true);
         disabledProofSystemsMask = _withZisk ? AIRBENDER_BIT : AIRBENDER_BIT | ZISK_BIT;
         uint256[] memory without = _withoutAirbenderProof(_withZisk);
         uint256[] memory full = _withZisk ? _type7Proof(0, 2) : _type6Proof(0, 2);
         assertTrue(verifier.verify(_rangePublicInputs(), without));
         assertTrue(verifier.verify(_rangePublicInputs(), full));
 
-        verifier.setAirbenderOptional(false);
+        verifier.setAirbenderV2Optional(false);
         vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, disabledProofSystemsMask));
         verifier.verify(_rangePublicInputs(), without);
         vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, disabledProofSystemsMask));
@@ -639,7 +639,7 @@ contract MultiProofVerifierTest is Test {
     }
 
     function test_withoutAirbender_headerAndLengthChecks() public {
-        verifier.setAirbenderOptional(true);
+        verifier.setAirbenderV2Optional(true);
         disabledProofSystemsMask = AIRBENDER_BIT | ZISK_BIT;
         uint256[] memory proof = new uint256[](1);
         proof[0] = ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE;
@@ -659,7 +659,7 @@ contract MultiProofVerifierTest is Test {
         verifier.verify(_singlePublicInputs(), proof);
     }
 
-    /// @dev A lane that lets chains opt out of Airbender, over `_airbender`.
+    /// @dev A lane that lets chains opt out of Airbender v2, over `_airbender`.
     function _optionalLane(IVerifier _airbender) internal returns (MultiProofVerifier) {
         return
             new MultiProofVerifier(

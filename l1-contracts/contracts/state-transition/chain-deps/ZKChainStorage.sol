@@ -285,7 +285,7 @@ struct ZKChainStorage {
     /// every chain has until its admin writes it, requires all of them. A multi-proof verifier reads it off
     /// the calling chain, since one verifier instance serves every chain of a protocol version.
     /// @dev A ZKsync OS chain accepts the `ProofSystem.Zisk` disable bit, and the `ProofSystem.Airbender` one only
-    /// while its verifier lets chains opt out of Airbender (see `Admin.setProofSystemStatus`). The Boojum bit is
+    /// while its verifier lets chains opt out of Airbender v2 (see `Admin.setProofSystemStatus`). The Boojum bit is
     /// never set.
     /// @dev STORAGE SLOT: 68 (packed with baseTokenHasTotalSupply + zksyncOSMaxTxGasLimit + pubdataContent)
     uint8 disabledProofSystems;

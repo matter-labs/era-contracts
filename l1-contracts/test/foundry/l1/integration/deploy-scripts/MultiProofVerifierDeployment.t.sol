@@ -33,8 +33,8 @@ contract MultiProofVerifierDeployer is DeployCTMScript {
         deployVerifiers();
     }
 
-    function setAirbenderOptional(bool _airbenderOptional) public {
-        config.multiProof.airbenderOptional = _airbenderOptional;
+    function setAirbenderV2Optional(bool _airbenderV2Optional) public {
+        config.multiProof.airbenderV2Optional = _airbenderV2Optional;
     }
 
     function writeOutput(string memory _path) public {
@@ -84,18 +84,18 @@ contract MultiProofVerifierDeploymentTest is Test {
     ///      opt-out gate starts as the config sets it: off by default.
     function testFuzz_multiProofVerifier_ownedByGovernanceWithTheConfiguredGate(
         bool _testnet,
-        bool _airbenderOptional
+        bool _airbenderV2Optional
     ) public {
         deployer.deployMultiProofLane(owner, _testnet);
         MultiProofVerifier byDefault = MultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
         assertEq(byDefault.owner(), deployer.GOVERNANCE(), "owned by CTM governance");
-        assertFalse(byDefault.airbenderOptional(), "off by default");
+        assertFalse(byDefault.airbenderV2Optional(), "off by default");
 
-        deployer.setAirbenderOptional(_airbenderOptional);
+        deployer.setAirbenderV2Optional(_airbenderV2Optional);
         deployer.deployMultiProofLane(owner, _testnet);
         MultiProofVerifier configured = MultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
         assertEq(configured.owner(), deployer.GOVERNANCE(), "owned by CTM governance");
-        assertEq(configured.airbenderOptional(), _airbenderOptional, "configured gate");
+        assertEq(configured.airbenderV2Optional(), _airbenderV2Optional, "configured gate");
     }
 
     /// @dev Airbender v3 sits behind a second ZKsync OS verifier of the same

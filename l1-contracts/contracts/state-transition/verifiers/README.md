@@ -2,10 +2,10 @@
 
 `MultiProofVerifier` requires Airbender and Airbender v3 proofs, and a ZiSK
 proof as well when the chain's switch enables ZiSK: type 6 without ZiSK, type
-7 with it. While its owner, CTM governance, sets `airbenderOptional`, a chain
-may opt out of Airbender and prove with type 8 (Airbender v3 alone) or type 9
+7 with it. While its owner, CTM governance, sets `airbenderV2Optional`, a chain
+may opt out of Airbender v2 and prove with type 8 (Airbender v3 alone) or type 9
 (Airbender v3 and ZiSK), still accepting type 6 or 7. Its sub-verifiers are
-immutable; `airbenderOptional` is its one mutable value. See
+immutable; `airbenderV2Optional` is its one mutable value. See
 [proof-mode discovery and switch semantics](../../../../docs/multi-proof-verification.md). `ZiskVerifier`
 is its range verifier: it pins three values, RECONSTRUCTS the 576-byte ZiSK
 public values on-chain from those pins and the batch public inputs (the
@@ -109,7 +109,7 @@ then deploys neither `PilfflonkVerifier` nor `ZiskVerifier`.
 
 The same deploy also deploys `ZKsyncOSVerifier` and wires it as the Airbender
 inner verifier of `MultiProofVerifier`, owned by CTM governance with
-`airbenderOptional` off unless the config sets `airbender_optional`. That verifier holds the PLONK
+`airbenderV2Optional` off unless the config sets `airbender_v2_optional`. That verifier holds the PLONK
 sub-verifier, and both multi-proof wrappers expose `PLONK_VERIFIER()` through
 it, so the deployment and upgrade tooling reads a single sub-verifier.
 

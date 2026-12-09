@@ -43,9 +43,9 @@ struct Config {
 ///         optimizer-free coverage build allows.
 struct MultiProofConfig {
     address ziskRangeVerifierAddr;
-    /// @notice The initial `MultiProofVerifier.airbenderOptional`: whether chains may opt out of Airbender. Off unless
-    ///         the config sets `airbender_optional`.
-    bool airbenderOptional;
+    /// @notice The initial `MultiProofVerifier.airbenderV2Optional`: whether chains may opt out of Airbender v2. Off unless
+    ///         the config sets `airbender_v2_optional`.
+    bool airbenderV2Optional;
 }
 
 struct ContractsConfig {
@@ -102,8 +102,8 @@ abstract contract DeployCTMUtils is DeployUtils {
         if (toml.keyExists("$.zisk_range_verifier_addr")) {
             config.multiProof.ziskRangeVerifierAddr = toml.readAddress("$.zisk_range_verifier_addr");
         }
-        if (toml.keyExists("$.airbender_optional")) {
-            config.multiProof.airbenderOptional = toml.readBool("$.airbender_optional");
+        if (toml.keyExists("$.airbender_v2_optional")) {
+            config.multiProof.airbenderV2Optional = toml.readBool("$.airbender_v2_optional");
         }
         if (toml.keyExists("$.zk_token_asset_id")) {
             config.zkTokenAssetId = toml.readBytes32("$.zk_token_asset_id");
@@ -278,7 +278,7 @@ abstract contract DeployCTMUtils is DeployUtils {
             if (config.testnetVerifier) {
                 ziskRangeVerifier = ctmAddresses.multiProof.ziskTestnetVerifier;
             }
-            // CTM governance owns it: only it can let chains opt out of Airbender.
+            // CTM governance owns it: only it can let chains opt out of Airbender v2.
             require(ctmAddresses.admin.governance != address(0), "Governance address is not set");
             return
                 abi.encode(
@@ -286,7 +286,7 @@ abstract contract DeployCTMUtils is DeployUtils {
                     ziskRangeVerifier,
                     ctmAddresses.multiProof.airbenderV3Verifier,
                     ctmAddresses.admin.governance,
-                    config.multiProof.airbenderOptional
+                    config.multiProof.airbenderV2Optional
                 );
         } else if (compareStrings(contractName, "MultiProofTestnetVerifier")) {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);
