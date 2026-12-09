@@ -1,4 +1,4 @@
-use alloy::primitives::{Address, FixedBytes, B256};
+use alloy::primitives::{Address, B256, FixedBytes};
 
 /// Represents the source of a contract's bytecode.
 #[derive(Clone, Copy)]
