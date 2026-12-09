@@ -101,7 +101,7 @@ The registry interface `GkrWhirVerifier` calls, `IVerificationRegistry.sol`, is 
 from the same commit, vendored unmodified into `l1-contracts/contracts/vendor/airbender-v3/` and
 compiled with the other L1 contracts; `verifier.json` records its sha256.
 
-`l1-contracts/scripts/check-airbender-v3-verifier.sh`, which CI runs
+`l1-contracts/scripts/check-airbender-v3-verifier.ts`, which CI runs
 (`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded commit
 and against the hashes `verifier.json` records,
 checks upstream's `GkrWhirVerifier.sol` there against the recorded source hash, and compiles it
@@ -117,7 +117,8 @@ the constructor arguments the adapter passed.
 1. Copy the three files unmodified from the new zksync-airbender commit: `verifier.json` and
    `setup.json` into `l1-contracts/deploy-scripts/ctm/airbender-v3/`, and `src/IVerificationRegistry.sol`
    into `l1-contracts/contracts/vendor/airbender-v3/`. Set `UPSTREAM_COMMIT` in
-   `l1-contracts/scripts/check-airbender-v3-verifier.sh` and run it.
+   `l1-contracts/scripts/check-airbender-v3-verifier.ts` and run it (`yarn check-airbender-v3-verifier`
+   in `l1-contracts`).
 2. Run `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`: its
    failures report the new creation code's keccak256, the runtime's keccak256 with the immutables
    zeroed and its length, and the setup init code and runtime hashes and final PC, for the test's

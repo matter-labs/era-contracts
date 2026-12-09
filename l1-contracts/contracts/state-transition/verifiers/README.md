@@ -160,7 +160,7 @@ holds two of those files, copied byte for byte from zksync-airbender#612
 `DeployCTM` reads both. `ZKsyncOSAirbenderV3Verifier` implements upstream's
 registry interface, vendored from the same commit as
 `contracts/vendor/airbender-v3/IVerificationRegistry.sol`.
-`scripts/check-airbender-v3-verifier.sh` (run by CI) checks that the three
+`scripts/check-airbender-v3-verifier.ts` (run by CI) checks that the three
 files are upstream's at the commit it records and that upstream's source there
 compiles to that creation code and runtime with the recorded settings, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).

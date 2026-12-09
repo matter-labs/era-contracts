@@ -182,12 +182,21 @@ jobs:
       - name: Checkout the repository
         uses: actions/checkout@v4
 
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
       - name: Use Foundry
         uses: ./.github/actions/install-foundry
 
+      - name: Install dependencies
+        run: yarn
+
       - name: Rebuild the imported Airbender v3 verifier from upstream
         working-directory: ./l1-contracts
-        run: scripts/check-airbender-v3-verifier.sh
+        run: yarn check-airbender-v3-verifier
 
   check-verifier-generator-l1:
     if: github.event_name == 'pull_request'
