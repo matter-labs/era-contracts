@@ -45,8 +45,9 @@ Two consequences worth internalizing while iterating on a draft:
   `ANVIL_INTEROP_FRESH_DEPLOY=1` locally to run the suite against your actual code.
 - `check-hashes` / `check-selectors` / `check-zkstack-out` / `check-zksync-os-genesis` failing
   after a contract change means exactly one thing: regenerate. It is not a signal about your code.
-  Note that **Update All Generated Artifacts** does not yet regenerate the ZKsync OS genesis
-  image; that one is still a manual run of `tools/zksync-os-genesis-gen`.
+  **Update All Generated Artifacts** covers the ZKsync OS genesis image too: its hashes step
+  (`update-hashes-on-demand`) runs `tools/zksync-os-genesis-gen` and commits
+  `configs/genesis/zksync-os/latest.json`.
 
 When the PR is done: dispatch **Update All Generated Artifacts** with the PR number (one dispatch
 commits hashes + selectors + zkstack-out, then the chain states), then mark the PR ready for review
@@ -131,7 +132,7 @@ bash cleanup.sh
 
 CI runs this in the `if: always()` cleanup step; do the same locally.
 
-**Regenerating chain states.** Only when you've changed mock system contracts (`MockL2ToL1Messenger`, `MockMintBaseTokenHook`, etc.):
+**Regenerating chain states.** Only when you've changed mock system contracts (`MockL1MessengerHook`, `MockMintBaseTokenHook`, etc.):
 
 ```bash
 cd l1-contracts
@@ -173,7 +174,7 @@ Prerequisites: same as anvil-interop tests (both foundry builds done). Plus:
 Common failures:
 
 - **`Script not found: deploy-scripts/upgrade/v<minor>/CoreUpgrade_v<minor>.s.sol`** (or `CTMUpgrade_v<minor>.s.sol`) — `yarn l1 build:foundry` not run, or the test override path is wrong.
-- **"call to non-contract address 0x0…"** — usually the upgrade script reading an address before the contract is deployed/registered. Use `cast run <txhash>` against the still-running anvil to get the trace; see `AGENTS.md` "Debugging Failed Transactions with cast run" for the recipe.
+- **"call to non-contract address 0x0…"** — usually the upgrade script reading an address before the contract is deployed/registered. Use `cast run <txhash>` against the still-running anvil to get the trace; see "Debugging" in `l1-contracts/test/anvil-interop/README.md` for the recipe.
 - **"vm.writeToml: path not allowed"** — script-out path concatenation issue. Check that `vm.projectRoot()` is concatenated once, not twice.
 
 For deeper debugging, run with `ANVIL_INTEROP_KEEP_CHAINS=1` and inspect L1 state with `cast` after the test exits.
