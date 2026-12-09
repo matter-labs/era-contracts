@@ -422,6 +422,8 @@ contract AdminFacet is ZKChainBase, IAdmin {
         // Every verifier accepts a mask without the Airbender bit, so only a mask with it is vetted: the chain's
         // verifier reverts unless it lets chains opt out of Airbender. Enabling Airbender again always succeeds.
         if (newDisabledProofSystems & uint8(1 << uint8(ProofSystem.Airbender)) != 0) {
+            // Called for its revert only: the mode itself is read at verification time.
+            // slither-disable-next-line unused-return
             IZKsyncOSVerifier(address(s.verifier)).getProofMode(newDisabledProofSystems);
         }
         s.disabledProofSystems = newDisabledProofSystems;
