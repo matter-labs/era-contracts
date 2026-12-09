@@ -97,7 +97,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         gkrWhirVerifier = adapter.GKR_WHIR_VERIFIER();
     }
 
-    // --- The vendored verifier and its deployment ---
+    // --- The imported verifier and its deployment ---
 
     /// The runtime embeds per-deployment constructor arguments, so it is pinned with the immutables zeroed.
     function test_DeployedRuntimeMatchesThePin() public view {
@@ -397,7 +397,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         }
     }
 
-    /// @dev An adapter accepting `_accepted`, over its own verifier of the vendored setup.
+    /// @dev An adapter accepting `_accepted`, over its own verifier of the imported setup.
     function _harness(bytes32[6] memory _accepted) internal returns (ZKsyncOSAirbenderV3Verifier) {
         return
             new ZKsyncOSAirbenderV3VerifierHarness(

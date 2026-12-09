@@ -618,6 +618,7 @@ jobs:
       - build
       - test-foundry
       - check-verifier-generator-l1
+      - check-airbender-v3-verifier
       - coverage-foundry
       - coverage-anvil
       - coverage-merge
