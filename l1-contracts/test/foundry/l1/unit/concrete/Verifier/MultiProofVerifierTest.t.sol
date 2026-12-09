@@ -13,7 +13,9 @@ import {
 
 import {Test} from "forge-std/Test.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IMultiProofVerifier} from "contracts/state-transition/chain-interfaces/IMultiProofVerifier.sol";
 import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";
+import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 import {MultiProofTestnetVerifier} from "contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol";
 import {ZiskTestnetVerifier} from "contracts/state-transition/verifiers/ZiskTestnetVerifier.sol";
 import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVerifier.sol";
@@ -114,7 +116,7 @@ contract MockExpectZiskCallVerifier is IVerifier {
 ///         real vectors/fixtures in MultiProofRangeVectorTest and
 ///         ZiskVerifierRealProofTest; here the range verifier is mocked.
 contract MultiProofVerifierTest is Test {
-    MultiProofVerifier internal verifier;
+    IMultiProofVerifier internal verifier;
     MultiProofTestnetVerifier internal testnetVerifier;
     MockPassVerifier internal passVerifier;
     MockFailVerifier internal failVerifier;
@@ -433,20 +435,20 @@ contract MultiProofVerifierTest is Test {
     uint8 internal constant ZISK_BIT = uint8(1 << uint8(ProofSystem.Zisk));
 
     function test_constructor_setsOwnerAndInitialGate() public {
-        assertEq(verifier.owner(), address(this));
+        assertEq(Ownable2Step(address(verifier)).owner(), address(this));
         assertFalse(verifier.airbenderV2Optional());
 
         address governance = makeAddr("ctmGovernance");
         vm.expectEmit(false, false, false, true);
-        emit MultiProofVerifier.AirbenderV2OptionalSet(false, true);
-        MultiProofVerifier carried = new MultiProofVerifier(
+        emit IMultiProofVerifier.AirbenderV2OptionalSet(false, true);
+        IMultiProofVerifier carried = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
             governance,
             true
         );
-        assertEq(carried.owner(), governance);
+        assertEq(Ownable2Step(address(carried)).owner(), governance);
         assertTrue(carried.airbenderV2Optional());
     }
 
@@ -471,12 +473,12 @@ contract MultiProofVerifierTest is Test {
 
     function test_setAirbenderV2Optional_emitsAndSets() public {
         vm.expectEmit(address(verifier));
-        emit MultiProofVerifier.AirbenderV2OptionalSet(false, true);
+        emit IMultiProofVerifier.AirbenderV2OptionalSet(false, true);
         verifier.setAirbenderV2Optional(true);
         assertTrue(verifier.airbenderV2Optional());
 
         vm.expectEmit(address(verifier));
-        emit MultiProofVerifier.AirbenderV2OptionalSet(true, false);
+        emit IMultiProofVerifier.AirbenderV2OptionalSet(true, false);
         verifier.setAirbenderV2Optional(false);
         assertFalse(verifier.airbenderV2Optional());
     }
@@ -527,7 +529,7 @@ contract MultiProofVerifierTest is Test {
     /// @dev A chain that opted out proves with the Airbender v3 section alone
     ///      (type 8) or with ZiSK (type 9); the Airbender verifier is never called.
     function testFuzz_airbenderOptedOut_acceptsTheTypesWithoutAirbender(bool _withZisk) public {
-        MultiProofVerifier lane = _optionalLane(IVerifier(address(failVerifier)));
+        IMultiProofVerifier lane = _optionalLane(IVerifier(address(failVerifier)));
         disabledProofSystemsMask = _withZisk ? AIRBENDER_BIT : AIRBENDER_BIT | ZISK_BIT;
         uint256[] memory proof = _withoutAirbenderProof(_withZisk);
         assertEq(proof[0], lane.getProofMode(disabledProofSystemsMask));
@@ -543,7 +545,7 @@ contract MultiProofVerifierTest is Test {
         uint256[] memory full = _withZisk ? _type7Proof(0, 2) : _type6Proof(0, 2);
 
         assertTrue(_optionalLane(IVerifier(address(passVerifier))).verify(_rangePublicInputs(), full));
-        MultiProofVerifier failing = _optionalLane(IVerifier(address(failVerifier)));
+        IMultiProofVerifier failing = _optionalLane(IVerifier(address(failVerifier)));
         vm.expectRevert(AirbenderVerificationFailed.selector);
         failing.verify(_rangePublicInputs(), full);
 
@@ -660,7 +662,7 @@ contract MultiProofVerifierTest is Test {
     }
 
     /// @dev A lane that lets chains opt out of Airbender v2, over `_airbender`.
-    function _optionalLane(IVerifier _airbender) internal returns (MultiProofVerifier) {
+    function _optionalLane(IVerifier _airbender) internal returns (IMultiProofVerifier) {
         return
             new MultiProofVerifier(
                 _airbender,

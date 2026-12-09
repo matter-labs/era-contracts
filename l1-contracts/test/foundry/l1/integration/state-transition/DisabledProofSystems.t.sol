@@ -20,6 +20,7 @@ import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {IZiskSnarkVerifier} from "contracts/state-transition/chain-interfaces/IZiskSnarkVerifier.sol";
 import {MultiProofTestnetVerifier} from "contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol";
+import {IMultiProofVerifier} from "contracts/state-transition/chain-interfaces/IMultiProofVerifier.sol";
 import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";
 import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVerifier.sol";
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
@@ -56,7 +57,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
     address internal airbenderPlonk;
     address internal ziskSnark;
     address internal airbenderV3Adapter;
-    MultiProofVerifier internal verifier;
+    IMultiProofVerifier internal verifier;
     IExecutor.StoredBatchInfo internal genesis;
 
     function setUp() public {

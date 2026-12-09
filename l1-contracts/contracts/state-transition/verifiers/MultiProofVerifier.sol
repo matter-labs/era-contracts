@@ -19,6 +19,7 @@ import {
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 import {IZKsyncOSVerifier} from "../chain-interfaces/IZKsyncOSVerifier.sol";
+import {IMultiProofVerifier} from "../chain-interfaces/IMultiProofVerifier.sol";
 import {IGetters} from "../chain-interfaces/IGetters.sol";
 import {
     ProofSystem,
@@ -36,10 +37,8 @@ import {
 /// @notice Verifies the real proof format selected by each chain's ZiSK and Airbender (v2) switches.
 /// @dev See {protocol-docs/multi-proof-verification.md}. The sub-verifiers are immutable. The one mutable value is
 /// `airbenderV2Optional`, the gate the owner (CTM governance) sets to let chains opt out of Airbender v2.
-contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier, Ownable2Step {
-    /// @notice Inner verifier for Airbender proofs, meaning Airbender v2. It is
-    ///         the ZKsync OS verifier, which owns the PLONK sub-verifier that
-    ///         this contract exposes.
+contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
+    /// @inheritdoc IMultiProofVerifier
     /// @dev Immutable: a settable sub-verifier would let one key point either
     ///      side at a contract that accepts everything, which is the one thing
     ///      requiring two proof systems exists to prevent. Replacing a
@@ -47,26 +46,16 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier, Ownable2Step {
     ///      chain's verifier slot. The owner can only let chains drop this
     ///      verifier (`airbenderV2Optional`), never swap it.
     IVerifier public immutable AIRBENDER_VERIFIER;
-    /// @notice Verifier for the aggregated ZiSK proof. It reconstructs the
-    ///         ZiSK public values from its own pinned VKs and checks the SNARK
-    ///         for every range size, single batch or many.
+    /// @inheritdoc IMultiProofVerifier
     IVerifier public immutable ZISK_RANGE_VERIFIER;
-    /// @notice Inner verifier for Airbender v3 proofs: a ZKsync OS verifier
-    ///         whose PLONK sub-verifier slot holds `ZKsyncOSAirbenderV3Verifier`.
+    /// @inheritdoc IMultiProofVerifier
     /// @dev Required in every mode. It has no `ProofSystem` bit, so a chain
     ///      admin cannot turn it off the way it turns off ZiSK: dropping it
     ///      takes a verifier without it, which only a protocol upgrade installs.
     IVerifier public immutable AIRBENDER_V3_VERIFIER;
 
-    /// @notice Whether a chain may opt out of Airbender v2 by setting the `ProofSystem.Airbender` bit of its disabled
-    ///         proof systems. That bit is Airbender v2 (`AIRBENDER_VERIFIER`). Airbender v3 has no such bit and is
-    ///         always required, whatever this flag says.
-    /// @dev Read at every verification: when the owner clears it, a chain that opted out fails to prove until its
-    ///      admin enables Airbender v2 again.
+    /// @inheritdoc IMultiProofVerifier
     bool public airbenderV2Optional;
-
-    /// @notice Emitted when the owner sets `airbenderV2Optional`.
-    event AirbenderV2OptionalSet(bool oldAirbenderV2Optional, bool newAirbenderV2Optional);
 
     /// @param _airbenderVerifier The Airbender v2 (ZKsync OS) verifier.
     /// @param _ziskRangeVerifier The ZiSK range verifier.
@@ -91,9 +80,7 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier, Ownable2Step {
         emit AirbenderV2OptionalSet(false, _airbenderV2Optional);
     }
 
-    /// @notice Sets whether chains may opt out of Airbender v2. Only the owner (CTM governance) can call it.
-    /// @param _airbenderV2Optional Whether a chain may set the `ProofSystem.Airbender` (Airbender v2) bit of its
-    /// disabled proof systems.
+    /// @inheritdoc IMultiProofVerifier
     function setAirbenderV2Optional(bool _airbenderV2Optional) external onlyOwner {
         emit AirbenderV2OptionalSet(airbenderV2Optional, _airbenderV2Optional);
         airbenderV2Optional = _airbenderV2Optional;
@@ -107,12 +94,7 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier, Ownable2Step {
         return verifyForChain(msg.sender, _publicInputs, _proof);
     }
 
-    /// @notice Verifies a proof using an explicitly supplied chain's policy.
-    /// @param _chain Chain whose disabled proof systems determine the accepted format.
-    /// @param _publicInputs Batch public inputs.
-    /// @param _proof Encoded proof.
-    /// @dev Used by the testnet wrapper to preserve its caller's context. The chain's
-    /// executor calls `verify`, which always uses msg.sender as the chain.
+    /// @inheritdoc IMultiProofVerifier
     function verifyForChain(
         address _chain,
         uint256[] calldata _publicInputs,
