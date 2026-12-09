@@ -1060,6 +1060,19 @@
   },
   {
     "type": "function",
+    "name": "isPublishingDARequired",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "isSecondProofSystemRequired",
     "inputs": [],
     "outputs": [
@@ -1194,6 +1207,13 @@
   {
     "type": "function",
     "name": "permanentlyAllowPriorityMode",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "permanentlyRequirePublishingDA",
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
@@ -2446,6 +2466,12 @@
         "internalType": "enum PubdataPricingMode"
       }
     ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PublishingDARequired",
+    "inputs": [],
     "anonymous": false
   },
   {

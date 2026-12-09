@@ -256,3 +256,5 @@ export const PUBLIC_INPUT_SHIFT = 32;
 
 // L2DACommitmentScheme.EMPTY_NO_DA, from Config.sol.
 export const L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA = 1;
+// L2DACommitmentScheme.BLOBS_ZKSYNC_OS, from Config.sol.
+export const L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS = 4;

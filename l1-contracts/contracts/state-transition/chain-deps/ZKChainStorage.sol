@@ -302,4 +302,8 @@ struct ZKChainStorage {
     /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
     /// @dev STORAGE SLOT: 70
     bool secondProofSystemRequired;
+    /// @dev Whether the chain permanently keeps a DA validator pair that the `RollupDAManager` allows.
+    /// See {protocol-docs/interop-gating.md#publishing-da-requirement}.
+    /// @dev STORAGE SLOT: 70 (packed after secondProofSystemRequired)
+    bool publishingDARequired;
 }

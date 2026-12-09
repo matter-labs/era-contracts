@@ -26,6 +26,7 @@ import {NotMultiProofMode, Unauthorized} from "contracts/common/L1ContractErrors
 import {
     InteropAlreadyEnabled,
     InteropCannotBeDisabled,
+    PublishingDANotRequired,
     SecondProofSystemNotRequired,
     UnknownChainFeature,
     ZKChainNotRegistered
@@ -79,6 +80,8 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         );
         _mockSecondProofSystem(chain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
         _mockSecondProofSystem(otherChain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
+        _mockPublishingDA(chain, true);
+        _mockPublishingDA(otherChain, true);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -125,6 +128,28 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         _mockSecondProofSystem(chain, false, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
 
         vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function test_interop_revertWhen_publishingDANotRequired() public {
+        _mockPublishingDA(chain, false);
+
+        vm.expectRevert(abi.encodeWithSelector(PublishingDANotRequired.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    /// @notice The second proof system waiver does not cover data availability: a waived chain must still publish
+    /// its interop data. See {protocol-docs/interop-gating.md#publishing-da-requirement}.
+    function test_waiver_revertWhen_publishingDANotRequired() public {
+        _mockPublishingDA(chain, false);
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+
+        vm.expectRevert(abi.encodeWithSelector(PublishingDANotRequired.selector, CHAIN_ID));
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
         assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
@@ -296,6 +321,10 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     /*//////////////////////////////////////////////////////////////
                                 Helpers
     //////////////////////////////////////////////////////////////*/
+
+    function _mockPublishingDA(address _chain, bool _required) internal {
+        vm.mockCall(_chain, abi.encodeCall(IGetters.isPublishingDARequired, ()), abi.encode(_required));
+    }
 
     function _mockSecondProofSystem(address _chain, bool _required, uint256 _proofMode) internal {
         vm.mockCall(_chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), abi.encode(_required));

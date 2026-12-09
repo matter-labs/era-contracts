@@ -171,16 +171,17 @@ Only the IMT **root** travels through the chain batch root, but a refund claiman
 its operator withholds state, that leaf set must still be recoverable from L1 alone — otherwise a
 halted chain could strand flows precisely in the case the timeout protocol exists to cover.
 
-The IMT leaves are therefore published unconditionally: every `L2InteropCommitmentTree.insert` records
-the inserted value as an L2->L1 log through `INTEROP_COMMITMENT_LEAF_HOOK`
-({protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}). The mandatory L2->L1
-log region is part of every batch's committed pubdata, so this does not depend on the chain's DA
-configuration — neither on the commitment _mechanism_ (`L2DACommitmentScheme`: calldata-keccak vs blobs)
-nor on the committed _scope_ (`PubdataContent`). Even a chain running `PubdataContent.LOGS_ONLY`, which
-commits only the log region and leaves state diffs and message preimages to the operator's discretion,
-keeps its full leaf set on L1. Both enums live in `l1-contracts/contracts/common/Config.sol`; `pubdataContent` is held in the chain's diamond storage
-and committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer
-enforces the configured mode rather than trusting the operator.
+Every `L2InteropCommitmentTree.insert` therefore records the inserted value as an L2->L1 log through
+`INTEROP_COMMITMENT_LEAF_HOOK` ({protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}).
+The L2->L1 log region is part of every batch's committed pubdata, whatever the committed _scope_
+(`PubdataContent`): a chain running `PubdataContent.LOGS_ONLY` commits only the log region and leaves state diffs
+and message preimages to the operator's discretion. `pubdataContent` is held in the chain's diamond storage and
+committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer enforces the
+configured mode rather than trusting the operator.
+
+Committed data reaches L1 only through a DA validator pair that publishes it; a validium pair publishes nothing.
+Interop can therefore only be enabled for a chain that has permanently required a pair the `RollupDAManager` allows
+({protocol-docs/interop-gating.md#publishing-da-requirement}).
 
 The tree structure itself adds nothing to publish: the values are logged in insertion order, and the
 `nextIndex`/`nextValue` links of an indexed tree are a function of the sorted value set, so replaying the

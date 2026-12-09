@@ -34,6 +34,7 @@ import {
     InteropPeerNotAllowed,
     InvalidInteropPeer,
     NoEthAllowed,
+    PublishingDANotRequired,
     SecondProofSystemNotRequired,
     UnknownChainFeature,
     ZKChainNotRegistered
@@ -230,12 +231,13 @@ contract ChainRegistrationSender is
         return abi.encodeCall(IL2Bridgehub.allowInteropPeer, (_peerChainId, baseTokenAssetId));
     }
 
-    /// @notice Reverts unless the chain permanently requires its second proof system in multi-proof mode,
-    /// unless it has the waiver.
+    /// @notice Reverts unless the chain permanently requires a publishing DA pair, and its second proof system in
+    /// multi-proof mode unless it has the waiver.
     /// See {protocol-docs/interop-gating.md#enabling-interop}.
     /// @param _chainId The chain.
     /// @param _zkChain The chain's diamond proxy.
     function _checkInteropPreconditions(uint256 _chainId, address _zkChain) internal view {
+        require(IGetters(_zkChain).isPublishingDARequired(), PublishingDANotRequired(_chainId));
         if (!isChainFeatureEnabled[_chainId][INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE]) {
             require(IGetters(_zkChain).isSecondProofSystemRequired(), SecondProofSystemNotRequired(_chainId));
             uint256 proofMode = IGetters(_zkChain).getProofMode();

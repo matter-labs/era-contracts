@@ -6,7 +6,11 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
@@ -346,8 +350,13 @@ contract ZKChainBase is ReentrancyGuard {
             revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
         }
 
-        if (s.isPermanentRollup && !_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
+        if (s.isPermanentRollup || s.publishingDARequired) {
+            if (!_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+                if (s.isPermanentRollup) {
+                    revert InvalidDAForPermanentRollup();
+                }
+                revert PublishingDANotAllowed();
+            }
         }
     }
 

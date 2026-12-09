@@ -25,6 +25,8 @@ import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
 import {
     NotL1,
     PriorityModeAlreadyAllowed,
+    PublishingDAAlreadyRequired,
+    PublishingDANotAllowed,
     SecondProofSystemAlreadyRequired,
     ExecutedIsNotConsistentWithVerified,
     VerifiedIsNotConsistentWithCommitted
@@ -444,6 +446,19 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
+    function permanentlyRequirePublishingDA() external onlyAdmin onlySettlementLayer {
+        if (s.publishingDARequired) {
+            revert PublishingDAAlreadyRequired();
+        }
+        if (!ROLLUP_DA_MANAGER.isPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
+            revert PublishingDANotAllowed();
+        }
+
+        s.publishingDARequired = true;
+        emit PublishingDARequired();
+    }
+
+    /// @inheritdoc IAdmin
     function setPriorityModeTransactionFilterer(
         address _priorityModeTransactionFilterer
     ) external onlyChainTypeManager onlySettlementLayer onlyL1 {
@@ -627,7 +642,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     ///      (see `Utils.getAllSelectors`), in ascending selector order. Guarded against drift by
     ///      FacetSelfDescription.t.sol and `yarn l1 facet-selectors --check`.
     function selectors() public pure returns (bytes4[] memory result) {
-        uint32[27] memory list = [
+        uint32[28] memory list = [
             // upgradeChainFromVersion(address,uint256)
             uint32(0x03129ad9),
             // acceptAdmin()
@@ -672,6 +687,8 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
             uint32(0xc5f1f1f5),
             // genesisUpgrade()
             uint32(0xd241f618),
+            // permanentlyRequirePublishingDA()
+            uint32(0xd6e80701),
             // setZKsyncOSL1TxFiltering(bool)
             uint32(0xdf16d0a3),
             // setPubdataContent(uint8)

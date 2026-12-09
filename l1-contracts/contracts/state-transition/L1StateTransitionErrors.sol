@@ -86,6 +86,10 @@ error ProtocolVersionNotUpToDate(uint256 currentProtocolVersion, uint256 protoco
 error PubdataInputTooSmall(uint256 pubdataInputLength, uint256 totalBlobsCommitmentSize);
 // 0x9044dff9
 error PubdataLengthTooBig(uint256 pubdataLength, uint256 totalBlobSizeBytes);
+// 0xd6e81f4f
+error PublishingDAAlreadyRequired();
+// 0x359e0bf5
+error PublishingDANotAllowed();
 // 0x8d0254d1
 error SecondProofSystemAlreadyRequired();
 // 0x89935a14

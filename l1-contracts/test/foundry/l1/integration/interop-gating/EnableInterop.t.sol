@@ -8,14 +8,17 @@ import {
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
-import {ProofSystem, ZKSYNC_OS_PLONK_VERIFICATION_TYPE} from "contracts/common/Config.sol";
+import {L2DACommitmentScheme, ProofSystem, ZKSYNC_OS_PLONK_VERIFICATION_TYPE} from "contracts/common/Config.sol";
 import {NotMultiProofMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {
     InteropAlreadyEnabled,
     InteropCannotBeDisabled,
+    PublishingDANotRequired,
     SecondProofSystemNotRequired,
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
+
+import {PublishingDANotAllowed} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 import {InteropGatingDeployer} from "../_SharedInteropGatingDeployer.t.sol";
 
@@ -35,6 +38,8 @@ contract EnableInteropTest is InteropGatingDeployer {
         chain = getZKChainAddress(chainId);
         governance = addresses.bridgehubOwnerAddress;
         sender = addresses.chainRegistrationSender;
+        // The tests below break the other preconditions; the publishing DA ones use the second chain.
+        _permanentlyRequirePublishingDA(chainId);
     }
 
     function test_enableInterop() public {
@@ -132,6 +137,41 @@ contract EnableInteropTest is InteropGatingDeployer {
         );
     }
 
+    /// @notice A chain that may still switch to a validium DA pair can't be enabled, with or without the waiver.
+    /// See {protocol-docs/interop-gating.md#publishing-da-requirement}.
+    function test_enableInterop_revertWhen_publishingDANotRequired() public {
+        uint256 otherChainId = zkChainIds[1];
+        _permanentlyRequireSecondProofSystem(otherChainId);
+        _expectEnableInteropRevert(
+            governance,
+            otherChainId,
+            abi.encodeWithSelector(PublishingDANotRequired.selector, otherChainId)
+        );
+
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(otherChainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        _expectEnableInteropRevert(
+            governance,
+            otherChainId,
+            abi.encodeWithSelector(PublishingDANotRequired.selector, otherChainId)
+        );
+    }
+
+    /// @notice Once enabled, the chain admin can't move the chain to a DA pair that publishes nothing to L1, so the
+    /// interop data of the chain stays reconstructible from L1.
+    function test_enableInterop_validiumPairRejectedAfterwards() public {
+        _enableInterop(chainId);
+        (address l1DAValidator, L2DACommitmentScheme scheme) = IGetters(chain).getDAValidatorPair();
+
+        vm.prank(_chainAdmin(chainId));
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        IAdmin(chain).setDAValidatorPair(makeAddr("validiumL1DAValidator"), L2DACommitmentScheme.EMPTY_NO_DA);
+
+        (address l1DAValidatorAfter, L2DACommitmentScheme schemeAfter) = IGetters(chain).getDAValidatorPair();
+        assertEq(l1DAValidatorAfter, l1DAValidator, "the L1 DA validator stays");
+        assertEq(uint8(schemeAfter), uint8(scheme), "the commitment scheme stays");
+    }
+
     /// @notice A waiver granted and withdrawn again leaves the requirement in force.
     function test_enableInterop_revertWhen_waiverWithdrawn() public {
         vm.startPrank(governance);
@@ -167,16 +207,16 @@ contract EnableInteropTest is InteropGatingDeployer {
         _expectEnableInteropRevert(governance, chainId, bytes("F"));
     }
 
-    /// @dev With the waiver the getter missing on an old diamond is never read, so such a chain can be enabled.
-    function test_enableInterop_withSecondProofSystemWaiver_oldDiamond() public {
+    /// @dev With the waiver the second proof system getter is never read, but the publishing DA one is, and an
+    /// old diamond lacks both: it has to be upgraded before it can be enabled. Both getters are mocked to revert
+    /// the way the proxy does.
+    function test_enableInterop_withSecondProofSystemWaiver_revertWhen_oldDiamond() public {
         vm.mockCallRevert(chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), bytes("F"));
+        vm.mockCallRevert(chain, abi.encodeCall(IGetters.isPublishingDARequired, ()), bytes("F"));
 
-        vm.startPrank(governance);
+        vm.prank(governance);
         sender.setChainFeatureEnabled(chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
-        sender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
-        vm.stopPrank();
-
-        assertTrue(sender.isChainFeatureEnabled(chainId, INTEROP_FEATURE));
+        _expectEnableInteropRevert(governance, chainId, bytes("F"));
     }
 
     function _expectEnableInteropRevert(address _caller, uint256 _chainId, bytes memory _revertData) internal {
