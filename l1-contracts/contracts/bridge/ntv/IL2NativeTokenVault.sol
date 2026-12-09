@@ -3,22 +3,11 @@
 pragma solidity ^0.8.20;
 
 import {INativeTokenVaultBase} from "./INativeTokenVaultBase.sol";
+import {IInteropAssetHandler} from "../interfaces/IInteropAssetHandler.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-interface IL2NativeTokenVault is INativeTokenVaultBase {
-    /// @notice Finalizes a mint from the interop handler authorized for the source chain.
-    /// @param _interopHandler Local handler that authenticated and delivered the bundle to the asset router.
-    /// @param _chainId Proven source chain of the bundle.
-    /// @param _assetId Asset being transferred.
-    /// @param _data Transfer data from the authenticated source router.
-    function bridgeMintFromInterop(
-        address _interopHandler,
-        uint256 _chainId,
-        bytes32 _assetId,
-        bytes calldata _data
-    ) external payable;
-
+interface IL2NativeTokenVault is INativeTokenVaultBase, IInteropAssetHandler {
     event FinalizeDeposit(
         address indexed l1Sender,
         address indexed l2Receiver,

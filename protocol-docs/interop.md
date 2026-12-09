@@ -273,8 +273,10 @@ path. The derived handlers authenticate a fresh bundle differently:
 
 The separate `L2CounterpartInteropHandler` at `0x10016` executes one-way bundles from chains with
 registered counterparts. The atomic handler excludes those sources from acceptance, verification,
-execution and unbundling. The asset router authenticates the delivering handler and passes its
-address to the native token vault, which checks it against the source chain before finalizing a mint.
+execution and unbundling. The L2 asset router accepts any caller and forwards the delivery context
+to the selected asset handler. The native token vault checks both the delivering handler and remote
+router against the source chain before minting or releasing tokens. Custom handlers authorize their
+own context through `IInteropAssetHandler.bridgeMintFromInterop`.
 See [Executing a one-way bundle on an L2](#executing-a-one-way-bundle-on-an-l2).
 
 Before verification or execution, `_validateBundleDestinationContext` checks
@@ -436,7 +438,7 @@ A one-way bundle is authenticated by real addresses, with no alias:
 | Check                             | Where                                       | Value                                                           |
 | --------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
 | message sender of an L1's bundle  | `L2CounterpartInteropHandler.executeBundle` | the source's interop center (the message root wrote the sender) |
-| call sender of its transfer       | `L2AssetRouter._isValidInteropSender`       | the source's asset router                                       |
+| call sender of its transfer       | `L2NativeTokenVault.bridgeMintFromInterop`  | the source's asset router                                       |
 | target of its transfer            | the bundle, built on the L1                 | the L2's asset router, the same built-in address on every chain |
 | target of a transfer back         | `L2AssetRouter.initiateIndirectCall`        | the destination's asset router                                  |
 | message sender of a transfer back | `L1InteropHandler`                          | the L2's `InteropCenter`, a built-in address                    |
@@ -485,8 +487,9 @@ of `L1InteropHandler.executeBundle`. In order:
    (`MessageNotIncluded`), and then the proof must be **self-rooted**: the settlement layer it names is
    `proof.chainId` itself (`ProofNotSelfRooted`). A one-hop proof is refused: a stored root is a message root,
    never a batch root.
-7. The bundle is marked `FullyExecuted` and its call runs. The asset router accepts it only from the
-   counterparts' asset router.
+7. The bundle is marked `FullyExecuted` and its call runs. The asset router forwards the delivery
+   context; the NTV accepts it only from the counterpart handler and the registered remote asset router.
+   Custom asset handlers apply their own delivery policy.
 
 There is no `verifyBundle` on this path, so `unbundleBundle`, which needs `Verified`, is unreachable for
 these bundles: a single transfer has nothing to unbundle, and a cancelled transfer could never be refunded.
@@ -522,8 +525,9 @@ With counterparts for a writer source `S`, an L2 does three things it does not d
   - the L2's base token never crosses the link (`OneWayAssetOriginNotAllowed`), and an asset native to `S`
     does not go to L1, which could not release it.
 
-  The rules live in the native token vault's hooks, so `L2AssetRouter` keeps assets with any other handler off
-  the link (`AssetHandlerNotAllowed`). A transfer toward `S` is never recovered
+  The rules live in the native token vault's hooks. `L2AssetRouter` refuses outbound transfers with
+  another asset handler toward a writer source (`AssetHandlerNotAllowed`); incoming custom handlers
+  receive the delivery context and apply their own rules. A transfer toward `S` is never recovered
   (`RecoveryToOneWayDestinationNotSupported`). A locked asset never leaves the L2 as far as the rest of the
   ecosystem sees: its supply on the L2 does not change, and the settlement layer does not see the link.
 

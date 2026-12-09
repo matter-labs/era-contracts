@@ -20,6 +20,7 @@ import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsy
 import {AcceptingVerifier} from "contracts/dev-contracts/test/AcceptingVerifier.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {ICTMDeploymentTracker} from "contracts/core/ctm-deployment/ICTMDeploymentTracker.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
@@ -48,13 +49,20 @@ contract BatchMirrorReplayTest is ExecutorTest {
             )
         );
         address hostChainTypeManager = makeAddr("hostChainTypeManager");
+        // The host stack's registration is isolated from source-assignment governance.
+        address hostChainRegistrationSender = makeAddr("hostChainRegistrationSender");
+        vm.mockCall(
+            hostChainRegistrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.interopRootSourceChain.selector),
+            abi.encode(uint256(0))
+        );
         vm.startPrank(hostBridgehubOwner);
         hostBridgehub.setAddresses(
             makeAddr("hostAssetRouter"),
             ICTMDeploymentTracker(makeAddr("hostCtmDeploymentTracker")),
             IMessageRootBase(address(hostMessageRoot)),
             hostChainAssetHandler,
-            makeAddr("hostChainRegistrationSender")
+            hostChainRegistrationSender
         );
         hostBridgehub.addChainTypeManager(hostChainTypeManager);
         vm.stopPrank();

@@ -9,6 +9,7 @@ import {IL2AssetRouter} from "contracts/bridge/asset-router/IL2AssetRouter.sol";
 import {IERC7786Recipient} from "contracts/interop/IERC7786Recipient.sol";
 import {AssetRouterBase} from "contracts/bridge/asset-router/AssetRouterBase.sol";
 import {IAssetHandler} from "contracts/bridge/interfaces/IAssetHandler.sol";
+import {IInteropAssetHandler} from "contracts/bridge/interfaces/IInteropAssetHandler.sol";
 import {SharedL2ContractL1Deployer} from "./_SharedL2ContractL1Deployer.sol";
 
 /// @title L2AssetRouterReceiveMessageValueForwardingRegressionL1Test
@@ -171,7 +172,7 @@ contract L2AssetRouterReceiveMessageValueForwardingRegressionL1Test is Test, Sha
 
 /// @notice Mock asset handler that tracks the msg.value received in bridgeMint
 /// @dev Used to verify that value is correctly forwarded through the call chain
-contract MockValueTrackingAssetHandler is IAssetHandler {
+contract MockValueTrackingAssetHandler is IAssetHandler, IInteropAssetHandler {
     uint256 private _lastReceivedValue;
     bool private _valueRecorded;
 
@@ -182,6 +183,11 @@ contract MockValueTrackingAssetHandler is IAssetHandler {
     function resetRecordedValue() external {
         _lastReceivedValue = 0;
         _valueRecorded = false;
+    }
+
+    function bridgeMintFromInterop(address, address, uint256, bytes32, bytes calldata) external payable override {
+        _lastReceivedValue = msg.value;
+        _valueRecorded = true;
     }
 
     /// @notice Records the msg.value received during bridgeMint

@@ -16,6 +16,7 @@ import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
 import {IBridgedStandardToken} from "../interfaces/IBridgedStandardToken.sol";
+import {IInteropAssetHandler} from "../interfaces/IInteropAssetHandler.sol";
 import {IL2NativeTokenVault} from "./IL2NativeTokenVault.sol";
 import {NativeTokenVaultBase} from "./NativeTokenVaultBase.sol";
 
@@ -35,6 +36,7 @@ import {
     ChainIdMismatch,
     EmptyAddress,
     InvalidCaller,
+    Unauthorized,
     NonEmptyMsgValue,
     TokensWithFeesNotSupported
 } from "../../common/L1ContractErrors.sol";
@@ -89,16 +91,24 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
     /// @dev The decimals of the base token.
     uint256 public BASE_TOKEN_DECIMALS;
 
-    /// @inheritdoc IL2NativeTokenVault
+    /// @inheritdoc IInteropAssetHandler
     function bridgeMintFromInterop(
         address _interopHandler,
+        address _senderAddress,
         uint256 _chainId,
         bytes32 _assetId,
         bytes calldata _data
     ) external payable override onlyAssetRouter requireZeroValue(msg.value) whenNotPaused {
-        bool hasCounterpart = IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_chainId).assetRouter != address(0);
+        address counterpart = IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_chainId).assetRouter;
+        bool hasCounterpart = counterpart != address(0);
         address expected = hasCounterpart ? L2_COUNTERPART_INTEROP_HANDLER_ADDR : L2_INTEROP_HANDLER_ADDR;
         require(_interopHandler == expected, InvalidCaller(_interopHandler));
+        require(
+            hasCounterpart
+                ? _senderAddress == counterpart
+                : _chainId != L1_CHAIN_ID && _senderAddress == L2_ASSET_ROUTER_ADDR,
+            Unauthorized(_senderAddress)
+        );
         (address receiver, uint256 amount) = _bridgeMintToken(_chainId, _assetId, _data);
         emit BridgeMint(_chainId, _assetId, receiver, amount);
     }

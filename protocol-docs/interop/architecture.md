@@ -212,7 +212,10 @@ the submitter's responsibility and is not prepaid by these protocol fees.
 The interop protocol is asset-agnostic after the indirect starter produces a call. The L2 asset router
 selects a registered handler by asset ID; the handler owns burn/mint or lock/unlock semantics. The NTV
 provides the native standardized path, while custom handlers can represent third-party assets without
-changing bundle encoding.
+changing bundle encoding. On L2, the router accepts any delivery caller and forwards its actual
+address and the claimed remote sender to `IInteropAssetHandler.bridgeMintFromInterop`. Each handler
+must authenticate both the router call and that delivery context; the NTV pins the expected built-in
+handler and remote router for the source chain.
 
 Native integration matters for timeout: the canonical router implements `recoverAtomicCall`, recognizes
 the historical `finalizeDeposit` payload, and asks the relevant handler to restore the original caller.
