@@ -96,6 +96,12 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @inheritdoc IVerifier
     /// @param _publicInputs The folded batch-range public input, shifted by `PUBLIC_INPUT_SHIFT`.
     /// @param _proof `[publicInput, chainHash]`: the statement `GKR_WHIR_VERIFIER` verified.
+    /// @dev Any accepted chain hash is accepted for any range length: this contract only sees the
+    /// folded input. A single-batch proof passes for an N-batch range only if its batch commitment
+    /// `keccak256(prev || new || config || output)` equals `keccak256(c_1 || ... || c_N)` (both preimages are
+    /// 128 bytes when N = 4), and an aggregated proof passes for one batch only in the reverse case:
+    /// either needs a keccak preimage, or a collision on the shifted 224-bit value. Airbender v2 relies
+    /// on the same property: its single and combined proofs share one chain and one verification key.
     function verify(uint256[] calldata _publicInputs, uint256[] calldata _proof) external view returns (bool) {
         if (_proof.length != 2) {
             revert InvalidProofFormat();
