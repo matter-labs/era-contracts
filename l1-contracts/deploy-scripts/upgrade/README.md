@@ -4,9 +4,9 @@ How a registry-driven upgrade is prepared, composed, verified, replayed and how 
 Why the pieces look the way they do is in
 [the architecture document](../../../docs/registry-driven-upgrades.md); what the executor calls
 governance makes do on-chain, and in which order, is in
-[the coordination spec](../../../protocol-docs/ecosystem-upgrade-coordination.md). The roles, the
+[the coordination spec](../../../docs/ecosystem-upgrade-coordination.md). The roles, the
 artifacts and the order of the phases are in
-[protocol-docs/ecosystem-upgrade.md](../../../protocol-docs/ecosystem-upgrade.md). Start a security
+[docs/ecosystem-upgrade.md](../../../docs/ecosystem-upgrade.md). Start a security
 review from the [root README review guide](../../../README.md#reviewing-registry-driven-upgrades).
 
 The Forge scripts in this directory are not run with `forge script` directly in a rollout:
@@ -155,8 +155,8 @@ it was constructed over — under the salts each prepare leg records in its outp
 deployed them, without which an executor is unverified), that every object and every member it
 names runs the reviewed build's code for its role, that every member the package newly installs
 re-derives from its `[member_deployments]` record with each constructor argument equal to the live or
-env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s Plonk
-backend runs the pinned runtime, that every proxy row names its slot's proxy,
+env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s
+`SNARK_VERIFIER()` runs the reviewed `PilfflonkVerifier` build, that every proxy row names its slot's proxy,
 the bound authority and the owner the upgrade is driven by, every row's departing implementation,
 that chains crossing the edge keep the system-proxy logic new chains get, readiness,
 and that the calldata governance signs invokes the reviewed upgrade, in canonical order, and
@@ -200,7 +200,7 @@ cargo run -p protocol_ops -- ecosystem check-deployer-plan --manifest <out>/mani
 
 replays the governance bundle of `<env-out>/ecosystem.toml` on a fork as governance, fails unless
 the fork is left in the state the package describes
-([where each check lives](../../../protocol-docs/ecosystem-upgrade.md#where-each-check-lives)), and
+([where each check lives](../../../docs/ecosystem-upgrade.md#where-each-check-lives)), and
 emits the governance Safe bundle; `ecosystem governance-toml-to-simulator` emits the transaction-simulator JSON. On the
 bootstrap edge the bundle ends with the edge's completion check
 (`RegistryBootstrapMigration.validateApplied()`), so the replay itself reverts unless the edge completed.
@@ -273,7 +273,7 @@ After the governance proposal, each chain crosses on its own: `protocol-ops chai
 or later and reconstructs a cut only for a chain that predates it (`UpgradeChainCall.requiresCut`).
 Who may trigger the crossing and when is `CTMUpgradeExecutor.upgradeChain`'s policy (architecture
 document, "Flow: upgrading"). `chain set-upgrade-timestamp` schedules it on the ServerNotifier
-({protocol-docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
+({docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
 upgrade resets.
 
 On the v35 bootstrap edge `upgradeChain` does not apply: the departing version has no transition.
@@ -290,7 +290,7 @@ after v35, the restriction's default admin sets it for the new one
 send the crossing.
 
 **Node pre-flight.** A node follows a registry-driven or bootstrap edge as
-[Node integration](../../../protocol-docs/node-upgrade-integration.md) requires; a zksync-os-server
+[Node integration](../../../docs/node-upgrade-integration.md) requires; a zksync-os-server
 release without it stops on the chain's first `UpgradeTimestampUpdated` of such an edge. Before any
 `chain set-upgrade-timestamp` of the bootstrap edge or a later one, confirm that every node of every
 chain that will cross runs a server release that meets that page, and schedule a chain only once
@@ -300,13 +300,13 @@ all of its nodes do. Monitoring reads the final transaction through the same vie
 
 **After a transition replacement.** `replaceUpgradeTransition` changes what a chain departing that
 version crosses
-([replacing a committed transition](../../../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+([replacing a committed transition](../../../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Before it executes, check that no chain still on that version has a schedule
 (`ServerNotifier.protocolVersionToUpgradeTimestamp(chainId, oldVersion)`) that has already passed:
 its nodes may have executed the replaced edge's L2 transaction, which is not the one its crossing
 would record. After it executes, the admin of every chain that had scheduled that departure re-runs
 `chain set-upgrade-timestamp`; nodes resolve the edge at execution
-([requirement 4](../../../protocol-docs/node-upgrade-integration.md#requirements)).
+([requirement 4](../../../docs/node-upgrade-integration.md#requirements)).
 
 **DA during a crossing.** `chain upgrade` leaves the chain's DA setup as it is unless
 `--da-mode <mode> --l1-da-validator <address>` names the one it moves to, set in the same multicall;
@@ -319,7 +319,9 @@ through an L1 DA validator that does not check its delivery; commits the log reg
 nothing L1 checks, unless `--acknowledge-unrecommended-noda` is passed; or commits full pubdata
 while priced as a validium. A blobs or calldata scheme is checked only through a pair the chain's
 `RollupDAManager` allows; `pubdata-keccak256` takes any external DA validator on trust, but not a
-rollup one or the no-DA validator the chain runs today.
+rollup one or the no-DA validator the chain runs today. The one exception is a chain already at or
+past v33 whose crossing sets no DA: with `--acknowledge-unrecommended-noda` it keeps the setup it
+runs today, whichever of these it is; a crossing that sets the DA is refused as above.
 
 ## Preparing the scripts for a new upgrade
 

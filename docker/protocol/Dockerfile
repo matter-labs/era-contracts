@@ -251,9 +251,7 @@ COPY --from=forge-builder /contracts/AllContractsHashes.json /contracts/AllContr
 # resolves it correctly via `<era>/../../zk-governance`.
 COPY --from=forge-builder /zk-governance /zk-governance
 
-# Repository files read at runtime: the ZiSK backend pin (the verifier), and the
-# hash script build-docker.yaml checks a release's build with.
-COPY --from=forge-builder /contracts/tools/verifier-gen/data/ZiSK_plonk_backend.toml /contracts/tools/verifier-gen/data/ZiSK_plonk_backend.toml
+# The hash script build-docker.yaml checks a release's build with.
 COPY --from=forge-builder /contracts/scripts/calculate-hashes.ts /contracts/scripts/calculate-hashes.ts
 
 # Sanity

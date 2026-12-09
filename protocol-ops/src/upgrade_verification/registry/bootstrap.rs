@@ -1235,7 +1235,7 @@ fn judge_notifier_handover(
 }
 
 /// The CTM takes `freezeChain` / `unfreezeChain` from its own owner and from its Bridgehub's owner
-/// ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). Once the edge hands the CTM
+/// ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). Once the edge hands the CTM
 /// to its executor, that second caller must be the governance the executors answer to, or freezing
 /// the CTM's chains would answer to someone else: an ERROR.
 ///

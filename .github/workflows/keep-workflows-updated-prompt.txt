@@ -24,7 +24,7 @@ When modifying a workflow:
 Mapping (workflow -> protocol-ops command):
 
   generate-chain-init-calldata                   <-> chain init
-  generate-chain-upgrade-calldata                <-> chain upgrade
+  generate-chain-upgrade-calldata                <-> chain upgrade-bundles
   generate-chain-set-upgrade-timestamp-calldata  <-> chain set-upgrade-timestamp
   generate-chain-add-validator-calldata          <-> chain add-validator
   generate-chain-remove-validator-calldata       <-> chain remove-validator
@@ -38,3 +38,5 @@ Conventions:
   broadcast with our deployer keys take only ours (stage, testnet, mainnet, zksync-os-mainnet)
 - Artifact names:
   - per-chain workflows: safe-bundles-{operation}-{chain_id}-{environment}
+  - generate-chain-upgrade-calldata, which takes several chains:
+    safe-bundles-chain-upgrade-{environment}-{run_id}

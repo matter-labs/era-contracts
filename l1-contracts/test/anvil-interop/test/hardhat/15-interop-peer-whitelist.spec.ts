@@ -36,7 +36,7 @@ const TOKEN_AMOUNT_MAX = ethers.utils.parseUnits("10", 18);
  * 15 - Interop peer whitelist
  *
  * Governance removes an allowed pair from one side, and the chain's admin allows it again, see
- * {protocol-docs/interop-gating.md#interop-peer-whitelist}. The tests run in order: each starts from the state the
+ * {docs/interop-gating.md#interop-peer-whitelist}. The tests run in order: each starts from the state the
  * previous one left.
  *
  * Topology: interopChainIds[0] removes interopChainIds[1]; the peer's own side stays allowed.
@@ -123,7 +123,7 @@ describe("15 - Interop peer whitelist", function () {
   });
 
   it("lets the peer still send to the chain, whose receive filter rejects the bundle", async () => {
-    // Only the peer's own side gates the send ({protocol-docs/interop-gating.md#receive-filter}).
+    // Only the peer's own side gates the send ({docs/interop-gating.md#receive-filter}).
     heldMessage = await sendInteropMessage({
       sourceProvider: peerProvider,
       recipient: encodeEvmChainAddress(recipient, chainId),

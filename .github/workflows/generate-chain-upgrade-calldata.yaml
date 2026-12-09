@@ -8,22 +8,55 @@ on:
         required: true
         type: string
       protocol_ops_tag:
-        description: "protocol-ops image released by build-docker.yaml: sha256:<digest>, or a tag"
+        description: "protocol-ops image released by build-docker.yaml: sha256:<digest>, or a tag. Every step runs in it, so it needs `chain upgrade-bundles`."
         required: true
         type: string
       l1_rpc_url:
-        description: "L1 RPC URL"
+        description: "L1 RPC URL, an archive node (the scripts read old event logs). BLANK = the L1_RPC_URL_SEPOLIA / L1_RPC_URL_MAINNET secret for the env's L1. A typed value is visible in the run summary."
+        required: false
+        type: string
+        default: ""
+      chains:
+        description: "Comma-separated chain IDs or `eligible`. A named `upgrade` limits eligibility to its configured CTM, or the environment's CTMs if it names none. If it specifies `old_protocol_version`, eligibility uses that exact version. Otherwise, eligible chains must be behind their CTM with a committed upgrade from their version (a cut hash before v35, a registry transition from v35). Listed IDs must be eligible when `upgrade` is set. With `chains: eligible`, an empty result produces no bundles."
         required: true
         type: string
-      chain_id:
-        description: "Numeric chain id of the ZK chain (protocol_ops --chain-id)"
-        required: true
-        type: string
+        default: "eligible"
       access_control_restriction:
         description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
         required: false
         type: string
         default: "0x0000000000000000000000000000000000000000"
+      acknowledge_unrecommended_noda:
+        description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already at or past v33, any DA setup this upgrade leaves unchanged"
+        required: false
+        type: boolean
+        default: false
+      assert_tx_origin:
+        description: "End every bundle with TxOriginAsserter.assertTxOrigin() when the environment configures an asserter (`tx_origin_asserter_addr` in its permanent values; today zksync-os-mainnet), so only an executor the asserter authorizes can send it. Turn off for a chain whose own multisig executes the bundle (e.g. Memento, Xsolla)."
+        required: false
+        type: boolean
+        default: true
+      l1_tx_filtering:
+        description: "L1 tx filtering for every chain of this run, pick one: `enable` sets it in the upgrade transaction (v34+; each chain's node must be configured with the same value for the new version), `unchanged` leaves each chain's setting alone. Dispatch separately for chains that differ."
+        required: true
+        type: choice
+        options: [choose, enable, unchanged]
+
+      enable_zisk:
+        description: "Keep ZiSK enabled if this upgrade first installs proof-system controls"
+        required: false
+        type: boolean
+        default: false
+      upgrade_timestamp:
+        description: "Also prepare each chain's ServerNotifier.setUpgradeTimestamp bundle first, with this timestamp (1 = no waiting; 0 is rejected). Its bundle comes first in the same manifest, so the simulator scenario replays both in order. BLANK = the upgrade bundle only."
+        required: false
+        type: string
+        default: ""
+      upgrade:
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -31,35 +64,79 @@ permissions:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       WORK_DIR: ${{ github.workspace }}/protocol-ops-workdir
       # `--out` inside the container lands where upload-artifact reads it.
       EXTRA_MOUNTS: ${{ github.workspace }}/protocol-ops-workdir:/contracts/work
       PROTOCOL_OPS_REQUIRE_RELEASE: "1"
+      ENVIRONMENT: ${{ inputs.environment }}
+      TAG: ${{ inputs.protocol_ops_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Run chain upgrade
+
+      # The env's L1 picks the secret, as in generate-ecosystem-upgrade-calldata.yaml.
+      - name: Select L1 RPC
         env:
-          PROTOCOL_OPS_TAG: ${{ inputs.protocol_ops_tag }}
-          L1_RPC_URL: ${{ inputs.l1_rpc_url }}
-          ENVIRONMENT: ${{ inputs.environment }}
-          CHAIN_ID: ${{ inputs.chain_id }}
-          ACCESS_CONTROL_RESTRICTION: ${{ inputs.access_control_restriction }}
+          INPUT_RPC: ${{ inputs.l1_rpc_url }}
+          RPC_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
+          RPC_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
         run: |
+          set -euo pipefail
+          network="$(bash protocol-ops.sh --tag "$TAG" dev l1-network --env "$ENVIRONMENT")"
+          case "$network" in
+            mainnet) rpc="$RPC_MAINNET" ;;
+            sepolia) rpc="$RPC_SEPOLIA" ;;
+            *) echo "::error::no L1 RPC secret wired for $network"; exit 1 ;;
+          esac
+          [ -z "${INPUT_RPC:-}" ] || rpc="$INPUT_RPC"
+          if [ -z "$rpc" ]; then
+            echo "::error::No L1 RPC for $network: pass the l1_rpc_url input or set the matching L1_RPC_URL_* secret"
+            exit 1
+          fi
+          echo "::add-mask::$rpc"
+          echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
+
+      # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
+      # or nothing when no chain is eligible.
+      - name: Prepare the bundles and their simulator scenarios
+        env:
+          CHAINS: ${{ inputs.chains }}
+          UPGRADE: ${{ inputs.upgrade }}
+          UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
+          ACR: ${{ inputs.access_control_restriction }}
+          ACKNOWLEDGE_UNRECOMMENDED_NODA: ${{ inputs.acknowledge_unrecommended_noda }}
+          ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
+          # No default: the dropdown starts on `choose`, which protocol_ops rejects.
+          L1_TX_FILTERING: ${{ inputs.l1_tx_filtering }}
+          ENABLE_ZISK: ${{ inputs.enable_zisk }}
+        run: |
+          set -euo pipefail
           mkdir -p "$WORK_DIR"
-          bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" \
-            chain upgrade \
-            --l1-rpc-url                 "$L1_RPC_URL" \
-            --env                        "$ENVIRONMENT" \
-            --chain-id                   "$CHAIN_ID" \
-            --access-control-restriction "$ACCESS_CONTROL_RESTRICTION" \
-            --out /contracts/work/safe
+          zisk=()
+          [ "$ENABLE_ZISK" != true ] || zisk=(--enable-zisk)
+          bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
+            --env                            "$ENVIRONMENT" \
+            --l1-rpc-url                     "$L1_RPC_URL" \
+            --chains                         "$CHAINS" \
+            --upgrade                        "$UPGRADE" \
+            --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
+            --access-control-restriction     "$ACR" \
+            --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
+            --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
+            --l1-tx-filtering                "$L1_TX_FILTERING" \
+            --out /contracts/work \
+            "${zisk[@]}"
+          [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
+
       - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('protocol-ops-workdir/chain-upgrades/**') != '' }}
         with:
-          name: safe-bundles-chain-upgrade-${{ inputs.chain_id }}-${{ inputs.environment }}
-          path: ${{ env.WORK_DIR }}/safe/
+          name: safe-bundles-chain-upgrade-${{ inputs.environment }}-${{ github.run_id }}
+          path: |
+            ${{ env.WORK_DIR }}/chain-upgrades/
+            ${{ env.WORK_DIR }}/simulator/
           if-no-files-found: error
           retention-days: 30

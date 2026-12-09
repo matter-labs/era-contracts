@@ -36,7 +36,7 @@ import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {BridgehubBurnCTMAssetData} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
-import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol";
+import {L2DACommitmentScheme, ProofSystem, PubdataContent} from "contracts/common/Config.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
 import {UpgradeChainCall} from "./utils/UpgradeChainCall.sol";
 import {CTMUpgradeExecutor} from "contracts/upgrades/registry/executors/CTMUpgradeExecutor.sol";
@@ -715,7 +715,7 @@ contract AdminFunctions is Script, IAdminFunctions {
     }
 
     /// @notice Upgrade a chain by reading the diamond cut directly from the CTM, together with the
-    ///         DA configuration the new version requires of it.
+    ///         DA configuration the new version requires of it and, on entering v34, ZiSK disabled.
     /// @dev Reads the diamond cut from the CTM's storage to avoid TOML parsing
     ///      issues with large hex strings.
     ///
@@ -747,21 +747,31 @@ contract AdminFunctions is Script, IAdminFunctions {
         // a registry-driven edge leaves nothing to reconstruct from (`upgradeCutDataBlock` is
         // deprecated and zero), so fetching one first would revert on the supported path.
         bytes memory callData;
+        Diamond.DiamondCutData memory diamondCut;
         if (UpgradeChainCall.requiresCut(currentProtocolVersion)) {
-            Diamond.DiamondCutData memory diamondCut = GetDiamondCutData.getDiamondCutData(
-                address(ctm),
-                currentProtocolVersion
-            );
+            diamondCut = GetDiamondCutData.getDiamondCutData(address(ctm), currentProtocolVersion);
             callData = UpgradeChainCall.encode(_chainAddress, currentProtocolVersion, diamondCut);
         } else {
             callData = UpgradeChainCall.encodeWithoutCut(_chainAddress, currentProtocolVersion);
         }
+
+        bool shouldDisableZisk = _shouldDisableZisk(chain, diamondCut, _params.enableZisk);
 
         uint256 callCount = 1;
         if (_params.shouldSetDaValidatorPair) {
             ++callCount;
         }
         if (_params.shouldSetPubdataContent) {
+            ++callCount;
+        }
+        if (shouldDisableZisk) {
+            ++callCount;
+        }
+        if (_params.enableL1TxFiltering) {
+            require(
+                _hasSelectorAfterCut(chain, diamondCut, IAdmin.setZKsyncOSL1TxFiltering.selector),
+                "AdminFunctions: the upgrade does not install the L1 tx filtering setter"
+            );
             ++callCount;
         }
         Call[] memory calls = new Call[](callCount);
@@ -788,10 +798,86 @@ contract AdminFunctions is Script, IAdminFunctions {
                 data: abi.encodeCall(IAdmin.setPubdataContent, (PubdataContent(_params.pubdataContent)))
             });
         }
+        // After the cut, which installs the setter; in the same transaction, so the chain never
+        // settles a batch of the new version while it demands a ZiSK proof.
+        if (shouldDisableZisk) {
+            console.log("AdminFunctions: disabling ZiSK");
+            calls[next++] = Call({
+                target: _chainAddress,
+                value: 0,
+                data: abi.encodeCall(IAdmin.setProofSystemStatus, (ProofSystem.Zisk, false))
+            });
+        }
+        // After the cut, which installs the setter; in the same transaction, so every batch of the new
+        // version commits under the config the node produced its blocks with.
+        if (_params.enableL1TxFiltering) {
+            console.log("AdminFunctions: enabling L1 tx filtering");
+            calls[next++] = Call({
+                target: _chainAddress,
+                value: 0,
+                data: abi.encodeCall(IAdmin.setZKsyncOSL1TxFiltering, (true))
+            });
+        }
 
         Utils.adminExecuteCalls(_params.adminAddr, _params.accessControlRestriction, calls);
 
         console.log("AdminFunctions: upgrade completed successfully");
+    }
+
+    /// @notice Whether the chain upgrade disables ZiSK: only the cut that first installs
+    ///         `setProofSystemStatus` does, so a later upgrade never undoes a chain's decision to enable it.
+    /// @dev Keyed on the cut rather than on the CTM's version: a chain several versions behind gets the
+    ///      cut stored for its own version, which can land below the one that installs the setter.
+    /// @param _chain The chain being upgraded.
+    /// @param _diamondCut The cut the upgrade applies.
+    /// @param _enableZisk Whether the chain keeps ZiSK enabled.
+    function _shouldDisableZisk(
+        IZKChain _chain,
+        Diamond.DiamondCutData memory _diamondCut,
+        bool _enableZisk
+    ) internal view returns (bool) {
+        bytes4 setter = IAdmin.setProofSystemStatus.selector;
+        if (_enableZisk || _chain.facetAddress(setter) != address(0)) {
+            return false;
+        }
+        return _cutAddsSelector(_diamondCut, setter);
+    }
+
+    /// @notice Whether the chain exposes `_selector` once the cut is applied: the cut adds it, or the
+    ///         chain already has it.
+    /// @dev Keyed on the cut for the same reason as {_shouldDisableZisk}.
+    /// @param _chain The chain being upgraded.
+    /// @param _diamondCut The cut the upgrade applies.
+    /// @param _selector The selector to look for.
+    function _hasSelectorAfterCut(
+        IZKChain _chain,
+        Diamond.DiamondCutData memory _diamondCut,
+        bytes4 _selector
+    ) internal view returns (bool) {
+        return _cutAddsSelector(_diamondCut, _selector) || _chain.facetAddress(_selector) != address(0);
+    }
+
+    /// @notice Whether the cut adds `_selector`.
+    /// @param _diamondCut The cut the upgrade applies.
+    /// @param _selector The selector to look for.
+    function _cutAddsSelector(
+        Diamond.DiamondCutData memory _diamondCut,
+        bytes4 _selector
+    ) internal pure returns (bool) {
+        uint256 facetCutsLength = _diamondCut.facetCuts.length;
+        for (uint256 i = 0; i < facetCutsLength; ++i) {
+            Diamond.FacetCut memory facetCut = _diamondCut.facetCuts[i];
+            if (facetCut.action != Diamond.Action.Add) {
+                continue;
+            }
+            uint256 selectorsLength = facetCut.selectors.length;
+            for (uint256 j = 0; j < selectorsLength; ++j) {
+                if (facetCut.selectors[j] == _selector) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     function adminScheduleUpgrade(

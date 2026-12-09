@@ -1,7 +1,7 @@
 # Upgrade operations: operational policies
 
 Companion to [registry-driven-upgrades.md](registry-driven-upgrades.md). Execution is specified in
-[`protocol-docs/ecosystem-upgrade-coordination.md`](../protocol-docs/ecosystem-upgrade-coordination.md);
+[`ecosystem-upgrade-coordination.md`](./ecosystem-upgrade-coordination.md);
 the objects, executors and bootstrap are in the architecture document; the tooling is in
 [the runbook](../l1-contracts/deploy-scripts/upgrade/README.md). This document holds the
 operational policies none of those owns.
@@ -119,7 +119,7 @@ architecture document).
   reviewed code, run under that leg's event.
   The one exception is a chain's `Freeze` / `Unfreeze` without a `CallForwarded`: the Bridgehub's
   owner freezing directly, as the Security Council's freeze does
-  ([freezing a chain](../protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain)).
+  ([freezing a chain](./ecosystem-upgrade-coordination.md#freezing-a-chain)).
 - **Ownership changes** (`OwnershipTransferStarted` / `OwnershipTransferred`) on the executors, the
   CTM, both `ProxyAdmin`s, the ServerNotifier and the Bridgehub (whose owner can freeze the CTM's
   chains): expected only during executor succession or
@@ -160,7 +160,7 @@ it cannot tell a swap whose reinitializer ran from one whose did not.
 `unpauseCTMMigration(ctm)` of that CTM's current owner — its `CTMUpgradeExecutor`, so governance
 reaches it through `forward`. No upgrade path sets or requires either. Where the release-level
 migrations ban applies
-([chain lifecycle](../protocol-docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled)),
+([chain lifecycle](./chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled)),
 a migration is refused before either pause is consulted.
 
 ## Deployer signing

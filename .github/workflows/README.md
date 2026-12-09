@@ -27,7 +27,7 @@ Nothing is compiled per run: the image is what gets released and tested.
    digest only once our chain workflows have run it on `stage`, and run it with their own keys:
    [docs/protocol-ops-for-partners.md](../../docs/protocol-ops-for-partners.md).
 5. Before each ecosystem's governance vote, mainnet's included, run
-   [phase 3](../../protocol-docs/ecosystem-upgrade.md#3-verify) against its L1: `verify-bootstrap` on
+   [phase 3](../../docs/ecosystem-upgrade.md#3-verify) against its L1: `verify-bootstrap` on
    the deployment, in the same image, and the transaction simulator on a fork of that L1 with
    generate's `transaction-simulator.json` (the other signers' bundles, the governance call, the
    post-upgrade test calls). That is the rehearsal in the target's own state.
@@ -43,7 +43,7 @@ image's own configs and mounts only output directories from the checkout, so a c
 | Workflow                                        | Entry point                                |
 | ----------------------------------------------- | ------------------------------------------ |
 | `generate-chain-init-calldata`                  | `protocol-ops chain init`                  |
-| `generate-chain-upgrade-calldata`               | `protocol-ops chain upgrade`               |
+| `generate-chain-upgrade-calldata`               | `protocol-ops chain upgrade-bundles`       |
 | `generate-chain-set-upgrade-timestamp-calldata` | `protocol-ops chain set-upgrade-timestamp` |
 | `generate-chain-add-validator-calldata`         | `protocol-ops chain add-validator`         |
 | `generate-chain-remove-validator-calldata`      | `protocol-ops chain remove-validator`      |
@@ -75,7 +75,9 @@ transfers between machines.
   Chain workflows take the chain as `chain_id` (`--chain-id`).
 - **Integration-test-only** env vars (e.g. `L1_DIAMOND_CUT_DATA`) are NOT workflow inputs
 - **v30-only** overrides are marked `[v30 only]` in descriptions and `TODO(v30-removal)` in code
-- **Artifact names**: per-chain workflows upload `safe-bundles-{operation}-{chain_id}-{environment}`
+- **Artifact names**:
+  - per-chain workflows: `safe-bundles-{operation}-{chain_id}-{environment}`
+  - `generate-chain-upgrade-calldata`, which takes several chains: `safe-bundles-chain-upgrade-{environment}-{run_id}`
 
 ## CI tiers
 

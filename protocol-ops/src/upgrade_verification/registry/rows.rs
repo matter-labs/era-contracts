@@ -25,7 +25,7 @@
 //!
 //! Before any of that, every participating row must be a real edge ([`row_shape_errors`]). The
 //! row-carrying objects refuse a malformed row at construction too; this reports it before the
-//! vote (`protocol-docs/ecosystem-upgrade.md#where-each-check-lives`).
+//! vote (`docs/ecosystem-upgrade.md#where-each-check-lives`).
 
 use std::collections::BTreeMap;
 

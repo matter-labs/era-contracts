@@ -130,7 +130,7 @@ export const TEST_TOKEN_MINT_AMOUNT_UNITS = "1000";
 
 // Mirrors the InteropBundle struct in contracts/common/Messaging.sol; the trailing tuple is
 // BundleAttributes (executionAddress, unbundlerAddress, useFixedFee, salt). Atomic-send params do
-// NOT live in the bundle (see {protocol-docs/atomicity/README.md#key-values}), so they never affect bundleHash.
+// NOT live in the bundle (see {docs/atomicity/README.md#key-values}), so they never affect bundleHash.
 export const INTEROP_BUNDLE_TUPLE_TYPE =
   "tuple(bytes1,uint256,uint256,bytes32,bytes32,tuple(bytes1,bool,address,address,uint256,bytes)[],tuple(bytes,bytes,bool,bytes32))";
 // Canonical signature of `InteropBundleSent(bytes32 l2l1MsgHash, bytes32 interopBundleHash, InteropBundle)`,
@@ -204,11 +204,11 @@ export const SEMVER_MINOR_OFFSET = 32;
 export const SEMVER_MAJOR_OFFSET = 64;
 
 // Deposit encoding version of the consent-free registration that `ChainRegistrationSender.bridgehubDeposit`
-// accepted before the interop peer whitelist, see {protocol-docs/interop-gating.md#legacy-registrations}.
+// accepted before the interop peer whitelist, see {docs/interop-gating.md#legacy-registrations}.
 export const LEGACY_CHAIN_REGISTRATION_ENCODING_VERSION = "0x01";
 
 // Bounds, in ether, of the random deposit the upgrade test makes to each gated chain before the upgrade, which
-// governance then backfills, see {protocol-docs/interop-gating.md#backfill-amounts}.
+// governance then backfills, see {docs/interop-gating.md#backfill-amounts}.
 export const PRE_UPGRADE_DEPOSIT_MIN_ETH = "1";
 export const PRE_UPGRADE_DEPOSIT_MAX_ETH = "10";
 
@@ -236,6 +236,7 @@ export const EXECUTE_ENCODING_VERSION = 2;
 // From Config.sol.
 export const EMPTY_STRING_KECCAK = utils.keccak256("0x");
 export const GENESIS_BATCH_COMMITMENT = utils.hexZeroPad("0x01", 32);
+export const TESTNET_COMMIT_TIMESTAMP_NOT_OLDER = 30 * 24 * 60 * 60;
 export const ZKSYNC_OS_MOCK_VERIFICATION_TYPE = 3;
 export const ZKSYNC_OS_MOCK_PROOF_MAGIC = 13;
 export const PUBLIC_INPUT_SHIFT = 32;

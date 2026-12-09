@@ -1,6 +1,6 @@
 //! Verification of a transition REPLACEMENT package: governance repairing a committed transition
 //! through `ChainTypeManager.replaceUpgradeTransition`, forwarded by the CTM executor (see
-//! `protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`).
+//! `docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`).
 //!
 //! The replacement is an ordinary write-once `CTMTransition`, so its identity is checked exactly
 //! as an upgrade's transition leg is ([`super::upgrade::verify_transition`]). What it is HELD

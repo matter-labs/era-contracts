@@ -154,6 +154,16 @@ abstract contract UpgradeIntegrationBootstrapFixture is
     ///      setUp has just handed to governance. None by default.
     function _beforePrepare() internal virtual {}
 
+    function _assertVerifierReuseOutput(string memory _outputPath, address _verifier) internal view {
+        string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), _outputPath));
+        assertEq(ctmOutput.readAddress("$.state_transition.verifier_addr"), _verifier);
+        assertFalse(ctmOutput.keyExists("$.state_transition.airbender_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_snark_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_testnet_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.multi_proof_verifier_addr"));
+    }
+
     /// @dev The ChainAdmin's handover runs in the prepare phase; governance then executes the
     ///      prepare's `[ctm_proxy_admin_split] calls` on their own, ahead of the bootstrap bundle.
     function executeCTMAdminCalls() internal virtual override {
@@ -288,6 +298,10 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
             assertTrue(proxies[i] != address(0), "the domain includes the new interop fee manager");
             assertEq(DeployScriptUtils.getProxyAdminAddress(proxies[i]), ctmProxyAdmin, "behind the CTM-domain admin");
         }
+    }
+
+    function test_bootstrapOutputOmitsUnresolvedVerifierComponents() public view {
+        _assertVerifierReuseOutput(CTM_OUTPUT, address(IGetters(_upgradedChainDiamond).getVerifier()));
     }
 
     /// @dev Pranks the CTM executor, which holds the CTM-domain ProxyAdmin since the edge.

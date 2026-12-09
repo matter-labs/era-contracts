@@ -4,6 +4,12 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # prepared and checked (protocol-ops/src/common/upgrade_descriptor.rs). The notes below describe
 # the default, v0.35.0-upgrade-system (`upgrade-prepare-all` + `verify-bootstrap`, the registry
 # verifier; only the release's own upgrade directory can use `prepare-all`).
+#
+# A verifier-only upgrade (a new ZKsync OS VK, nothing else; an upgrade.toml of
+# `prepare = "prepare-all"` + `verifier_only = true`, see upgrade-envs/v0.33.2-verifier/) cannot be
+# generated from this branch: its prepare script, ZKsyncOSVerifierOnlyUpgrade.s.sol, is not here.
+# The run fails at `dev upgrade-kind`, before anything is forked. Dispatch it from the branch of the release it
+# belongs to (`main` for v0.33.2-verifier).
 
 # ═════════════════════════════════════════════════════════════════════════════
 # RUNBOOK — from "nothing" to "this chain is upgraded"
@@ -51,16 +57,24 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #
 # Two artifacts come out:
 #
-#   ecosystem-upgrade-calldata-<env>      the review set: ecosystem.toml (addresses
-#                                         + the governance bundle's calldata),
-#                                         sim-inputs/, transaction-simulator.json,
-#                                         and EXECUTE.md: the txs whoever executes
-#                                         sends by hand, one copy-into-MetaMask table
-#                                         per sender, next to the list it is rendered
-#                                         from (sim-inputs/ for prepare-all, the `[execution]`
-#                                         script's output for a forge-script upgrade)
+#   ecosystem-upgrade-calldata-<env>      the env dir output/<env>/: ecosystem.toml
+#                                         (addresses + the governance bundle's
+#                                         calldata), EXECUTE.md (the txs whoever
+#                                         executes sends by hand, one copy-into-MetaMask
+#                                         table per sender) next to the list it is
+#                                         rendered from, the Etherscan commands, the
+#                                         dated ecosystem simulator scenario
+#                                         simulator/…-<env>-1-ecosystem.json, and for
+#                                         prepare-all the sim-inputs/ it starts from
 #   ecosystem-upgrade-deploy-inputs-<env> the DEPLOY BUNDLE (see below): the
 #                                         deployer calls + provenance
+#
+# With `commit_outputs`, a third job commits ecosystem.toml and the Etherscan commands to the
+# dispatched branch once both jobs pass and if the branch has not moved since the dispatch (the
+# MatterLabs Bots App; unprotected branches of this repository only). The transactions to
+# execute and the simulator data (EXECUTE.md and its list, sim-inputs/, the scenario) are
+# gitignored and stay in the run's artifact, like the chains' bundles and scenarios, which come
+# from generate-chain-upgrade-calldata.yaml (step 5).
 #
 # The `verify-bundle-handoff` job then re-deploys and re-verifies that bundle from
 # scratch, from the artifact plus the image it names (the verifier re-derives
@@ -103,19 +117,20 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #   #  (a recurring upgrade also needs --executor-record <ecosystem/ctm init output>)
 #
 # ── 4. Execute the governance ceremony ────────────────────────────────────
-# `ecosystem.toml`'s `[governance_calls] calls` is the one governance bundle;
-# `transaction-simulator.json` is the ready-to-paste simulator input for a dry run
-# before signing.
+# `ecosystem.toml`'s `[governance_calls] calls` is the one governance bundle; the artifact's
+# `simulator/…-<env>-1-ecosystem.json` is the transaction-simulator scenario for a dry
+# run before signing.
 #
 # ── 5. Upgrade an individual chain ────────────────────────────────────────
 # Once the ecosystem is on the new version, per chain (`chain_id` is the numeric
 # chain id; the target version is the one the ecosystem upgrade registered on the
 # chain's CTM with `setNewVersionUpgrade`):
 #
-#   # a) the chain's upgrade calldata for its ChainAdmin
+#   # a) the chains' upgrade calldata for their ChainAdmins (ids, or `eligible`)
+#   # Choose enable if the upgrade should enable L1 transaction filtering.
 #   gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> \
-#     -f environment=<env> -f protocol_ops_tag=<tag> \
-#     -f l1_rpc_url=<l1-rpc> -f chain_id=<chain-id>
+#     -f environment=<env> -f protocol_ops_tag=<tag> -f chains=<ids|eligible> \
+#     -f l1_tx_filtering=unchanged
 #
 #   # b) when the chain schedules the switch itself
 #   gh workflow run generate-chain-set-upgrade-timestamp-calldata.yaml --ref <branch> \
@@ -161,11 +176,9 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #     -> pack the deploy bundle                       (the transferable handoff)
 #     -> fund + fork-replay the prepare bundles
 #     -> protocol_ops ecosystem verify-bootstrap (the registry verifier)
-#   then emit the git-portable `sim-inputs/` handoff set AND the ready-to-paste
-#   `transaction-simulator.json` (the full mainnet calldata artifact set, i.e.
-#   the same deliverables PR #2268 committed).
-# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `transaction-simulator.json` +
-# `EXECUTE.md` (written by the sim-inputs emit).
+#   then emit the machine-independent `sim-inputs/` set (and its `EXECUTE.md`)
+#   and the dated ecosystem simulator scenario.
+# Artifacts uploaded: `ecosystem.toml` + `sim-inputs/` + `simulator/` + `EXECUTE.md`.
 #
 # ─── WHY THE DEPLOY BUNDLE IS THE POINT ───
 # The build carries no CBOR metadata, so a build of the same commit with the
@@ -248,7 +261,7 @@ on:
   workflow_dispatch:
     inputs:
       upgrade:
-        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. v0.35.0-upgrade-system is the release's prepare-all + verify-bootstrap flow; a forge-script upgrade runs its declared script and checks."
+        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. v0.35.0-upgrade-system is the release's prepare-all + verify-bootstrap flow; a verifier-only upgrade (verifier_only = true) is refused on this branch, dispatch it from `main`; a forge-script upgrade runs its declared script and checks."
         required: false
         default: "v0.35.0-upgrade-system"
         type: string
@@ -257,7 +270,7 @@ on:
         required: true
         type: string
       environment:
-        description: "Environment = basename of the config pair upgrade-envs/permanent-values/<env>.toml + upgrade-envs/<upgrade>/<env>.toml. Today: stage, testnet, mainnet, zksync-os-mainnet. The L1 to fork is chosen from that env's l1_chain_id (1 → mainnet, 11155111 → Sepolia)."
+        description: "Environment = basename of the config pair upgrade-envs/permanent-values/<env>.toml + upgrade-envs/<upgrade>/<env>.toml. Today: stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3. The L1 to fork is chosen from that env's l1_chain_id (1 → mainnet, 11155111 → Sepolia)."
         required: true
         type: string
       l1_rpc_url:
@@ -274,6 +287,11 @@ on:
         description: "Deployer EOA address (public). Only the address is needed — this is a fork rehearsal, the deployer is impersonated and nothing is signed. It is NOT a free parameter though: it goes into the init code of a few deployments (initialize(deployer) on two proxies, and the verifier's constructor), so their CREATE2 addresses depend on it and whoever broadcasts MUST be this same EOA. The bundle records which deployments those are."
         required: true
         type: string
+      commit_outputs:
+        description: "Commit ecosystem.toml and the Etherscan commands to the dispatched branch, once both jobs pass (the transactions to execute and the simulator data stay in the run's artifact). Needs the MatterLabs Bots App (MATTERLABS_BOTS_APP_ID / MATTERLABS_BOTS_PRIVATE_KEY) and an unprotected branch of this repository."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -289,6 +307,18 @@ jobs:
       PROTOCOL_OPS_TAG: ${{ inputs.protocol_ops_tag }}
 
     steps:
+      # Outputs go to working branches, never to main or a release line: refused before the run
+      # spends its time on them.
+      - name: Refuse to commit to a protected branch
+        if: ${{ inputs.commit_outputs && github.ref_type == 'branch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          protected="$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .protected)"
+          [ "$protected" = false ] \
+            || { echo "::error::commit_outputs commits only to unprotected branches; $GITHUB_REF_NAME is protected"; exit 1; }
+
       - name: Pull the protocol-ops image
         id: image
         run: |
@@ -333,7 +363,7 @@ jobs:
           # The env is just a config-pair basename; fail early and legibly if the
           # pair isn't committed, before spending a fork on it.
           # The upgrade is a directory name under upgrade-envs/; never a path.
-          if ! printf '%s' "$UPGRADE" | grep -qE '^[A-Za-z0-9._-]+$' || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
+          if [[ ! "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
             echo "::error::invalid upgrade '$UPGRADE': expected a directory name under upgrade-envs/"; exit 1
           fi
           PV="l1-contracts/upgrade-envs/permanent-values/${ENVIRONMENT}.toml"
@@ -344,23 +374,20 @@ jobs:
               echo "::error::No config for upgrade '$UPGRADE' / env '$ENVIRONMENT' at $f — commit it and release an image with it."; exit 1
             fi
           done
-          # `prepare-all` also emits the simulator JSON below; other kinds do not.
-          PREPARE_KIND="$(sed -nE 's/^[[:space:]]*prepare[[:space:]]*=[[:space:]]*"([a-z-]+)".*/\1/p' "$UPGRADE_TOML" | head -1)"
+          # Only `prepare-all` emits sim-inputs/ below; a verifier-only upgrade is `prepare-all` +
+          # `verifier_only = true`.
+          PREPARE_KIND="$(bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" dev upgrade-kind --upgrade "$UPGRADE")"
           echo "upgrade=$UPGRADE prepare=$PREPARE_KIND"
           echo "PREPARE_KIND=$PREPARE_KIND" >> "$GITHUB_ENV"
-          # Which L1 to fork comes from the env itself, so a new ecosystem needs no
-          # workflow edit. Capture the digits AFTER '=' so the '1' in the key name
-          # can't match.
-          L1_CHAIN_ID="$(sed -nE 's/^[[:space:]]*l1_chain_id[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$PV" | head -1)"
-          if [ -z "$L1_CHAIN_ID" ]; then
-            echo "::error::$PV has no top-level 'l1_chain_id ='"; exit 1
-          fi
-          case "$L1_CHAIN_ID" in
-            1)        rpc="$RPC_MAINNET"; net=mainnet ;;
-            11155111) rpc="$RPC_SEPOLIA"; net=sepolia ;;
-            *) echo "::error::l1_chain_id=$L1_CHAIN_ID has no RPC secret wired (only 1 / 11155111)"; exit 1 ;;
+          # Which L1 to fork comes from the env itself (its `l1_chain_id`), so a new
+          # ecosystem needs no workflow edit.
+          net="$(bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" dev l1-network --env "$ENVIRONMENT")"
+          case "$net" in
+            mainnet) rpc="$RPC_MAINNET" ;;
+            sepolia) rpc="$RPC_SEPOLIA" ;;
+            *) echo "::error::$net has no RPC secret wired (only mainnet / sepolia)"; exit 1 ;;
           esac
-          echo "env=$ENVIRONMENT l1_chain_id=$L1_CHAIN_ID -> forking $net"
+          echo "env=$ENVIRONMENT -> forking $net"
           # Optional dispatch-time override wins over the secret (see the
           # CAVEAT in the header: the typed value is visible in the run summary).
           if [ -n "${INPUT_RPC:-}" ]; then
@@ -405,37 +432,42 @@ jobs:
           [ -z "$FORK_BLOCK" ] || args+=(--fork-block "$FORK_BLOCK")
           bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" ecosystem rehearse-upgrade "${args[@]}"
 
-      # Produce the same calldata artifact set PR #2268 committed for mainnet:
-      # the git-portable `sim-inputs/` handoff set AND the ready-to-paste
-      # `transaction-simulator.json`. Two `governance-toml-to-simulator` calls,
-      # matching the documented mainnet flow.
-      - name: Emit sim-inputs + transaction-simulator.json
-        if: ${{ env.PREPARE_KIND == 'prepare-all' }}
+      # The ecosystem scenario, `<date>-<upgrade>-<env>-1-ecosystem.json`, sorts before the chain
+      # workflow's `-2-chain-<id>` ones: the transaction-simulator walks them alphabetically, so it
+      # runs before the chain scenarios of its date and later ones (after regenerating it, take the
+      # chain scenarios from a later chain workflow run). Like those, it stays in the run's artifact.
+      # The per-chain upgrade is its own scenario, so the ecosystem one acknowledges its checked
+      # tag. A prepare-all scenario starts with the Camp-B bundles of sim-inputs/ and sends the
+      # governance calls from the env's `owner_address`; the other kinds' ecosystem.toml names the CTM, so
+      # theirs come from its owner at the fork block.
+      - name: Emit the ecosystem simulator scenario
         env:
           ENVIRONMENT: ${{ inputs.environment }}
+          FORK_BLOCK: ${{ inputs.fork_block }}
         run: |
           set -euo pipefail
           OUT="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
           # Relative paths resolve the same inside the image (its workdir is
           # the contracts root, with $OUT mounted from this checkout).
           po() { bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" "$@"; }
-          # $DEPLOYER_ADDR (resolved earlier) is the Camp-A signer. Its bundles
-          # are dropped from the sim-inputs: they're broadcast to the real chain,
-          # so the simulator's fork inherits their effects from chain tip and
-          # replaying them would revert.
-          # 1) Normalized manifest + Camp-B `*.safe.json` sim-input bundles, and
-          #    `$OUT/EXECUTE.md`, the runbook of those bundles.
-          po ecosystem governance-toml-to-simulator \
-            --env "$ENVIRONMENT" \
-            --include-manifest "$OUT/prepare/manifest.json" \
-            --camp-a-signers "$DEPLOYER_ADDR" \
-            --emit-sim-inputs "$OUT/sim-inputs"
-          # 2) The full transaction-simulator.json (Camp-B manifest bundles + the
-          #    governance bundle + post-upgrade smoke tests).
-          #    --include-manifest defaults to sim-inputs/manifest.json (step 1).
-          po ecosystem governance-toml-to-simulator \
-            --env "$ENVIRONMENT" \
-            --out "$OUT/transaction-simulator.json"
+          args=(--env "$ENVIRONMENT" --governance-toml "$OUT/ecosystem.toml")
+          if [ "$PREPARE_KIND" = prepare-all ]; then
+            # The normalized manifest + Camp-B `*.safe.json` bundles, and `EXECUTE.md`, their
+            # runbook. $DEPLOYER_ADDR is the Camp-A signer: its bundles are broadcast to the real
+            # chain, so the simulator's fork inherits their effects and replaying them would revert.
+            po ecosystem governance-toml-to-simulator "${args[@]}" \
+              --include-manifest "$OUT/prepare/manifest.json" \
+              --camp-a-signers "$DEPLOYER_ADDR" \
+              --emit-sim-inputs "$OUT/sim-inputs"
+          else
+            args+=(--l1-rpc-url "$L1_FORK_URL")
+            [ -z "$FORK_BLOCK" ] || args+=(--block "$FORK_BLOCK")
+          fi
+          mkdir -p "$OUT/simulator"
+          SCENARIO="$OUT/simulator/$(date -u +%Y-%m-%d)-$UPGRADE-$ENVIRONMENT-1-ecosystem.json"
+          po ecosystem governance-toml-to-simulator "${args[@]}" \
+            --ack test_upgrade_chain_zkos --out "$SCENARIO"
+          echo "scenario: $SCENARIO"
 
       # Upload only the calldata deliverables; the verification logs travel in the
       # deploy bundle below.
@@ -444,12 +476,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
+          # The env dir: everything this run wrote (ecosystem.toml, EXECUTE.md and the
+          # transactions it renders, Etherscan commands, simulator inputs and scenario) next to
+          # the committed files it left alone. The deploy bundle has its own artifact.
           path: |
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/ecosystem.toml
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/sim-inputs/
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/transaction-simulator.json
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/EXECUTE.md
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/emergency-upgrade-board.json
+            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/
+            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/deploy-bundle/
+            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/prepare/
+            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/fork-rehearsal/
           if-no-files-found: warn
           retention-days: 30
 
@@ -593,3 +627,52 @@ jobs:
           args=(--bundle "$RUNNER_TEMP/deploy-bundle" --fork-url "$L1_FORK_URL")
           [ -z "${GW_RPC_URL:-}" ] || args+=(--gw-rpc-url "$GW_RPC_URL")
           bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem replay-bundle "${args[@]}"
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Opt-in (`commit_outputs`): commit the env dir the regen uploaded to the dispatched
+  # branch, once the bundle hand-off was proven too. The gitignore keeps all but ecosystem.toml
+  # and the Etherscan commands out. Commits with a MatterLabs Bots App token,
+  # so the branch must live in this repository.
+  # ─────────────────────────────────────────────────────────────────────────────
+  commit-outputs:
+    needs: [regen, verify-bundle-handoff]
+    if: ${{ inputs.commit_outputs && github.ref_type == 'branch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: upgrade-outputs-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      # The commit the outputs were generated from: the commit step fails if the branch has moved.
+      - name: Checkout the dispatched commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the generated env dir
+        uses: actions/download-artifact@v4
+        with:
+          name: ecosystem-upgrade-calldata-${{ inputs.environment }}
+          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
+
+      # The MatterLabs Bots GitHub App, scoped to this repository's contents: the org's way to push
+      # from CI (RELEASE_TOKEN, the bot user's token, is being retired).
+      - name: Generate GitHub App token
+        id: app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
+          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Commit and push
+        uses: ./.github/actions/commit-and-push
+        with:
+          token: ${{ steps.app_token.outputs.token }}
+          # Only the env dir; the gitignore keeps the scratch and the uncommitted outputs out.
+          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
+          message: "chore(upgrade): regenerate ${{ inputs.upgrade }} ${{ inputs.environment }} outputs"
+          body: Generated by the protocol-ops image ${{ inputs.protocol_ops_tag }}, dispatched at ${{ github.sha }}, in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          branch: ${{ github.ref_name }}

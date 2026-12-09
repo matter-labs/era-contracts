@@ -21,7 +21,7 @@ import { getAbi, getCreationBytecode } from "../../src/core/contracts";
 import { getL2Chain, getChainIdByRole, createProvider } from "../../src/core/utils";
 
 // The direct-settled chain has interop, so L1 caps its withdrawals at the interop pool
-// ({protocol-docs/interop-gating.md#interop-pool}), which holds little more than this spec's deposit: the withdrawal
+// ({docs/interop-gating.md#interop-pool}), which holds little more than this spec's deposit: the withdrawal
 // stays below the deposit.
 const DEPOSIT_AMOUNT_MIN = ethers.utils.parseEther("0.5");
 const DEPOSIT_AMOUNT_MAX = ethers.utils.parseEther("1");

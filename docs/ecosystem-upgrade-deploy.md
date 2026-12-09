@@ -129,6 +129,10 @@ separate from `mainnet` (the Era ecosystem) and owned by a legacy `Governance.so
 security council and a three-day `minDelay()`) has a v31 config pair
 (`v0.31.0-interopB/adi.toml`) and none for v0.35.0 yet.
 
+`zksync-os-mainnet` is the ZKsync OS ecosystem on L1 mainnet (Bridgehub `0xEe293Fd0…`, one CTM),
+separate from `mainnet` (the Era ecosystem) and owned by a legacy `Governance.sol` with
+`minDelay() == 0`.
+
 > **Already-deployed ecosystems.** Re-running the prepare against the chain tip
 > of an ecosystem whose upgrade is already live reverts (the deployer no
 > longer owns the ecosystem contracts). Pass `fork_block` = a block _before_ the

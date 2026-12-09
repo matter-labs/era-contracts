@@ -1,17 +1,26 @@
 //! `l1-contracts/upgrade-envs/<upgrade>/upgrade.toml`: how the generate / replay / deploy
 //! pipeline produces and checks one protocol upgrade.
 //!
-//! Two kinds exist:
+//! Three kinds exist:
 //! - `prepare = "prepare-all"`: the release's flow, `upgrade-prepare-all` and then
 //!   `verify-bootstrap` (the registry verifier) on its output. Only the release's own upgrade
 //!   directory (`env_config::DEFAULT_UPGRADE`) can use it, since that is where those commands
 //!   read their inputs.
+//! - `prepare = "prepare-all"` with `verifier_only = true`: `upgrade-prepare-all --verifier-only`,
+//!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
+//!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
+//!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks are built in
+//!   (`commands::ecosystem::verifier_only_check`). This branch only records such upgrades: it has
+//!   neither their prepare script nor the per-stage emergency proposal script, so every command
+//!   that would run one refuses ([`UpgradeDescriptor::load_runnable`]).
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
 //!   The upgrade supplies its own checks, since `verify-bootstrap` only knows the release's
 //!   registry packages. An optional `[execution]` script writes the transactions whoever
-//!   executes sends by hand; the pipeline replays them on the fork and renders `EXECUTE.md`
-//!   from them.
+//!   executes sends by hand on a ProtocolUpgradeHandler env; on a legacy-`Governance` env the
+//!   pipeline takes them from the
+//!   `[governance_operations]` of the prepare's `ecosystem.toml` instead. Either way it replays
+//!   them on the fork and renders `EXECUTE.md` from them.
 
 use std::path::{Path, PathBuf};
 
@@ -26,14 +35,80 @@ pub const UPGRADE_DESCRIPTOR_FILE: &str = "upgrade.toml";
 
 /// Placeholder in `args` for the environment name.
 const ENV_PLACEHOLDER: &str = "{env}";
+/// The `output/<env>/` file execution transactions are written to, by an `[execution]` script or for a
+/// legacy-`Governance` env. `.gitignore` keeps only this name out of the repository.
+pub const EXECUTION_OUTPUT: &str = "execution.json";
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "prepare", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeDescriptor {
-    /// `upgrade-prepare-all`, then `verify-bootstrap`. A struct variant so unknown keys are rejected.
-    PrepareAll {},
+    /// `upgrade-prepare-all`, then `verify-bootstrap`.
+    PrepareAll,
+    /// `upgrade-prepare-all --verifier-only` and the built-in verifier-only checks.
+    VerifierOnly,
     /// One forge script whose broadcasts are the deployer's bundle.
     ForgeScript(ForgeScriptUpgrade),
+}
+
+/// `upgrade.toml` as written.
+#[derive(Deserialize)]
+#[serde(tag = "prepare", rename_all = "kebab-case", deny_unknown_fields)]
+enum RawDescriptor {
+    /// A struct variant so unknown keys are rejected.
+    PrepareAll {
+        #[serde(default)]
+        verifier_only: bool,
+    },
+    ForgeScript(ForgeScriptUpgrade),
+}
+
+/// The prepare script of a verifier-only upgrade, relative to `l1-contracts/`.
+pub const VERIFIER_ONLY_SCRIPT: &str =
+    "deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol:ZKsyncOSVerifierOnlyUpgrade";
+
+/// Refuse a verifier-only upgrade on a checkout without [`VERIFIER_ONLY_SCRIPT`]. This branch does
+/// not have it: the script is written against the contracts of the release it shipped with, so the
+/// upgrade is generated from that release's branch.
+pub fn ensure_verifier_only_script(upgrade: &str) -> anyhow::Result<()> {
+    ensure_verifier_only_script_in(&paths::resolve_l1_contracts_path()?, upgrade)
+}
+
+fn ensure_verifier_only_script_in(l1_contracts: &Path, upgrade: &str) -> anyhow::Result<()> {
+    let file = VERIFIER_ONLY_SCRIPT
+        .split(':')
+        .next()
+        .unwrap_or(VERIFIER_ONLY_SCRIPT);
+    anyhow::ensure!(
+        l1_contracts.join(file).is_file(),
+        "{upgrade} is a verifier-only upgrade, which this branch cannot prepare or check: \
+         {file} is not in this checkout. Run it from the branch of the release it belongs to \
+         (`main` for v0.33.2-verifier)"
+    );
+    Ok(())
+}
+
+/// `upgrade-envs/<upgrade>/<env>.toml`, the verifier-only prepare's input.
+pub fn verifier_only_input(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> {
+    Ok(upgrade_dir(upgrade)?.join(format!("{env}.toml")))
+}
+
+/// The verifier-only prepare as a forge-script run: [`VERIFIER_ONLY_SCRIPT`]'s
+/// `prepare(permanent_values, input, output)` with `upgrade-envs/permanent-values/<env>.toml`
+/// (for its `governance_kind`) and `upgrade-envs/<upgrade>/<env>.toml` in and
+/// `output/<env>/ecosystem.toml` out. Its checks are built in, so it declares none.
+pub fn verifier_only_prepare(upgrade: &str) -> anyhow::Result<ForgeScriptUpgrade> {
+    validate_upgrade_name(upgrade)?;
+    Ok(ForgeScriptUpgrade {
+        script: VERIFIER_ONLY_SCRIPT.to_string(),
+        signature: "prepare(string,string,string)".to_string(),
+        args: vec![
+            format!("/upgrade-envs/permanent-values/{ENV_PLACEHOLDER}.toml"),
+            format!("/upgrade-envs/{upgrade}/{ENV_PLACEHOLDER}.toml"),
+            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/ecosystem.toml"),
+        ],
+        verify_fork: Vec::new(),
+        verify_chain: Vec::new(),
+        execution: None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -61,7 +136,7 @@ pub struct ForgeScriptUpgrade {
 
 /// A read-only forge script that writes the transactions whoever executes the upgrade sends
 /// (a format `common::execution_runbook` reads), run on the generation fork after the deploy
-/// bundle was replayed there.
+/// bundle was replayed there. Only run on envs whose `governance_kind` is `puh`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionScript {
@@ -71,7 +146,7 @@ pub struct ExecutionScript {
     pub signature: String,
     /// Entry-point arguments, coerced to the signature's types; `{env}` becomes the env name.
     pub args: Vec<String>,
-    /// The file the script writes, a bare name under `output/<env>/`.
+    /// The file the script writes under `output/<env>/`; must be [`EXECUTION_OUTPUT`].
     pub output: String,
 }
 
@@ -107,8 +182,35 @@ impl UpgradeDescriptor {
         Self::parse(&raw).with_context(|| format!("parse {}", path.display()))
     }
 
+    /// [`Self::load`] for a command about to run the upgrade: also refuses one this checkout
+    /// cannot run ([`ensure_verifier_only_script`]), before anything is forked or sent.
+    pub fn load_runnable(upgrade: &str) -> anyhow::Result<Self> {
+        let descriptor = Self::load(upgrade)?;
+        if matches!(descriptor, Self::VerifierOnly) {
+            ensure_verifier_only_script(upgrade)?;
+        }
+        Ok(descriptor)
+    }
+
+    /// The kind the workflows branch on: `prepare-all`, `verifier-only` or `forge-script`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::PrepareAll => "prepare-all",
+            Self::VerifierOnly => "verifier-only",
+            Self::ForgeScript(_) => "forge-script",
+        }
+    }
+
     fn parse(raw: &str) -> anyhow::Result<Self> {
-        let descriptor: Self = toml::from_str(raw)?;
+        let descriptor = match toml::from_str(raw)? {
+            RawDescriptor::PrepareAll {
+                verifier_only: false,
+            } => Self::PrepareAll,
+            RawDescriptor::PrepareAll {
+                verifier_only: true,
+            } => Self::VerifierOnly,
+            RawDescriptor::ForgeScript(upgrade) => Self::ForgeScript(upgrade),
+        };
         if let Self::ForgeScript(upgrade) = &descriptor {
             anyhow::ensure!(
                 !upgrade.verify_fork.is_empty() && !upgrade.verify_chain.is_empty(),
@@ -119,10 +221,8 @@ impl UpgradeDescriptor {
             if let Some(execution) = &upgrade.execution {
                 execution.calldata("env")?;
                 anyhow::ensure!(
-                    Path::new(&execution.output).file_name() == Some(execution.output.as_ref())
-                        && execution.output != ".."
-                        && execution.output != ".",
-                    "execution.output {:?} must be a file name under output/<env>/",
+                    execution.output == EXECUTION_OUTPUT,
+                    "execution.output {:?} must be {EXECUTION_OUTPUT:?}",
                     execution.output
                 );
             }
@@ -208,16 +308,55 @@ mod tests {
 prepare = "forge-script"
 script = "deploy-scripts/upgrade/v33/CTMUpgrade_v33.s.sol:CTMUpgrade_v33"
 signature = "prepare(string,string)"
-args = ["/upgrade-envs/v0.33.0-compiler/{env}.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/ecosystem.toml"]
-verify_fork = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh"]
-verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--published-only"]
+args = ["/upgrade-envs/example-upgrade/{env}.toml", "/upgrade-envs/example-upgrade/output/{env}/ecosystem.toml"]
+verify_fork = ["bash", "upgrade-envs/example-upgrade/check.sh"]
+verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-only"]
 "#;
 
     #[test]
     fn parses_prepare_all() {
         assert_eq!(
             UpgradeDescriptor::parse("prepare = \"prepare-all\"\n").unwrap(),
-            UpgradeDescriptor::PrepareAll {}
+            UpgradeDescriptor::PrepareAll
+        );
+        assert_eq!(
+            UpgradeDescriptor::parse("prepare = \"prepare-all\"\nverifier_only = false\n").unwrap(),
+            UpgradeDescriptor::PrepareAll
+        );
+    }
+
+    #[test]
+    fn names_each_kind() {
+        let kind = |raw: &str| UpgradeDescriptor::parse(raw).unwrap().kind();
+        assert_eq!(kind("prepare = \"prepare-all\"\n"), "prepare-all");
+        // A comment or another spacing does not change the kind.
+        assert_eq!(
+            kind("prepare = \"prepare-all\"\nverifier_only   =  true  # the ZKsync OS verifier\n"),
+            "verifier-only"
+        );
+        assert_eq!(kind(FORGE_SCRIPT), "forge-script");
+    }
+
+    #[test]
+    fn parses_verifier_only_and_builds_its_prepare() {
+        assert_eq!(
+            UpgradeDescriptor::parse("prepare = \"prepare-all\"\nverifier_only = true\n").unwrap(),
+            UpgradeDescriptor::VerifierOnly
+        );
+        let prepare = verifier_only_prepare("v0.33.2-verifier").unwrap();
+        assert_eq!(
+            prepare.args_for("testnet"),
+            vec![
+                "/upgrade-envs/permanent-values/testnet.toml".to_string(),
+                "/upgrade-envs/v0.33.2-verifier/testnet.toml".to_string(),
+                "/upgrade-envs/v0.33.2-verifier/output/testnet/ecosystem.toml".to_string(),
+            ]
+        );
+        prepare.calldata("testnet").unwrap();
+        assert!(verifier_only_prepare("../x").is_err());
+        // `verifier_only` belongs to prepare-all only.
+        assert!(
+            UpgradeDescriptor::parse(&format!("{FORGE_SCRIPT}verifier_only = true\n")).is_err()
         );
     }
 
@@ -231,8 +370,8 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
         assert_eq!(
             upgrade.args_for("stage"),
             vec![
-                "/upgrade-envs/v0.33.0-compiler/stage.toml".to_string(),
-                "/upgrade-envs/v0.33.0-compiler/output/stage/ecosystem.toml".to_string(),
+                "/upgrade-envs/example-upgrade/stage.toml".to_string(),
+                "/upgrade-envs/example-upgrade/output/stage/ecosystem.toml".to_string(),
             ]
         );
         let calldata = upgrade.calldata("stage").unwrap();
@@ -244,16 +383,16 @@ verify_chain = ["bash", "upgrade-envs/v0.33.0-compiler/rehearse-stage.sh", "--pu
             .unwrap();
         assert_eq!(
             decoded[1].as_str(),
-            Some("/upgrade-envs/v0.33.0-compiler/output/stage/ecosystem.toml")
+            Some("/upgrade-envs/example-upgrade/output/stage/ecosystem.toml")
         );
     }
 
     const EXECUTION: &str = r#"
 [execution]
-script = "deploy-scripts/upgrade/EmergencyStageUpgradeCalldata.s.sol:EmergencyStageUpgradeCalldata"
-signature = "emergencyUpgradeAllStages(string,string,string)"
-args = ["/upgrade-envs/permanent-values/{env}.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/ecosystem.toml", "/upgrade-envs/v0.33.0-compiler/output/{env}/emergency-upgrade-board.json"]
-output = "emergency-upgrade-board.json"
+script = "deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol:EmergencyUpgradeCalldata"
+signature = "emergencyUpgradeEachStage(string,string,string)"
+args = ["/upgrade-envs/permanent-values/{env}.toml", "/upgrade-envs/example-upgrade/output/{env}/ecosystem.toml", "/upgrade-envs/example-upgrade/output/{env}/execution.json"]
+output = "execution.json"
 "#;
 
     #[test]
@@ -264,14 +403,14 @@ output = "emergency-upgrade-board.json"
             panic!("expected a forge-script upgrade");
         };
         let execution = upgrade.execution.expect("execution parsed");
-        assert_eq!(execution.output, "emergency-upgrade-board.json");
+        assert_eq!(execution.output, "execution.json");
         assert_eq!(
             execution.args_for("testnet")[0],
             "/upgrade-envs/permanent-values/testnet.toml"
         );
         let calldata = execution.calldata("testnet").unwrap();
         let selector =
-            &alloy::primitives::keccak256("emergencyUpgradeAllStages(string,string,string)")[..4];
+            &alloy::primitives::keccak256("emergencyUpgradeEachStage(string,string,string)")[..4];
         assert_eq!(&calldata[..4], selector);
         // Without the table the upgrade has no runbook.
         let UpgradeDescriptor::ForgeScript(plain) = UpgradeDescriptor::parse(FORGE_SCRIPT).unwrap()
@@ -282,12 +421,10 @@ output = "emergency-upgrade-board.json"
     }
 
     #[test]
-    fn rejects_an_execution_output_outside_the_env_dir_and_unknown_keys() {
-        for bad in ["../x.json", "a/b.json", ".."] {
-            let raw = format!("{FORGE_SCRIPT}{EXECUTION}").replace(
-                "output = \"emergency-upgrade-board.json\"",
-                &format!("output = {bad:?}"),
-            );
+    fn rejects_an_execution_output_other_than_execution_json_and_unknown_keys() {
+        for bad in ["../execution.json", "out/execution.json", "x.json"] {
+            let raw = format!("{FORGE_SCRIPT}{EXECUTION}")
+                .replace("output = \"execution.json\"", &format!("output = {bad:?}"));
             assert!(UpgradeDescriptor::parse(&raw).is_err(), "{bad:?} accepted");
         }
         let raw = format!("{FORGE_SCRIPT}{EXECUTION}extra = 1\n");
@@ -310,6 +447,50 @@ output = "emergency-upgrade-board.json"
                 .is_err()
         );
         assert!(UpgradeDescriptor::parse("prepare = \"prepare-all\"\nextra = 1\n").is_err());
+    }
+
+    #[test]
+    fn a_verifier_only_upgrade_needs_its_script_in_the_checkout() {
+        let l1_contracts = tempfile::tempdir().unwrap();
+        let error = ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("v0.33.2-verifier is a verifier-only upgrade"),
+            "{error}"
+        );
+        assert!(
+            error.contains("ZKsyncOSVerifierOnlyUpgrade.s.sol is not in this checkout"),
+            "{error}"
+        );
+        assert!(error.contains("`main`"), "{error}");
+
+        let script = l1_contracts
+            .path()
+            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap());
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier").unwrap();
+    }
+
+    /// A command that runs an upgrade refuses the committed verifier-only one exactly when this
+    /// checkout lacks its script; the release's own upgrade always loads.
+    #[test]
+    fn a_runnable_descriptor_has_its_script() {
+        let Ok(root) = paths::resolve_l1_contracts_path() else {
+            return; // no checkout around the test binary
+        };
+        let has_script = root
+            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap())
+            .is_file();
+        assert_eq!(
+            UpgradeDescriptor::load_runnable("v0.33.2-verifier").is_ok(),
+            has_script
+        );
+        assert_eq!(
+            UpgradeDescriptor::load_runnable(crate::common::env_config::DEFAULT_UPGRADE).unwrap(),
+            UpgradeDescriptor::PrepareAll
+        );
     }
 
     /// Every committed `upgrade-envs/<upgrade>/upgrade.toml` parses.
@@ -340,7 +521,7 @@ output = "emergency-upgrade-board.json"
         }
         let descriptor = UpgradeDescriptor::load(DEFAULT_UPGRADE)
             .unwrap_or_else(|error| panic!("{DEFAULT_UPGRADE}: {error:#}"));
-        assert_eq!(descriptor, UpgradeDescriptor::PrepareAll {});
+        assert_eq!(descriptor, UpgradeDescriptor::PrepareAll);
     }
 
     #[test]

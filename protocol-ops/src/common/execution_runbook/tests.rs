@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use alloy::primitives::{address, keccak256, Address, Bytes, FixedBytes, U256};
 use alloy::sol_types::SolCall;
 
-use super::decode::{self, protocol_version};
 use super::load::relative_link;
 use super::*;
+use crate::common::calldata::{self as decode, protocol_version};
 use crate::common::env_config::EnvConfig;
 
 alloy::sol! {
@@ -21,6 +21,8 @@ alloy::sol! {
     function execute(Operation _operation);
     function setUpgradeTimestamp(uint256 _protocolVersion, uint256 _upgradeTimestamp);
     function upgradeChainFromVersion(address _chain, uint256 _oldProtocolVersion, DiamondCutData _cut);
+    function setProofSystemStatus(uint8 _proofSystem, bool _enabled);
+    function setZKsyncOSL1TxFiltering(bool _enabled);
 }
 
 /// The chain upgrade call before v31 (`upgradeChainFromVersionCall` above is the v31-v34 one).
@@ -56,6 +58,7 @@ const OWNER_B: Address = address!("2222222222222222222222222222222222222222");
 const CHAIN_ADMIN: Address = address!("3333333333333333333333333333333333333333");
 const GOVERNANCE: Address = address!("4444444444444444444444444444444444444444");
 const DIAMOND: Address = address!("5555555555555555555555555555555555555555");
+const ASSERTER: Address = address!("6666666666666666666666666666666666666666");
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -478,6 +481,63 @@ fn safe_bundles_get_one_section_per_run_of_one_sender() {
     // Labels from the manifest steps; an unknown selector shows its four bytes.
     assert!(markdown.contains("| fixture.a: bundle 1 tx 1 |"));
     assert!(markdown.contains("`0xdeadbeef` (unknown function)"));
+    assert!(!markdown.contains("assertTxOrigin()"));
+}
+
+#[test]
+fn assertions_say_who_may_send_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundles = dir.path().join("sim-inputs");
+    let assertion = crate::common::tx_origin::assertion_calldata().to_vec();
+    for file in ["01_a.safe.json", "02_a.safe.json"] {
+        write(
+            &bundles.join(file),
+            &safe_file(&[
+                (CHAIN_ADMIN, U256::ZERO, vec![0xde, 0xad, 0xbe, 0xef]),
+                (ASSERTER, U256::ZERO, assertion.clone()),
+            ]),
+        );
+    }
+    write(
+        &bundles.join("manifest.json"),
+        &serde_json::json!({
+            "bundles": [
+                { "index": 1, "file": "01_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": ["fixture.a"] },
+                { "index": 2, "file": "02_a.safe.json", "target": format!("{OWNER_A:#x}"), "steps": ["fixture.b"] },
+            ],
+            "metadata": [
+                { "command": "chain.upgrade", "input": {}, "output": {
+                    "tx_origin_asserter": format!("{ASSERTER:#x}"),
+                    "chain_id": 499,
+                } },
+            ],
+        })
+        .to_string(),
+    );
+    let out = default_runbook_path(&bundles).unwrap();
+    let runbook = load(&bundles, &out, &LoadOptions::default()).unwrap();
+    let markdown = render(&runbook);
+    assert_round_trips(&runbook, &markdown);
+
+    assert!(markdown.contains(
+        "- **`assertTxOrigin()` (txs 2 and 4):** reverts unless `tx.origin`, the account that \
+         executes the Safe transaction holding it, is the TxOriginAsserter's authority or, when \
+         that is a Safe, one of its owners."
+    ));
+    assert!(markdown.contains(&format!(
+        "`{}` (TxOriginAsserter)",
+        ASSERTER.to_checksum(None)
+    )));
+    // Each file runs as one Safe transaction, so each assertion runs with the calls it guards.
+    assert!(markdown.contains(
+        "- **Order:** each Safe Transaction Builder file is one Safe transaction. Import it in the \
+         Safe app and execute its txs together as one batch, never one by one: `assertTxOrigin()` \
+         guards only the calls executed with it. Execute txs 1 to 2 (`01_a.safe.json`), then txs \
+         3 to 4 (`02_a.safe.json`), waiting for each to be mined before the next."
+    ));
+    assert!(!markdown.contains("send the txs in the order listed"));
+    assert!(!markdown.contains("MetaMask"));
+    assert!(!markdown.contains("Sending from a Safe instead"));
 }
 
 #[test]
@@ -636,6 +696,15 @@ fn known_functions_have_the_selectors_the_contracts_use() {
         ("0xfc57565f", "`upgradeChainFromVersion(...)`"),
         ("0x8265f458", "`setNewVersionUpgrade(...)`"),
         ("0x9b016b8b", "`setChainCreationParams(...)`"),
+        (
+            "0xca4ea357",
+            "`createNewVerifierOnlyUpgrade(uint256,uint256,uint256,address)`",
+        ),
+        ("0xa39f7449", "`startTimer()`"),
+        ("0x43bf9936", "`checkDeadline()`"),
+        ("0x386584cf", "`checkMigrationsPaused()`"),
+        ("0x37076ce3", "`checkProtocolUpgradePresence()`"),
+        ("0x407a5a0b", "`checkMigrationsUnpaused()`"),
         ("0xac700e63", "`pauseMigration()`"),
         ("0xf7c7eb92", "`unpauseMigration()`"),
         ("0x79ba5097", "`acceptOwnership()`"),
@@ -782,6 +851,46 @@ fn upgrade_timestamps_name_a_version_or_a_chain() {
 }
 
 #[test]
+fn proof_system_switches_name_the_system_and_the_state() {
+    let disable = setProofSystemStatusCall {
+        _proofSystem: 2,
+        _enabled: false,
+    }
+    .abi_encode();
+    assert_eq!(
+        decode::annotation(&disable).as_deref(),
+        Some("ZiSK disabled")
+    );
+    let enable_other = setProofSystemStatusCall {
+        _proofSystem: 1,
+        _enabled: true,
+    }
+    .abi_encode();
+    assert_eq!(
+        decode::annotation(&enable_other).as_deref(),
+        Some("proof system 1 enabled")
+    );
+}
+
+#[test]
+fn l1_tx_filtering_switch_names_the_state() {
+    let enable = setZKsyncOSL1TxFilteringCall { _enabled: true }.abi_encode();
+    assert_eq!(
+        decode::call_display(&enable),
+        "`setZKsyncOSL1TxFiltering(bool)`"
+    );
+    assert_eq!(
+        decode::annotation(&enable).as_deref(),
+        Some("L1 tx filtering enabled")
+    );
+    let disable = setZKsyncOSL1TxFilteringCall { _enabled: false }.abi_encode();
+    assert_eq!(
+        decode::annotation(&disable).as_deref(),
+        Some("L1 tx filtering disabled")
+    );
+}
+
+#[test]
 fn links_are_relative_to_the_runbook() {
     let root = Path::new("/a/output/stage");
     assert_eq!(
@@ -824,4 +933,45 @@ fn rendered_pages_are_prettier_stable() {
         .status()
         .unwrap();
     assert!(status.success(), "prettier would reformat a rendered page");
+}
+
+/// One proposal per stage: rounds of approvals, each closed by its own executeEmergencyUpgrade.
+#[test]
+fn emergency_lists_take_one_proposal_after_another() {
+    let sepolia = LoadOptions {
+        chain_id: Some(11_155_111),
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let renumber = |txs: &mut Vec<serde_json::Value>| {
+        for (i, tx) in txs.iter_mut().enumerate() {
+            tx["step"] = serde_json::json!(i + 1);
+        }
+    };
+
+    let path = emergency_fixture(dir.path(), |json| {
+        let mut txs = json["transactions"].as_array().unwrap().clone();
+        txs.extend(txs.clone());
+        renumber(&mut txs);
+        json["transactions"] = serde_json::Value::Array(txs);
+    });
+    let out = dir.path().join(RUNBOOK_FILE);
+    let runbook = load(&path, &out, &sepolia).unwrap();
+    assert_eq!(runbook.txs.len(), 26);
+    write(&out, &render(&runbook));
+    let page = fs::read_to_string(&out).unwrap();
+    assert!(
+        page.contains("2 emergency proposals, one after the other: txs 1 to 12 approve, tx 13 executes; txs 14 to 25 approve, tx 26 executes"),
+        "{page}"
+    );
+
+    // An execute must follow approvals of its own.
+    let path = emergency_fixture(dir.path(), |json| {
+        let mut txs = json["transactions"].as_array().unwrap().clone();
+        let execute = txs.last().unwrap().clone();
+        txs.push(execute);
+        renumber(&mut txs);
+        json["transactions"] = serde_json::Value::Array(txs);
+    });
+    assert!(load_error(&path, &sepolia).contains("must follow its proposal's approveHash txs"));
 }
