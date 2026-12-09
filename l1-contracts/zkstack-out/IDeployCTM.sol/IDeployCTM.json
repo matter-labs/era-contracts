@@ -358,6 +358,11 @@
                 "name": "ziskRangeVerifierAddr",
                 "type": "address",
                 "internalType": "address"
+              },
+              {
+                "name": "airbenderV2Optional",
+                "type": "bool",
+                "internalType": "bool"
               }
             ]
           },
