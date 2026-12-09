@@ -11,7 +11,7 @@ Every release is prepared by its own `CoreUpgrade_v{N}` + `CTMUpgrade_v{N}`
 `DefaultCoreUpgrade` / `DefaultCTMUpgrade`: the **default upgrade** unless the release adds release-specific work.
 `protocol-ops ecosystem upgrade-prepare-all` runs them by default, targets the protocol version in
 `configs/genesis/zksync-os/latest.json`, and reads its local input from the current release's upgrade-env dir
-(`current_upgrade_env_dir!` in `protocol-ops/src/common/forge/scripts/mod.rs`). The upgrade tests run exactly
+(`current_release()?.env_dir()` in `protocol-ops/src/common/forge/scripts/mod.rs`). The upgrade tests run exactly
 these defaults, so they always cover the release being built.
 
 There is no per-version chain script: every chain crosses through
@@ -44,7 +44,7 @@ is the per-chain leg the Foundry integration tests use.
 
 ## Key rules
 
-- NEVER use try-catch or staticcall in upgrade scripts
+- No try-catch or staticcall in upgrade scripts (`AGENTS.md`, "No try-catch or staticcall")
 - Prefer the default upgrade; the release's scripts override the `Default*` ones only where it needs to
 - No hand-authored governance calls: the merge derives the executor legs (`applyL1Upgrade`,
   `applyInfrastructureUpgrade`, `applyCTMUpgrade`, in that order) from the objects the prepares deploy;

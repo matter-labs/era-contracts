@@ -261,7 +261,7 @@ The asymmetry (Inner/Full for prepare; free fn for governance) is deliberate: pr
 
 ### Forge invocation
 
-Forge scripts are described in `script_params.rs` as `ForgeScriptParams` (input TOML, output TOML, script path, ABI handle, ffi flag, rpc flag, gas limit). `ForgeRunner::with_script_call` builds the calldata via the bundled ABI; `ForgeRunner::script_path_from_root` is used when the script path is custom (e.g. test variants).
+Forge scripts are described in `common/forge/scripts/mod.rs` as `ForgeScriptParams` (input TOML, output TOML, script path, ABI handle, ffi flag, rpc flag, gas limit). `ForgeRunner::with_script_call` builds the calldata via the bundled ABI; `ForgeRunner::script_path_from_root` is used when the script path is custom (e.g. test variants).
 
 ### Auto-resolution from L1
 
@@ -308,11 +308,11 @@ Replaying Safe bundles submits txs sequentially: estimate gas, sign locally, sen
 
 ### Forbidden patterns
 
-These all live in `contracts/AGENTS.md` but apply equally to protocol-ops:
+These all live in `AGENTS.md` but apply equally to protocol-ops:
 
 - **No `try-catch` / `staticcall` in upgrade scripts.** If a function reverts the script must fail loudly; silent fallback to defaults masks initialization bugs.
 - **No `anvil_setStorageAt`.** Use real flows; storage overrides hide bugs and break across version layout changes.
-- **Inline ABIs are forbidden in TypeScript.** Import from the centralized `contracts.ts` (or, in Rust, from `abi_contracts.rs`).
+- **Inline ABIs are forbidden in TypeScript.** Import from the centralized `contracts.ts` (or, in Rust, from `common/abi.rs`).
 
 ## Review checklist
 
@@ -320,8 +320,8 @@ When reviewing a protocol-ops PR:
 
 1. **Does it add a CLI flag for something that's on L1?** Push back — add an `l1_contracts.rs` resolver instead, and make the flag an optional override (or omit it).
 2. **Does it write a state-passing output TOML between steps?** Check whether the data is derivable from L1 after the previous step runs. If yes, drop the TOML and read from L1 in the next step.
-3. **Is each forge invocation invoked via `ForgeScriptParams` and the corresponding ABI in `abi_contracts.rs`?** Inline calldata construction is a smell.
+3. **Is each forge invocation invoked via `ForgeScriptParams` and the corresponding ABI in `common/abi.rs`?** Inline calldata construction is a smell.
 4. **Does the new flow produce one Safe bundle per signer per phase?** If a single phase emits multiple bundles for the same signer, that's a sign the orchestration logic should be on one shared `ForgeRunner`.
 5. **Does the prepare phase rely on data only present in-memory across forge invocations?** If yes, either pass it via TOML written by the previous forge call or use CREATE2 determinism — don't fold separate phases back into one forge process to dodge the question.
-6. **Are addresses in the orchestration code resolved via `l1_contracts.rs` or via `script_params` consts?** Hardcoded addresses anywhere in protocol-ops are almost always wrong.
+6. **Are addresses in the orchestration code resolved via `l1_contracts.rs` or via the consts in `common/addresses.rs`?** Hardcoded addresses anywhere in protocol-ops are almost always wrong.
 7. **Does the new code reintroduce a monolithic prepare, or author governance calldata in Rust?** Push back. Current work targets the `Default*Upgrade` version scripts (`v<minor>/`) via `upgrade-prepare-all`; the merger copies bundles and authors nothing — the only calldata it produces is the executor legs, each a pure function of an (executor, object) pair the prepares report — and anything that is not an executor leg must be a declared external action.

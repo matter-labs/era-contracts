@@ -1,8 +1,6 @@
 # General guidelines
 
-## NEVER kill Anvil processes globally
-
-**THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
+## Never kill Anvil processes globally
 
 Never run `pkill -f anvil`, `killall anvil`, or any blanket kill command for Anvil processes. Multiple Anvil sessions may be running in parallel (e.g., interop tests, local development chains). Killing all Anvil processes can destroy other users' or sessions' work.
 
@@ -36,50 +34,49 @@ Unless the user explicitly asks about Era:
 3. Function parameters must be prefixed with `_` (e.g. `_value`, `_owner`). This convention applies to all functions across all contracts.
 4. Always use `{ }` for `if` blocks — never inline the body (`if (cond) revert X();` is forbidden; write `if (cond) { revert X(); }`). The same applies to `for`/`while` bodies.
 5. Declare custom errors in the dedicated error file for the component, never inside contracts or interfaces.
-6. Never write doc comments (`///` natspec) for custom errors — error files contain only the `// 0x<selector>` lines maintained by the errors lint. Put any rationale at the revert site instead. When a new file with errors is added, it MUST be registered in the errors lint (`CONTRACTS_DIRECTORIES` in `l1-contracts/scripts/errors-lint.ts`) and `yarn errors-lint --fix` must be run.
+6. Never write doc comments (`///` natspec) for custom errors — error files contain only the `// 0x<selector>` lines maintained by the errors lint. Put any rationale at the revert site instead. When a new file with errors is added, register it in the errors lint (`CONTRACTS_DIRECTORIES` in `l1-contracts/scripts/errors-lint.ts`) and run `yarn errors-lint --fix`.
 7. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
 
-## ⚠️ CRITICAL SOLIDITY CODE RULES ⚠️
+## Solidity code rules
 
-### NEVER USE try-catch OR staticcall
+### No try-catch or staticcall
 
-**THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
+Don't use try-catch or a low-level `staticcall`. The only exceptions are the ones under "Scope" below.
 
-❌ **FORBIDDEN PATTERNS:**
+Patterns this rules out:
 
 ```solidity
-// NEVER DO THIS:
+// Swallowing a revert:
 try contract.someFunction() returns (address result) {
     // ...
 } catch {
     return address(0);
 }
 
-// NEVER DO THIS:
+// Probing with a low-level call:
 (bool ok, bytes memory data) = target.staticcall(abi.encodeWithSignature("someFunction()"));
 if (ok) {
     return abi.decode(data, (address));
 }
 
-// NEVER DO THIS:
+// The same probe behind a helper:
 address result = _tryAddress(target, "someFunction()");
 ```
 
-✅ **CORRECT APPROACH:**
+What to do instead:
 
 - If a function reverts, it means the contract is not properly initialized or the script is being called at the wrong time
-- Do NOT try to "handle" or "catch" reverts - fix the root cause instead
-- If you think you need try-catch or staticcall, you are solving the wrong problem
+- Fix that root cause instead of handling or catching the revert
 - Query protocol version, check initialization state, or restructure when the script runs
 
-**WHY THIS RULE EXISTS:**
+Why:
 
 - try-catch and staticcall hide real errors instead of fixing them
 - These patterns make debugging extremely difficult
 - They mask initialization issues and timing problems
 - The codebase should fail fast and clearly, not silently return defaults
 
-**SCOPE:**
+Scope:
 
 - The rule stops our own code from hiding failures of our own contracts and scripts.
 - It does not forbid protocol code that probes arbitrary third-party contracts where "unsupported"
@@ -89,46 +86,42 @@ address result = _tryAddress(target, "someFunction()");
   this rule, because that changes protocol behaviour; raise it with the PR owner.
 - A new use needs the owner's approval and a comment naming the "unsupported" answer it handles.
 
-### NEVER Override Storage Slots in Tests
+### No storage-slot overrides in tests
 
-**THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
-
-❌ **FORBIDDEN PATTERNS:**
+Don't override storage slots in tests. This rules out:
 
 - `anvil_setStorageAt` to set contract state
 - Any direct manipulation of storage slots to bypass contract logic
 
-✅ **CORRECT APPROACH:**
+What to do instead:
 
 - Use real contract calls and flows to achieve the desired state
 - If a flow requires multiple steps (e.g., a chain migration), implement all steps properly
 - If a relay transaction fails, fix the root cause instead of setting storage directly
 
-**WHY THIS RULE EXISTS:**
+Why:
 
 - Storage slot overrides hide real bugs in the test setup
 - They make tests fragile and tightly coupled to storage layout
 - Real flows validate that the contracts work correctly end-to-end
 - Storage layouts change between versions, silently breaking tests
 
-### NEVER Declare ABIs Inline in TypeScript
+### No inline ABIs in TypeScript
 
-**THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
-
-❌ **FORBIDDEN PATTERNS:**
+Don't declare an ABI inline in TypeScript:
 
 ```typescript
-// NEVER DO THIS:
+// Not this:
 const someAbi = ["function someMethod(uint256 param) view returns (address)"];
 const contract = new Contract(addr, someAbi, provider);
 ```
 
-✅ **CORRECT APPROACH:**
+What to do instead:
 
 - Always import ABIs from the centralized `contracts.ts` file (or equivalent ABI module)
 - If an ABI doesn't exist yet, add it to `contracts.ts` and import it
 
-**WHY THIS RULE EXISTS:**
+Why:
 
 - Inline ABIs are duplicated across files and easily go out of sync with actual contracts
 - Centralized ABIs are easier to maintain and update when contracts change
@@ -136,8 +129,8 @@ const contract = new Contract(addr, someAbi, provider);
 
 ### Constructors and Immutables
 
-- ONLY contracts deployed on L1 should have immutables. Contracts on L2 are deployed within zksync os environment and so and so DO NOT SUPPORT CONSTRUCTORS ALL (and so no immutable can be set). It is important that the `*Base` contracts that the L2 contracts inherit from dont have immutables or constructors too.
-- If you want to add an immutable for L1, always double check whether it is possible to deterministically obtain from other contracts.
+- Only contracts deployed on L1 may have immutables. Contracts on L2 are deployed within the ZKsync OS environment, which does not support constructors at all, so no immutable can be set. The `*Base` contracts that the L2 contracts inherit from must not have immutables or constructors either.
+- Before adding an immutable on L1, check whether the value can be obtained deterministically from other contracts instead.
 - If there is variable that can be an immutable on L1, but we need a similar field on L2, a common pattern is to create a method in the base contract that can be inherited by both. On L2 it can be either a constant (esp if it is an L2 built-in contract address) or a storage variable that must be initialized within during the genesis. For example, look how `initL2` functions are used.
 
 ## Documentation and Comments
@@ -153,7 +146,7 @@ AI-generated code tends to over-explain: huge doc comments that restate the prot
 ### Doc comments (natspec)
 
 - Contract and function doc comments consist of a `@notice` with a high-level summary plus `@param` descriptions (and `@return` where useful). That's it.
-- Anything inherited from an interface **MUST** use `/// @inheritdoc` — never copy the interface docs into the implementation.
+- Anything inherited from an interface must use `/// @inheritdoc` — never copy the interface docs into the implementation.
 - `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `protocol-docs/` or in the function's own `@notice`.
 
 ### Never re-describe a function at its call sites
@@ -221,9 +214,10 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 - **Feature lines.** Owners of feature branches (e.g. `draft-v34-era-only`) merge the dev integration into their branch
   (no force-push) and regenerate derived files. The feature becomes the checkout through its own server PR, which adds
   the server support, refreshes the prebuilts and moves the pin together.
-- **Example (2026-09).** zksync-era-private #138 validated v0.33.0 at `4b4bdcaa2` (base cut from `3c96bae48`); the first
-  `era-validated` tag has not been created yet. #151 pinned `draft-v34-era-only` and therefore depended on server #108
-  (contracts #2451 "require both Boojum and Airbender proofs"), which is what the rules above avoid.
+- **Example (2026-09).** The v0.33.0 validation PR passed on a base cut from the last server commit before the
+  force-fail integration; no `era-validated` tag exists yet. A later server PR that pinned `draft-v34-era-only`
+  therefore depended on unmerged server support for contracts #2451 ("require both Boojum and Airbender proofs"),
+  which is what the rules above avoid.
 - A bootloader change needs a minor bump: patch upgrades cannot set the bootloader.
 
 ## Executing Stage and Testnet Upgrades
@@ -259,42 +253,42 @@ The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/m
 
 ## Testing Guidelines
 
-All PRs that include feature work, bug fixes, or behavioral changes **MUST** follow these testing requirements.
+All PRs that include feature work, bug fixes, or behavioral changes must follow these testing requirements.
 
 ### Test Structure
 
-Every test **MUST** have proper structure:
+Every test must have proper structure:
 
-- Relevant storage changes **MUST** be asserted.
-- Relevant event emissions **MUST** be asserted.
-- Relevant logic asserts **MUST** be in place.
-- Other relevant side effects **MUST** be asserted.
-- Tests **MUST** validate outcomes — not just execute calls.
+- Relevant storage changes must be asserted.
+- Relevant event emissions must be asserted.
+- Relevant logic asserts must be in place.
+- Other relevant side effects must be asserted.
+- Tests must validate outcomes — not just execute calls.
 - Only **relevant** effects need to be checked; there is no need to check every storage write, event emission, etc.
 
 ### Coverage Requirements
 
-- Any feature PR **MUST** include tests for happy, unhappy, and edge-case paths.
+- Any feature PR must include tests for happy, unhappy, and edge-case paths.
   - Happy and unhappy path coverage should be straightforward for PR owners and reviewers to verify.
   - Edge-case testing is best effort: PR owners and reviewers should try their best to ensure good coverage, but it is acknowledged that sometimes not all edge cases can be anticipated.
 - Ideally, testing should include fuzz and invariant tests where possible. Different testing approaches lead to flexibility and thorough coverage.
-- Total coverage **MUST NOT** decrease after any PR.
+- Total coverage must not decrease after any PR.
   - In rare extraordinary cases (e.g., splitting contracts into L1/L2 counterparts) where maintaining coverage would require disproportionate work relative to PR size, this requirement can be discussed on an individual basis. Such cases should be very rare.
 
 ### Mocks
 
-- Mocks **MUST** only be used when the intention is to separate concerns or isolate components.
+- Mocks must only be used when the intention is to separate concerns or isolate components.
 - Mocks should **not** be used as a convenience shortcut to simplify setup when triggering the full execution flow is feasible.
 - It should be clear from comments in the test why mocks are being used. The test writer should clearly denote that the file or test is expected to be isolated from the part of the flow being mocked.
 
 ### Regression Tests
 
-- Every bug found through audits or the bug bounty program **MUST** have a regression test.
+- Every bug found through audits or the bug bounty program must have a regression test.
 - If the bug is not yet publicly known, consult with the security team before including the regression test to determine appropriate timing.
 
 ### Readability
 
-Tests **MUST** be readable for both humans and AI:
+Tests must be readable for both humans and AI:
 
 - Follow a clear folder structure: separate folders for contracts, separate test files for sections of a contract or logic blocks.
 - Add comments for non-trivial tests, especially edge cases and complex flows. Missing context is easily recovered by a few well-placed comments.
@@ -303,39 +297,10 @@ Tests **MUST** be readable for both humans and AI:
 
 ## Debugging Strategies
 
-When debugging Solidity compilation or script failures:
+Two things specific to this repository to check when a Solidity build or a script fails on a missing function, member or struct field:
 
-1. **Read Error Messages Carefully**
-   - Look for "Member X not found" or "Identifier not found" errors
-   - Check if interfaces are properly imported
-   - Verify struct field names match between definitions and usage
-
-2. **Check Contract Versions**
-   - Functions may not exist in all versions of a contract
-   - Query protocol version before calling version-specific functions
-   - Check git history to see when functions were added/removed
-
-3. **Verify Interface Implementations**
-   - Ensure contracts implement required interfaces
-   - Check function signatures match interface declarations
-   - Add missing interface implementations if needed
-
-4. **Trace Import Paths**
-   - Verify all imports resolve correctly
-   - Check for typos in import paths
-   - Ensure imported contracts/interfaces exist
-
-5. **Fix Struct/Type Mismatches**
-   - Check struct field names in definitions vs usage
-   - Verify types match (e.g., `assetRouter` vs `chainAssetHandler`)
-   - Look at the actual struct definition in Types.sol or similar files
-
-6. **Test Incrementally**
-   - Fix one error at a time
-   - Rebuild after each fix to catch new errors
-   - Use forge script traces to see where execution fails
-
-- If the function was introduced in a new version, query the protocol version from the ChainTypeManager or the Diamond proxy.
+- **Contract versions.** Functions may not exist in all versions of a contract. Check git history to see when a function was added or removed. If it was introduced in a new version, query the protocol version from the ChainTypeManager or the Diamond proxy before calling it.
+- **Struct and type mismatches** (e.g. `assetRouter` vs `chainAssetHandler`). Look at the actual struct definition in `Types.sol` or similar files.
 
 ## Running Foundry Tests
 
@@ -565,16 +530,9 @@ name (`uint256,`), and a contract with a payable `fallback` gets a `receive` run
 6. **Verify no uncommitted changes**: `git status`
 7. **Commit and push**: only after all checks pass
 
-### Common Linting Issues
-
-1. **Line length**: Solidity lines should not exceed the configured max length
-2. **Import ordering**: Imports may need to be reordered
-3. **Trailing whitespace**: Will be fixed by prettier
-4. **Missing or extra newlines**: Will be fixed by prettier
-
 ## PR Description Maintenance
 
-Whenever an agent makes changes in a PR, it **MUST** update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent **MUST** follow that same style and tone when updating it.
+Whenever an agent makes changes in a PR, it must update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent must follow that same style and tone when updating it.
 
 ## Git Best Practices
 
@@ -586,22 +544,9 @@ Either way, push only to your own feature branch: never push directly to `main`,
 
 ### Never Force Push
 
-**Do NOT use `--force`, `--force-with-lease`, or `git push -f`**
+Don't use `git push --force`, `git push --force-with-lease` or `git push -f`, and don't use `git commit --amend`. Force pushing rewrites history and can cause issues for others working on the same branch.
 
-- Always use regular `git push`
-- If you need to make additional changes, create a new commit instead of amending
-- Force pushing rewrites history and can cause issues for others working on the same branch
-
-❌ **FORBIDDEN:**
-
-```bash
-git commit --amend
-git push --force
-git push --force-with-lease
-git push -f
-```
-
-✅ **CORRECT:**
+If you need to make additional changes, create a new commit and use a regular `git push`:
 
 ```bash
 git commit -m "Fix: additional changes"
