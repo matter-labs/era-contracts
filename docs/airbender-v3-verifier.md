@@ -1,7 +1,8 @@
 # Airbender v3 verifier
 
-The multi-proof verifier requires an Airbender v3 (GKR + WHIR) proof next to the Airbender proof,
-whatever the chain's ZiSK switch ({docs/multi-proof-verification.md}). The proof L1 receives is the
+The multi-proof verifier requires an Airbender v3 (GKR + WHIR) proof whatever the chain's ZiSK
+switch, next to the Airbender proof unless the chain opted out of Airbender
+({docs/multi-proof-verification.md}). The proof L1 receives is the
 "L1 wrap" of the last recursion layer, checked by `GkrWhirVerifier`, a contract that zksync-airbender
 generates and builds (`verifier_evm`). This repository does not compile it: it imports upstream's
 build as a bytecode artifact, together with the setup data contract it reads (see

@@ -117,7 +117,9 @@ mod ctm_signatures {
             constructor(
                 address _airbenderVerifier,
                 address _ziskRangeVerifier,
-                address _airbenderV3Verifier
+                address _airbenderV3Verifier,
+                address _owner,
+                bool _airbenderOptional
             );
         }
         contract V34MultiProofTestnetVerifier {
@@ -1240,7 +1242,9 @@ struct ExpectedVerifierLayout {
 ///   the Airbender one's lane over the adapter. The setup data contract is not Solidity and not in
 ///   `AllContractsHashes.json`: the verifier's constructor holds its code to the pinned runtime hash;
 /// - `multi_proof_verifier_addr`, over the Airbender verifier, the range verifier (the testnet
-///   wrapper off mainnet) and the Airbender v3 verifier;
+///   wrapper off mainnet) and the Airbender v3 verifier, owned by CTM governance
+///   (`admin.ecosystem_admin_addr`) with `airbenderOptional` off: an upgrade never lets chains opt
+///   out of Airbender, only a later governance call does;
 /// - `verifier_addr`, the one chains use: the multi-proof verifier itself on mainnet, its testnet
 ///   wrapper elsewhere.
 fn expected_verifier_layout(
@@ -1306,11 +1310,18 @@ fn expected_verifier_layout(
     );
 
     let multi_proof = address("multi_proof_verifier_addr")?;
+    let governance = required_address(ctm, scope, &["admin", "ecosystem_admin_addr"])?;
     expect(
         multi_proof,
         "l1-contracts/MultiProofVerifier",
-        V34MultiProofVerifier::constructorCall::new((airbender, zisk_range, airbender_v3))
-            .abi_encode(),
+        V34MultiProofVerifier::constructorCall::new((
+            airbender,
+            zisk_range,
+            airbender_v3,
+            governance,
+            false,
+        ))
+        .abi_encode(),
     );
 
     let verifier = address("verifier_addr")?;
@@ -1356,6 +1367,7 @@ mod tests {
     const GKR_WHIR: Address = Address::repeat_byte(0x09);
     const V3_ADAPTER: Address = Address::repeat_byte(0x0a);
     const AIRBENDER_V3: Address = Address::repeat_byte(0x0b);
+    const GOVERNANCE: Address = Address::repeat_byte(0x0c);
 
     /// The Airbender v3 component's entries, the same on every lane.
     const AIRBENDER_V3_ENTRIES: [(&str, Address); 4] = [
@@ -1371,15 +1383,40 @@ mod tests {
         gkr_whir_verifier: GKR_WHIR,
     };
 
-    /// A `[ctms.<flavor>]` table whose `state_transition` holds `entries`.
+    /// A `[ctms.<flavor>]` table whose `state_transition` holds `entries`, with `GOVERNANCE` as
+    /// the ecosystem admin.
     fn ctm(entries: &[(&str, Address)]) -> toml::Value {
         let mut state_transition = toml::Table::new();
         for (key, address) in entries {
             state_transition.insert(key.to_string(), format!("{address:#x}").into());
         }
+        let mut admin = toml::Table::new();
+        admin.insert(
+            "ecosystem_admin_addr".to_string(),
+            format!("{GOVERNANCE:#x}").into(),
+        );
         let mut ctm = toml::Table::new();
         ctm.insert("state_transition".to_string(), state_transition.into());
+        ctm.insert("admin".to_string(), admin.into());
         ctm.into()
+    }
+
+    /// The multi-proof verifier over `sub_verifiers`, owned by `GOVERNANCE`, with
+    /// `airbenderOptional` off.
+    fn multi_proof_deployment(sub_verifiers: [Address; 3]) -> ExpectedDeployment {
+        let [airbender, zisk_range, airbender_v3] = sub_verifiers;
+        ExpectedDeployment {
+            address: MULTI_PROOF,
+            file: "l1-contracts/MultiProofVerifier",
+            constructor_args: super::ctm_signatures::V34MultiProofVerifier::constructorCall::new((
+                airbender,
+                zisk_range,
+                airbender_v3,
+                GOVERNANCE,
+                false,
+            ))
+            .abi_encode(),
+        }
     }
 
     /// Constructor arguments as the deploy scripts encode them: one word per address.
@@ -1427,11 +1464,7 @@ mod tests {
                     "l1-contracts/ZKsyncOSTestnetVerifier",
                     &[V3_ADAPTER]
                 ),
-                deployment(
-                    MULTI_PROOF,
-                    "l1-contracts/MultiProofVerifier",
-                    &[AIRBENDER, ZISK_TESTNET, AIRBENDER_V3]
-                ),
+                multi_proof_deployment([AIRBENDER, ZISK_TESTNET, AIRBENDER_V3]),
                 deployment(
                     MULTI_PROOF_TESTNET,
                     "l1-contracts/MultiProofTestnetVerifier",
@@ -1469,11 +1502,7 @@ mod tests {
                 deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
                 deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
                 deployment(AIRBENDER_V3, "l1-contracts/ZKsyncOSVerifier", &[V3_ADAPTER]),
-                deployment(
-                    MULTI_PROOF,
-                    "l1-contracts/MultiProofVerifier",
-                    &[AIRBENDER, ZISK, AIRBENDER_V3]
-                ),
+                multi_proof_deployment([AIRBENDER, ZISK, AIRBENDER_V3]),
             ]
         );
         assert_eq!(layout.error, None);
@@ -1582,7 +1611,7 @@ mod tests {
                 include_str!(
                     "../../../../../../l1-contracts/contracts/state-transition/verifiers/MultiProofVerifier.sol"
                 ),
-                V34MultiProofVerifier::constructorCall::new((a, a, a)).abi_encode(),
+                V34MultiProofVerifier::constructorCall::new((a, a, a, a, false)).abi_encode(),
             ),
             (
                 "MultiProofTestnetVerifier",

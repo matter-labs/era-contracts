@@ -126,7 +126,9 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     function setPubdataContent(PubdataContent _pubdataContent) external;
 
     /// @notice Enables or disables one proof system for a ZKsync OS chain.
-    /// @param _proofSystem Proof system to configure; only ProofSystem.Zisk is supported on ZKsync OS.
+    /// @dev Disabling Airbender (opting out of it) needs the chain's verifier to allow it: a mask with the Airbender
+    /// bit is checked with the verifier's `getProofMode`, which reverts unless its owner lets chains opt out.
+    /// @param _proofSystem Proof system to configure: ProofSystem.Zisk or ProofSystem.Airbender on ZKsync OS.
     /// @param _enabled Whether the selected proof system is enabled.
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external;
 

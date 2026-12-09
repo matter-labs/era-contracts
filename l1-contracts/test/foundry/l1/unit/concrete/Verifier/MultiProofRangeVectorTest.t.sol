@@ -110,7 +110,9 @@ contract MultiProofRangeVectorTest is Test {
         verifier = new MultiProofVerifier(
             IVerifier(address(new MockPassVerifier())),
             IVerifier(address(ziskVerifier)),
-            IVerifier(address(new MockPassVerifier()))
+            IVerifier(address(new MockPassVerifier())),
+            address(this),
+            false
         );
     }
 

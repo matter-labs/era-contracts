@@ -43,6 +43,9 @@ struct Config {
 ///         optimizer-free coverage build allows.
 struct MultiProofConfig {
     address ziskRangeVerifierAddr;
+    /// @notice The initial `MultiProofVerifier.airbenderOptional`: whether chains may opt out of Airbender. Off unless
+    ///         the config sets `airbender_optional`.
+    bool airbenderOptional;
 }
 
 struct ContractsConfig {
@@ -98,6 +101,9 @@ abstract contract DeployCTMUtils is DeployUtils {
         // When set, deploy uses this verifier instead of deploying the default ZiskVerifier.
         if (toml.keyExists("$.zisk_range_verifier_addr")) {
             config.multiProof.ziskRangeVerifierAddr = toml.readAddress("$.zisk_range_verifier_addr");
+        }
+        if (toml.keyExists("$.airbender_optional")) {
+            config.multiProof.airbenderOptional = toml.readBool("$.airbender_optional");
         }
         if (toml.keyExists("$.zk_token_asset_id")) {
             config.zkTokenAssetId = toml.readBytes32("$.zk_token_asset_id");
@@ -272,11 +278,15 @@ abstract contract DeployCTMUtils is DeployUtils {
             if (config.testnetVerifier) {
                 ziskRangeVerifier = ctmAddresses.multiProof.ziskTestnetVerifier;
             }
+            // CTM governance owns it: only it can let chains opt out of Airbender.
+            require(ctmAddresses.admin.governance != address(0), "Governance address is not set");
             return
                 abi.encode(
                     ctmAddresses.multiProof.airbenderVerifier,
                     ziskRangeVerifier,
-                    ctmAddresses.multiProof.airbenderV3Verifier
+                    ctmAddresses.multiProof.airbenderV3Verifier,
+                    ctmAddresses.admin.governance,
+                    config.multiProof.airbenderOptional
                 );
         } else if (compareStrings(contractName, "MultiProofTestnetVerifier")) {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);

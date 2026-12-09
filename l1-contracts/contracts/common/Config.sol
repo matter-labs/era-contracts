@@ -103,6 +103,12 @@ uint256 constant ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE = 6;
 /// @dev Proof type containing Airbender, Airbender v3 and ZiSK proofs.
 uint256 constant ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE = 7;
 
+/// @dev Proof type containing an Airbender v3 proof alone, for a chain that opted out of Airbender.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE = 8;
+
+/// @dev Proof type containing Airbender v3 and ZiSK proofs, for a chain that opted out of Airbender.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE = 9;
+
 /// @dev Proof type used by the proof-skipping ZKsync OS testnet verifier.
 uint256 constant ZKSYNC_OS_MOCK_VERIFICATION_TYPE = 3;
 

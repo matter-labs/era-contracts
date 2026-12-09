@@ -2,6 +2,8 @@
 
 pragma solidity 0.8.28;
 
+import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
+
 import {
     EmptyProof,
     InvalidProofFormat,
@@ -11,7 +13,8 @@ import {
     AirbenderV3VerificationFailed,
     ZiskVerificationFailed,
     InvalidDisabledProofSystemsMask,
-    NonZeroCarriedHash
+    NonZeroCarriedHash,
+    ZeroAddress
 } from "../../common/L1ContractErrors.sol";
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
@@ -22,15 +25,18 @@ import {
     DisabledProofSystems,
     ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE,
     ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE,
     ZISK_SNARK_PROOF_LENGTH
 } from "../../common/Config.sol";
 
 /// @title Multi-Proof Verifier
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Verifies the real proof format selected by each chain's ZiSK switch.
-/// @dev See {protocol-docs/multi-proof-verification.md}.
-contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
+/// @notice Verifies the real proof format selected by each chain's ZiSK and Airbender switches.
+/// @dev See {protocol-docs/multi-proof-verification.md}. The sub-verifiers are immutable. The one mutable value is
+/// `airbenderOptional`, the gate the owner (CTM governance) sets to let chains opt out of Airbender.
+contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier, Ownable2Step {
     /// @notice Inner verifier for Airbender proofs. It is the ZKsync OS
     ///         verifier, which owns the PLONK sub-verifier that this contract
     ///         exposes.
@@ -38,7 +44,8 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
     ///      side at a contract that accepts everything, which is the one thing
     ///      requiring two proof systems exists to prevent. Replacing a
     ///      sub-verifier means deploying this contract again and repointing the
-    ///      chain's verifier slot.
+    ///      chain's verifier slot. The owner can only let chains drop this
+    ///      verifier (`airbenderOptional`), never swap it.
     IVerifier public immutable AIRBENDER_VERIFIER;
     /// @notice Verifier for the aggregated ZiSK proof. It reconstructs the
     ///         ZiSK public values from its own pinned VKs and checks the SNARK
@@ -51,10 +58,42 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
     ///      takes a verifier without it, which only a protocol upgrade installs.
     IVerifier public immutable AIRBENDER_V3_VERIFIER;
 
-    constructor(IVerifier _airbenderVerifier, IVerifier _ziskRangeVerifier, IVerifier _airbenderV3Verifier) {
+    /// @notice Whether a chain may opt out of Airbender by setting the Airbender bit of its disabled proof systems.
+    /// @dev Read at every verification: when the owner clears it, a chain that opted out fails to prove until its
+    ///      admin enables Airbender again.
+    bool public airbenderOptional;
+
+    /// @notice Emitted when the owner sets `airbenderOptional`.
+    event AirbenderOptionalSet(bool oldAirbenderOptional, bool newAirbenderOptional);
+
+    /// @param _airbenderVerifier The Airbender (ZKsync OS) verifier.
+    /// @param _ziskRangeVerifier The ZiSK range verifier.
+    /// @param _airbenderV3Verifier The Airbender v3 (ZKsync OS) verifier.
+    /// @param _owner The owner, CTM governance: the only account that sets `airbenderOptional`.
+    /// @param _airbenderOptional The initial `airbenderOptional`, so that a verifier upgrade can carry it over.
+    constructor(
+        IVerifier _airbenderVerifier,
+        IVerifier _ziskRangeVerifier,
+        IVerifier _airbenderV3Verifier,
+        address _owner,
+        bool _airbenderOptional
+    ) {
+        if (_owner == address(0)) {
+            revert ZeroAddress();
+        }
         AIRBENDER_VERIFIER = _airbenderVerifier;
         ZISK_RANGE_VERIFIER = _ziskRangeVerifier;
         AIRBENDER_V3_VERIFIER = _airbenderV3Verifier;
+        _transferOwnership(_owner);
+        airbenderOptional = _airbenderOptional;
+        emit AirbenderOptionalSet(false, _airbenderOptional);
+    }
+
+    /// @notice Sets whether chains may opt out of Airbender. Only the owner (CTM governance) can call it.
+    /// @param _airbenderOptional Whether a chain may set the Airbender bit of its disabled proof systems.
+    function setAirbenderOptional(bool _airbenderOptional) external onlyOwner {
+        emit AirbenderOptionalSet(airbenderOptional, _airbenderOptional);
+        airbenderOptional = _airbenderOptional;
     }
 
     /// @inheritdoc IVerifier
@@ -88,11 +127,29 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
             (disabled.airbender ? uint8(1 << uint8(ProofSystem.Airbender)) : 0) |
             (disabled.zisk ? uint8(1 << uint8(ProofSystem.Zisk)) : 0);
         uint256 requiredType = getProofMode(disabledMask);
-        if (proofType != requiredType) {
+        bool optedOutOfAirbender = requiredType == ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE ||
+            requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
+        bool withZisk = requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE ||
+            requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
+        bool withAirbender;
+        if (proofType == requiredType) {
+            withAirbender = !optedOutOfAirbender;
+        } else if (
+            optedOutOfAirbender &&
+            proofType ==
+                (
+                    withZisk
+                        ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
+                        : ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE
+                )
+        ) {
+            // A chain that opted out of Airbender still accepts the envelope with an Airbender section, and verifies
+            // every section of it, so the server can switch formats without coordinating with the chain admin.
+            withAirbender = true;
+        } else {
             revert UnknownProofType(proofType);
         }
-        bool withZisk = requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
-        return _verifyMultiProof(_publicInputs, _proof, withZisk);
+        return _verifyMultiProof(_publicInputs, _proof, withAirbender, withZisk);
     }
 
     /// @inheritdoc IZKsyncOSVerifier
@@ -101,14 +158,26 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
     }
 
     /// @inheritdoc IZKsyncOSVerifier
-    function getProofMode(uint8 _disabledProofSystems) public pure returns (uint256) {
-        if (_disabledProofSystems & ~uint8(1 << uint8(ProofSystem.Zisk)) != 0) {
+    /// @dev The ZiSK bit is always allowed, the Airbender bit only while `airbenderOptional`, and any other bit
+    /// (Boojum) never.
+    function getProofMode(uint8 _disabledProofSystems) public view returns (uint256) {
+        uint8 ziskBit = uint8(1 << uint8(ProofSystem.Zisk));
+        uint8 airbenderBit = uint8(1 << uint8(ProofSystem.Airbender));
+        uint8 allowed = airbenderOptional ? ziskBit | airbenderBit : ziskBit;
+        if (_disabledProofSystems & ~allowed != 0) {
             revert InvalidDisabledProofSystemsMask(_disabledProofSystems);
         }
+        bool withZisk = _disabledProofSystems & ziskBit == 0;
+        if (_disabledProofSystems & airbenderBit == 0) {
+            return
+                withZisk
+                    ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
+                    : ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE;
+        }
         return
-            _disabledProofSystems & uint8(1 << uint8(ProofSystem.Zisk)) == 0
-                ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
-                : ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE;
+            withZisk
+                ? ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE
+                : ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE;
     }
 
     /// @inheritdoc IVerifier
@@ -125,15 +194,21 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
         return IZKsyncOSVerifier(address(AIRBENDER_VERIFIER)).PLONK_VERIFIER();
     }
 
-    /// @dev Verify a multi-proof containing Airbender and Airbender v3
-    ///      sub-proofs, and a ZiSK one when `_withZisk`.
+    /// @dev Verify a multi-proof containing an Airbender v3 sub-proof, an
+    ///      Airbender one when `_withAirbender` and a ZiSK one when `_withZisk`.
+    ///      With Airbender (types 6 and 7) the proof is
+    ///      `[type, 0, N, airbender (N words), zisk (type 7 only), airbender v3 (the rest)]`;
+    ///      without it (types 8 and 9) the `N` word goes with the section:
+    ///      `[type, 0, zisk (type 9 only), airbender v3 (the rest)]`. The ZiSK
+    ///      section is `ZISK_SNARK_PROOF_LENGTH` words.
     function _verifyMultiProof(
         uint256[] calldata _publicInputs,
         uint256[] calldata _proof,
+        bool _withAirbender,
         bool _withZisk
     ) internal view returns (bool) {
-        // proof[0] = type, proof[1] = carried hash, proof[2] = N
-        if (_proof.length < 3) {
+        // proof[0] = type, proof[1] = carried hash, and with Airbender proof[2] = N
+        if (_proof.length < (_withAirbender ? 3 : 2)) {
             revert ProofTooShort();
         }
 
@@ -143,7 +218,7 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
             revert NonZeroCarriedHash();
         }
 
-        uint256 ziskStart = 3 + _proof[2];
+        uint256 ziskStart = _withAirbender ? 3 + _proof[2] : 2;
         // The ZiSK section is the SNARK alone. The ZiSK public values are not
         // carried: the range verifier reconstructs them on-chain.
         uint256 airbenderV3Start = _withZisk ? ziskStart + ZISK_SNARK_PROOF_LENGTH : ziskStart;
@@ -157,7 +232,7 @@ contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
         // as well would apply the truncation of a one-element fold twice, and
         // the Airbender lane behind this wrapper would see a value the lane
         // without the wrapper never sees.
-        if (!AIRBENDER_VERIFIER.verify(_publicInputs, _proof[3:ziskStart])) {
+        if (_withAirbender && !AIRBENDER_VERIFIER.verify(_publicInputs, _proof[3:ziskStart])) {
             revert AirbenderVerificationFailed();
         }
 

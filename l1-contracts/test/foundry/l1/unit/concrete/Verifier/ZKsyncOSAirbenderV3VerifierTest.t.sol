@@ -364,7 +364,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         ziskDisabled = _ziskDisabled;
         IVerifier accepting = IVerifier(address(new AcceptingVerifier()));
         IVerifier airbenderV3 = new ZKsyncOSVerifier(adapter);
-        MultiProofVerifier multiProof = new MultiProofVerifier(accepting, accepting, airbenderV3);
+        MultiProofVerifier multiProof = new MultiProofVerifier(accepting, accepting, airbenderV3, address(this), false);
 
         uint256 ziskLength = _ziskDisabled ? 0 : ZISK_SNARK_PROOF_LENGTH;
         // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, publicInput]`.

@@ -33,9 +33,12 @@ import {
     ZKSYNC_OS_PROOF_METADATA_LENGTH,
     ZKSYNC_OS_PLONK_VERIFICATION_TYPE,
     ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE,
     L2DACommitmentScheme
 } from "contracts/common/Config.sol";
 import {
+    InvalidDisabledProofSystemsMask,
     InvalidProofSystem,
     Unauthorized,
     UnknownProofType,
@@ -67,7 +70,9 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         verifier = new MultiProofVerifier(
             new ZKsyncOSVerifier(IVerifier(airbenderPlonk)),
             new ZiskVerifier(IZiskSnarkVerifier(ziskSnark)),
-            new ZKsyncOSVerifier(IVerifier(airbenderV3Adapter))
+            new ZKsyncOSVerifier(IVerifier(airbenderV3Adapter)),
+            address(this),
+            false
         );
         vm.warp(TESTNET_COMMIT_TIMESTAMP_NOT_OLDER + 1);
         chain = _deployChain(10);
@@ -94,17 +99,12 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         _assertDisabledProofSystems(chain, 0);
     }
 
-    function testFuzz_invalidProofSystem_preservesState(
-        uint8 _proofSystem,
-        bool _enabled,
-        bool _initiallyDisabled
-    ) public {
-        _proofSystem = uint8(bound(_proofSystem, 0, uint8(ProofSystem.Airbender)));
+    function testFuzz_boojum_isRejected_preservesState(bool _enabled, bool _initiallyDisabled) public {
         uint8 initialMask = _initiallyDisabled ? uint8(1 << uint8(ProofSystem.Zisk)) : 0;
         _setMask(chain, initialMask);
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(InvalidProofSystem.selector, _proofSystem));
-        IAdmin(chain).setProofSystemStatus(ProofSystem(_proofSystem), _enabled);
+        vm.expectRevert(abi.encodeWithSelector(InvalidProofSystem.selector, uint8(ProofSystem.Boojum)));
+        IAdmin(chain).setProofSystemStatus(ProofSystem.Boojum, _enabled);
         _assertDisabledProofSystems(chain, initialMask);
     }
 
@@ -183,6 +183,96 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         assertEq(IGetters(chain).getTotalBatchesVerified(), 0);
     }
 
+    // --- Opting out of Airbender ---
+
+    /// @dev The admin facet takes the Airbender bit only through a mode the
+    ///      chain's verifier accepts: while its owner does not let chains opt
+    ///      out, the setter reverts and the mask stays.
+    function testFuzz_airbenderOptOut_rejectedWhileTheVerifierDoesNotAllowIt(bool _ziskDisabled) public {
+        uint8 initialMask = _ziskDisabled ? ZISK_BIT : 0;
+        _setMask(chain, initialMask);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, initialMask | AIRBENDER_BIT));
+        IAdmin(chain).setProofSystemStatus(ProofSystem.Airbender, false);
+        _assertDisabledProofSystems(chain, initialMask);
+        // Enabling Airbender, already enabled, needs no verifier support.
+        _setStatus(chain, ProofSystem.Airbender, true, initialMask);
+    }
+
+    function test_airbenderOptOut_settlesWithoutAirbender() public {
+        verifier.setAirbenderOptional(true);
+        _setStatus(chain, ProofSystem.Airbender, false, AIRBENDER_BIT);
+        assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE);
+
+        // The Airbender backend is not needed for the type without it.
+        _setProofResults(false, true);
+        IExecutor.StoredBatchInfo memory first = _commit(chain, genesis);
+        _prove(chain, genesis, first);
+
+        // The full type is still accepted, and its Airbender section verified.
+        IExecutor.StoredBatchInfo memory second = _commit(chain, first);
+        bytes memory full = _proofData(first, second, ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE);
+        vm.prank(validator);
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        IExecutor(chain).proveBatchesSharedBridge(chain, second.batchNumber, second.batchNumber, full);
+        _setProofResults(true, true);
+        _proveWith(chain, first, second, ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE);
+
+        // Without ZiSK too: Airbender v3 alone.
+        _setStatus(chain, ProofSystem.Zisk, false, AIRBENDER_BIT | ZISK_BIT);
+        assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE);
+        _setProofResults(false, false);
+        IExecutor.StoredBatchInfo memory third = _commit(chain, second);
+        _expectWrongProofType(chain, second, third, ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE);
+        _prove(chain, second, third);
+    }
+
+    /// @dev When the owner turns the gate off again, an opted-out chain fails
+    ///      to prove, and cannot change the mask except by enabling Airbender
+    ///      again, which settles the full type at once.
+    function test_airbenderOptOut_failsOnceTheGateIsOff_untilAirbenderIsEnabled() public {
+        verifier.setAirbenderOptional(true);
+        _setStatus(chain, ProofSystem.Airbender, false, AIRBENDER_BIT);
+        IExecutor.StoredBatchInfo memory batch = _commit(chain, genesis);
+
+        verifier.setAirbenderOptional(false);
+        vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT));
+        IGetters(chain).getProofMode();
+        uint256[2] memory types = [
+            ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE,
+            ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
+        ];
+        for (uint256 i = 0; i < types.length; ++i) {
+            bytes memory data = _proofData(genesis, batch, types[i]);
+            vm.prank(validator);
+            vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT));
+            IExecutor(chain).proveBatchesSharedBridge(chain, batch.batchNumber, batch.batchNumber, data);
+        }
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT | ZISK_BIT));
+        IAdmin(chain).setProofSystemStatus(ProofSystem.Zisk, false);
+        _assertDisabledProofSystems(chain, AIRBENDER_BIT);
+
+        _setStatus(chain, ProofSystem.Airbender, true, 0);
+        assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE);
+        _prove(chain, genesis, batch);
+    }
+
+    function test_testnet_airbenderOptOut_followsTheInnerVerifier() public {
+        MultiProofTestnetVerifier wrapper = new MultiProofTestnetVerifier(verifier);
+        address testnetChain = _deployChain(11, address(wrapper));
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT));
+        IAdmin(testnetChain).setProofSystemStatus(ProofSystem.Airbender, false);
+
+        verifier.setAirbenderOptional(true);
+        _setStatus(testnetChain, ProofSystem.Airbender, false, AIRBENDER_BIT);
+        assertEq(IGetters(testnetChain).getProofMode(), ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE);
+        _setProofResults(false, true);
+        IExecutor.StoredBatchInfo memory batch = _commit(testnetChain, genesis);
+        _prove(testnetChain, genesis, batch);
+    }
+
     function test_sharedVerifier_switchIsChainLocal() public {
         address secondChain = _deployChain(11);
         assertEq(address(IGetters(chain).getVerifier()), address(verifier));
@@ -248,20 +338,32 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         vm.mockCall(ziskSnark, abi.encodeWithSelector(IZiskSnarkVerifier.verifyProof.selector), abi.encode(_zisk));
     }
 
+    uint8 internal constant AIRBENDER_BIT = uint8(1 << uint8(ProofSystem.Airbender));
+    uint8 internal constant ZISK_BIT = uint8(1 << uint8(ProofSystem.Zisk));
+
     function _assertDisabledProofSystems(address _chain, uint8 _mask) internal view {
         DisabledProofSystems memory disabled = IGetters(_chain).disabledProofSystems();
         assertFalse(disabled.boojum, "Boojum disable bit stays unset on OS");
-        assertFalse(disabled.airbender, "Airbender stays mandatory");
-        assertEq(disabled.zisk, _mask == uint8(1 << uint8(ProofSystem.Zisk)), "ZiSK disable flag");
+        assertEq(disabled.airbender, _mask & AIRBENDER_BIT != 0, "Airbender disable flag");
+        assertEq(disabled.zisk, _mask & ZISK_BIT != 0, "ZiSK disable flag");
     }
 
+    function _currentMask(address _chain) internal view returns (uint8) {
+        DisabledProofSystems memory disabled = IGetters(_chain).disabledProofSystems();
+        return (disabled.airbender ? AIRBENDER_BIT : 0) | (disabled.zisk ? ZISK_BIT : 0);
+    }
+
+    /// @dev Sets the ZiSK bit to `_mask`'s, on a chain that has not opted out of Airbender.
     function _setMask(address _chain, uint8 _mask) internal {
-        uint8 oldMask = IGetters(_chain).disabledProofSystems().zisk ? uint8(1 << uint8(ProofSystem.Zisk)) : 0;
+        _setStatus(_chain, ProofSystem.Zisk, _mask == 0, _mask);
+    }
+
+    function _setStatus(address _chain, ProofSystem _proofSystem, bool _enabled, uint8 _expectedMask) internal {
         vm.expectEmit(true, true, false, true, _chain);
-        emit IAdmin.NewDisabledProofSystems(oldMask, _mask);
+        emit IAdmin.NewDisabledProofSystems(_currentMask(_chain), _expectedMask);
         vm.prank(owner);
-        IAdmin(_chain).setProofSystemStatus(ProofSystem.Zisk, _mask == 0);
-        _assertDisabledProofSystems(_chain, _mask);
+        IAdmin(_chain).setProofSystemStatus(_proofSystem, _enabled);
+        _assertDisabledProofSystems(_chain, _expectedMask);
     }
 
     function _deployChain(uint256 _chainId) internal returns (address) {
@@ -364,6 +466,17 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         if (_mode == ZKSYNC_OS_PLONK_VERIFICATION_TYPE) {
             proof = new uint256[](ZKSYNC_OS_PROOF_METADATA_LENGTH);
             proof[0] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
+        } else if (
+            _mode == ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE ||
+            _mode == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE
+        ) {
+            // `[type, 0, zisk (type 9 only), airbender v3]`, the Airbender v3 section bare metadata.
+            uint256 ziskLength = _mode == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE
+                ? ZISK_SNARK_PROOF_LENGTH
+                : 0;
+            proof = new uint256[](2 + ziskLength + ZKSYNC_OS_PROOF_METADATA_LENGTH);
+            proof[0] = _mode;
+            proof[proof.length - ZKSYNC_OS_PROOF_METADATA_LENGTH] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
         } else {
             // Both ZKsync OS sections are bare metadata: their sub-verifiers are mocked.
             uint256 ziskLength = _mode == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
@@ -383,7 +496,16 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         IExecutor.StoredBatchInfo memory _previous,
         IExecutor.StoredBatchInfo memory _batch
     ) internal {
-        bytes memory data = _proofData(_previous, _batch, IGetters(_chain).getProofMode());
+        _proveWith(_chain, _previous, _batch, IGetters(_chain).getProofMode());
+    }
+
+    function _proveWith(
+        address _chain,
+        IExecutor.StoredBatchInfo memory _previous,
+        IExecutor.StoredBatchInfo memory _batch,
+        uint256 _mode
+    ) internal {
+        bytes memory data = _proofData(_previous, _batch, _mode);
         vm.expectEmit(true, true, false, true, _chain);
         emit IExecutor.BlocksVerification(_previous.batchNumber, _batch.batchNumber);
         vm.prank(validator);

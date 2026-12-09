@@ -21,6 +21,7 @@ import {
 import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
 import {ZKChainBase} from "./ZKChainBase.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
+import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
 import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
 import {
     L1DAValidatorAddressIsZero,
@@ -409,7 +410,7 @@ contract AdminFacet is ZKChainBase, IAdmin {
 
     /// @inheritdoc IAdmin
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external onlyAdmin {
-        if (_proofSystem != ProofSystem.Zisk) {
+        if (_proofSystem != ProofSystem.Zisk && _proofSystem != ProofSystem.Airbender) {
             revert InvalidProofSystem(uint8(_proofSystem));
         }
         // The emergency switch must also work while committed batches wait for a proof.
@@ -418,6 +419,11 @@ contract AdminFacet is ZKChainBase, IAdmin {
         uint8 newDisabledProofSystems = _enabled
             ? oldDisabledProofSystems & ~proofSystemMask
             : oldDisabledProofSystems | proofSystemMask;
+        // Every verifier accepts a mask without the Airbender bit, so only a mask with it is vetted: the chain's
+        // verifier reverts unless it lets chains opt out of Airbender. Enabling Airbender again always succeeds.
+        if (newDisabledProofSystems & uint8(1 << uint8(ProofSystem.Airbender)) != 0) {
+            IZKsyncOSVerifier(address(s.verifier)).getProofMode(newDisabledProofSystems);
+        }
         s.disabledProofSystems = newDisabledProofSystems;
         emit NewDisabledProofSystems(oldDisabledProofSystems, newDisabledProofSystems);
     }

@@ -18,6 +18,9 @@ import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsy
 ///      only the verifier fields of the config, so this reaches them directly
 ///      instead of standing up a Bridgehub for the whole CTM deployment.
 contract MultiProofVerifierDeployer is DeployCTMScript {
+    /// @dev The CTM governance the deploy makes the multi-proof verifier's owner.
+    address public constant GOVERNANCE = address(uint160(uint256(keccak256("ctmGovernance"))));
+
     function deployMultiProofLane(address _owner, bool _testnet) public {
         deployMultiProofLane(_owner, _testnet, address(0));
     }
@@ -26,7 +29,12 @@ contract MultiProofVerifierDeployer is DeployCTMScript {
         config.multiProof.ziskRangeVerifierAddr = _ziskRange;
         config.testnetVerifier = _testnet;
         config.ownerAddress = _owner;
+        ctmAddresses.admin.governance = GOVERNANCE;
         deployVerifiers();
+    }
+
+    function setAirbenderOptional(bool _airbenderOptional) public {
+        config.multiProof.airbenderOptional = _airbenderOptional;
     }
 
     function writeOutput(string memory _path) public {
@@ -70,6 +78,24 @@ contract MultiProofVerifierDeploymentTest is Test {
             snarkVerifier,
             "ZiskVerifier wraps it"
         );
+    }
+
+    /// @dev CTM governance owns the multi-proof verifier, whose Airbender
+    ///      opt-out gate starts as the config sets it: off by default.
+    function testFuzz_multiProofVerifier_ownedByGovernanceWithTheConfiguredGate(
+        bool _testnet,
+        bool _airbenderOptional
+    ) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        MultiProofVerifier byDefault = MultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
+        assertEq(byDefault.owner(), deployer.GOVERNANCE(), "owned by CTM governance");
+        assertFalse(byDefault.airbenderOptional(), "off by default");
+
+        deployer.setAirbenderOptional(_airbenderOptional);
+        deployer.deployMultiProofLane(owner, _testnet);
+        MultiProofVerifier configured = MultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
+        assertEq(configured.owner(), deployer.GOVERNANCE(), "owned by CTM governance");
+        assertEq(configured.airbenderOptional(), _airbenderOptional, "configured gate");
     }
 
     /// @dev Airbender v3 sits behind a second ZKsync OS verifier of the same
