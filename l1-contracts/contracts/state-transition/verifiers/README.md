@@ -142,7 +142,12 @@ took zero, one, or two or more unrolled recursion layers, and
 aggregator proof took zero, one, or two or more. Each release fills them from
 zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
 on its ZKsync OS and aggregator programs; until then they are zero, and a zero
-hash accepts nothing.
+hash accepts nothing. They live in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`
+with their provenance, and `tools/verifier-gen` (`--variant airbender-v3`)
+generates `ZKsyncOSAirbenderV3ChainHashes.sol` from it, which the adapter
+imports. CI checks that the committed file matches the data file, not that the
+hashes match the programs, see
+[Updating the chain hashes](../../../../docs/airbender-v3-verifier.md#updating-the-chain-hashes).
 
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`

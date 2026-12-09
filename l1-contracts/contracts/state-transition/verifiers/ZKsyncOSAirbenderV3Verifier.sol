@@ -6,6 +6,14 @@ import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 import {IVerificationRegistry} from "../../vendor/airbender-v3/IVerificationRegistry.sol";
 import {DeployFailed, InvalidProofFormat, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
+import {
+    AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0,
+    AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1,
+    AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2,
+    AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_0,
+    AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_1,
+    AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_2
+} from "./ZKsyncOSAirbenderV3ChainHashes.sol";
 
 /// @title ZKsync OS Airbender v3 verifier
 /// @author Matter Labs
@@ -15,22 +23,24 @@ import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 /// holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
-    /// TODO: set the six chain hashes from the ZKsync OS and aggregator programs this release proves
+    /// @dev The six values are generated into `ZKsyncOSAirbenderV3ChainHashes.sol` from
+    /// `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`, see {docs/airbender-v3-verifier.md}.
+    /// TODO: set them from the ZKsync OS and aggregator programs this release proves
     /// (`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`). A zero hash accepts no proof.
-    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_0 = bytes32(0);
+    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_0 = AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_0;
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took one unrolled recursion layer.
-    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_1 = bytes32(0);
+    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_1 = AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_1;
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took two or more unrolled layers.
-    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_2 = bytes32(0);
+    bytes32 public constant SINGLE_BATCH_CHAIN_HASH_2 = AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_2;
     /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took no unrolled recursion
     /// layer.
-    bytes32 public constant AGGREGATED_CHAIN_HASH_0 = bytes32(0);
+    bytes32 public constant AGGREGATED_CHAIN_HASH_0 = AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0;
     /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took one unrolled recursion
     /// layer.
-    bytes32 public constant AGGREGATED_CHAIN_HASH_1 = bytes32(0);
+    bytes32 public constant AGGREGATED_CHAIN_HASH_1 = AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1;
     /// @notice Accepted recursion chain hash of an aggregated proof whose aggregator proof took two or more unrolled
     /// layers.
-    bytes32 public constant AGGREGATED_CHAIN_HASH_2 = bytes32(0);
+    bytes32 public constant AGGREGATED_CHAIN_HASH_2 = AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2;
 
     /// @notice Emitted when `GKR_WHIR_VERIFIER` records the statement `(publicInput, auxInput)`.
     event MarkedVerified(bytes32 publicInput, bytes32 auxInput);

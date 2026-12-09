@@ -239,6 +239,15 @@ jobs:
       - name: Compare ZiskVerifier.sol
         run: diff tools/verifier-gen/data/ZiskVerifier.sol l1-contracts/contracts/state-transition/verifiers/ZiskVerifier.sol
 
+      - name: Generate Airbender v3 chain hashes
+        working-directory: tools/verifier-gen
+        run: |
+          cargo run --bin zksync_verifier_contract_generator --release -- \
+            --variant airbender-v3
+
+      - name: Compare ZKsyncOSAirbenderV3ChainHashes.sol
+        run: diff tools/verifier-gen/data/ZKsyncOSAirbenderV3ChainHashes.sol l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3ChainHashes.sol
+
   # Foundry coverage and the minimum-coverage gate. Independent of the Anvil interop legs
   # below, which only add hits on top of this report and are not gated.
   coverage-foundry:

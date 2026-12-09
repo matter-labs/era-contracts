@@ -78,12 +78,36 @@ commit to the aggregator program and the single-batch chains it accepts. Its pub
 range. A single-batch proof cannot match a range fold, nor the reverse, without a keccak collision.
 
 The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS or
-aggregator program. They are zero until a release fills them, and a zero value accepts nothing:
-compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on
-the release's programs, then ship a new verifier. `verificationKeyHash()` commits to the
-`GkrWhirVerifier` code hash, which covers its immutables (the adapter as its registry, the setup
-data contract, the setup runtime hash and the final PC), and to the six values.
-`MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
+aggregator program. They are zero until a release fills them, and a zero value accepts nothing.
+`verificationKeyHash()` commits to the `GkrWhirVerifier` code hash, which covers its immutables (the
+adapter as its registry, the setup data contract, the setup runtime hash and the final PC), and to
+the six values. `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash
+only.
+
+### Updating the chain hashes
+
+The adapter takes the six values from `ZKsyncOSAirbenderV3ChainHashes.sol`, next to it, which
+`tools/verifier-gen` generates from `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`, the way
+it generates `ZiskVerifier` from the ZiSK pins:
+
+1. Compute the hashes with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
+   on the release's `multiblock_batch` program (`SINGLE_BATCH_CHAIN_HASH_*`) and aggregator program
+   (`AGGREGATED_CHAIN_HASH_*`). Its recursion paths `0`, `1` and `2+` are the suffixes `_0`, `_1`
+   and `_2`.
+2. Write them into the data file, with their provenance: the ZKsync OS release tag, the sha256 of
+   the two program binaries, the zksync-airbender commit and the soundness mode
+   (`ethproofs-soundcalc`). The generator rejects a malformed value, and a non-zero hash without
+   complete provenance.
+3. Regenerate the constants from `tools/verifier-gen/`, then ship a new verifier:
+
+   ```bash
+   cargo run -- --variant airbender-v3 \
+     --airbender_v3_output_path ../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3ChainHashes.sol
+   ```
+
+CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the committed one. It
+checks that the contract matches the data file, not that the hashes match the programs, as for the
+Airbender PLONK verification key and the ZiSK pins.
 
 ## Provenance
 
