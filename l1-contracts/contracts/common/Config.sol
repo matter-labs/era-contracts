@@ -97,10 +97,10 @@ uint256 constant PUBLIC_INPUT_SHIFT = 32;
 /// @dev Proof type used by the ZKsync OS PLONK verifier.
 uint256 constant ZKSYNC_OS_PLONK_VERIFICATION_TYPE = 2;
 
-/// @dev Proof type containing Airbender and Airbender v3 proofs.
+/// @dev Proof type containing Airbender v2 and Airbender v3 proofs.
 uint256 constant ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE = 6;
 
-/// @dev Proof type containing Airbender, Airbender v3 and ZiSK proofs.
+/// @dev Proof type containing Airbender v2, Airbender v3 and ZiSK proofs.
 uint256 constant ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE = 7;
 
 /// @dev Proof type containing an Airbender v3 proof alone, for a chain that opted out of Airbender v2.
