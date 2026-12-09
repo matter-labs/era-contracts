@@ -19,6 +19,8 @@ error CannotInitiateInteropOnL1();
 error CanNotUnbundle(bytes32 bundleHash);
 // 0x99be92a3
 error ChainFeatureNotEnabled(bytes32 feature);
+// 0x4eebcaec
+error CounterpartSourceChain(uint256 sourceChainId);
 // 0x23b449be
 error DestinationChainNotAllowed(uint256 destinationChainId);
 // 0x2d159f39

@@ -294,13 +294,13 @@ chain until three switches are set, by two parties:
   are, and a bundle has no refund. Sends also stop while the chain's deposits are paused for a migration.
 - The order is: the chain on v0.37.0, the feature, the counterparts, then the destination.
 
-Dormancy. After the upgrade, on a chain where nothing was set: `L2InteropHandler.executeBundle` reverts at the
+Dormancy. After the upgrade, on a chain where nothing was set: `L2CounterpartInteropHandler.executeBundle` reverts at the
 counterparts lookup; the `InteropCenter` has no new destination, since a non-atomic send to anything but L1 still
-reverts with `NonAtomicSendUnsupported`; `L2AssetRouter` keeps its sender rule and its destination; the asset
-tracker's rules of writer links read `isWriterSource`, false for every chain. The cost is two static calls on an
-atomic asset transfer, at the send and again at the receive: the asset router reads the counterparts and the asset
-tracker reads `isWriterSource`, at the receive only for an asset not native to the sending chain. A deposit from L1 and a withdrawal to L1 of an asset of L1 or of the chain itself
-make no extra call. On L1,
+reverts with `NonAtomicSendUnsupported`; the native token vault accepts interop only through the atomic
+handler from the canonical remote router. The asset tracker reads `isWriterSource`, false for every
+chain. Outbound routing and inbound NTV authentication read the counterpart configuration; the tracker
+also checks writer-source status where its asset-origin rules require it. Custom asset handlers apply
+their own delivery policy. On L1,
 `sendLocalMessage` and `L1AssetRouter.initiateIndirectCall` each accept one caller, and that caller sends to no
 chain.
 

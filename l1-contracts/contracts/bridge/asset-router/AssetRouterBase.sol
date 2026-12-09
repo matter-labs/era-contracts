@@ -198,15 +198,23 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     /// @dev On L2 this is the `L2InteropHandler` system contract; on L1 the configured `L1InteropHandler`.
     function _getInteropHandler() internal view virtual returns (address);
 
-    /// @notice Validates that the interop message sender is the asset-router counterpart on the source chain.
-    /// @dev On L2, only this same router (identical address on every ZK chain) may be the sender and the source
-    /// cannot be L1 (interop is only initiated on L2s). On L1, the sender must be the L2 asset router.
+    function _isInteropHandler(address _caller) internal view virtual returns (bool) {
+        return _caller == _getInteropHandler();
+    }
+
+    function _interopFinalizationPayload(
+        address,
+        bytes calldata _payload
+    ) internal view virtual returns (bytes memory) {
+        return _payload;
+    }
+
+    /// @notice Applies this layer's remote-sender check.
+    /// @dev On L2 the selected asset handler authenticates the forwarded delivery context.
     function _isValidInteropSender(uint256 _senderChainId, address _senderAddress) internal view virtual returns (bool);
 
     /// @notice Executes a cross-chain asset-router call following the ERC-7786 standard.
-    /// @dev Called by this chain's interop handler while executing an interop bundle whose call targets this
-    /// router with a `finalizeDeposit` payload; the payload is re-invoked via a self-call. The sender and payload
-    /// validations prevent spoofed cross-chain messages and arbitrary function calls through the interop system.
+    /// @dev See {protocol-docs/bridging.md#finalization-destination-side} for the layer-specific authorization.
     /// @param sender ERC-7930 address of the message sender (the asset router on the source chain).
     /// @param payload Encoded `finalizeDeposit` call data.
     /// @return The `receiveMessage` selector per ERC-7786.
@@ -215,7 +223,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes calldata sender,
         bytes calldata payload
     ) external payable override returns (bytes4) {
-        require(msg.sender == _getInteropHandler(), Unauthorized(msg.sender));
+        require(_isInteropHandler(msg.sender), Unauthorized(msg.sender));
 
         (uint256 senderChainId, address senderAddress) = InteroperableAddress.parseEvmV1Calldata(sender);
         require(_isValidInteropSender(senderChainId, senderAddress), Unauthorized(senderAddress));
@@ -229,9 +237,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
             InvalidSelector(bytes4(payload[0:4]))
         );
 
-        // The proven message sender's chain id must equal the payload's `_sourceChainId`, so a payload can
-        // never finalize a deposit under a chain id other than the one whose message inclusion was proven.
-        // Asset accounting depends on this equality; see {protocol-docs/bridging.md#finalization-destination-side}.
+        // See {protocol-docs/bridging.md#finalization-destination-side}.
         uint256 payloadSourceChainId = uint256(bytes32(payload[4:36]));
         require(
             senderChainId == payloadSourceChainId,
@@ -239,7 +245,9 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         );
 
         // slither-disable-next-line arbitrary-send-eth
-        (bool success, bytes memory returnData) = address(this).call{value: msg.value}(payload);
+        (bool success, bytes memory returnData) = address(this).call{value: msg.value}(
+            _interopFinalizationPayload(senderAddress, payload)
+        );
         if (!success) {
             // Bubble up the original revert reason (e.g. `InsufficientChainBalance`) instead of masking it, so
             // callers can react to the specific error (the TBM flow retries withdrawals on `InsufficientChainBalance`).
@@ -255,9 +263,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     /// source chain of the message, not necessarily the origin chain of the bridged token.
     /// @param _assetId The bridged asset ID.
     /// @param _transferData The data needed by the asset handler (e.g. NativeTokenVault) to finalize the transfer.
-    /// @dev The single finalization entry point; cross-chain messages reach it only through the interop
-    /// `receiveMessage` self-call above. Chains can be malicious, so data affecting chains other than
-    /// `_sourceChainId` needs special validation. See {protocol-docs/bridging.md#finalization-destination-side}.
+    /// @dev See {protocol-docs/bridging.md#finalization-destination-side} for interop and priority-deposit entry points.
     function finalizeDeposit(
         uint256 _sourceChainId,
         bytes32 _assetId,

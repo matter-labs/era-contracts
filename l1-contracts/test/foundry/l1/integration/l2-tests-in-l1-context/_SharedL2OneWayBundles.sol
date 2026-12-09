@@ -26,7 +26,7 @@ import {
     L2_ASSET_ROUTER_ADDR,
     L2_BOOTLOADER_ADDRESS,
     L2_BRIDGEHUB_ADDR,
-    L2_INTEROP_HANDLER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR,
     L2_INTEROP_ROOT_STORAGE_ADDR,
     L2_NATIVE_TOKEN_VAULT_ADDR
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
@@ -35,7 +35,7 @@ import {L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT} from "contracts/common/l2-helpers/L2C
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL2InteropRootStorage} from "contracts/interop/IL2InteropRootStorage.sol";
 import {L2InteropRootStorage} from "contracts/interop/L2InteropRootStorage.sol";
-import {L2InteropHandler} from "contracts/interop/interop-handler/L2InteropHandler.sol";
+import {L2CounterpartInteropHandler} from "contracts/interop/interop-handler/L2CounterpartInteropHandler.sol";
 
 import {SharedL2ContractL1Deployer} from "./_SharedL2ContractL1Deployer.sol";
 
@@ -55,7 +55,8 @@ abstract contract SharedL2OneWayBundles is Test, SharedL2ContractL1Deployer {
     uint256 internal rootBlock = ROOT_BLOCK;
     uint256 internal constant AMOUNT = 1000;
 
-    L2InteropHandler internal interopHandler = L2InteropHandler(payable(L2_INTEROP_HANDLER_ADDR));
+    L2CounterpartInteropHandler internal interopHandler =
+        L2CounterpartInteropHandler(payable(L2_COUNTERPART_INTEROP_HANDLER_ADDR));
     IL2Bridgehub internal bridgehub = IL2Bridgehub(L2_BRIDGEHUB_ADDR);
     L2InteropRootStorage internal rootStorage = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
     L2NativeTokenVault internal vault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);

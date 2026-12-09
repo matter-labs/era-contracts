@@ -2,11 +2,15 @@
 
 pragma solidity ^0.8.20;
 
+import {L2InteropHandler} from "contracts/interop/interop-handler/L2InteropHandler.sol";
+import {AtomicFinalityProof} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {CounterpartSourceChain} from "contracts/interop/InteropErrors.sol";
+import {InvalidCaller} from "contracts/common/L1ContractErrors.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 
 import {AssetRouterBase} from "contracts/bridge/asset-router/AssetRouterBase.sol";
 import {IAssetHandler} from "contracts/bridge/interfaces/IAssetHandler.sol";
-import {AssetHandlerNotAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
+import {IInteropAssetHandler} from "contracts/bridge/interfaces/IInteropAssetHandler.sol";
 import {INTEROP_ROOT_WRITERS_FEATURE, L1_TO_L2_INTEROP_FEATURE} from "contracts/common/Config.sol";
 import {
     AmountMustBeGreaterThanZero,
@@ -27,6 +31,7 @@ import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {
     L2_ASSET_ROUTER_ADDR,
     L2_ASSET_TRACKER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR,
     L2_INTEROP_HANDLER_ADDR
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {L2AssetTracker} from "contracts/bridge/asset-tracker/L2AssetTracker.sol";
@@ -58,9 +63,51 @@ import {SharedL2OneWayBundles} from "./_SharedL2OneWayBundles.sol";
 
 import {OneWayBundleProofBuilder} from "test-utils/OneWayBundleProofBuilder.sol";
 
-/// @notice `L2InteropHandler.executeBundle`: one-way bundles of the chain's L1 and of a chain whose roots come from
+/// @notice `L2CounterpartInteropHandler.executeBundle`: one-way bundles of the chain's L1 and of a chain whose roots come from
 /// an interop root writer. See {protocol-docs/interop.md#executing-a-one-way-bundle-on-an-l2}.
 contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
+    function test_atomicHandlerRejectsCounterpartSource() public {
+        _setUpWriterSource();
+        bytes memory bundle = abi.encode(_nativeTransferBundle(WRITER_SOURCE_CHAIN_ID));
+        AtomicFinalityProof memory proof;
+        vm.expectRevert(abi.encodeWithSelector(CounterpartSourceChain.selector, WRITER_SOURCE_CHAIN_ID));
+        L2InteropHandler(L2_INTEROP_HANDLER_ADDR).executeAtomicBundle(bundle, proof);
+    }
+
+    function test_vaultRejectsWrongHandlersThroughRouter() public {
+        _setUpWriterSource();
+        _assertWrongHandlerRejected(L2_INTEROP_HANDLER_ADDR, WRITER_SOURCE_CHAIN_ID, sourceAssetRouter);
+        _assertWrongHandlerRejected(
+            L2_COUNTERPART_INTEROP_HANDLER_ADDR,
+            INTEROP_DESTINATION_CHAIN_ID,
+            L2_ASSET_ROUTER_ADDR
+        );
+    }
+
+    function _assertWrongHandlerRejected(address handler, uint256 sourceChainId, address sender) internal {
+        bytes memory source = InteroperableAddress.formatEvmV1(sourceChainId, sender);
+        bytes memory payload = abi.encodeCall(AssetRouterBase.finalizeDeposit, (sourceChainId, bytes32(0), hex""));
+        vm.prank(handler);
+        vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, handler));
+        AssetRouterBase(L2_ASSET_ROUTER_ADDR).receiveMessage(bytes32(0), source, payload);
+    }
+
+    function test_vaultChecksBothInteropHandlers() public {
+        _setUpWriterSource();
+        vm.startPrank(L2_ASSET_ROUTER_ADDR);
+        vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, L2_INTEROP_HANDLER_ADDR));
+        vault.bridgeMintFromInterop(L2_INTEROP_HANDLER_ADDR, sourceAssetRouter, WRITER_SOURCE_CHAIN_ID, bytes32(0), "");
+        vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, L2_COUNTERPART_INTEROP_HANDLER_ADDR));
+        vault.bridgeMintFromInterop(
+            L2_COUNTERPART_INTEROP_HANDLER_ADDR,
+            L2_ASSET_ROUTER_ADDR,
+            INTEROP_DESTINATION_CHAIN_ID,
+            bytes32(0),
+            ""
+        );
+        vm.stopPrank();
+    }
+
     /// @dev `executeBundle` has the selector of the L1 handler's function, so clients call both the same way.
     function test_executeBundle_hasTheL1Selector() public view {
         assertEq(interopHandler.executeBundle.selector, L1InteropHandler.executeBundle.selector);
@@ -82,7 +129,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         bytes32 bundleHash = keccak256(bundle);
         address expectedToken = vault.calculateCreate2TokenAddress(L1_CHAIN_ID, originToken);
 
-        vm.expectEmit(true, false, false, false, L2_INTEROP_HANDLER_ADDR);
+        vm.expectEmit(true, false, false, false, L2_COUNTERPART_INTEROP_HANDLER_ADDR);
         emit IInteropHandlerBase.BundleExecuted(bundleHash);
         // Anyone executes a bundle.
         vm.prank(makeAddr("anyone"));
@@ -108,7 +155,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         );
         bytes32 bundleHash = keccak256(bundle);
 
-        vm.expectEmit(true, false, false, false, L2_INTEROP_HANDLER_ADDR);
+        vm.expectEmit(true, false, false, false, L2_COUNTERPART_INTEROP_HANDLER_ADDR);
         emit IInteropHandlerBase.BundleExecuted(bundleHash);
         vm.prank(makeAddr("anyone"));
         interopHandler.executeBundle(bundle, proof);
@@ -549,35 +596,34 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         assertEq(nativeToken.balanceOf(address(vault)), AMOUNT);
     }
 
-    /// @notice The rules of writer links live in the native token vault's tracker, so an asset with any other handler does
-    /// not cross a writer link at all.
-    function test_executeBundle_revertWhen_assetHasACustomHandler() public {
+    /// @dev The custom handler is mocked to isolate routing from asset-specific authorization.
+    function test_executeBundle_customHandlerReceivesCounterpartContext() public {
         _setUpWriterSource();
         (bytes32 assetId, address customHandler) = _registerCustomHandler();
         (bytes memory bundle, MessageInclusionProof memory proof) = _deliver(
             WRITER_SOURCE_CHAIN_ID,
             _transferBundle(WRITER_SOURCE_CHAIN_ID, assetId, hex"1234")
         );
-
-        vm.expectRevert(
-            abi.encodeWithSelector(AssetHandlerNotAllowed.selector, WRITER_SOURCE_CHAIN_ID, assetId, customHandler)
+        bytes memory mintCall = abi.encodeCall(
+            IInteropAssetHandler.bridgeMintFromInterop,
+            (L2_COUNTERPART_INTEROP_HANDLER_ADDR, sourceAssetRouter, WRITER_SOURCE_CHAIN_ID, assetId, hex"1234")
         );
+        vm.mockCall(customHandler, mintCall, "");
+        vm.expectCall(customHandler, mintCall);
         interopHandler.executeBundle(bundle, proof);
+        assertEq(uint8(interopHandler.bundleStatus(keccak256(bundle))), uint8(BundleStatus.FullyExecuted));
     }
 
-    /// @notice The restriction is for one-way links only: an asset with a custom handler still arrives from a chain
-    /// without counterparts.
-    /// @dev The interop handler is pranked and the custom handler mocked, to isolate the asset router's check from
-    /// the atomic proof and from a real handler.
+    /// @dev The custom handler is mocked to isolate routing from proof and asset-specific authorization.
     function test_finalizeDeposit_customHandlerFromAChainWithoutCounterparts() public {
         _setUpWriterSource();
         (bytes32 assetId, address customHandler) = _registerCustomHandler();
-        vm.mockCall(customHandler, abi.encodeWithSelector(IAssetHandler.bridgeMint.selector), "");
-
-        vm.expectCall(
-            customHandler,
-            abi.encodeCall(IAssetHandler.bridgeMint, (INTEROP_DESTINATION_CHAIN_ID, assetId, hex"1234"))
+        bytes memory mintCall = abi.encodeCall(
+            IInteropAssetHandler.bridgeMintFromInterop,
+            (L2_INTEROP_HANDLER_ADDR, L2_ASSET_ROUTER_ADDR, INTEROP_DESTINATION_CHAIN_ID, assetId, hex"1234")
         );
+        vm.mockCall(customHandler, mintCall, "");
+        vm.expectCall(customHandler, mintCall);
         vm.prank(L2_INTEROP_HANDLER_ADDR);
         AssetRouterBase(L2_ASSET_ROUTER_ADDR).receiveMessage(
             bytes32(0),

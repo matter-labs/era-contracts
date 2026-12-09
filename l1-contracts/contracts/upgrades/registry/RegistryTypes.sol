@@ -58,8 +58,7 @@ struct ReleaseDiff {
 ///        one. One release per version — a bump that changes no member still deploys a release,
 ///        differing from its predecessor in this field alone.
 /// @param l2BytecodeInfos The release's L2 contract set, indexed by {L2EcosystemContract}
-///        (length == `L2_ECOSYSTEM_CONTRACT_COUNT` at construction, same slot semantics as the
-///        L1 inventories): per member, the ZKsync OS bytecode info of the IMPLEMENTATION this
+///        (a full table, or the pre-v37 table for a release retaining that inventory): per member, the ZKsync OS bytecode info of the IMPLEMENTATION this
 ///        release runs behind the member's system proxy; an empty row means the member is not
 ///        part of this release's force-deployed set. Transitions DERIVE their L2 force
 ///        deployments from this table ({TransitionDerivationLib.deriveL2Deployments}) — there is

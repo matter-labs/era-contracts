@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import {L2_COUNTERPART_INTEROP_HANDLER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {L2CounterpartInteropHandler} from "contracts/interop/interop-handler/L2CounterpartInteropHandler.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 import {StdStorage, stdStorage, stdToml} from "forge-std/Test.sol";
@@ -126,6 +128,7 @@ library L2UtilsBase {
             L2ChainAssetHandler(L2_CHAIN_ASSET_HANDLER_ADDR).initL2(_args.l1ChainId, _args.aliasedOwner);
         }
         {
+            vm.etch(L2_COUNTERPART_INTEROP_HANDLER_ADDR, type(L2CounterpartInteropHandler).runtimeCode);
             address interopHandler = address(new L2InteropHandler());
             vm.etch(L2_INTEROP_HANDLER_ADDR, interopHandler.code);
             vm.prank(L2_COMPLEX_UPGRADER_ADDR);

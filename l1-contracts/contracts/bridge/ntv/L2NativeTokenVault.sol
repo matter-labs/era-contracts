@@ -2,6 +2,12 @@
 
 pragma solidity 0.8.28;
 
+import {
+    L2_BRIDGEHUB_ADDR,
+    L2_INTEROP_HANDLER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR
+} from "../../common/l2-helpers/L2ContractAddresses.sol";
+import {IL2Bridgehub} from "../../core/bridgehub/IL2Bridgehub.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {Create2} from "@openzeppelin/contracts-v4/utils/Create2.sol";
 import {IBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/IBeacon.sol";
@@ -10,6 +16,7 @@ import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
 import {IBridgedStandardToken} from "../interfaces/IBridgedStandardToken.sol";
+import {IInteropAssetHandler} from "../interfaces/IInteropAssetHandler.sol";
 import {IL2NativeTokenVault} from "./IL2NativeTokenVault.sol";
 import {NativeTokenVaultBase} from "./NativeTokenVaultBase.sol";
 
@@ -29,6 +36,7 @@ import {
     ChainIdMismatch,
     EmptyAddress,
     InvalidCaller,
+    Unauthorized,
     NonEmptyMsgValue,
     TokensWithFeesNotSupported
 } from "../../common/L1ContractErrors.sol";
@@ -82,6 +90,28 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
 
     /// @dev The decimals of the base token.
     uint256 public BASE_TOKEN_DECIMALS;
+
+    /// @inheritdoc IInteropAssetHandler
+    function bridgeMintFromInterop(
+        address _interopHandler,
+        address _senderAddress,
+        uint256 _chainId,
+        bytes32 _assetId,
+        bytes calldata _data
+    ) external payable override onlyAssetRouter requireZeroValue(msg.value) whenNotPaused {
+        address counterpart = IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_chainId).assetRouter;
+        bool hasCounterpart = counterpart != address(0);
+        address expected = hasCounterpart ? L2_COUNTERPART_INTEROP_HANDLER_ADDR : L2_INTEROP_HANDLER_ADDR;
+        require(_interopHandler == expected, InvalidCaller(_interopHandler));
+        require(
+            hasCounterpart
+                ? _senderAddress == counterpart
+                : _chainId != L1_CHAIN_ID && _senderAddress == L2_ASSET_ROUTER_ADDR,
+            Unauthorized(_senderAddress)
+        );
+        (address receiver, uint256 amount) = _bridgeMintToken(_chainId, _assetId, _data);
+        emit BridgeMint(_chainId, _assetId, receiver, amount);
+    }
 
     /// @dev Only allows calls from the complex upgrader contract on L2.
     modifier onlyUpgrader() {
