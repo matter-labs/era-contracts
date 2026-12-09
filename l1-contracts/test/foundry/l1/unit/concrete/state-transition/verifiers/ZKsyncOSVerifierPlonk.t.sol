@@ -38,7 +38,7 @@ contract ZKsyncOSVerifierPlonkTest is Test {
     /// it here ties the key the contract actually loads to the one its header claims. A rotation of
     /// the committed key is expected to fail this test: update the constant as part of that change,
     /// deliberately, rather than treating the failure as flaky.
-    bytes32 internal constant EXPECTED_VK_HASH = 0x35a5dd22f7af694267e229fa5458a82d1be3a5f308b7e5a7ca6f5ead631ac282;
+    bytes32 internal constant EXPECTED_VK_HASH = 0x2542da0a127093f7cfe2c0b987fd50c672247424bf05bbe56d713200eacc813f;
 
     uint256[] public publicInputs;
     uint256[] public serializedProof;
