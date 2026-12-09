@@ -7,12 +7,12 @@ Run this skill when:
 - You modified a Solidity interface file (added/removed functions, events, errors)
 - CI fails with "l1-contracts/zkstack-out is out of date"
 - CI fails with "Selectors file does not match computed selectors"
-- You added a new contract that needs to be available in zkstack_cli
+- You added a new contract that needs to be available in `protocol-ops` or the anvil-interop tests
 
 ## What gets regenerated
 
 1. **zkstack-out/** - Extracted ABIs from Forge build output, used by:
-   - `zkstack_cli` Rust binary (via `abigen!` macro for type-safe bindings)
+   - `protocol-ops` (type-safe Rust bindings via `alloy::sol!` in `protocol-ops/src/common/abi.rs`)
    - Anvil interop test suite (TypeScript ABI imports)
 
 2. **selectors** - Function selector list computed from compiled contracts
@@ -55,7 +55,7 @@ If a new contract needs to be available in zkstack-out:
 
 1. Read `l1-contracts/scripts/copy-to-zkstack-out.ts`
 2. Add the contract filename to the `REQUIRED_CONTRACTS` array
-3. Add a comment noting whether it's for `zkstack_cli` or `anvil-interop`
+3. Add a comment noting whether it's for `protocol-ops` or `anvil-interop`
 4. Re-run the regeneration steps above
 
 ## Notes
