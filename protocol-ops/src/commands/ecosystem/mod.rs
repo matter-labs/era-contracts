@@ -27,6 +27,7 @@ use crate::{
 pub mod broadcast;
 pub mod bundle;
 pub mod chain_upgrade_scenarios;
+pub mod governance_execution;
 pub mod init;
 pub mod new_gateway_prepare;
 pub mod simulator;

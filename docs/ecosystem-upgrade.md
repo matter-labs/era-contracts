@@ -71,7 +71,7 @@ calldata.
 | `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address plus the hex-encoded governance calls of stages 0, 1 and 2; what reviewers diff and what every downstream tool reads                                                  |
 | `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; verification reconstructs the deployment provenance from it                                                                 |
 | `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                                    |
-| `…/output/<env>/EXECUTE.md`, `execution.json`                     | git-ignored: the transactions to execute and their MetaMask runbook; `generate-ecosystem-upgrade-calldata.yaml` writes them into its run's artifact                                                       |
+| `…/output/<env>/EXECUTE.md`, `execution.json`                     | git-ignored: the transactions to execute and, except for the release's `prepare-all` upgrade, their MetaMask runbook; `generate-ecosystem-upgrade-calldata.yaml` writes them into its run's artifact      |
 | `…/output/<env>/sim-inputs/`, `…/simulator/`                      | git-ignored: the transaction-simulator inputs and scenarios; both generate workflows write them into their runs' artifacts                                                                                |
 | `…/output/<env>/chain-upgrades/<chain-id>/`                       | git-ignored: the per-chain bundles `chain upgrade` writes by default; `generate-chain-upgrade-calldata.yaml` builds them and their simulator scenarios into its run's artifact, never into the repository |
 | `…/output/<env>/prepare/`                                         | git-ignored: the per-run Safe bundles and `manifest.json` the prepare emits                                                                                                                               |
@@ -109,14 +109,15 @@ Only `upgrade-broadcast` sends transactions. The verify commands only read; ever
 touches L1 when its signer executes those bundles (with `upgrade-broadcast`, `dev execute-safe`,
 or the signer's multisig). [Release tags](./release-tags.md) says which commits of a rollout get a git tag, and when.
 
-The `generate-upgrade-calldata-*` workflows and the per-chain
-`generate-chain-{add-validator,remove-validator,set-upgrade-timestamp,upgrade}-calldata` workflows
-under `.github/workflows/` still drive the previous `protocol_ops` CLI (`--ecosystem`,
-`--chain <name>`, `--governance-toml-out`, `--new-protocol-version`, none of which exist any more)
-and have to be updated before they can run these phases; until then the commands are run by hand.
-`generate-chain-init-calldata` and `execute-deployer-safe-bundles` already use the current flags,
-but read the Bridgehub and the deployer from `environments/<env>/ecosystem.yaml`, which is
-committed only for `stage-interop-tests` (with a placeholder deployer).
+`generate-ecosystem-upgrade-calldata` runs phases 1 and 3 on a fork and writes what phases 2 and 4
+send, `deploy-ecosystem-upgrade` runs phase 2, and `generate-chain-{set-upgrade-timestamp,upgrade}-calldata`
+write phase 6's bundles. The `generate-upgrade-calldata-*` workflows and the per-chain
+`generate-chain-{add-validator,remove-validator}-calldata` workflows under `.github/workflows/` still
+drive the previous `protocol_ops` CLI (`--ecosystem`, `--chain <name>`, `--governance-toml-out`,
+`--new-protocol-version`, none of which exist any more). `generate-chain-init-calldata` and
+`execute-deployer-safe-bundles` already use the current flags, but read the Bridgehub and the
+deployer from `environments/<env>/ecosystem.yaml`, which is committed only for `stage-interop-tests`
+(with a placeholder deployer).
 
 `l1-contracts/test/anvil-interop/regen-upgrade-calldata.sh <env>` chains phases 1 and 3 (prepare,
 rehearse the bundles on the fork, run the verifier) into one command; the
@@ -227,19 +228,28 @@ two halves of the protocol disagree. The timer, armed in stage 0 and checked in 
 a minimum delay (`governance_upgrade_timer_initial_delay` in the release input) between the two
 stages; stage 1 reverts until it has elapsed. Stages 0 and 1 are therefore two separate
 ceremonies, and `ecosystem upgrade-governance`, which replays all three stages on one fork and
-emits them as one bundle, only works where that delay is zero. Where it is not, the simulator
-scenario is the rehearsal and the governance executes the stages from `ecosystem.toml` directly.
+emits them as one bundle, only works where that delay is zero. Where it is not, the governance
+executes the stages one by one; the generate workflow's rehearsal replays them on its fork, waiting
+out the delay before stage 1 (except mainnet's, see below), and the simulator scenario replays them
+too.
 
 How the calls are executed depends on the governance:
 
 - a fresh ecosystem's `Governance` schedules and executes them as one operation
-  (`AdminFunctions.governanceExecuteCalls`);
+  (`AdminFunctions.governanceExecuteCalls`); for an ecosystem upgrade, a legacy `Governance` gets one
+  operation per stage, `scheduleTransparent(op, minDelay)` then `execute(op)`
+  (`protocol-ops/src/commands/ecosystem/governance_execution.rs`);
 - the public ecosystems' `ProtocolUpgradeHandler` executes them as a proposal approved by the
   Security Council and Guardians, or through the emergency upgrade board;
   `emergencyUpgradeEachStage` of `l1-contracts/deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol`
   emits the three stages as three emergency proposals, one per stage, so each can be executed on its
-  own, when every emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). A
-  verifier-only upgrade uses it (`verifier_only_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
+  own, when every emergency board member is a 1-of-1 Safe of one EOA (mainnet's are not). The
+  generate workflow uses it for every `prepare-all` upgrade but mainnet's
+  (`emergency_stages_execution` in `protocol-ops/src/common/upgrade_descriptor.rs`).
+
+The generate workflow writes these transactions to `output/<env>/execution.json` and replays them on
+its fork after the deployer's bundles and the owners' Safe bundles a `prepare-all` upgrade also needs.
+A verifier-only upgrade also gets them as `output/<env>/EXECUTE.md`, once its checks pass.
 
 `setNewVersionUpgrade` is the call that changes the protocol: from then on every chain of the CTM
 that is on exactly the old version may take the cut (a chain on any other version cannot), and
