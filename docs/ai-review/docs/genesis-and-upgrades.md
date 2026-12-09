@@ -19,9 +19,9 @@ Genesis is defined by the Genesis tool listed above. The main motivation for its
 
 Thus, inside the genesis tool, all contracts should be predeployed as SystemProxies owned by the SystemProxyAdmin. Any exceptions should be clearly explained in the comments of the tool.
 
-The above means that inside the deployment and upgrade preparation scripts, deployments MUST
-avoid `ZKsyncOSUnsafeForceDeployment` as much as possible and prefer the
-`ZKsyncOSSystemProxyUpgrade` variant instead. Ordinal 0 of `ContractUpgradeType`
+The above means that the deployment and upgrade preparation scripts use the
+`ZKsyncOSSystemProxyUpgrade` variant wherever it can do the job, and
+`ZKsyncOSUnsafeForceDeployment` only where it cannot. Ordinal 0 of `ContractUpgradeType`
 (`__DEPRECATED_EraForceDeployment`) is a retired wire reservation: supplying it reverts.
 
 ### Upgrade process

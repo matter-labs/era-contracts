@@ -44,7 +44,7 @@ is the per-chain leg the Foundry integration tests use.
 
 ## Key rules
 
-- NEVER use try-catch or staticcall in upgrade scripts
+- No try-catch or staticcall in upgrade scripts (`AGENTS.md`, "No try-catch or staticcall")
 - Prefer the default upgrade; the release's scripts override the `Default*` ones only where it needs to
 - No hand-authored governance calls: the merge derives the executor legs (`applyL1Upgrade`,
   `applyInfrastructureUpgrade`, `applyCTMUpgrade`, in that order) from the objects the prepares deploy;

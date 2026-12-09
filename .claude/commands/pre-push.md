@@ -64,4 +64,4 @@ Report to the user:
 - Steps 4-5 can be skipped if only TypeScript or test files were modified (no Solidity interface changes)
 - If foundry tests fail, investigate the failure rather than skipping
 - Redirect long test output to a file to avoid buffer blocking
-- NEVER force push after fixing issues - create new commits
+- Don't force push after fixing issues: create new commits
