@@ -27,14 +27,17 @@ build as a bytecode artifact, together with the setup data contract it reads (se
   the verifier's creation code, the setup data contract, the setup runtime hash and the final PC,
   and deploys `GkrWhirVerifier` itself with CREATE2 (zero salt) with the adapter as the registry, so
   neither needs the other's address in advance; `GKR_WHIR_VERIFIER` is that deployment. Its
-  `markVerified` accepts reports from `GKR_WHIR_VERIFIER` only and records the statement.
+  `markVerified` accepts reports from `GKR_WHIR_VERIFIER` only, reverts with `UnacceptedChainHash`
+  unless `auxInput` is one of the [accepted chain hashes](#accepted-chain-hashes) (never zero), and
+  records `publicInput`. The accepted chain hashes are constants, so the record need not keep the
+  chain hash.
 - The adapter also sits in the `PLONK_VERIFIER` slot (the name predates v3) of a second
   `ZKsyncOSVerifier`, `MultiProofVerifier.AIRBENDER_V3_VERIFIER`, so it receives the batch-range
   input that verifier folds (`ZKsyncOSVerifier.computeZKsyncOSHash`), as the Airbender PLONK
-  verifier does. Its proof words are exactly `[publicInput, chainHash]`. It accepts them when
-  `publicInput` shifted right by `PUBLIC_INPUT_SHIFT` equals the folded input, `chainHash` is one of
-  six accepted values (never zero), and it holds a record of `(publicInput, chainHash)`. It does
-  not call `GkrWhirVerifier`.
+  verifier does. Its proof words are exactly `[publicInput]`. It accepts them when `publicInput`
+  shifted right by `PUBLIC_INPUT_SHIFT` equals the folded input and it holds a record of
+  `publicInput`. It does not call `GkrWhirVerifier`, and does not see the chain hash: any accepted
+  chain hash is accepted for any range length (see [Accepted chain hashes](#accepted-chain-hashes)).
 
 `DeployCTM` deploys the setup data contract, the adapter (with the creation code from
 `verifier.json` and the values from `setup.json`), which deploys `GkrWhirVerifier`, and the
@@ -51,19 +54,20 @@ checks all three).
 An Airbender v3 proof settles in two transactions:
 
 1. The prover's L1 sender calls `GkrWhirVerifier` directly, with the raw proof as calldata (no ABI
-   selector). The verifier checks the proof and records its statement in the adapter; a rejected
-   proof reverts and records nothing. The verifier writes to the adapter, so it cannot run inside a
-   `view` call: the proof needs a transaction of its own.
-2. `proveBatches` carries the statement, not the proof: the Airbender v3 section of the multi-proof
-   is `[ZKSYNC_OS_PLONK_VERIFICATION_TYPE, 0, publicInput, chainHash]`, the last two words exactly
-   what the verifier returned. `MultiProofVerifier` hands it to the Airbender v3 `ZKsyncOSVerifier`
-   and the adapter checks its own record.
+   selector). The verifier checks the proof and reports its statement to the adapter, which checks
+   the chain hash and records the public input. A rejected proof, or a proof under a chain hash the
+   adapter does not accept, reverts and records nothing. The verifier writes to the adapter, so it
+   cannot run inside a `view` call: the proof needs a transaction of its own.
+2. `proveBatches` carries the public input, not the proof: the Airbender v3 section of the
+   multi-proof is `[ZKSYNC_OS_PLONK_VERIFICATION_TYPE, 0, publicInput]`, `publicInput` being the
+   first of the two words the verifier returned. `MultiProofVerifier` hands it to the Airbender v3
+   `ZKsyncOSVerifier` and the adapter checks its own record.
 
 So the ~110 KB proof is copied once, into the verifier's own calldata, instead of through
 `Executor`, `MultiProofVerifier`, `ZKsyncOSVerifier` and the adapter. The server must send the first
 transaction and wait for it to land before it sends `proveBatches`, and send both again if the first
-one is dropped or reorged out. A record does not expire: a statement recorded once can be proven
-again, which only ever proves the batch range that statement commits to.
+one is dropped or reorged out. A record does not expire: a public input recorded once can be proven
+again, which only ever proves the batch range that public input commits to.
 
 ## Accepted chain hashes
 
@@ -79,6 +83,8 @@ range. A single-batch proof cannot match a range fold, nor the reverse, without 
 
 The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS or
 aggregator program. They are zero until a release fills them, and a zero value accepts nothing.
+`markVerified` checks the chain hash when the verifier reports a statement, so a new set of values
+needs a new adapter, whose records start empty.
 `verificationKeyHash()` commits to the `GkrWhirVerifier` code hash, which covers its immutables (the
 adapter as its registry, the setup data contract, the setup runtime hash and the final PC), and to
 the six values. `MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash

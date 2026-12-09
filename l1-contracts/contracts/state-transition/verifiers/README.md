@@ -130,12 +130,13 @@ The output records the four as `gkr_whir_verifier_setup_data_addr`,
 
 The Airbender v3 sub-proof follows the ZiSK one (type 7) or the Airbender one
 (type 6) and runs to the end of the proof. Like the Airbender sub-proof, it is
-the envelope its ZKsync OS verifier expects, with the adapter's
-`[publicInput, chainHash]` as the proof words: the statement a direct
-`GkrWhirVerifier` call recorded in the adapter beforehand, see
+the envelope its ZKsync OS verifier expects, with the adapter's `[publicInput]`
+as the proof words: the public input a direct `GkrWhirVerifier` call recorded
+in the adapter beforehand, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 
-The adapter accepts a statement only under one of six recursion chain hashes:
+The adapter's `markVerified` records a public input only under one of six
+recursion chain hashes, and reverts otherwise:
 `SINGLE_BATCH_CHAIN_HASH_0`, `_1` and `_2` for a single-batch proof whose batch
 took zero, one, or two or more unrolled recursion layers, and
 `AGGREGATED_CHAIN_HASH_0`, `_1` and `_2` for an aggregated proof whose

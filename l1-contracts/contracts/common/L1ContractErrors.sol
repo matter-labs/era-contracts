@@ -422,6 +422,8 @@ error TooManyFactoryDeps();
 error TooMuchGas();
 // 0x00c5a6a9
 error TransactionNotAllowed();
+// 0x1d621b92
+error UnacceptedChainHash(bytes32 chainHash);
 // 0xfcb9b2e1
 error UnallowedImplementation(bytes32 implementationHash);
 // 0x8e4a23d6

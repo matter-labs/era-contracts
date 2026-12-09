@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 import {IVerificationRegistry} from "../../vendor/airbender-v3/IVerificationRegistry.sol";
-import {DeployFailed, InvalidProofFormat, Unauthorized} from "../../common/L1ContractErrors.sol";
+import {DeployFailed, InvalidProofFormat, UnacceptedChainHash, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 import {
     AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0,
@@ -18,9 +18,9 @@ import {
 /// @title ZKsync OS Airbender v3 verifier
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Deploys the imported `GkrWhirVerifier` with itself as its registry, records the statements it verifies, and
-/// accepts a recorded statement of a ZKsync OS batch range, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier`
-/// holds it as `PLONK_VERIFIER`.
+/// @notice Deploys the imported `GkrWhirVerifier` with itself as its registry, records the public inputs it verifies
+/// under an accepted recursion chain hash, and accepts a recorded public input of a ZKsync OS batch range, see
+/// {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier` holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
     /// @dev The six values are generated into `ZKsyncOSAirbenderV3ChainHashes.sol` from
@@ -42,14 +42,15 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// layers.
     bytes32 public constant AGGREGATED_CHAIN_HASH_2 = AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2;
 
-    /// @notice Emitted when `GKR_WHIR_VERIFIER` records the statement `(publicInput, auxInput)`.
+    /// @notice Emitted when `GKR_WHIR_VERIFIER` records `publicInput`, verified under the accepted chain hash
+    /// `auxInput`.
     event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
 
     /// @notice The imported GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
     address public immutable GKR_WHIR_VERIFIER;
 
-    /// @dev Whether `GKR_WHIR_VERIFIER` verified a statement, by `keccak256(abi.encode(publicInput, auxInput))`.
-    mapping(bytes32 statementKey => bool verified) internal verifiedStatements;
+    /// @dev Whether `GKR_WHIR_VERIFIER` verified a public input under an accepted chain hash.
+    mapping(bytes32 publicInput => bool verified) internal verifiedPublicInputs;
 
     /// @notice Deploys `GKR_WHIR_VERIFIER` with CREATE2 and a zero salt, with this contract as its registry.
     /// @param _gkrWhirVerifierCreationCode `GkrWhirVerifier`'s creation code, without constructor arguments.
@@ -76,45 +77,49 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
         GKR_WHIR_VERIFIER = verifier;
     }
 
-    /// @notice Records that `GKR_WHIR_VERIFIER` verified `(_publicInput, _auxInput)`.
-    /// @dev Upstream's `IVerificationRegistry`, which `GkrWhirVerifier` reports every statement it accepts to.
+    /// @notice Records that `GKR_WHIR_VERIFIER` verified `_publicInput` under the recursion chain hash `_auxInput`,
+    /// which must be one of the accepted ones.
+    /// @dev Upstream's `IVerificationRegistry`, which `GkrWhirVerifier` reports every statement it accepts to. The
+    /// verifier does not check the chain hash, so this does. The accepted chain hashes are fixed for the contract's
+    /// lifetime, so the record keeps the public input only. `GkrWhirVerifier` does not catch the revert: a proof of
+    /// an unaccepted program fails its own transaction and records nothing.
     /// @param _publicInput The verified public input.
     /// @param _auxInput The verified auxiliary input: the recursion chain hash.
     function markVerified(bytes32 _publicInput, bytes32 _auxInput) external override {
         if (msg.sender != GKR_WHIR_VERIFIER) {
             revert Unauthorized(msg.sender);
         }
-        verifiedStatements[keccak256(abi.encode(_publicInput, _auxInput))] = true;
+        if (!_isAcceptedChainHash(_auxInput)) {
+            revert UnacceptedChainHash(_auxInput);
+        }
+        verifiedPublicInputs[_publicInput] = true;
         emit MarkedVerified(_publicInput, _auxInput);
     }
 
-    /// @notice Whether `GKR_WHIR_VERIFIER` verified `(_publicInput, _auxInput)`.
-    function isVerified(bytes32 _publicInput, bytes32 _auxInput) public view returns (bool) {
-        return verifiedStatements[keccak256(abi.encode(_publicInput, _auxInput))];
+    /// @notice Whether `GKR_WHIR_VERIFIER` verified `_publicInput` under an accepted chain hash.
+    function isVerified(bytes32 _publicInput) public view returns (bool) {
+        return verifiedPublicInputs[_publicInput];
     }
 
     /// @inheritdoc IVerifier
     /// @param _publicInputs The folded batch-range public input, shifted by `PUBLIC_INPUT_SHIFT`.
-    /// @param _proof `[publicInput, chainHash]`: the statement `GKR_WHIR_VERIFIER` verified.
-    /// @dev Any accepted chain hash is accepted for any range length: this contract only sees the
-    /// folded input. A single-batch proof passes for an N-batch range only if its batch commitment
-    /// `keccak256(prev || new || config || output)` equals `keccak256(c_1 || ... || c_N)` (both preimages are
-    /// 128 bytes when N = 4), and an aggregated proof passes for one batch only in the reverse case:
-    /// either needs a keccak preimage, or a collision on the shifted 224-bit value. Airbender v2 relies
-    /// on the same property: its single and combined proofs share one chain and one verification key.
+    /// @param _proof `[publicInput]`: the public input `GKR_WHIR_VERIFIER` verified.
+    /// @dev `markVerified` checked the chain hash, and the record does not keep which accepted one it was, so any
+    /// accepted chain hash is accepted for any range length: this contract only sees the folded input. A single-batch
+    /// proof passes for an N-batch range only if its batch commitment `keccak256(prev || new || config || output)`
+    /// equals `keccak256(c_1 || ... || c_N)` (both preimages are 128 bytes when N = 4), and an aggregated proof passes
+    /// for one batch only in the reverse case: either needs a keccak preimage, or a collision on the shifted 224-bit
+    /// value. Airbender v2 relies on the same property: its single and combined proofs share one chain and one
+    /// verification key.
     function verify(uint256[] calldata _publicInputs, uint256[] calldata _proof) external view returns (bool) {
-        if (_proof.length != 2) {
+        if (_proof.length != 1) {
             revert InvalidProofFormat();
         }
         if (_publicInputs.length != 1) {
             return false;
         }
         bytes32 publicInput = bytes32(_proof[0]);
-        bytes32 chainHash = bytes32(_proof[1]);
-        return
-            (uint256(publicInput) >> PUBLIC_INPUT_SHIFT) == _publicInputs[0] &&
-            _isAcceptedChainHash(chainHash) &&
-            isVerified(publicInput, chainHash);
+        return (uint256(publicInput) >> PUBLIC_INPUT_SHIFT) == _publicInputs[0] && isVerified(publicInput);
     }
 
     /// @inheritdoc IVerifier

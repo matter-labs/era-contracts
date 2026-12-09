@@ -11,6 +11,7 @@ import {
     AirbenderV3VerificationFailed,
     DeployFailed,
     InvalidProofFormat,
+    UnacceptedChainHash,
     Unauthorized
 } from "contracts/common/L1ContractErrors.sol";
 import {
@@ -183,15 +184,15 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         new ZKsyncOSAirbenderV3Verifier("", setupData, setupRuntimeHash, finalPc);
     }
 
-    // --- The first transaction: the direct verifier call records the statement in the adapter ---
+    // --- The first transaction: the direct verifier call records the public input in the adapter ---
 
-    function test_DirectVerifierCallRecordsTheStatement() public {
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+    function test_DirectVerifierCallRecordsThePublicInput() public {
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
         vm.expectEmit(address(adapter));
         emit ZKsyncOSAirbenderV3Verifier.MarkedVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
         bytes memory result = _verifyDirectly(proofBytes);
         assertEq(result, abi.encode(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
-        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
     function test_DirectVerifierCallRevertsOnATamperedProofAndRecordsNothing() public {
@@ -199,7 +200,17 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         tampered[tampered.length / 2] ^= 0x01;
         (bool success, ) = gkrWhirVerifier.call(tampered);
         assertFalse(success);
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    /// `GkrWhirVerifier` does not check the chain hash and does not catch `markVerified`'s revert: a valid proof of a
+    /// program the adapter does not accept fails its own transaction and records nothing.
+    function test_DirectVerifierCallRevertsOnAnUnacceptedChainHashAndRecordsNothing() public {
+        ZKsyncOSAirbenderV3Verifier other = _harness(_accepting(keccak256("another program")));
+        (bool success, bytes memory returnData) = other.GKR_WHIR_VERIFIER().call(proofBytes);
+        assertFalse(success);
+        assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
+        assertFalse(other.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
     /// The verifier records every statement it accepts, so it cannot run in a read-only context: a proof must be
@@ -216,47 +227,55 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         adapter.markVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
     }
 
-    // --- The second transaction: the adapter accepts a recorded statement ---
+    function testFuzz_MarkVerifiedRejectsAnUnacceptedChainHash(bytes32 _chainHash) public {
+        vm.assume(_chainHash != FIXTURE_CHAIN_HASH);
+        vm.prank(gkrWhirVerifier);
+        vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, _chainHash));
+        adapter.markVerified(FIXTURE_PUBLIC_INPUT, _chainHash);
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
 
-    function test_AcceptsTheRecordedFixtureStatement() public {
+    /// The adapter accepts one chain hash and leaves the other five slots zero: a zero chain hash still records
+    /// nothing.
+    function test_MarkVerifiedRejectsTheZeroChainHash() public {
+        vm.prank(gkrWhirVerifier);
+        vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, bytes32(0)));
+        adapter.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    // --- The second transaction: the adapter accepts a recorded public input ---
+
+    function test_AcceptsTheRecordedFixturePublicInput() public {
         uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
-        uint256[] memory statement = _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
-        assertFalse(adapter.verify(publicInputs, statement), "not recorded yet");
+        uint256[] memory proof = _adapterProof(FIXTURE_PUBLIC_INPUT);
+        assertFalse(adapter.verify(publicInputs, proof), "not recorded yet");
         _verifyDirectly(proofBytes);
-        assertTrue(adapter.verify(publicInputs, statement));
+        assertTrue(adapter.verify(publicInputs, proof));
     }
 
     function test_RejectsAnotherPublicInput() public {
         _verifyDirectly(proofBytes);
-        uint256[] memory statement = _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
-        assertFalse(adapter.verify(_publicInputs(bytes32(uint256(1) << 100)), statement));
-        // The same batch input with another statement word below the shift is not the recorded statement.
+        uint256[] memory proof = _adapterProof(FIXTURE_PUBLIC_INPUT);
+        assertFalse(adapter.verify(_publicInputs(bytes32(uint256(1) << 100)), proof));
+        // The same batch input with another word below the shift is not the recorded public input.
         assertFalse(
             adapter.verify(
                 _publicInputs(FIXTURE_PUBLIC_INPUT),
-                _statement(bytes32(uint256(FIXTURE_PUBLIC_INPUT) | 1), FIXTURE_CHAIN_HASH)
+                _adapterProof(bytes32(uint256(FIXTURE_PUBLIC_INPUT) | 1))
             )
         );
     }
 
-    function test_RejectsAnUnacceptedChainHash() public {
-        ZKsyncOSAirbenderV3Verifier other = _harness(_accepting(keccak256("another program")));
-        _verifyDirectlyOn(other.GKR_WHIR_VERIFIER(), proofBytes);
-        assertTrue(other.isVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
-        assertFalse(
-            other.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
-        );
-    }
-
     /// Each adapter counts only its own verifier's records.
-    function test_RejectsAStatementRecordedByAnotherAdapter() public {
+    function test_RejectsAPublicInputRecordedByAnotherAdapter() public {
         ZKsyncOSAirbenderV3Verifier other = _harness(_accepting(FIXTURE_CHAIN_HASH));
         _verifyDirectlyOn(other.GKR_WHIR_VERIFIER(), proofBytes);
-        assertFalse(
-            adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
-        );
+        assertTrue(other.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
+    /// The unset (zero) production chain hashes record nothing, so the adapter accepts nothing.
     function test_ProductionChainHashesAcceptNothingYet() public {
         ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
             _verifierCreationCode(),
@@ -264,20 +283,17 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
             setupRuntimeHash,
             finalPc
         );
-        _verifyDirectlyOn(production.GKR_WHIR_VERIFIER(), proofBytes);
-        assertFalse(
-            production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH))
-        );
-        // The unset (zero) chain hashes accept no statement either, even a recorded one.
+        (bool success, bytes memory returnData) = production.GKR_WHIR_VERIFIER().call(proofBytes);
+        assertFalse(success);
+        assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
         vm.prank(production.GKR_WHIR_VERIFIER());
+        vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, bytes32(0)));
         production.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
-        assertFalse(
-            production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _statement(FIXTURE_PUBLIC_INPUT, bytes32(0)))
-        );
+        assertFalse(production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
+    /// A public input marked under any accepted chain hash verifies, with the public input as the only proof word.
     function test_AcceptsEveryPinnedChainHash() public {
-        bytes32 publicInput = keccak256("folded batch range");
         bytes32[6] memory pins = [
             keccak256("0"),
             keccak256("1"),
@@ -288,23 +304,33 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         ];
         ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
         for (uint256 i = 0; i < pins.length; ++i) {
+            bytes32 publicInput = keccak256(abi.encode("folded batch range", i));
+            assertFalse(verifier.verify(_publicInputs(publicInput), _adapterProof(publicInput)), "not recorded yet");
             vm.prank(verifier.GKR_WHIR_VERIFIER());
+            vm.expectEmit(address(verifier));
+            emit ZKsyncOSAirbenderV3Verifier.MarkedVerified(publicInput, pins[i]);
             verifier.markVerified(publicInput, pins[i]);
-            assertTrue(verifier.verify(_publicInputs(publicInput), _statement(publicInput, pins[i])));
+            assertTrue(verifier.isVerified(publicInput));
+            assertTrue(verifier.verify(_publicInputs(publicInput), _adapterProof(publicInput)));
         }
     }
 
+    /// The proof words are the public input alone: the former `[publicInput, chainHash]` and any other length revert.
     function testFuzz_RejectsAnyOtherProofLength(uint8 _length) public {
-        vm.assume(_length != 2);
+        vm.assume(_length != 1);
+        _verifyDirectly(proofBytes);
         uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
         uint256[] memory proof = new uint256[](_length);
+        if (_length > 0) {
+            proof[0] = uint256(FIXTURE_PUBLIC_INPUT);
+        }
         vm.expectRevert(InvalidProofFormat.selector);
         adapter.verify(publicInputs, proof);
     }
 
     function test_RejectsSeveralPublicInputs() public {
         _verifyDirectly(proofBytes);
-        assertFalse(adapter.verify(new uint256[](2), _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)));
+        assertFalse(adapter.verify(new uint256[](2), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
     function test_VerificationKeyHashCommitsToCodeAndChainHashes() public {
@@ -317,42 +343,38 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         }
     }
 
-    /// The fixture's statement in each aggregated slot alone: an aggregated chain hash accepts on its own.
+    /// The fixture's chain hash in each aggregated slot alone: an aggregated chain hash accepts on its own.
     function test_AcceptsTheFixtureInEveryAggregatedSlot() public {
         for (uint256 i = 3; i < 6; ++i) {
             bytes32[6] memory pins;
             pins[i] = FIXTURE_CHAIN_HASH;
             ZKsyncOSAirbenderV3Verifier verifier = _harness(pins);
             _verifyDirectlyOn(verifier.GKR_WHIR_VERIFIER(), proofBytes);
-            assertTrue(
-                verifier.verify(
-                    _publicInputs(FIXTURE_PUBLIC_INPUT),
-                    _statement(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH)
-                )
-            );
+            assertTrue(verifier.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
         }
     }
 
-    // --- The statement as a multi-proof's Airbender v3 section ---
+    // --- The public input as a multi-proof's Airbender v3 section ---
 
-    /// After the direct verifier call, `MultiProofVerifier` hands the rest of the proof, the statement in a ZKsync OS
+    /// After the direct verifier call, `MultiProofVerifier` hands the rest of the proof, the public input in a ZKsync OS
     /// envelope, to the Airbender v3 `ZKsyncOSVerifier`, whose one-batch fold is the fixture's public input.
-    function testFuzz_MultiProofVerifierAcceptsTheRecordedStatementAsItsAirbenderV3Section(bool _ziskDisabled) public {
+    function testFuzz_MultiProofVerifierAcceptsTheRecordedPublicInputAsItsAirbenderV3Section(
+        bool _ziskDisabled
+    ) public {
         ziskDisabled = _ziskDisabled;
         IVerifier accepting = IVerifier(address(new AcceptingVerifier()));
         IVerifier airbenderV3 = new ZKsyncOSVerifier(adapter);
         MultiProofVerifier multiProof = new MultiProofVerifier(accepting, accepting, airbenderV3);
 
         uint256 ziskLength = _ziskDisabled ? 0 : ZISK_SNARK_PROOF_LENGTH;
-        // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, publicInput, chainHash]`.
-        uint256[] memory proof = new uint256[](8 + ziskLength);
+        // `[type, 0, N = 1, airbender (1), zisk, PLONK type, carried hash = 0, publicInput]`.
+        uint256[] memory proof = new uint256[](7 + ziskLength);
         proof[0] = _ziskDisabled
             ? ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE
             : ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
         proof[2] = 1;
         proof[4 + ziskLength] = ZKSYNC_OS_PLONK_VERIFICATION_TYPE;
         proof[6 + ziskLength] = uint256(FIXTURE_PUBLIC_INPUT);
-        proof[7 + ziskLength] = uint256(FIXTURE_CHAIN_HASH);
         uint256[] memory publicInputs = new uint256[](1);
         publicInputs[0] = uint256(FIXTURE_PUBLIC_INPUT);
 
@@ -361,6 +383,15 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
 
         _verifyDirectly(proofBytes);
         assertTrue(multiProof.verify(publicInputs, proof));
+
+        // The former section, `[PLONK type, 0, publicInput, chainHash]`, no longer fits the adapter.
+        uint256[] memory withChainHash = new uint256[](proof.length + 1);
+        for (uint256 i = 0; i < proof.length; ++i) {
+            withChainHash[i] = proof[i];
+        }
+        withChainHash[proof.length] = uint256(FIXTURE_CHAIN_HASH);
+        vm.expectRevert(InvalidProofFormat.selector);
+        multiProof.verify(publicInputs, withChainHash);
 
         publicInputs[0] = uint256(1) << 100;
         vm.expectRevert(AirbenderV3VerificationFailed.selector);
@@ -420,11 +451,10 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertTrue(success, "GkrWhirVerifier rejected the proof");
     }
 
-    /// @dev The adapter's proof words: `[publicInput, chainHash]`.
-    function _statement(bytes32 _publicInput, bytes32 _chainHash) internal pure returns (uint256[] memory statement) {
-        statement = new uint256[](2);
-        statement[0] = uint256(_publicInput);
-        statement[1] = uint256(_chainHash);
+    /// @dev The adapter's proof words: `[publicInput]`.
+    function _adapterProof(bytes32 _publicInput) internal pure returns (uint256[] memory proof) {
+        proof = new uint256[](1);
+        proof[0] = uint256(_publicInput);
     }
 
     function _accepting(bytes32 _chainHash) internal pure returns (bytes32[6] memory accepted) {
