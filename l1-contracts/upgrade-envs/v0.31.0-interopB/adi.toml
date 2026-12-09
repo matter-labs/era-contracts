@@ -39,8 +39,9 @@ testnet_verifier = false
 # is harmless: the timer is a MINIMUM wait, not a deadline to beat.
 # `checkDeadline()` reverts with `DeadlineNotYetPassed` while
 # `block.timestamp < deadline`, so it only gates how early the upgrade may
-# finalise. Stage 0 starts the timer and stage 1 checks it, with a full 3-day
-# governance cycle in between, so the 2 days have always elapsed by then.
+# finalise. Stage 0 starts the timer and stage 1 checks it, so stage 1 runs at
+# least 2 days after stage 0, and every stage is scheduled at least 3 days
+# before it runs.
 governance_upgrade_timer_initial_delay = 172800
 
 [contracts]
