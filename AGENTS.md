@@ -296,39 +296,10 @@ Tests must be readable for both humans and AI:
 
 ## Debugging Strategies
 
-When debugging Solidity compilation or script failures:
+Two things specific to this repository to check when a Solidity build or a script fails on a missing function, member or struct field:
 
-1. **Read Error Messages Carefully**
-   - Look for "Member X not found" or "Identifier not found" errors
-   - Check if interfaces are properly imported
-   - Verify struct field names match between definitions and usage
-
-2. **Check Contract Versions**
-   - Functions may not exist in all versions of a contract
-   - Query protocol version before calling version-specific functions
-   - Check git history to see when functions were added/removed
-
-3. **Verify Interface Implementations**
-   - Ensure contracts implement required interfaces
-   - Check function signatures match interface declarations
-   - Add missing interface implementations if needed
-
-4. **Trace Import Paths**
-   - Verify all imports resolve correctly
-   - Check for typos in import paths
-   - Ensure imported contracts/interfaces exist
-
-5. **Fix Struct/Type Mismatches**
-   - Check struct field names in definitions vs usage
-   - Verify types match (e.g., `assetRouter` vs `chainAssetHandler`)
-   - Look at the actual struct definition in Types.sol or similar files
-
-6. **Test Incrementally**
-   - Fix one error at a time
-   - Rebuild after each fix to catch new errors
-   - Use forge script traces to see where execution fails
-
-- If the function was introduced in a new version, query the protocol version from the ChainTypeManager or the Diamond proxy.
+- **Contract versions.** Functions may not exist in all versions of a contract. Check git history to see when a function was added or removed. If it was introduced in a new version, query the protocol version from the ChainTypeManager or the Diamond proxy before calling it.
+- **Struct and type mismatches** (e.g. `assetRouter` vs `chainAssetHandler`). Look at the actual struct definition in `Types.sol` or similar files.
 
 ## Running Foundry Tests
 
@@ -557,13 +528,6 @@ name (`uint256,`), and a contract with a payable `fallback` gets a `receive` run
 5. **Review what you're about to push** when it addresses review comments or changes behavior: run `/ai-review` (Codex: `$ai-review`), which also checks the diff against [`REVIEW.md`](REVIEW.md). Fix what it confirms. After two rounds, leave anything still open to a human.
 6. **Verify no uncommitted changes**: `git status`
 7. **Commit and push**: only after all checks pass
-
-### Common Linting Issues
-
-1. **Line length**: Solidity lines should not exceed the configured max length
-2. **Import ordering**: Imports may need to be reordered
-3. **Trailing whitespace**: Will be fixed by prettier
-4. **Missing or extra newlines**: Will be fixed by prettier
 
 ## PR Description Maintenance
 
