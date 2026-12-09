@@ -36,10 +36,10 @@ library BytecodeUtils {
         return readFoundryBytecodeL1(_fileName, _contractName);
     }
 
-    /// @notice The directory of the Airbender v3 L1 verifier artifacts zksync-airbender publishes, copied unmodified:
-    /// `verifier.json` (`GkrWhirVerifier`'s creation code from upstream's pinned build) and `setup.json` (its setup
-    /// data contract and program values).
-    string internal constant AIRBENDER_V3_ARTIFACTS_DIR = "/../l1-contracts/deploy-scripts/ctm/airbender-v3/";
+    /// @notice The directory of the Airbender v3 L1 verifier artifacts zksync-airbender publishes, imported unmodified
+    /// at the pinned commit: `verifier.json` (`GkrWhirVerifier`'s creation code from upstream's pinned build) and
+    /// `setup.json` (its setup data contract and program values).
+    string internal constant AIRBENDER_V3_ARTIFACTS_DIR = "/../l1-contracts/contracts/vendor/airbender-v3/";
 
     /// @notice Creation code of the Airbender v3 `GkrWhirVerifier`, without constructor arguments: `creation_code` of
     /// the imported `verifier.json`. This repository does not compile the verifier.

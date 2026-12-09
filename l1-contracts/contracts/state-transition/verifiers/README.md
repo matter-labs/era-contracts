@@ -151,21 +151,23 @@ hashes match the programs, see
 [Updating the chain hashes](../../../../docs/airbender-v3-verifier.md#updating-the-chain-hashes).
 
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
-publishes its build next to it, and `l1-contracts/deploy-scripts/ctm/airbender-v3/`
-holds two of those files, copied byte for byte from zksync-airbender#612
-(`811de37bc`), `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`:
+publishes its build next to it. `contracts/vendor/airbender-v3/` holds
+upstream's files, taken unmodified at the pinned commit, zksync-airbender#612
+(`811de37bc`):
 
-- `verifier.json`: the verifier's creation code (no constructor arguments),
-  its runtime with the immutables zeroed, the compiler settings (solc 0.8.38,
-  Osaka, via-IR, one optimizer run, no metadata) and the sha256 of its source
-  and of `setup.json`;
-- `setup.json`: the setup data contract's init code, its runtime hash and the
-  wrap program's final PC, which the adapter passes to `GkrWhirVerifier`'s
-  constructor next to itself, as the registry, and the setup data contract.
+- `verifier.json`, imported from the build in
+  `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`: the
+  verifier's creation code (no constructor arguments), its runtime with the
+  immutables zeroed, the compiler settings (solc 0.8.38, Osaka, via-IR, one
+  optimizer run, no metadata) and the sha256 of its source and of `setup.json`;
+- `setup.json`, imported from the same build: the setup data contract's init
+  code, its runtime hash and the wrap program's final PC, which the adapter
+  passes to `GkrWhirVerifier`'s constructor next to itself, as the registry,
+  and the setup data contract;
+- `IVerificationRegistry.sol`, vendored: the registry interface
+  `ZKsyncOSAirbenderV3Verifier` implements.
 
-`DeployCTM` reads both. `ZKsyncOSAirbenderV3Verifier` implements upstream's
-registry interface, vendored from the same commit as
-`contracts/vendor/airbender-v3/IVerificationRegistry.sol`.
+`DeployCTM` reads the two JSON files.
 `scripts/check-airbender-v3-verifier.ts` (run by CI) checks that the three
 files are upstream's at the commit it records and that upstream's source there
 compiles to that creation code and runtime with the recorded settings, see

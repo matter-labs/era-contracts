@@ -1114,7 +1114,7 @@ fn verify_ctm_base_provenance(
 const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
 
 /// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender#612 (`811de37bc`) publishes,
-/// imported unmodified into `l1-contracts/deploy-scripts/ctm/airbender-v3/` (`verifier.json`, `setup.json`).
+/// imported unmodified into `l1-contracts/contracts/vendor/airbender-v3/` (`verifier.json`, `setup.json`).
 #[derive(Debug)]
 struct AirbenderV3Pins {
     /// keccak256 of `GkrWhirVerifier`'s creation code, without constructor arguments (`verifier.json`
@@ -1706,7 +1706,7 @@ mod tests {
     fn airbender_v3_pins_match_the_imported_artifacts() {
         let pins = AirbenderV3Pins::IMPORTED;
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../l1-contracts/deploy-scripts/ctm/airbender-v3/setup.json"
+            "../../../../../../l1-contracts/contracts/vendor/airbender-v3/setup.json"
         ))
         .unwrap();
         assert_eq!(
@@ -1718,7 +1718,7 @@ mod tests {
             u64::from(pins.final_pc)
         );
         let verifier: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../../l1-contracts/deploy-scripts/ctm/airbender-v3/verifier.json"
+            "../../../../../../l1-contracts/contracts/vendor/airbender-v3/verifier.json"
         ))
         .unwrap();
         let creation_code: alloy::primitives::Bytes =

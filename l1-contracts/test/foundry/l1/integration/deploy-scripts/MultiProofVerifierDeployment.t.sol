@@ -106,7 +106,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         CTMDeployedAddresses memory addresses = deployer.getAddresses();
 
         string memory manifest = vm.readFile(
-            string.concat(vm.projectRoot(), "/deploy-scripts/ctm/airbender-v3/setup.json")
+            string.concat(vm.projectRoot(), "/contracts/vendor/airbender-v3/setup.json")
         );
         assertEq(
             addresses.multiProof.gkrWhirVerifierSetupData.codehash,
@@ -116,7 +116,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         address adapter = addresses.multiProof.airbenderV3Adapter;
         bytes memory initCode = bytes.concat(
             vm.parseJsonBytes(
-                vm.readFile(string.concat(vm.projectRoot(), "/deploy-scripts/ctm/airbender-v3/verifier.json")),
+                vm.readFile(string.concat(vm.projectRoot(), "/contracts/vendor/airbender-v3/verifier.json")),
                 ".creation_code"
             ),
             abi.encode(

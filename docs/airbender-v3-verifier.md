@@ -117,9 +117,10 @@ Airbender PLONK verification key and the ZiSK pins.
 
 ## Provenance
 
-`l1-contracts/deploy-scripts/ctm/airbender-v3/` holds two files zksync-airbender publishes next to
-the generated verifier (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied
-byte for byte from zksync-airbender#612 (`811de37bc`):
+`l1-contracts/contracts/vendor/airbender-v3/` holds upstream's files, taken unmodified from
+zksync-airbender#612 (`811de37bc`), the pinned commit. Two of them are the imported verifier
+artifacts zksync-airbender publishes next to the generated verifier
+(`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied byte for byte:
 
 - `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
   with the immutables zeroed and their offsets, the compiler settings, the constructor inputs and
@@ -127,9 +128,8 @@ byte for byte from zksync-airbender#612 (`811de37bc`):
 - `setup.json`: the setup data contract's init code, its runtime hash and the wrap program's final
   PC.
 
-The registry interface `GkrWhirVerifier` calls, `IVerificationRegistry.sol`, is upstream's file
-from the same commit, vendored unmodified into `l1-contracts/contracts/vendor/airbender-v3/` and
-compiled with the other L1 contracts; `verifier.json` records its sha256.
+The third is the registry interface `GkrWhirVerifier` calls, `IVerificationRegistry.sol`, vendored
+unmodified and compiled with the other L1 contracts; `verifier.json` records its sha256.
 
 `l1-contracts/scripts/check-airbender-v3-verifier.ts`, which CI runs
 (`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded commit
@@ -144,9 +144,9 @@ the constructor arguments the adapter passed.
 
 ### Updating the verifier
 
-1. Copy the three files unmodified from the new zksync-airbender commit: `verifier.json` and
-   `setup.json` into `l1-contracts/deploy-scripts/ctm/airbender-v3/`, and `src/IVerificationRegistry.sol`
-   into `l1-contracts/contracts/vendor/airbender-v3/`. Set `UPSTREAM_COMMIT` in
+1. Copy the three files unmodified from the new zksync-airbender commit into
+   `l1-contracts/contracts/vendor/airbender-v3/`: `verifier.json` and `setup.json`, and
+   `src/IVerificationRegistry.sol`. Set `UPSTREAM_COMMIT` in
    `l1-contracts/scripts/check-airbender-v3-verifier.ts` and run it (`yarn check-airbender-v3-verifier`
    in `l1-contracts`).
 2. Run `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`: its

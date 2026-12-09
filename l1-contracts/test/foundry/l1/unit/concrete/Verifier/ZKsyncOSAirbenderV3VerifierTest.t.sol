@@ -51,8 +51,8 @@ contract AcceptingVerifier {
 
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// @dev The Airbender v3 artifacts zksync-airbender publishes (#612, 811de37bc), imported unmodified.
-    string internal constant VERIFIER_ARTIFACT = "deploy-scripts/ctm/airbender-v3/verifier.json";
-    string internal constant SETUP_MANIFEST = "deploy-scripts/ctm/airbender-v3/setup.json";
+    string internal constant VERIFIER_ARTIFACT = "contracts/vendor/airbender-v3/verifier.json";
+    string internal constant SETUP_MANIFEST = "contracts/vendor/airbender-v3/setup.json";
     /// @dev Upstream's pinned build of the verifier: its creation code, its runtime with the four immutables zeroed and
     /// the runtime's length, and the setup data contract's init code and runtime. A mismatch means an imported
     /// artifact changed: re-pin in the same change.

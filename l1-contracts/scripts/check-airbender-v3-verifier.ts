@@ -1,5 +1,5 @@
-/// Checks the imported Airbender v3 L1 verifier artifacts (`deploy-scripts/ctm/airbender-v3/`) and the vendored
-/// registry interface (`contracts/vendor/airbender-v3/`) against zksync-airbender at the commit they come from:
+/// Checks the upstream files in `contracts/vendor/airbender-v3/`, the imported Airbender v3 L1 verifier artifacts and
+/// the vendored registry interface, against zksync-airbender at the commit they come from:
 ///   1. verifier.json, setup.json and IVerificationRegistry.sol are byte-identical to upstream's at that commit, and
 ///      the latter two have the sha256 verifier.json records;
 ///   2. upstream's GkrWhirVerifier.sol there has the source sha256 verifier.json records;
@@ -21,7 +21,6 @@ const UPSTREAM_REPO = "matter-labs/zksync-airbender";
 const UPSTREAM_COMMIT = "811de37bc703e4a7440fa66a1b41b9dc5fa7d7e0";
 const UPSTREAM_DIR = "verifier_evm/generated_contracts/ethproofs_soundcalc/merged";
 
-const ARTIFACTS_DIR = path.join(__dirname, "..", "deploy-scripts", "ctm", "airbender-v3");
 const VENDOR_DIR = path.join(__dirname, "..", "contracts", "vendor", "airbender-v3");
 
 interface VerifierJson {
@@ -69,14 +68,14 @@ function check(_ok: boolean, _message: string) {
 async function main() {
   for (const file of ["verifier.json", "setup.json"]) {
     check(
-      (await fetchUpstream(file)).equals(fs.readFileSync(path.join(ARTIFACTS_DIR, file))),
+      (await fetchUpstream(file)).equals(fs.readFileSync(path.join(VENDOR_DIR, file))),
       `${file} differs from ${UPSTREAM_REPO}@${UPSTREAM_COMMIT}:${UPSTREAM_DIR}/${file}`
     );
   }
 
-  const verifier: VerifierJson = JSON.parse(fs.readFileSync(path.join(ARTIFACTS_DIR, "verifier.json"), "utf8"));
+  const verifier: VerifierJson = JSON.parse(fs.readFileSync(path.join(VENDOR_DIR, "verifier.json"), "utf8"));
   check(
-    sha256(fs.readFileSync(path.join(ARTIFACTS_DIR, "setup.json"))) === verifier.setup.sha256,
+    sha256(fs.readFileSync(path.join(VENDOR_DIR, "setup.json"))) === verifier.setup.sha256,
     "setup.json does not match verifier.json's setup.sha256"
   );
 
