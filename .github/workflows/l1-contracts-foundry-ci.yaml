@@ -218,12 +218,32 @@ jobs:
       - name: Run DeployErc20 script
         working-directory: ./l1-contracts
         run: forge script ./deploy-scripts/tokens/DeployErc20.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
-# TODO restore scripts verification
-#      - name: Run RegisterZKChain script
-#        working-directory: ./l1-contracts
-#        run: |
-#          cat ./script-out/output-deploy-l1.toml >> ./script-config/register-zk-chain.toml
-#          forge script ./deploy-scripts/ctm/RegisterZKChain.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
-#      - name: Run InitializeL2WethToken script
-#        working-directory: ./l1-contracts-foundry
-#        run: forge script ./deploy-scripts/chain/InitializeL2WethToken.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
+  # TODO restore scripts verification
+  #      - name: Run RegisterZKChain script
+  #        working-directory: ./l1-contracts
+  #        run: |
+  #          cat ./script-out/output-deploy-l1.toml >> ./script-config/register-zk-chain.toml
+  #          forge script ./deploy-scripts/ctm/RegisterZKChain.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
+  #      - name: Run InitializeL2WethToken script
+  #        working-directory: ./l1-contracts-foundry
+  #        run: forge script ./deploy-scripts/chain/InitializeL2WethToken.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
+
+  # The job to require on the base branch, like `pre-merge-verified` in pre-merge-checks.yaml. It always
+  # runs, and it passes only if every job of this workflow passed. Requiring the jobs one by one would
+  # not work: GitHub counts a skipped required check as passed, so a failed job would hide behind the
+  # skipped jobs that wait for it. Every new job goes into `needs`.
+  l1-contracts-foundry-ci-verified:
+    needs: [build, contract-size, scripts]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if ! jq -e 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null; then
+            echo "::error::not every job of this workflow passed, see the list above."
+            exit 1
+          fi
