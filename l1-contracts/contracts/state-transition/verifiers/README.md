@@ -165,22 +165,8 @@ files are upstream's at the commit it records and that upstream's source there
 compiles to that creation code and runtime with the recorded settings, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 Lint and formatting skip them. Only the Ethproofs soundness mode is integrated.
-
-To update them:
-
-1. Copy the three files unmodified from the zksync-airbender commit, set
-   `UPSTREAM_COMMIT` in `scripts/check-airbender-v3-verifier.sh` and run it.
-2. Run
-   `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`:
-   its failures report the new creation code's keccak256, the runtime's
-   keccak256 with the immutables zeroed and its length, and the setup init
-   code and runtime hashes and final PC, for the test's pins; update the
-   immutable offsets from `verifier.json`'s `immutable_references` and
-   `AirbenderV3Pins` in protocol-ops.
-3. Replace the real-proof fixture under
-   `test/foundry/l1/integration/fixtures/airbender-v3/` with the commit's
-   `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex` and its
-   statement (`verified_mark.hex`) in `ZKsyncOSAirbenderV3VerifierTest`.
+To update them, see
+[Updating the verifier](../../../../docs/airbender-v3-verifier.md#updating-the-verifier).
 
 ## Tests
 

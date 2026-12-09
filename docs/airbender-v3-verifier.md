@@ -112,9 +112,21 @@ submit upstream's `GkrWhirVerifier.sol` at that commit with the settings `verifi
 (solc 0.8.38, Osaka, via-IR, one optimizer run, `appendCBOR: false`, `bytecodeHash: none`) and
 the constructor arguments the adapter passed.
 
-To update the verifier, copy both files from the new zksync-airbender commit, set
-`UPSTREAM_COMMIT` in the script, run it, and re-pin `ZKsyncOSAirbenderV3VerifierTest` and
-`protocol-ops` (see below).
+### Updating the verifier
+
+1. Copy the three files unmodified from the new zksync-airbender commit: `verifier.json` and
+   `setup.json` into `l1-contracts/deploy-scripts/ctm/airbender-v3/`, and `src/IVerificationRegistry.sol`
+   into `l1-contracts/contracts/vendor/airbender-v3/`. Set `UPSTREAM_COMMIT` in
+   `l1-contracts/scripts/check-airbender-v3-verifier.sh` and run it.
+2. Run `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`: its
+   failures report the new creation code's keccak256, the runtime's keccak256 with the immutables
+   zeroed and its length, and the setup init code and runtime hashes and final PC, for the test's
+   pins. Update the immutable offsets from `verifier.json`'s `immutable_references`, and
+   `AirbenderV3Pins` in `protocol-ops` (see [Review](#review)).
+3. Replace the real-proof fixture under `l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/`
+   with the commit's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set
+   `FIXTURE_PUBLIC_INPUT` and `FIXTURE_CHAIN_HASH` in `ZKsyncOSAirbenderV3VerifierTest` from its
+   `verified_mark.hex`.
 
 ## Review
 
