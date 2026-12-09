@@ -63,6 +63,7 @@ import {
     InteropToSelfNotSupported,
     MultiCallToL1NotSupported,
     NonZeroValueToL1NotSupported,
+    PreviewHashFromIndirectCall,
     ZKTokenNotAvailable
 } from "./InteropErrors.sol";
 
@@ -294,7 +295,7 @@ contract InteropCenter is
         bytes calldata _destinationChainId,
         InteropCallStarter[] calldata _callStarters,
         bytes[] calldata _bundleAttributes
-    ) external {
+    ) external payable {
         _ensureEmptyAddress(_destinationChainId);
         // slither-disable-next-line unused-return
         (uint256 destinationChainId, ) = InteroperableAddress.parseEvmV1Calldata(_destinationChainId);
@@ -317,7 +318,7 @@ contract InteropCenter is
         bytes calldata _recipient,
         bytes calldata _payload,
         bytes[] calldata _attributes
-    ) external {
+    ) external payable {
         // slither-disable-next-line unused-return
         (uint256 recipientChainId, address recipientAddress) = InteroperableAddress.parseEvmV1Calldata(_recipient);
         _ensureL2ToL2(recipientChainId);
@@ -802,10 +803,11 @@ contract InteropCenter is
             // `IndirectCallCannotCarryValue` check in `_buildInteropBundle`); it is still forwarded so the
             // returned starter can be checked against it (`IndirectCallValueMismatch`). Only
             // `indirectCallMessageValue` (source-side `msg.value`) actually moves value here.
-            // slither-disable-next-line arbitrary-send-eth
-            InteropCallStarter memory actualCallStarter = IL2CrossChainSender(recipientAddress).initiateIndirectCall{
-                value: _callStarter.callAttributes.indirectCallMessageValue
-            }(_destinationChainId, msg.sender, _callStarter.callAttributes.interopCallValue, _callStarter.data);
+            InteropCallStarter memory actualCallStarter = _initiateIndirectCall(
+                recipientAddress,
+                _callStarter,
+                _destinationChainId
+            );
             // slither-disable-next-line unused-return
             (CallAttributes memory indirectCallAttributes, ) = _parser().parseAttributes(
                 actualCallStarter.callAttributes,
@@ -847,6 +849,37 @@ contract InteropCenter is
                 from: msg.sender
             });
         }
+    }
+
+    /// @notice Calls `initiateIndirectCall` on `_recipient` and returns the call starter it builds.
+    /// @dev The call runs code the sender picks: the token being bridged (e.g. an ERC-777 `tokensToSend` hook)
+    /// or a custom asset handler. A revert from that code would reach a preview caller unchanged, so one that
+    /// carries `InteropPreviewHash` would pass for the preview's own result. Every other revert is re-raised
+    /// byte for byte; only that selector becomes `PreviewHashFromIndirectCall`. This is a low-level call
+    /// rather than try/catch because no failure is swallowed.
+    function _initiateIndirectCall(
+        address _recipient,
+        InteropCallStarterInternal memory _callStarter,
+        uint256 _destinationChainId
+    ) private returns (InteropCallStarter memory) {
+        // slither-disable-next-line arbitrary-send-eth
+        (bool success, bytes memory returnData) = _recipient.call{
+            value: _callStarter.callAttributes.indirectCallMessageValue
+        }(
+            abi.encodeCall(
+                IL2CrossChainSender.initiateIndirectCall,
+                (_destinationChainId, msg.sender, _callStarter.callAttributes.interopCallValue, _callStarter.data)
+            )
+        );
+        if (!success) {
+            if (bytes4(returnData) == InteropPreviewHash.selector) {
+                revert PreviewHashFromIndirectCall();
+            }
+            assembly {
+                revert(add(returnData, 0x20), mload(returnData))
+            }
+        }
+        return abi.decode(returnData, (InteropCallStarter));
     }
 
     /*//////////////////////////////////////////////////////////////

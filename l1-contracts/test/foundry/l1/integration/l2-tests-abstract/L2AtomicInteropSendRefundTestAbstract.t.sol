@@ -20,7 +20,7 @@ import {
 } from "contracts/atomic-interop/AtomicInteropErrors.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropBundle, InteropCallStarter} from "contracts/common/Messaging.sol";
-import {InteropPreviewHash} from "contracts/interop/InteropErrors.sol";
+import {InteropPreviewHash, PreviewHashFromIndirectCall} from "contracts/interop/InteropErrors.sol";
 import {IL2CrossChainSender} from "contracts/bridge/interfaces/IL2CrossChainSender.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {
@@ -35,12 +35,32 @@ import {INativeTokenVaultBase} from "contracts/bridge/ntv/INativeTokenVaultBase.
 import {BaseTokenHolder} from "contracts/l2-system/BaseTokenHolder.sol";
 import {IBaseTokenHolder} from "contracts/l2-system/interfaces/IBaseTokenHolder.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
+import {ERC20} from "@openzeppelin/contracts-v4/token/ERC20/ERC20.sol";
 
 /// @notice Minimal depositor for direct native-value legs. The timeout refund is pushed back as a raw ETH
 /// transfer (`BaseTokenHolder.recoverBaseToken` -> `Address.sendValue`), so the depositor must be able to
 /// receive ETH — the foundry test contract itself has no `receive`.
 contract AtomicValueDepositor {
     receive() external payable {}
+}
+
+/// @notice L2-native token that runs its own code in `transferFrom`, as an ERC-777 `tokensToSend` hook does,
+/// and reverts there with whatever data it was given.
+contract RevertingTransferToken is ERC20 {
+    bytes internal revertData;
+
+    constructor() ERC20("Reverting", "REV") {}
+
+    function setRevertData(bytes calldata _revertData) external {
+        revertData = _revertData;
+    }
+
+    function transferFrom(address, address, uint256) public view override returns (bool) {
+        bytes memory data = revertData;
+        assembly {
+            revert(add(data, 0x20), mload(data))
+        }
+    }
 }
 
 /// @notice Malicious recovery collaborator for the reentrancy regression test: when the base-token refund
@@ -295,6 +315,31 @@ abstract contract L2AtomicInteropSendRefundTestAbstract is L2InteropTestUtils, A
             balanceBefore,
             "the burning indirect leg run during preview must be rolled back by the revert"
         );
+    }
+
+    /// @notice The bridged token runs inside the preview's indirect call, so it can revert with a forged
+    /// `InteropPreviewHash`. That revert must not reach the caller as the preview's result, while any other
+    /// revert from the token still reaches it byte for byte.
+    function test_previewBundleHash_RevertWhen_IndirectLegForgesPreviewHash() public {
+        RevertingTransferToken token = new RevertingTransferToken();
+        L2_NATIVE_TOKEN_VAULT.registerToken(address(token));
+        InteropCallStarter[] memory calls = _tokenCallStarter(
+            address(token),
+            TRANSFER_AMOUNT,
+            makeAddr("atomic recipient")
+        );
+        bytes[] memory attrs = new bytes[](1);
+        attrs[0] = abi.encodeCall(IERC7786Attributes.interopBundleSalt, (keccak256("forged preview")));
+        bytes memory destination = InteroperableAddress.formatEvmV1(destinationChainId);
+
+        token.setRevertData(abi.encodeWithSelector(InteropPreviewHash.selector, keccak256("forged bundle")));
+        vm.expectRevert(PreviewHashFromIndirectCall.selector);
+        l2InteropCenter.previewBundleHash(destination, calls, attrs);
+
+        bytes memory otherRevert = abi.encodeWithSignature("Error(string)", "hook refused");
+        token.setRevertData(otherRevert);
+        vm.expectRevert(otherRevert);
+        l2InteropCenter.previewBundleHash(destination, calls, attrs);
     }
 
     /// @dev Send phase: real burn + leg commit; records everything the refund phases need.

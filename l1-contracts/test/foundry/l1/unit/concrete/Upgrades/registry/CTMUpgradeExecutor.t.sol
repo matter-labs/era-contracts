@@ -586,6 +586,16 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertFalse(utilsFacet.util_getPriorityModeActivated(), "priority mode must be cleared on the chain");
     }
 
+    function test_forwardSetPriorityModeTransactionFilterer_reachesTheChain() public {
+        address filterer = makeAddr("priorityModeFilterer");
+
+        vm.expectEmit(true, true, true, true, chainAddress);
+        emit IAdmin.NewPriorityModeTransactionFilterer(address(0), filterer);
+        _forwardToCTM(abi.encodeCall(IChainTypeManager.setPriorityModeTransactionFilterer, (chainId, filterer)));
+
+        assertEq(UtilsFacet(chainAddress).util_getPriorityModeTransactionFilterer(), filterer);
+    }
+
     function test_forwardSetValidatorTimelockPostV29_updatesTheCtm() public {
         address oldTimelock = chainContractAddress.validatorTimelockPostV29();
         address newTimelock = makeAddr("validatorTimelockPostV29");
@@ -618,6 +628,8 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.deactivatePriorityMode(chainId);
         vm.expectRevert("Ownable: caller is not the owner");
+        chainContractAddress.setPriorityModeTransactionFilterer(chainId, makeAddr("priorityModeFilterer"));
+        vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.setValidatorTimelockPostV29(newTimelock);
         vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.setProtocolVersionDeadline(0, 5000);
@@ -627,6 +639,7 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertFalse(IGetters(chainAddress).isValidator(newValidator));
         assertEq(IGetters(chainAddress).getPriorityTxMaxGasLimit(), oldLimit);
         assertTrue(UtilsFacet(chainAddress).util_getPriorityModeActivated());
+        assertEq(UtilsFacet(chainAddress).util_getPriorityModeTransactionFilterer(), address(0));
         assertEq(chainContractAddress.validatorTimelockPostV29(), oldTimelock);
     }
 

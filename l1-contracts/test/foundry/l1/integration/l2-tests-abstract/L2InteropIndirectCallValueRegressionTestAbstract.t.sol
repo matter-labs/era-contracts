@@ -85,19 +85,23 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             });
     }
 
-    function _send(InteropCallStarter[] memory _calls, uint256 _value) internal {
-        bytes[] memory bundleAttributes = new bytes[](2);
+    /// @dev The bundle attributes of this suite's sends, without the `atomicBundle` attribute.
+    function _bundleAttributes() internal view returns (bytes[] memory bundleAttributes) {
+        bundleAttributes = new bytes[](2);
         bundleAttributes[0] = abi.encodeCall(
             IERC7786Attributes.unbundlerAddress,
             (InteroperableAddress.formatEvmV1(UNBUNDLER_ADDRESS))
         );
         bundleAttributes[1] = abi.encodeCall(IERC7786Attributes.useFixedFee, (false));
+    }
 
-        L2_INTEROP_CENTER.sendBundle{value: _value}(
-            InteroperableAddress.formatEvmV1(destinationChainId),
-            _calls,
-            _withAtomicBundle(bundleAttributes)
-        );
+    function _send(InteropCallStarter[] memory _calls, uint256 _value) internal returns (bytes32) {
+        return
+            L2_INTEROP_CENTER.sendBundle{value: _value}(
+                InteroperableAddress.formatEvmV1(destinationChainId),
+                _calls,
+                _withAtomicBundle(_bundleAttributes())
+            );
     }
 
     function test_regression_indirectCallMessageValuePassedCorrectly() public {
@@ -111,6 +115,34 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
 
         _stubRouterStarter(indirectCallMessageValue, hex"");
         _send(calls, indirectCallMessageValue);
+    }
+
+    /// @notice The preview spends an indirect call's `indirectCallMessageValue` just as the send does, so it
+    /// takes the same `msg.value` and reports the hash the send emits.
+    function test_previewBundleHash_takesIndirectCallMessageValue() public {
+        uint256 indirectCallMessageValue = 50;
+        vm.deal(address(this), indirectCallMessageValue);
+
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = _indirectCall(0, indirectCallMessageValue, hex"");
+        vm.mockCall(
+            L2_ASSET_ROUTER_ADDR,
+            indirectCallMessageValue,
+            _starterCalldata(hex""),
+            abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
+        );
+
+        bytes32 previewed = _decodePreviewHash(
+            address(this),
+            abi.encodeCall(
+                L2_INTEROP_CENTER.previewBundleHash,
+                (InteroperableAddress.formatEvmV1(destinationChainId), calls, _bundleAttributes())
+            ),
+            indirectCallMessageValue
+        );
+        bytes32 sent = _send(calls, indirectCallMessageValue);
+
+        assertEq(previewed, sent, "the preview must report the hash the send emits");
     }
 
     /// @notice Test that sending with incorrect msg.value reverts

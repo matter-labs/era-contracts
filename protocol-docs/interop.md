@@ -154,11 +154,17 @@ never be cancelled or executed again.
 Atomic flow construction needs every leg's `bundleHash` before any real send, but the flow preimage
 itself contains those hashes. `previewMessageHash` and `previewBundleHash` solve that dependency by
 running the same bundle assembly as the corresponding send, including indirect-call processing, and
-then **always reverting** with `InteropPreviewHash(bundleHash)`. They must be invoked through a static
-`eth_call` / `callStatic`; the revert rolls back every intermediate state change and burn.
+then **always reverting**, with `InteropPreviewHash(bundleHash)` once the bundle assembles. They must be
+invoked through a static `eth_call` / `callStatic`; the revert rolls back every intermediate state change
+and burn.
 
-The preview accepts the send inputs without requiring `msg.value`, does not consume the sender's salt,
-and stops before atomic append. The real send must use the same caller and every bundle-affecting input
+The preview collects no value, but an indirect call spends its `indirectCallMessageValue` during the
+preview too, so `msg.value` must cover the bundle's indirect calls; the revert returns it. Pass the send's
+`msg.value`: the preview does not check it against the bundle's total, so a wrong amount that still covers
+the indirect calls fails only the send. Only `InteropPreviewHash` reports a hash; invalid inputs, too little
+value or a failing indirect call revert the preview with another error or with empty revert data. An
+indirect call that reverts with `InteropPreviewHash` surfaces as `PreviewHashFromIndirectCall`. The preview does not consume the sender's salt, and it stops before atomic
+append. The real send must use the same caller and every bundle-affecting input
 (recipient/call starters, payload, salt, permissions, fee mode, and values), adding the `atomicBundle`
 metadata derived from all previewed hashes. `AtomicFlowManager.append` recomputes the flow and requires
 the actual bundle hash to be one of its correctly sourced legs, so a stale or inaccurate preview makes
