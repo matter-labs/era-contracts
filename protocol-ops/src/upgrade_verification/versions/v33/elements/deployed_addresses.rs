@@ -1096,7 +1096,7 @@ fn verify_ctm_base_provenance(
     if let Some(args) =
         result.expect_create2_file(verifiers, &v3.adapter, AIRBENDER_V3_ADAPTER_FILE)
     {
-        match check_airbender_v3_adapter(v3, &args, &AirbenderV3Pins::VENDORED) {
+        match check_airbender_v3_adapter(v3, &args, &AirbenderV3Pins::IMPORTED) {
             Ok(()) => result.report_ok(&format!(
                 "{AIRBENDER_V3_ADAPTER_FILE} at {:#x} deploys the pinned GkrWhirVerifier at {:#x}",
                 v3.adapter, v3.gkr_whir_verifier
@@ -1128,7 +1128,7 @@ struct AirbenderV3Pins {
 
 impl AirbenderV3Pins {
     /// Kept in sync with the imported artifacts and `ZKsyncOSAirbenderV3VerifierTest` by this module's tests.
-    const VENDORED: Self = Self {
+    const IMPORTED: Self = Self {
         creation_code_keccak256: b256!(
             "e459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727"
         ),
@@ -1703,8 +1703,8 @@ mod tests {
 
     // The pins mirror the imported `verifier.json` and `setup.json` and the adapter test's creation-code pin.
     #[test]
-    fn airbender_v3_pins_match_the_vendored_sources() {
-        let pins = AirbenderV3Pins::VENDORED;
+    fn airbender_v3_pins_match_the_imported_artifacts() {
+        let pins = AirbenderV3Pins::IMPORTED;
         let manifest: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../../l1-contracts/deploy-scripts/ctm/airbender-v3/setup.json"
         ))

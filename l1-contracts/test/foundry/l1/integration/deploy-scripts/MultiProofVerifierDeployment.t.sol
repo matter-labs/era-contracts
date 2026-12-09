@@ -94,7 +94,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             ZKsyncOSAirbenderV3Verifier(addresses.multiProof.airbenderV3Adapter).GKR_WHIR_VERIFIER(),
             addresses.multiProof.gkrWhirVerifier,
-            "adapter wraps the vendored verifier"
+            "adapter wraps the imported verifier"
         );
     }
 
@@ -111,7 +111,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             addresses.multiProof.gkrWhirVerifierSetupData.codehash,
             vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
-            "setup data contract of the vendored manifest"
+            "setup data contract of the imported manifest"
         );
         address adapter = addresses.multiProof.airbenderV3Adapter;
         bytes memory initCode = bytes.concat(

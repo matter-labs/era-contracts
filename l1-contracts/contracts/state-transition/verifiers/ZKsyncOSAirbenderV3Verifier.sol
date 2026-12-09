@@ -10,7 +10,7 @@ import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 /// @title ZKsync OS Airbender v3 verifier
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Deploys the vendored `GkrWhirVerifier` with itself as its registry, records the statements it verifies, and
+/// @notice Deploys the imported `GkrWhirVerifier` with itself as its registry, records the statements it verifies, and
 /// accepts a recorded statement of a ZKsync OS batch range, see {docs/airbender-v3-verifier.md}. `ZKsyncOSVerifier`
 /// holds it as `PLONK_VERIFIER`.
 contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
@@ -35,7 +35,7 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Emitted when `GKR_WHIR_VERIFIER` records the statement `(publicInput, auxInput)`.
     event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
 
-    /// @notice The vendored GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
+    /// @notice The imported GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
     address public immutable GKR_WHIR_VERIFIER;
 
     /// @dev Whether `GKR_WHIR_VERIFIER` verified a statement, by `keccak256(abi.encode(publicInput, auxInput))`.
