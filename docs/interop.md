@@ -151,8 +151,11 @@ never be cancelled or executed again.
 Atomic flow construction needs every leg's `bundleHash` before any real send, but the flow preimage
 itself contains those hashes. `previewMessageHash` and `previewBundleHash` solve that dependency by
 running the same bundle assembly as the corresponding send, including indirect-call processing, and
-then **always reverting** with `InteropPreviewHash(bundleHash)`. They must be invoked through a static
-`eth_call` / `callStatic`; the revert rolls back every intermediate state change and burn.
+then reverting with `InteropPreviewHash(bundleHash)`; if assembly fails, they revert with its error
+instead. They must be invoked through a static `eth_call` / `callStatic`; the revert rolls back every
+intermediate state change and burn. Code that assembly reaches, such as a token, its hooks or an asset
+handler, can revert with `InteropPreviewHash` and a hash of its choosing, so a preview proves a leg only to
+someone who trusts that code ({docs/atomic-interop/03-reference.md#building-and-sending-a-flow}).
 
 The preview accepts the send inputs without requiring `msg.value`, does not consume the sender's salt,
 and stops before atomic append. The real send must use the same caller and every bundle-affecting input
