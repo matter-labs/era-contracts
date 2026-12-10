@@ -44,6 +44,7 @@ import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/
 import {IEIP7702Checker} from "contracts/state-transition/chain-interfaces/IEIP7702Checker.sol";
 
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {UtilsCallMockerTest} from "foundry-test/l1/unit/concrete/Utils/UtilsCallMocker.t.sol";
 import {L1ChainAssetHandler} from "contracts/core/chain-asset-handler/L1ChainAssetHandler.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
@@ -74,7 +75,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
     uint256 l1ChainId = 5;
     uint256 chainId = 112;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     bytes internal forceDeploymentsData = hex"";
 
     uint256 eraChainId = 9;
@@ -96,7 +97,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         serverNotifier = makeAddr("serverNotifier");
         bridgehub = new L1Bridgehub(governor, MAX_NUMBER_OF_ZK_CHAINS);
         chainAssetHandler = new L1ChainAssetHandler(governor, address(bridgehub));
-        permissionlessValidator = new PermissionlessValidator(address(bridgehub));
+        permissionlessValidator = new PermissionlessValidator();
         messageroot = L1MessageRoot(
             address(
                 new TransparentUpgradeableProxy(

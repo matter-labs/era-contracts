@@ -53,8 +53,8 @@ contract AirbenderDeploymentTest is L1ContractDeployer, ZKChainDeployer, TokenDe
         assertEq(info.stateTransition.verifiers.verifierPlonk, address(0), "Era chains have no PLONK verifier");
     }
 
-    /// The Airbender verifier is `EraAirbenderV3Verifier`, and the CTM output records it, its `GkrWhirVerifier` and the
-    /// setup data contract.
+    /// The Airbender verifier is `EraAirbenderV3Verifier`, submitted to by the CTM's timelock, and the CTM output records
+    /// it, its `GkrWhirVerifier` and the setup data contract.
     function test_ctmOutputRecordsTheAirbenderV3Contracts() public view {
         EraAirbenderV3Verifier adapter = EraAirbenderV3Verifier(address(_verifier().AIRBENDER_VERIFIER()));
         address gkrWhirVerifier = adapter.GKR_WHIR_VERIFIER();
@@ -65,6 +65,10 @@ contract AirbenderDeploymentTest is L1ContractDeployer, ZKChainDeployer, TokenDe
         string memory prefix = "$.deployed_addresses.state_transition.";
         assertEq(vm.parseTomlAddress(output, string.concat(prefix, "airbender_verifier_addr")), address(adapter));
         assertEq(vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_addr")), gkrWhirVerifier);
+        assertEq(
+            vm.parseTomlAddress(output, string.concat(prefix, "validator_timelock_addr")),
+            adapter.VALIDATOR_TIMELOCK()
+        );
         address setupData = vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_setup_data_addr"));
         assertEq(
             setupData.codehash,

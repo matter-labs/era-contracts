@@ -11,13 +11,15 @@ import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAi
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
 import {EraVerifierFflonk} from "contracts/state-transition/verifiers/EraVerifierFflonk.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 import {AirbenderV3VerifierNotSet, RoleAccessDenied, UnacceptedChainHash} from "contracts/common/L1ContractErrors.sol";
 import {EraAirbenderV3VerifierHarness} from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
 
 /// @notice `submitAirbenderV3Proof` with upstream's rc.1 fixture through a real `GkrWhirVerifier`, adapter (with the
-/// timelock as its submitter) and `EraMultiProofVerifier`. The chain diamond is mocked: the timelock only reads its admin, chain id and verifier.
+/// timelock as its submitter) and `EraMultiProofVerifier`. The chain diamonds are mocked: the timelock only reads their
+/// admin, chain id and verifier.
 contract SubmitAirbenderV3ProofTest is Test {
     string internal constant VERIFIER_ARTIFACT = "contracts/vendor/airbender-v3/verifier.json";
     string internal constant SETUP_MANIFEST = "contracts/vendor/airbender-v3/setup.json";
@@ -26,12 +28,16 @@ contract SubmitAirbenderV3ProofTest is Test {
     bytes32 internal constant FIXTURE_PUBLIC_INPUT = 0x9000000000000000000000000000000000000000000000000000000000000000;
     bytes32 internal constant FIXTURE_CHAIN_HASH = 0x612e1b71d97566bba4acdf70c0f59894960cc92b1c96d0e370d241f91928524b;
     uint256 internal constant CHAIN_ID = 1;
+    uint256 internal constant OTHER_CHAIN_ID = 2;
 
     DummyBridgehub internal bridgehub;
     ValidatorTimelock internal timelock;
     address internal owner = makeAddr("owner");
     address internal prover = makeAddr("prover");
     address internal chain = makeAddr("chain");
+    /// @dev Another chain of the same CTM, sharing its timelock and verifier, with its own admin.
+    address internal otherChain = makeAddr("otherChain");
+    address internal otherAdmin = makeAddr("otherAdmin");
     address internal setupData;
     bytes32 internal setupRuntimeHash;
     uint32 internal finalPc;
@@ -53,6 +59,14 @@ contract SubmitAirbenderV3ProofTest is Test {
         vm.mockCall(chain, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(owner));
         vm.mockCall(chain, abi.encodeCall(IGetters.getChainId, ()), abi.encode(CHAIN_ID));
         bridgehub.setZKChain(CHAIN_ID, chain);
+        vm.mockCall(otherChain, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(otherAdmin));
+        vm.mockCall(otherChain, abi.encodeCall(IGetters.getChainId, ()), abi.encode(OTHER_CHAIN_ID));
+        // `DummyBridgehub` holds a single chain, so the second one is registered by mocking its lookup.
+        vm.mockCall(
+            address(bridgehub),
+            abi.encodeCall(DummyBridgehub.getZKChain, (OTHER_CHAIN_ID)),
+            abi.encode(otherChain)
+        );
 
         timelock = ValidatorTimelock(_deployTimelock());
         vm.prank(owner);
@@ -63,11 +77,31 @@ contract SubmitAirbenderV3ProofTest is Test {
         EraAirbenderV3Verifier adapter = _setChainAdapter(FIXTURE_CHAIN_HASH);
 
         vm.expectEmit(address(adapter));
-        emit EraAirbenderV3Verifier.MarkedVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        emit EraAirbenderV3Verifier.MarkedVerified(chain, FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
         vm.prank(prover);
         timelock.submitAirbenderV3Proof(chain, proofBytes);
 
-        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertTrue(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isVerified(otherChain, FIXTURE_PUBLIC_INPUT));
+    }
+
+    /// Another chain's admin can make itself a prover of its own chain on the shared timelock, but its proofs are
+    /// recorded for its own chain only, and it cannot submit for this chain.
+    function test_anotherChainsProverCannotRecordForThisChain() public {
+        EraAirbenderV3Verifier adapter = _setChainAdapter(FIXTURE_CHAIN_HASH);
+        address otherProver = makeAddr("otherProver");
+        vm.prank(otherAdmin);
+        timelock.addValidatorForChainId(OTHER_CHAIN_ID, otherProver);
+        bytes32 proverRole = timelock.PROVER_ROLE();
+
+        vm.prank(otherProver);
+        vm.expectRevert(abi.encodeWithSelector(RoleAccessDenied.selector, chain, proverRole, otherProver));
+        timelock.submitAirbenderV3Proof(chain, proofBytes);
+
+        vm.prank(otherProver);
+        timelock.submitAirbenderV3Proof(otherChain, proofBytes);
+        assertTrue(adapter.isVerified(otherChain, FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
     }
 
     function test_revertsForANonProver() public {
@@ -78,7 +112,7 @@ contract SubmitAirbenderV3ProofTest is Test {
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(RoleAccessDenied.selector, chain, proverRole, stranger));
         timelock.submitAirbenderV3Proof(chain, proofBytes);
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
     }
 
     function test_bubblesTheAdaptersRevert() public {
@@ -87,7 +121,7 @@ contract SubmitAirbenderV3ProofTest is Test {
         vm.prank(prover);
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
         timelock.submitAirbenderV3Proof(chain, proofBytes);
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
     }
 
     function test_revertsOnATamperedProof() public {
@@ -98,12 +132,12 @@ contract SubmitAirbenderV3ProofTest is Test {
         vm.prank(prover);
         vm.expectRevert();
         timelock.submitAirbenderV3Proof(chain, tampered);
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
     }
 
     function test_revertsWithoutAnAirbenderVerifier() public {
         _setChainVerifier(
-            new EraMultiProofVerifier(IVerifier(address(new EraVerifierFflonk())), IVerifier(address(0)))
+            new EraMultiProofVerifier(IVerifier(address(new EraVerifierFflonk())), IEraAirbenderV3Verifier(address(0)))
         );
 
         vm.prank(prover);
@@ -122,7 +156,7 @@ contract SubmitAirbenderV3ProofTest is Test {
 
         vm.prank(prover);
         multisig.submitAirbenderV3Proof(chain, proofBytes);
-        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertTrue(adapter.isVerified(chain, FIXTURE_PUBLIC_INPUT));
     }
 
     function test_multisigValidatorRevertsForANonProver() public {
@@ -144,14 +178,15 @@ contract SubmitAirbenderV3ProofTest is Test {
             setupRuntimeHash,
             finalPc,
             address(timelock),
-            makeAddr("permissionlessValidator"),
             accepted
         );
         _setChainVerifier(new EraMultiProofVerifier(IVerifier(address(new EraVerifierFflonk())), adapter));
     }
 
+    /// @dev Both chains are on the same CTM, so they share its verifier.
     function _setChainVerifier(EraMultiProofVerifier _verifier) internal {
         vm.mockCall(chain, abi.encodeCall(IGetters.getVerifier, ()), abi.encode(address(_verifier)));
+        vm.mockCall(otherChain, abi.encodeCall(IGetters.getVerifier, ()), abi.encode(address(_verifier)));
     }
 
     function _deployTimelock() internal returns (address) {

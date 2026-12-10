@@ -169,13 +169,13 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
 
         (, ctmAddresses.stateTransition.proxies.validatorTimelock) = deployTuppWithContract("ValidatorTimelock", false);
 
+        // `EraAirbenderV3Verifier` takes the validator timelock.
+        deployVerifiers();
+
         (
             ctmAddresses.stateTransition.implementations.permissionlessValidator,
             ctmAddresses.stateTransition.proxies.permissionlessValidator
         ) = deployTuppWithContract("PermissionlessValidator", false);
-
-        // `EraAirbenderV3Verifier` takes the validator timelock and the permissionless validator.
-        deployVerifiers();
 
         (
             ctmAddresses.stateTransition.implementations.serverNotifier,

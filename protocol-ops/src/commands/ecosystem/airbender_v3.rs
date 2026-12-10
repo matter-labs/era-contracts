@@ -13,7 +13,6 @@ pub(crate) const ADAPTER_FILE: &str = "l1-contracts/EraAirbenderV3Verifier";
 const SETUP_DATA_KEY: &str = "state_transition.gkr_whir_verifier_setup_data_addr";
 const GKR_WHIR_VERIFIER_KEY: &str = "state_transition.gkr_whir_verifier_addr";
 const VALIDATOR_TIMELOCK_KEY: &str = "state_transition.validator_timelock_addr";
-const PERMISSIONLESS_VALIDATOR_KEY: &str = "state_transition.permissionless_validator_addr";
 
 /// The vendored zksync-airbender v0.7.0-rc.1 artifacts in `l1-contracts/contracts/vendor/airbender-v3/`.
 #[derive(Debug, Clone)]
@@ -49,8 +48,8 @@ impl AirbenderV3Pins {
 
 /// Holds an `EraAirbenderV3Verifier` deployment's constructor arguments
 /// `(creationCode, setupData, setupRuntimeHash, finalPc)` to the pins and to the output's
-/// `gkr_whir_verifier_setup_data_addr`, its submitters to the output's validator timelock and
-/// permissionless validator, and returns the `GkrWhirVerifier` address its
+/// `gkr_whir_verifier_setup_data_addr`, its submitter to the output's validator timelock, and
+/// returns the `GkrWhirVerifier` address its
 /// constructor CREATE2s, which must be the output's `gkr_whir_verifier_addr`.
 pub(crate) fn check_adapter(
     adapter: Address,
@@ -64,17 +63,10 @@ pub(crate) fn check_adapter(
         sol_data::FixedBytes<32>,
         sol_data::Uint<32>,
         sol_data::Address,
-        sol_data::Address,
     );
-    let (
-        creation_code,
-        setup_data,
-        setup_runtime_hash,
-        final_pc,
-        validator_timelock,
-        permissionless_validator,
-    ) = <Args as SolType>::abi_decode_params(constructor_args)
-        .map_err(|error| format!("undecodable constructor arguments: {error}"))?;
+    let (creation_code, setup_data, setup_runtime_hash, final_pc, validator_timelock) =
+        <Args as SolType>::abi_decode_params(constructor_args)
+            .map_err(|error| format!("undecodable constructor arguments: {error}"))?;
     if keccak256(&creation_code) != pins.creation_code_keccak256 {
         return Err(format!(
             "GkrWhirVerifier creation code hashes to {}, not the pinned {}",
@@ -94,16 +86,11 @@ pub(crate) fn check_adapter(
             "setup data contract is {setup_data:#x}, not {SETUP_DATA_KEY} {expected_setup_data:#x}"
         ));
     }
-    for (key, submitter) in [
-        (VALIDATOR_TIMELOCK_KEY, validator_timelock),
-        (PERMISSIONLESS_VALIDATOR_KEY, permissionless_validator),
-    ] {
-        let expected = output_address(output, key)?;
-        if submitter != expected {
-            return Err(format!(
-                "submitter is {submitter:#x}, not {key} {expected:#x}"
-            ));
-        }
+    let expected_validator_timelock = output_address(output, VALIDATOR_TIMELOCK_KEY)?;
+    if validator_timelock != expected_validator_timelock {
+        return Err(format!(
+            "submitter is {validator_timelock:#x}, not {VALIDATOR_TIMELOCK_KEY} {expected_validator_timelock:#x}"
+        ));
     }
     let mut init_code = creation_code.to_vec();
     init_code.extend(
@@ -178,7 +165,6 @@ mod tests {
     }
 
     const VALIDATOR_TIMELOCK: Address = Address::repeat_byte(0x0b);
-    const PERMISSIONLESS_VALIDATOR: Address = Address::repeat_byte(0x0c);
 
     fn args(creation_code: &[u8], setup_data: Address, final_pc: u32) -> Vec<u8> {
         args_with_submitters(creation_code, setup_data, final_pc, VALIDATOR_TIMELOCK)
@@ -196,7 +182,6 @@ mod tests {
             AirbenderV3Pins::VENDORED.setup_runtime_hash,
             U256::from(final_pc),
             validator_timelock,
-            PERMISSIONLESS_VALIDATOR,
         )
             .abi_encode_params()
     }
@@ -218,10 +203,6 @@ mod tests {
             (SETUP_DATA, SETUP_DATA_KEY.to_string()),
             (gkr, GKR_WHIR_VERIFIER_KEY.to_string()),
             (VALIDATOR_TIMELOCK, VALIDATOR_TIMELOCK_KEY.to_string()),
-            (
-                PERMISSIONLESS_VALIDATOR,
-                PERMISSIONLESS_VALIDATOR_KEY.to_string(),
-            ),
         ]);
         (output, gkr)
     }

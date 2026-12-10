@@ -143,7 +143,7 @@ interface IValidatorTimelock is IExecutor, ICommitter, IChainUpgrader {
     /// @param _address The address that may have the role.
     function hasRoleForChainId(uint256 _chainId, bytes32 _role, address _address) external view returns (bool);
 
-    /// @notice Submits `_proof` to the chain's Airbender v3 verifier, which records its public input for
+    /// @notice Submits `_proof` to the chain's Airbender v3 verifier, which records its public input for the chain's
     /// `proveBatchesSharedBridge`, see {docs/era-airbender-v3-verifier.md}.
     /// @param _chainAddress The chain whose Airbender v3 verifier receives the proof.
     /// @param _proof The proof, without a selector.

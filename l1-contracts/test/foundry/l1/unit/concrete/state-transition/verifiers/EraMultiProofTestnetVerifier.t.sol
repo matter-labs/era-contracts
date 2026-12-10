@@ -12,7 +12,7 @@ import {
     ERA_MULTI_PROOF_TYPE
 } from "contracts/common/Config.sol";
 import {AirbenderVerificationFailed} from "contracts/common/L1ContractErrors.sol";
-import {ChainStub, StubVerifier} from "./VerifierStubs.sol";
+import {ChainStub, StubAirbenderV3Verifier, StubVerifier} from "./VerifierStubs.sol";
 
 contract EraMultiProofTestnetVerifierTest is Test {
     EraMultiProofTestnetVerifier internal verifier;
@@ -21,7 +21,7 @@ contract EraMultiProofTestnetVerifierTest is Test {
     function setUp() public {
         verifier = new EraMultiProofTestnetVerifier(
             IVerifier(address(new StubVerifier(true, bytes32(0)))),
-            IVerifier(address(new StubVerifier(false, bytes32(0))))
+            new StubAirbenderV3Verifier(false, bytes32(0))
         );
         chain = new ChainStub();
     }
@@ -59,7 +59,7 @@ contract EraMultiProofTestnetVerifierTest is Test {
     function test_reportsVerificationKeys() public {
         EraMultiProofTestnetVerifier v = new EraMultiProofTestnetVerifier(
             IVerifier(address(new StubVerifier(true, keccak256("boojum-key")))),
-            IVerifier(address(new StubVerifier(true, keccak256("airbender-key"))))
+            new StubAirbenderV3Verifier(true, keccak256("airbender-key"))
         );
 
         assertEq(v.verificationKeyHash(), keccak256("boojum-key"));

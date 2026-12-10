@@ -12,6 +12,7 @@ import {CommitterFacet} from "contracts/state-transition/chain-deps/facets/Commi
 import {LogProcessingOutput} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {CommitBatchInfo} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 import {UtilsCallMockerTest} from "foundry-test/l1/unit/concrete/Utils/UtilsCallMocker.t.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
@@ -64,7 +65,7 @@ contract ExecutorProofTest is UtilsCallMockerTest {
     TestExecutorFacet internal executor;
     TestCommitterFacet internal committer;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     DummyBridgehub internal dummyBridgehub;
 
     function getTestExecutorFacetSelectors() private pure returns (bytes4[] memory) {

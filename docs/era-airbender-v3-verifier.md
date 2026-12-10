@@ -17,13 +17,17 @@ builds. This repository imports its build instead of compiling it (see [Provenan
   `contract.initcode`.
 - `EraAirbenderV3Verifier` (the adapter): `GkrWhirVerifier`'s registry, implementing the vendored
   `IVerificationRegistry`. Its constructor CREATE2s `GkrWhirVerifier` with a zero salt and itself as the registry;
-  `GKR_WHIR_VERIFIER()` returns it. `submitProof(proof)` accepts calls from the CTM's `ValidatorTimelock` and
-  `PermissionlessValidator` only (`VALIDATOR_TIMELOCK`, `PERMISSIONLESS_VALIDATOR`, constructor arguments), and calls
-  `GKR_WHIR_VERIFIER` with the raw proof while a transient flag is set. `markVerified` accepts calls from
-  `GKR_WHIR_VERIFIER` only, reverts with `AirbenderV3SubmissionNotOpen` unless that flag is set, so a proof sent to
-  `GkrWhirVerifier` directly records nothing, reverts with `UnacceptedChainHash` unless the chain hash is one of the
-  [accepted ones](#accepted-chain-hashes), and records `publicInput`. `verify(publicInputs, [publicInput])` returns true if
-  `uint256(publicInput) >> PUBLIC_INPUT_SHIFT == publicInputs[0]` and `publicInput` is recorded.
+  `GKR_WHIR_VERIFIER()` returns it. `submitProof(chain, proof)` accepts calls from the CTM's `ValidatorTimelock` only
+  (`VALIDATOR_TIMELOCK`, a constructor argument). It calls `GKR_WHIR_VERIFIER` with the raw proof, reverts with
+  `UnacceptedChainHash` unless the returned chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
+  the returned `publicInput` for `chain`. `markVerified` does nothing: a proof sent to `GkrWhirVerifier` directly
+  verifies but records nothing.
+
+Records are per chain. `EraMultiProofVerifier` accepts the Airbender v3 word `publicInput` if
+`uint256(publicInput) >> PUBLIC_INPUT_SHIFT` equals the Airbender public input and
+`isVerified(msg.sender, publicInput)`, `msg.sender` being the proving chain. So only a chain's own `PROVER_ROLE` can
+record a proof for it: the timelock is shared by every chain of the CTM, and each chain's admin grants that role for its
+own chain.
 
 The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)` as its public input, and
 `Executor` passes the same value shifted by `PUBLIC_INPUT_SHIFT` as the Airbender public input.
@@ -31,22 +35,23 @@ The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbend
 ## Submitting a proof
 
 Both transactions go to the chain's `ValidatorTimelock` (or the `EraMultisigValidator` in front of it), from an
-address with `PROVER_ROLE`:
+address with `PROVER_ROLE` for the chain:
 
-1. `submitAirbenderV3Proof(chain, proof)` calls `submitProof(proof)` on the chain's `getVerifier().AIRBENDER_VERIFIER()`.
-   A rejected proof, or one under a chain hash the adapter does not accept, reverts with the verifier's or the adapter's
-   error and records nothing. It reverts with `AirbenderV3VerifierNotSet` if the
-   chain's verifier has no Airbender verifier. The call writes to the adapter, so it needs a transaction of its own.
+1. `submitAirbenderV3Proof(chain, proof)` calls `submitProof(chain, proof)` on the chain's
+   `getVerifier().AIRBENDER_VERIFIER()`. A rejected proof, or one under a chain hash the adapter does not accept,
+   reverts with the verifier's or the adapter's error and records nothing. It reverts with `AirbenderV3VerifierNotSet`
+   if the chain's verifier has no Airbender verifier.
 2. `proveBatchesSharedBridge` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
    `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`,
-   unshifted, which the adapter's `MarkedVerified` event also reports.
+   unshifted, which the adapter's `MarkedVerified(chainAddress, publicInput, chainHash)` event also reports.
 
-The server must wait for the first transaction to land before sending `proveBatches`, and resend both if the first one
-is dropped or reorged out. A record does not expire; it only ever proves the batch transition it commits to.
+It takes two transactions so that the `view` `verify` path needs no raw call to `GkrWhirVerifier`, and the ~110 KB
+proof is copied once instead of through `Executor` and both verifiers. The server
+must wait for the first transaction to land before sending `proveBatches`, and resend both if the first one is dropped
+or reorged out. A record does not expire; it only ever proves the batch transition it commits to.
 
-In priority mode, anyone settles through `PermissionlessValidator.settleBatchesWithAirbenderV3Proof`, which takes the
-Airbender v3 proof next to the commit, prove and execute data and submits it first, in the same transaction. The chain
-must be registered in the bridgehub. A chain that is not in priority mode rejects the commit, which reverts the record.
+`ERA_MULTI_PROOF_TYPE` moved from 4 to 10, so a v0.34.1 proof (44-word Airbender v2 section) fails on its type, and the
+type does not overlap with ZKsync OS's 6–9.
 
 `verificationKeyHash(2)` returns the adapter's `verificationKeyHash()`.
 
@@ -89,9 +94,9 @@ CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the
 
 ## Deployment
 
-`DeployCTM` (with `airbender_verifier = true`) deploys, through the deterministic CREATE2 factory: the setup data
-contract, the adapter (which deploys `GkrWhirVerifier`), then `EraMultiProofVerifier` over `EraVerifierFflonk` and the
-adapter. The CTM output's `state_transition` table records them as `airbender_verifier_addr` (the adapter),
+`DeployCTM` (with `airbender_verifier = true`) deploys, through the deterministic CREATE2 factory and after the
+`ValidatorTimelock` proxy: the setup data contract, the adapter (which deploys `GkrWhirVerifier`), then
+`EraMultiProofVerifier` over `EraVerifierFflonk` and the adapter. The CTM output's `state_transition` table records them as `airbender_verifier_addr` (the adapter),
 `gkr_whir_verifier_addr` and `gkr_whir_verifier_setup_data_addr`.
 
 Gateway's CTM deployer deploys no Airbender verifier: its `EraMultiProofVerifier` has a zero Airbender verifier and
@@ -123,5 +128,5 @@ runtime. `AIRBENDER_DIR` points it at a local zksync-airbender clone.
 the imported artifacts and verifies upstream's proof fixture with the deployed verifier. protocol-ops' built-in
 forge-script checks accept a deployment of the vendored setup data contract, hold an `EraAirbenderV3Verifier`'s
 constructor arguments to the pinned creation code, setup runtime hash and final PC and to the output's
-`gkr_whir_verifier_setup_data_addr`, and require `gkr_whir_verifier_addr` to be where the adapter deploys
-`GkrWhirVerifier`.
+`gkr_whir_verifier_setup_data_addr` and `validator_timelock_addr`, and require `gkr_whir_verifier_addr` to be where
+the adapter deploys `GkrWhirVerifier`.

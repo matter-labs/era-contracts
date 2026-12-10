@@ -10,6 +10,7 @@ import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {ZKChainBase} from "contracts/state-transition/chain-deps/facets/Admin.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {UtilsTest} from "foundry-test/l1/unit/concrete/Utils/Utils.t.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 
@@ -41,7 +42,7 @@ contract ZKChainBaseTest is UtilsTest {
     TestBaseFacet internal testBaseFacet;
     UtilsFacet internal utilsFacet;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     DummyBridgehub internal dummyBridgehub;
 
     function getTestBaseFacetSelectors() public pure returns (bytes4[] memory selectors) {
