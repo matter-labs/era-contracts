@@ -123,8 +123,11 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 - An Era batch proven with v3, and so a recorded input accepted by the new verifier. No EraVM v3 proof exists yet:
   upstream's fixture proof is verified by the deployed `GkrWhirVerifier` and rejected by the adapter for its chain hash,
   which isn't Era's. A record can't be made otherwise: the adapter takes one only during its own `submitProof`.
-- Gas on Sepolia: the rehearsal's Anvil has no block gas limit. Each deployer transaction is checked against EIP-7825's
-  16,777,216 cap.
+- Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
+  dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract, the adapter and the
+  timelock implementation need about 26.4M, 37.0M and 16.9M gas (estimated on 2026-12-10). `protocol_ops` sizes each
+  transaction from a live estimate, below the 200M block limit. The rehearsal's per-transaction cap check holds only
+  where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
 - The Board path itself; `rehearse.sh` sends the stages as the PUH.
 
