@@ -64,13 +64,16 @@ BOOJUM=0 AIRBENDER=1
 BOOJUM_MASK=1 AIRBENDER_MASK=2
 # EIP-7825's per-transaction gas cap.
 TX_GAS_CAP=16777216
-export PIN_GKR_CREATION_KECCAK PIN_SETUP_INIT_KECCAK PIN_SETUP_RUNTIME_HASH PIN_FINAL_PC PIN_GKR_ZEROED_KECCAK
+export PIN_GKR_CREATION_KECCAK PIN_SETUP_INIT_KECCAK PIN_SETUP_RUNTIME_HASH PIN_FINAL_PC PIN_GKR_ZEROED_KECCAK TX_GAS_CAP
 
 die() { echo "REHEARSAL FAILED: $*"; DONE=1; exit 1; }
 on_exit() {
   local rc=$?
   [ -z "$ANVIL_PID" ] || kill "$ANVIL_PID" 2>/dev/null || true
-  [ "$DONE" = "1" ] || [ "$rc" = "0" ] || echo "REHEARSAL FAILED: stopped on an unexpected error (exit $rc) at ${ERR_AT:-unknown}"
+  [ "$DONE" = "1" ] && return
+  # Unfinished is a failure even when bash 3.2 reports exit 0 after an unbound variable.
+  echo "REHEARSAL FAILED: stopped on an unexpected error (exit $rc) at ${ERR_AT:-unknown}"
+  exit 1
 }
 trap on_exit EXIT
 trap 'ERR_AT="line $LINENO: $BASH_COMMAND"' ERR
@@ -420,6 +423,8 @@ def ok(name, cond, detail=""):
 
 def skip(name):
     print(f"  SKIP {name}")
+    with open(f"{E['S']}/provenance-skips", "a") as f:
+        f.write(name + "\n")
 
 create2 = lambda deployer, salt, init_hash: "0x" + cast("keccak", "0xff" + deployer[2:] + salt[2:] + init_hash[2:])[-40:]
 addr = {k: E[k].lower() for k in ["SETUP", "ADAPTER", "GKR", "VERIFIER", "DEFAULT_UPGRADE", "VT_IMPL", "PV_IMPL",
@@ -519,6 +524,7 @@ ok("GkrWhirVerifier at CREATE2(adapter, 0, vendored creation code + (adapter, se
    create2(addr["ADAPTER"], "0x" + "00" * 32, cast("keccak", gkr_creation + gkr_args)) == addr["GKR"])
 raise SystemExit(1 if failed else 0)
 PYPROVENANCE
+[ ! -f "$S/provenance-skips" ] || SKIPPED=$((SKIPPED + $(wc -l < "$S/provenance-skips")))
 
 # ---------------------------------------------------------------- 3. deployed code and keys
 echo "== Deployed code and keys"
@@ -673,9 +679,10 @@ calldata = {
 if to == "-":
     print("0x" + calldata.hex())
 else:
-    # 30M gas: verification takes a few million; providers cap eth_call well above that.
+    # EIP-7825's cap: a real submission must fit it too.
+    gas = int(os.environ["TX_GAS_CAP"])
     print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
-                      "params": [{"from": sender, "to": to, "data": "0x" + calldata.hex(), "gas": hex(30_000_000)}, "latest"]}))
+                      "params": [{"from": sender, "to": to, "data": "0x" + calldata.hex(), "gas": hex(gas)}, "latest"]}))
 PYV3REQ
 cat > "$S/revert.py" <<'PYREVERT'
 # revert.py RESPONSE — "revert <data>" for a reverted eth_call (data 0x when none), else what came back.
@@ -787,7 +794,7 @@ for m in $MULTISIGS; do
   chk "multisig validator $m: validatorTimelock() = the CTM's" "$(call "$m" 'validatorTimelock()(address)')" "$VT"
 done
 while read -r id diamond admin owner upgrader <&3; do
-  chk "chain $id: the bridgehub's chainTypeManager = the CTM""$(call "$BRIDGEHUB" 'chainTypeManager(uint256)(address)' "$id")" "$CTM"
+  chk "chain $id: the bridgehub's chainTypeManager = the CTM" "$(call "$BRIDGEHUB" 'chainTypeManager(uint256)(address)' "$id")" "$CTM"
   chk "chain $id: protocol version = old" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
   chk "chain $id: verifier = the old version's" "$(call "$diamond" 'getVerifier()(address)')" "$OLD_VERIFIER"
   chk "chain $id: settles on L1" "$(call "$diamond" 'getSettlementLayer()(address)')" "$ZERO"

@@ -57,7 +57,8 @@ implementations bring everything merged since the live ones were built:
   delay of #2439. A chain's admin can raise its own delay (`increaseChainExecutionDelay`), the owner can set any
   chain's (`setChainExecutionDelay`), the enforced delay is the larger of the chain's and the ecosystem's, and every
   delay is capped at `MAX_EXECUTION_DELAY` (30 days). With no chain delay set, execution behaves as before. Storage: the
-  chain delays take one slot of the gap.
+  chain delays take one slot of the gap. On stage the timelock also serves chains 37111, 6475 and 123, whose admins
+  gain the same right.
 - `PermissionlessValidator`: `settleBatchesWithAirbenderV3Proof`, and a `BRIDGE_HUB` immutable it checks the chain
   against. No storage changes.
 - `EraMultisigValidator`: `submitAirbenderV3Proof`, forwarded to its timelock. Stage's (`0x7de6…3275`) is left alone:
@@ -65,8 +66,8 @@ implementations bring everything merged since the live ones were built:
   stage's node must send `submitAirbenderV3Proof` to the `ValidatorTimelock`, where its prover EOAs also hold
   `PROVER_ROLE` for chain 499.
 
-`rehearse.sh` fails if a new implementation drops a function of the live one, so check an environment's multisig
-validators against it before listing them.
+`rehearse.sh` fails if a new implementation drops a function of the live one, but it doesn't compare storage layouts:
+before listing an environment's multisig validators, check both.
 
 ## Executing it
 
@@ -96,12 +97,12 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
    in one sitting once step 1 holds. Then require `CTM.protocolVersion() = 146028888066`,
    `protocolVersionVerifier(146028888066)` = the output's `verifier`, `upgradeCutHash(146028888065)` =
    `upgrade_cut_hash`, migrations unpaused, and the validator proxies on the output's `*_implementation_addr`.
-4. **Timestamp**, sent by the ChainAdmin's owner, from the bundle
+4. **Timestamp**, only at the agreed switch-over, sent by the ChainAdmin's owner, from the bundle
    `protocol_ops chain set-upgrade-timestamp --env stage --chain-id 499 --new-protocol-version 146028888066 --upgrade-timestamp 1 --l1-rpc-url <rpc> --out <dir>`
-   writes.
-5. **The chain upgrade**, at the agreed switch-over: the ChainAdmin's owner sends the bundle
-   `protocol_ops chain upgrade --env stage --chain-id 499 --l1-rpc-url <rpc> --out <dir>` writes. Stage has no server
-   path (see v0.34.1's README).
+   writes. Once it passes, the node can upgrade the chain itself: `0x62F9…C89F3` holds the timelock's `UPGRADER_ROLE`
+   for chain 499.
+5. **The chain upgrade**, if the node hasn't sent it: the ChainAdmin's owner sends the bundle
+   `protocol_ops chain upgrade --env stage --chain-id 499 --l1-rpc-url <rpc> --out <dir>` writes.
 6. **Afterwards:** chain 499 is on v0.34.2 with the new verifier, both proof systems required, and batches keep being
    committed, proven with v3 proofs and executed.
 
