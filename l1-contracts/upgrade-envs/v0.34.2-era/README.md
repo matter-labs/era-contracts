@@ -6,9 +6,12 @@ multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the `Validator
 and moves each chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes
 and the chain-creation params; there is no L2 upgrade transaction.
 
-| Environment                | Status                                                              |
-| -------------------------- | ------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+
+- stage: `output/stage/` is generate run [48641106370](https://github.com/matter-labs/era-contracts/actions/runs/48641106370)
+  (Sepolia block 12311239).
 
 Built from the unmerged #2760 (the verifier, with #2764) and #2750's genesis (the Airbender key). Until those land, the
 generated addresses and hashes are placeholders.
@@ -110,7 +113,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 - `stage.toml`: versions and the testnet flag (checked against the CTM), salt, chain ids, the reused FFLONK verifier,
   the multisig validators to upgrade, and the committed v0.34.0 output whose creation params the script checks against
   the CTM's hashes.
-- `output/stage/`: the generate run's outputs, committed after each run (none since #2764).
+- `output/stage/`: the generate run's outputs, committed after each run.
 - `rehearse.sh`: the checks behind `upgrade.toml`'s `verify_fork` and `verify_chain`; its header lists them and how to
   run it alone.
 
@@ -122,7 +125,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   submission records anything.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract, the adapter and the
-  timelock implementation need about 26.4M, 37.0M and 16.9M gas (estimated on 2026-12-10). `protocol_ops` sizes each
+  timelock implementation need about 26.4M, 35.9M and 16.9M gas (estimated on 2026-12-10). `protocol_ops` sizes each
   transaction from a live estimate, below the 200M block limit. The rehearsal's per-transaction cap check holds only
   where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
