@@ -759,8 +759,10 @@ PROVER_ROLE=$(cast keccak PROVER_ROLE)
 slot_address() {
   local w
   w=$(cast storage "$2" "$3" --rpc-url "$RPC" 2> "$S/fact.err") || w=
-  [[ $w =~ ^0x0{24}([0-9a-fA-F]{40})$ && ! $w =~ ^0x0{64}$ ]] || die "$1 unreadable (${w:-no answer}): slot $3 of $2"
-  export "$1=0x${BASH_REMATCH[1]}"
+  [[ $w =~ ^0x0{24}([0-9a-fA-F]{40})$ ]] || die "$1 unreadable (${w:-no answer}): slot $3 of $2"
+  local a=0x${BASH_REMATCH[1]}
+  [ "$a" != "$ZERO" ] || die "$1 is zero: slot $3 of $2"
+  export "$1=$a"
 }
 IMPLEMENTATION_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
 ADMIN_SLOT=0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103
