@@ -187,7 +187,7 @@ contract CTMUpgrade_v34_1Era is Script, DefaultCTMUpgrade {
     ///      verifiers deployed before it.
     function _deployPatchContracts() internal {
         ctmAddresses.stateTransition.verifiers.verifierFflonk = deploySimpleContract("EraVerifierFflonk", false);
-        ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk = deploySimpleContract(
+        ctmAddresses.stateTransition.verifiers.airbenderVerifier = deploySimpleContract(
             "AirbenderVerifierPlonk",
             false
         );
@@ -212,7 +212,7 @@ contract CTMUpgrade_v34_1Era is Script, DefaultCTMUpgrade {
         );
         require(
             address(IEraMultiProofVerifier(verifier).AIRBENDER_VERIFIER()) ==
-                ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk,
+                ctmAddresses.stateTransition.verifiers.airbenderVerifier,
             "v34.1: verifier Airbender slot"
         );
         require(
@@ -374,11 +374,7 @@ contract CTMUpgrade_v34_1Era is Script, DefaultCTMUpgrade {
         vm.serializeAddress(k, "chain_type_manager_proxy", patchInput.ctm);
         vm.serializeAddress(k, "verifier_addr", ctmAddresses.stateTransition.verifiers.verifier);
         vm.serializeAddress(k, "verifier_fflonk_addr", ctmAddresses.stateTransition.verifiers.verifierFflonk);
-        vm.serializeAddress(
-            k,
-            "airbender_verifier_addr",
-            ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk
-        );
+        vm.serializeAddress(k, "airbender_verifier_addr", ctmAddresses.stateTransition.verifiers.airbenderVerifier);
         return vm.serializeAddress(k, "default_upgrade_addr", ctmAddresses.stateTransition.defaultUpgrade);
     }
 

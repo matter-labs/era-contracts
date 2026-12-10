@@ -7,7 +7,7 @@ import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {
     AIRBENDER_PROOF_SYSTEM_MASK,
-    AIRBENDER_SNARK_PROOF_LENGTH,
+    AIRBENDER_V3_PROOF_LENGTH,
     BOOJUM_FFLONK_PROOF_LENGTH,
     ERA_MULTI_PROOF_TYPE
 } from "contracts/common/Config.sol";
@@ -33,7 +33,7 @@ contract EraMultiProofTestnetVerifierTest is Test {
     }
 
     function _proof() internal pure returns (uint256[] memory proof) {
-        proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_SNARK_PROOF_LENGTH);
+        proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH);
         proof[0] = ERA_MULTI_PROOF_TYPE;
     }
 

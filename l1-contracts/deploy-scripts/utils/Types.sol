@@ -94,6 +94,10 @@ struct DataAvailabilityDeployedAddresses {
 struct L1SpecificStateTransitionAddresses {
     address legacyValidatorTimelock;
     address eraDiamondProxy;
+    /// @notice The setup data contract `gkrWhirVerifier` reads.
+    address gkrWhirVerifierSetupData;
+    /// @notice The `GkrWhirVerifier` that `EraAirbenderV3Verifier` deployed.
+    address gkrWhirVerifier;
 }
 
 struct CTMAdminAddresses {

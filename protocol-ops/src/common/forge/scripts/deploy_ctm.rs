@@ -20,7 +20,7 @@ pub struct DeployCTMConfig {
     pub contracts: ContractsDeployCTMConfig,
     pub is_zk_sync_os: bool,
     pub zk_token_asset_id: B256,
-    /// Deploy the Airbender verifier, so batches require both a Boojum and an Airbender proof. Era only.
+    /// Deploy the Airbender v3 verifier, so batches require both a Boojum and an Airbender proof. Era only.
     #[serde(default)]
     pub airbender_verifier: bool,
 }
@@ -105,6 +105,10 @@ pub struct L1StateTransitionOutput {
     pub verifier_addr: Address,
     #[serde(default)]
     pub airbender_verifier_addr: Option<Address>,
+    #[serde(default)]
+    pub gkr_whir_verifier_addr: Option<Address>,
+    #[serde(default)]
+    pub gkr_whir_verifier_setup_data_addr: Option<Address>,
     pub genesis_upgrade_addr: Address,
     pub default_upgrade_addr: Address,
     pub bytecodes_supplier_addr: Address,

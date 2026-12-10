@@ -15,7 +15,7 @@ import {
 } from "../../common/L1ContractErrors.sol";
 import {
     AIRBENDER_PROOF_SYSTEM_MASK,
-    AIRBENDER_SNARK_PROOF_LENGTH,
+    AIRBENDER_V3_PROOF_LENGTH,
     BOOJUM_FFLONK_PROOF_LENGTH,
     BOOJUM_PROOF_SYSTEM_MASK,
     DisabledProofSystems,
@@ -27,8 +27,8 @@ import {
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Requires a proof from every proof system it has a verifier for, unless the calling chain has
 /// disabled one of them.
-/// @dev Proof layout: `[ERA_MULTI_PROOF_TYPE, boojumProof(24 words), airbenderProof(44 words)]`.
-/// Public inputs: `[boojum, airbender]`, one per system.
+/// @dev Proof layout: `[ERA_MULTI_PROOF_TYPE, boojumProof(24 words), airbenderV3PublicInput(1 word)]`, see
+/// {docs/era-airbender-v3-verifier.md}. Public inputs: `[boojum, airbender]`, one per system.
 contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
     /// @inheritdoc IEraMultiProofVerifier
     IVerifier public immutable BOOJUM_VERIFIER;
@@ -40,8 +40,10 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
     uint256 internal constant BOOJUM_VERIFICATION_TYPE = 0;
     uint256 internal constant AIRBENDER_VERIFICATION_TYPE = 2;
 
-    uint256 internal constant PROOF_LENGTH = 1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_SNARK_PROOF_LENGTH;
+    uint256 internal constant PROOF_LENGTH = 1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH;
 
+    /// @param _boojumVerifier The Boojum FFLONK verifier.
+    /// @param _airbenderVerifier The `EraAirbenderV3Verifier`, or zero for a Boojum-only deployment.
     constructor(IVerifier _boojumVerifier, IVerifier _airbenderVerifier) {
         BOOJUM_VERIFIER = _boojumVerifier;
         AIRBENDER_VERIFIER = _airbenderVerifier;
@@ -115,7 +117,8 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
         return BOOJUM_VERIFIER.verificationKeyHash();
     }
 
-    /// @notice The verification key hash of one sub-verifier: `0` Boojum (FFLONK), `2` Airbender.
+    /// @notice The verification key hash of one sub-verifier: `0` Boojum (FFLONK), `2` Airbender v3
+    /// (`EraAirbenderV3Verifier.verificationKeyHash()`).
     function verificationKeyHash(uint256 _verifierType) external view returns (bytes32) {
         if (_verifierType == BOOJUM_VERIFICATION_TYPE) {
             return BOOJUM_VERIFIER.verificationKeyHash();

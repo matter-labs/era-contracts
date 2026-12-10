@@ -8,7 +8,7 @@ import {EraVerifierFflonk} from "contracts/state-transition/verifiers/EraVerifie
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {
     AIRBENDER_PROOF_SYSTEM_MASK,
-    AIRBENDER_SNARK_PROOF_LENGTH,
+    AIRBENDER_V3_PROOF_LENGTH,
     BOOJUM_FFLONK_PROOF_LENGTH,
     BOOJUM_PROOF_SYSTEM_MASK,
     ERA_MULTI_PROOF_TYPE
@@ -22,11 +22,14 @@ import {
     UnknownVerifierType
 } from "contracts/common/L1ContractErrors.sol";
 import {ChainStub, RevealingVerifier, StubVerifier} from "./VerifierStubs.sol";
+import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
+import {EraAirbenderV3VerifierHarness, StandInVerifierA} from "./EraAirbenderV3Verifier.t.sol";
+import {PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
 
 contract EraMultiProofVerifierTest is Test {
     uint256 internal constant BOOJUM_PUBLIC_INPUT = uint256(keccak256("boojum-transition-hash"));
     uint256 internal constant AIRBENDER_PUBLIC_INPUT = uint256(keccak256("airbender-transition-hash"));
-    uint256 internal constant PROOF_LENGTH = 1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_SNARK_PROOF_LENGTH;
+    uint256 internal constant PROOF_LENGTH = 1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH;
     uint8 internal constant BOTH = BOOJUM_PROOF_SYSTEM_MASK | AIRBENDER_PROOF_SYSTEM_MASK;
 
     StubVerifier internal boojum;
@@ -49,14 +52,14 @@ contract EraMultiProofVerifierTest is Test {
         pi[1] = AIRBENDER_PUBLIC_INPUT;
     }
 
-    /// `[type, boojum(24 words), airbender(44 words)]`, with distinct words per segment.
+    /// `[type, boojum(24 words), airbender v3 public input(1 word)]`, with distinct words per segment.
     function _proof() internal pure returns (uint256[] memory proof) {
         proof = new uint256[](PROOF_LENGTH);
         proof[0] = ERA_MULTI_PROOF_TYPE;
         for (uint256 i = 0; i < BOOJUM_FFLONK_PROOF_LENGTH; ++i) {
             proof[1 + i] = 0xb0 + i;
         }
-        for (uint256 i = 0; i < AIRBENDER_SNARK_PROOF_LENGTH; ++i) {
+        for (uint256 i = 0; i < AIRBENDER_V3_PROOF_LENGTH; ++i) {
             proof[1 + BOOJUM_FFLONK_PROOF_LENGTH + i] = 0xa0 + i;
         }
     }
@@ -114,7 +117,7 @@ contract EraMultiProofVerifierTest is Test {
                 AIRBENDER_PUBLIC_INPUT,
                 1,
                 0xa0,
-                AIRBENDER_SNARK_PROOF_LENGTH
+                AIRBENDER_V3_PROOF_LENGTH
             )
         );
         chain.callVerify(v, _publicInputs(), _proof());
@@ -196,6 +199,22 @@ contract EraMultiProofVerifierTest is Test {
         chain.callVerify(verifier, _publicInputs(), proof);
     }
 
+    /// v0.34.1's type id at the new length.
+    function test_revertsOnTheAirbenderV2ProofType() public {
+        uint256[] memory proof = _proof();
+        proof[0] = 4;
+        vm.expectRevert(UnknownVerifierType.selector);
+        chain.callVerify(verifier, _publicInputs(), proof);
+    }
+
+    /// v0.34.1's layout, `[4, boojum(24 words), airbender v2(44 words)]`.
+    function test_revertsOnTheAirbenderV2Layout() public {
+        uint256[] memory proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + 44);
+        proof[0] = 4;
+        vm.expectRevert(InvalidProofFormat.selector);
+        chain.callVerify(verifier, _publicInputs(), proof);
+    }
+
     /// The envelope is fixed-size; anything else is refused, including an empty proof.
     function test_revertsOnWrongProofLength() public {
         vm.expectRevert(InvalidProofFormat.selector);
@@ -236,5 +255,74 @@ contract EraMultiProofVerifierTest is Test {
 
         vm.expectRevert(UnknownVerifierType.selector);
         verifier.verificationKeyHash(1);
+    }
+}
+
+/// @notice `EraMultiProofVerifier` over a real `EraAirbenderV3Verifier`. Its `GkrWhirVerifier` is a stand-in and the
+/// record is made by pranking it: `EraAirbenderV3VerifierTest` covers the real proof.
+contract EraMultiProofVerifierAirbenderV3Test is Test {
+    bytes32 internal constant CHAIN_HASH = keccak256("eravm chain");
+    bytes32 internal constant AIRBENDER_PUBLIC_INPUT = keccak256("prev airbender commitment || airbender commitment");
+    uint256 internal constant BOOJUM_PUBLIC_INPUT = uint256(keccak256("boojum")) >> PUBLIC_INPUT_SHIFT;
+
+    EraAirbenderV3Verifier internal adapter;
+    EraMultiProofVerifier internal verifier;
+    ChainStub internal chain;
+
+    function setUp() public {
+        bytes32[3] memory accepted;
+        accepted[0] = CHAIN_HASH;
+        adapter = new EraAirbenderV3VerifierHarness(
+            type(StandInVerifierA).creationCode,
+            address(0),
+            bytes32(0),
+            0,
+            accepted
+        );
+        verifier = new EraMultiProofVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
+        chain = new ChainStub();
+    }
+
+    function _publicInputs() internal pure returns (uint256[] memory pi) {
+        pi = new uint256[](2);
+        pi[0] = BOOJUM_PUBLIC_INPUT;
+        pi[1] = uint256(AIRBENDER_PUBLIC_INPUT) >> PUBLIC_INPUT_SHIFT;
+    }
+
+    function _proof() internal pure returns (uint256[] memory proof) {
+        proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH);
+        proof[0] = ERA_MULTI_PROOF_TYPE;
+        proof[1 + BOOJUM_FFLONK_PROOF_LENGTH] = uint256(AIRBENDER_PUBLIC_INPUT);
+    }
+
+    function _record() internal {
+        vm.prank(adapter.GKR_WHIR_VERIFIER());
+        adapter.markVerified(AIRBENDER_PUBLIC_INPUT, CHAIN_HASH);
+    }
+
+    function test_acceptsARecordedPublicInput() public {
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        chain.callVerify(verifier, _publicInputs(), _proof());
+
+        _record();
+        assertTrue(chain.callVerify(verifier, _publicInputs(), _proof()));
+    }
+
+    function test_rejectsARecordForAnotherBatch() public {
+        _record();
+        uint256[] memory pi = _publicInputs();
+        pi[1] = uint256(keccak256("another batch")) >> PUBLIC_INPUT_SHIFT;
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        chain.callVerify(verifier, pi, _proof());
+    }
+
+    function test_skipsAirbenderV3WhenChainDisabledIt() public {
+        chain.setDisabledProofSystems(AIRBENDER_PROOF_SYSTEM_MASK);
+        assertTrue(chain.callVerify(verifier, _publicInputs(), _proof()));
+    }
+
+    function test_airbenderKeyIsTheAdaptersCompositeHash() public view {
+        assertEq(verifier.verificationKeyHash(2), adapter.verificationKeyHash());
+        assertEq(address(verifier.AIRBENDER_VERIFIER()), address(adapter));
     }
 }

@@ -11,7 +11,7 @@ import {
 } from "./_Executor_Shared.t.sol";
 
 import {
-    AIRBENDER_SNARK_PROOF_LENGTH,
+    AIRBENDER_V3_PROOF_LENGTH,
     BOOJUM_FFLONK_PROOF_LENGTH,
     ERA_MULTI_PROOF_TYPE,
     POINT_EVALUATION_PRECOMPILE_ADDR,
@@ -32,6 +32,11 @@ import {
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
+import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
+import {
+    EraAirbenderV3VerifierHarness,
+    StandInVerifierA
+} from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
 import {
     ExpectingVerifier,
     RevealingVerifier,
@@ -347,7 +352,7 @@ contract ProvingTest is ExecutorTest {
                 _publicInput(genesisStoredBatchInfo.commitment, newStoredBatchInfo.commitment),
                 2,
                 ERA_MULTI_PROOF_TYPE,
-                1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_SNARK_PROOF_LENGTH
+                1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH
             )
         );
         _proveWith(_multiProof());
@@ -409,6 +414,41 @@ contract ProvingTest is ExecutorTest {
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
 
+    /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted; `proveBatches` carries
+    /// it as the Airbender v3 word. The record is made by pranking the adapter's `GkrWhirVerifier`:
+    /// `EraAirbenderV3VerifierTest` covers the real proof.
+    function test_provesThroughARecordedAirbenderV3PublicInput() public {
+        IExecutor.StoredBatchInfo memory prev = genesisStoredBatchInfo;
+        prev.airbenderCommitment = Utils.randomBytes32("predecessorAirbenderCommitment");
+        utilsFacet.util_setStoredBatchHashes(0, keccak256(abi.encode(prev)));
+
+        bytes32 chainHash = keccak256("eravm chain");
+        bytes32[3] memory accepted;
+        accepted[0] = chainHash;
+        EraAirbenderV3Verifier adapter = new EraAirbenderV3VerifierHarness(
+            type(StandInVerifierA).creationCode,
+            address(0),
+            bytes32(0),
+            0,
+            accepted
+        );
+        _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
+
+        bytes32 airbenderPublicInput = keccak256(
+            abi.encodePacked(prev.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
+        );
+        uint256[] memory proof = _multiProof();
+        proof[1 + BOOJUM_FFLONK_PROOF_LENGTH] = uint256(airbenderPublicInput);
+
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        _proveWithPrev(prev, proof, newStoredBatchInfo);
+
+        vm.prank(adapter.GKR_WHIR_VERIFIER());
+        adapter.markVerified(airbenderPublicInput, chainHash);
+        _proveWithPrev(prev, proof, newStoredBatchInfo);
+        assertEq(getters.getTotalBlocksVerified(), 1);
+    }
+
     // ============ Helpers ============
 
     function _preAirbenderForm(
@@ -437,9 +477,9 @@ contract ProvingTest is ExecutorTest {
         vm.etch(getters.getVerifier(), address(new EraMultiProofVerifier(_boojum, _airbender)).code);
     }
 
-    /// `[type, boojum(24 words), airbender(44 words)]`
+    /// `[type, boojum(24 words), airbender v3 public input(1 word)]`
     function _multiProof() internal pure returns (uint256[] memory proof) {
-        proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_SNARK_PROOF_LENGTH);
+        proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH);
         proof[0] = ERA_MULTI_PROOF_TYPE;
     }
 

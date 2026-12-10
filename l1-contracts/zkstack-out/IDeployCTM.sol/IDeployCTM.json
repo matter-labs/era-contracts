@@ -94,7 +94,7 @@
                     "internalType": "address"
                   },
                   {
-                    "name": "airbenderVerifierPlonk",
+                    "name": "airbenderVerifier",
                     "type": "address",
                     "internalType": "address"
                   },
@@ -176,6 +176,16 @@
               },
               {
                 "name": "eraDiamondProxy",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "gkrWhirVerifierSetupData",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "gkrWhirVerifier",
                 "type": "address",
                 "internalType": "address"
               }
