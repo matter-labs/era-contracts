@@ -358,6 +358,9 @@ execution, but it never replaces it:
 | protocol-ops, after the replay | The post-state `ecosystem upgrade-governance` finds on its fork: the CTM's version, release and committed transition, who holds the CTM domain and the notifier, the executors' owners, every row's proxy at its `implNew`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Tests                          | That the reviewed code is right, including its post-conditions within one transaction: the Foundry tests and the Anvil runners assert them, and the contracts never re-check them, except the row swaps' post-state reads and the executor's commit check                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
+When the sender initializer carries forward interop flags, the governance replay also checks the
+[DA pairs of those chains](./chain-features.md#upgrading-to-v0360) on its fork.
+
 Three rules decide where a check lives:
 
 - **A write-once object checks its own shape before anything is built from it.** A release refuses

@@ -255,6 +255,7 @@ unbacked.
 Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
+- confirm `isPublishingDARequired()` returns true;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);

@@ -251,6 +251,7 @@ sol! {
     /// The feature getter required by the v0.36.0 vault and asset router.
     #[sol(rpc)]
     contract ChainRegistrationSenderView {
+        event ChainFeatureSet(uint256 indexed chainId, bytes32 indexed feature, bool enabled);
         function BRIDGE_HUB() external view returns (address);
         function MESSAGE_ROOT() external view returns (address);
         function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) external view returns (bool);
@@ -262,10 +263,11 @@ sol! {
         function __DEPRECATED_interopEnabled(uint256 _chainId) external view returns (bool);
     }
 
-    /// A chain's diamond, for the RollupDAManager its Admin facet was built over.
+    /// A chain's diamond, for the RollupDAManager its Admin facet was built over and the active DA pair.
     #[sol(rpc)]
     contract ZkChainGettersView {
         function getRollupDAManager() external view returns (address);
+        function getDAValidatorPair() external view returns (address l1DAValidator, uint8 l2DACommitmentScheme);
     }
 
     /// The asset router's links to the nullifier and the native token vault, which an ecosystem

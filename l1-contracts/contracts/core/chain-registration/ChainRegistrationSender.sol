@@ -107,6 +107,7 @@ contract ChainRegistrationSender is
     }
 
     function _copyLegacyInteropFlags() private reinitializer(2) {
+        // The core leg preserves these flags before the chains' facets expose the publishing DA getter.
         uint256[] memory chainIds = BRIDGE_HUB.getAllZKChainChainIDs();
         uint256 chainIdsLength = chainIds.length;
         for (uint256 i = 0; i < chainIdsLength; ++i) {

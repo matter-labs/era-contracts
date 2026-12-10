@@ -124,8 +124,8 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         adminFacet.permanentlyRequirePublishingDA();
     }
 
-    function test_permanentlyRequirePublishingDA_revertWhen_settlingOnGateway() public {
-        utilsFacet.util_setSettlementLayer(makeAddr("gatewayChain"));
+    function test_permanentlyRequirePublishingDA_revertWhen_notSettlementLayer() public {
+        utilsFacet.util_setSettlementLayer(makeAddr("otherSettlementLayer"));
 
         vm.prank(admin);
         vm.expectRevert(NotSettlementLayer.selector);

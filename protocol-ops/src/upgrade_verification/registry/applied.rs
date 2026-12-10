@@ -4,9 +4,12 @@
 //! the whole post-state a second time, so a bundle that executed but did not land is caught here
 //! too (`protocol-docs/ecosystem-upgrade.md#where-each-check-lives`).
 
-use alloy::primitives::Address;
+use alloy::primitives::{keccak256, Address};
 use alloy::providers::Provider;
+use alloy::rpc::types::Filter;
+use alloy::sol_types::SolEvent;
 
+use crate::common::abi::RollupDAManagerAbi;
 use crate::upgrade_verification::constants::L1_ECOSYSTEM_CONTRACTS;
 use crate::upgrade_verification::report::VerificationResult;
 
@@ -17,9 +20,10 @@ use super::provenance::tolerate;
 use super::rows::{discover_slot_proxy, Inventory};
 use super::upgrade::governance_controller;
 use super::views::{
-    CTMReleaseView, CTMTransitionView, CTMUpgradeExecutorView, CoreUpgradeExecutorView, CtmView,
-    Ownable2StepView, ProxyAdminView, ProxyUpgradeRow, ProxyUpgradeTransitionView,
-    ServerNotifierView,
+    BridgehubView, CTMReleaseView, CTMTransitionView, CTMUpgradeExecutorView,
+    ChainRegistrationSenderView, CoreUpgradeExecutorView, CtmView, Ownable2StepView,
+    ProxyAdminView, ProxyUpgradeRow, ProxyUpgradeTransitionView, ServerNotifierView,
+    ZkChainGettersView,
 };
 
 /// Holds the live state after `package`'s bundle executed against everything it must have left:
@@ -31,11 +35,20 @@ pub(crate) async fn verify_applied<P: Provider>(
     package: &RegistryPackage,
     governance: Address,
     bridgehub: Address,
+    first_replay_block: u64,
     result: &mut VerificationResult,
 ) {
     match package {
         RegistryPackage::Upgrade(package) => {
-            verify_upgrade_applied(provider, package, governance, bridgehub, result).await
+            verify_upgrade_applied(
+                provider,
+                package,
+                governance,
+                bridgehub,
+                first_replay_block,
+                result,
+            )
+            .await
         }
         RegistryPackage::Replacement(package) => {
             verify_replacement_applied(provider, package, governance, result).await
@@ -53,6 +66,7 @@ async fn verify_upgrade_applied<P: Provider>(
     package: &UpgradePackage,
     governance: Address,
     bridgehub: Address,
+    first_replay_block: u64,
     result: &mut VerificationResult,
 ) {
     let ctm_leg_executor = package
@@ -104,6 +118,7 @@ async fn verify_upgrade_applied<P: Provider>(
                 leg.object,
                 admin,
                 bridgehub,
+                first_replay_block,
             )
             .await;
         }
@@ -348,7 +363,8 @@ async fn expect_validator_timelock_held<P: Provider>(
 /// now runs its `implNew` behind `admin`.
 ///
 /// Reads, in order: the transition's `getManifest()`, each participating slot's proxy
-/// ([`discover_slot_proxy`]), then each row's live implementation.
+/// ([`discover_slot_proxy`]), then each row's live implementation. A sender initializer also
+/// triggers the publishing DA check for inherited interop flags.
 async fn expect_core_rows_applied<P: Provider>(
     provider: &P,
     result: &mut VerificationResult,
@@ -356,6 +372,7 @@ async fn expect_core_rows_applied<P: Provider>(
     transition: Address,
     admin: Address,
     bridgehub: Address,
+    first_replay_block: u64,
 ) {
     let Some(manifest) = tolerate(
         ProxyUpgradeTransitionView::new(transition, provider)
@@ -369,6 +386,7 @@ async fn expect_core_rows_applied<P: Provider>(
     };
     let mut rows = Vec::new();
     let mut in_their_slots = 0usize;
+    let mut sender = None;
     for (slot, row) in manifest.proxyUpgrades.into_iter().enumerate() {
         if row.implNew.is_zero() {
             continue;
@@ -383,7 +401,12 @@ async fn expect_core_rows_applied<P: Provider>(
             continue;
         };
         match discover_slot_proxy(provider, Inventory::Ecosystem, member, bridgehub).await {
-            Ok(Some(proxy)) if proxy == row.proxy => in_their_slots += 1,
+            Ok(Some(proxy)) if proxy == row.proxy => {
+                in_their_slots += 1;
+                if *member == "ChainRegistrationSender" && row.callInitializeUpgrade {
+                    sender = Some(proxy);
+                }
+            }
             Ok(Some(proxy)) => result.report_error(&format!(
                 "core row {slot} upgraded proxy {}, but the reviewed Bridgehub names {proxy} as the \
                  {member}: the row installed {member}'s implementation behind another contract",
@@ -407,6 +430,97 @@ async fn expect_core_rows_applied<P: Provider>(
         ));
     }
     expect_rows_applied(provider, result, label, &rows, admin).await;
+    if let Some(sender) = sender {
+        expect_publishing_da_for_inherited_interop(
+            provider,
+            result,
+            bridgehub,
+            sender,
+            first_replay_block,
+        )
+        .await;
+    }
+}
+
+/// Check flags emitted during this replay. A later sender swap calls the same initializer, but
+/// its one-time copy is a no-op. Use DA getters available on chains still on their departing facets.
+async fn expect_publishing_da_for_inherited_interop<P: Provider>(
+    provider: &P,
+    result: &mut VerificationResult,
+    bridgehub: Address,
+    sender: Address,
+    first_replay_block: u64,
+) {
+    use ChainRegistrationSenderView::ChainFeatureSet;
+    let filter = replayed_interop_events(sender, first_replay_block);
+    let Some(logs) = tolerate(
+        provider.get_logs(&filter).await,
+        result,
+        "the sender's interop events during the replay",
+    ) else {
+        return;
+    };
+    let bridgehub = BridgehubView::new(bridgehub, provider);
+    for log in logs {
+        let Some(event) = tolerate(
+            log.log_decode::<ChainFeatureSet>(),
+            result,
+            "an interop event emitted during the replay",
+        ) else {
+            continue;
+        };
+        let event = event.inner.data;
+        // Interop is one-way today. Only enablement events require a publishing pair.
+        if !event.enabled {
+            continue;
+        }
+        let chain_id = event.chainId;
+        let Some(chain) = tolerate(
+            bridgehub.getZKChain(chain_id).call().await,
+            result,
+            &format!("chain {chain_id}'s diamond"),
+        ) else {
+            continue;
+        };
+        let chain = ZkChainGettersView::new(chain, provider);
+        let (Some(pair), Some(manager)) = (
+            tolerate(
+                chain.getDAValidatorPair().call().await,
+                result,
+                &format!("chain {chain_id}'s DA pair"),
+            ),
+            tolerate(
+                chain.getRollupDAManager().call().await,
+                result,
+                &format!("chain {chain_id}'s RollupDAManager"),
+            ),
+        ) else {
+            continue;
+        };
+        match tolerate(
+            RollupDAManagerAbi::new(manager, provider)
+                .isPairAllowed(pair.l1DAValidator, pair.l2DACommitmentScheme)
+                .call()
+                .await,
+            result,
+            &format!("chain {chain_id}'s publishing DA allowlist entry"),
+        ) {
+            Some(true) => result.report_ok(&format!("chain {chain_id}'s inherited interop DA pair is approved")),
+            Some(false) => result.report_error(&format!(
+                "chain {chain_id} inherits interop with a DA pair not allowed by its RollupDAManager: \
+                 configure an approved publishing DA pair before the core upgrade"
+            )),
+            None => {}
+        }
+    }
+}
+
+fn replayed_interop_events(sender: Address, first_replay_block: u64) -> Filter {
+    Filter::new()
+        .address(sender)
+        .event_signature(ChainRegistrationSenderView::ChainFeatureSet::SIGNATURE_HASH)
+        .topic2(keccak256(b"Interop"))
+        .from_block(first_replay_block)
 }
 
 /// The CTM domain landed under `executor`: the CTM owned by it with no nomination, its ProxyAdmin
@@ -750,7 +864,7 @@ mod tests {
 
     /// The answers the node gives, in read order, each named so a test can change one. `None`
     /// is a reverting read.
-    struct Reads(Vec<(&'static str, Option<Bytes>)>);
+    struct Reads(Vec<(&'static str, Option<serde_json::Value>)>);
 
     impl Reads {
         fn new() -> Self {
@@ -758,13 +872,16 @@ mod tests {
         }
 
         fn answer(mut self, label: &'static str, value: impl SolValue) -> Self {
-            self.0.push((label, Some(Bytes::from(value.abi_encode()))));
+            self.0.push((
+                label,
+                Some(serde_json::json!(Bytes::from(value.abi_encode()))),
+            ));
             self
         }
 
         fn set(mut self, label: &str, value: impl SolValue) -> Self {
             let slot = self.slot(label);
-            slot.1 = Some(Bytes::from(value.abi_encode()));
+            slot.1 = Some(serde_json::json!(Bytes::from(value.abi_encode())));
             self
         }
 
@@ -774,18 +891,30 @@ mod tests {
         }
 
         /// A read the change to an earlier answer adds, right after the read named `after`.
-        fn then(mut self, after: &str, label: &'static str, value: impl SolValue) -> Self {
+        fn then(self, after: &str, label: &'static str, value: impl SolValue) -> Self {
+            self.then_response(
+                after,
+                label,
+                serde_json::json!(Bytes::from(value.abi_encode())),
+            )
+        }
+
+        fn then_response(
+            mut self,
+            after: &str,
+            label: &'static str,
+            response: serde_json::Value,
+        ) -> Self {
             let at = self
                 .0
                 .iter()
                 .position(|(name, _)| *name == after)
                 .unwrap_or_else(|| panic!("no read named {after}"));
-            self.0
-                .insert(at + 1, (label, Some(Bytes::from(value.abi_encode()))));
+            self.0.insert(at + 1, (label, Some(response)));
             self
         }
 
-        fn slot(&mut self, label: &str) -> &mut (&'static str, Option<Bytes>) {
+        fn slot(&mut self, label: &str) -> &mut (&'static str, Option<serde_json::Value>) {
             self.0
                 .iter_mut()
                 .find(|(name, _)| *name == label)
@@ -803,7 +932,7 @@ mod tests {
         }
         let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
         let mut result = VerificationResult::default();
-        verify_applied(&provider, package, GOVERNANCE, BRIDGEHUB, &mut result).await;
+        verify_applied(&provider, package, GOVERNANCE, BRIDGEHUB, 42, &mut result).await;
         assert!(
             asserter.read_q().is_empty(),
             "every read was made, in the documented order"
@@ -930,6 +1059,78 @@ mod tests {
             .answer("ctm.currentRelease", R36)
             .answer("ctm.upgradeTransition", TRANSITION)
             .answer("release.protocolVersion", U256::from(V36))
+    }
+
+    #[tokio::test]
+    async fn inherited_interop_requires_an_approved_da_pair_after_replay() {
+        use ChainRegistrationSenderView::ChainFeatureSet;
+        let filter = serde_json::to_value(replayed_interop_events(PROXY, 42)).unwrap();
+        assert_eq!(filter["fromBlock"], "0x2a");
+        assert_eq!(filter["address"], serde_json::json!(PROXY));
+        assert_eq!(
+            filter["topics"],
+            serde_json::json!([ChainFeatureSet::SIGNATURE_HASH, null, keccak256(b"Interop")])
+        );
+        let mut manifest = core_manifest();
+        manifest
+            .proxyUpgrades
+            .last_mut()
+            .unwrap()
+            .callInitializeUpgrade = true;
+        let replayed = |logs| {
+            upgrade_reads()
+                .set("coreTransition.getManifest", manifest.clone())
+                .then_response("coreRow.implementation", "sender.interopEvents", logs)
+        };
+        let event = ChainFeatureSet {
+            chainId: U256::from(10),
+            feature: keccak256(b"Interop"),
+            enabled: true,
+        };
+        let log = alloy::rpc::types::Log {
+            inner: alloy::primitives::Log {
+                address: PROXY,
+                data: event.encode_log_data(),
+            },
+            block_number: Some(42),
+            ..Default::default()
+        };
+        let reads = || {
+            replayed(serde_json::json!([log]))
+                .then(
+                    "sender.interopEvents",
+                    "bridgehub.getZKChain10",
+                    Address::repeat_byte(0x10),
+                )
+                .then(
+                    "bridgehub.getZKChain10",
+                    "chain10.getDAValidatorPair",
+                    (Address::repeat_byte(0xD0), U256::from(1)),
+                )
+                .then(
+                    "chain10.getDAValidatorPair",
+                    "chain10.getRollupDAManager",
+                    Address::repeat_byte(0xDA),
+                )
+                .then(
+                    "chain10.getRollupDAManager",
+                    "rollupDAManager.isPairAllowed",
+                    true,
+                )
+        };
+        let package = upgrade();
+        assert_eq!(
+            run(&package, replayed(serde_json::json!([]))).await.errors,
+            0
+        );
+        assert_eq!(run(&package, reads()).await.errors, 0);
+        let result = run(
+            &package,
+            reads().set("rollupDAManager.isPairAllowed", false),
+        )
+        .await;
+        assert_eq!(result.errors, 1);
+        assert!(result.has_error("chain 10 inherits interop with a DA pair not allowed"));
     }
 
     /// x.ctm-10..12: what `validateTransitionApplied` asserted, and the domains the legs ran

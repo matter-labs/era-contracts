@@ -59,6 +59,11 @@ by the on-chain applier, including its initializer, so the verifier checks its l
 v0.35.0 message root must also carry the vault, router and sender rows, because their v0.35.0 code calls the root's
 `isInteropEnabled`, which v0.36.0 removes. Later patches can omit rows already installed.
 
+The protocol-ops governance replay checks that each chain whose interop flag is copied on the fork uses a DA
+validator pair approved by its `RollupDAManager`. The live initializer preserves the flags. After upgrading its
+facets, the chain admin should [lock in an approved pair](./interop-gating.md#publishing-da-requirement) to prevent
+later switches to a non-publishing pair.
+
 No other feature is enabled by the upgrade.
 
 ## Adding a feature

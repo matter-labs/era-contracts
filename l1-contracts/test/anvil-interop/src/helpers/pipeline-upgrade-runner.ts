@@ -29,6 +29,7 @@ import {
   DETERMINISTIC_CREATE2_FACTORY_ADDR,
   ANVIL_DEFAULT_PRIVATE_KEY,
   ETHEREUM_L1_TX_GAS_LIMIT,
+  L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS,
 } from "../core/const";
 import { getAbi, getCreationBytecode } from "../core/contracts";
 import { BatchSettler } from "./batch-settlement";
@@ -152,6 +153,30 @@ export async function runPipelineUpgradeScenario(scenario: PipelineUpgradeScenar
       throw new Error(`No chains matched upgrade roles ${scenario.targetRoles.join(", ")} for ${scenario.label}`);
     }
     const defaultSigner = new ethers.Wallet(ANVIL_DEFAULT_PRIVATE_KEY, l1Provider);
+    const deploymentSalt = readFixtureDeploymentSalt();
+
+    // The frozen fixture enabled interop on its direct-settled chains before assigning a DA pair.
+    // Give the replay the approved publishing pair without modifying the archived state.
+    const directChains = selectUpgradeChains(upgradeChainAddresses, chains.config, ["directSettled"]);
+    let fixtureBlobsValidator: string | undefined;
+    for (const chain of directChains) {
+      const diamond = new ethers.Contract(chain.diamondProxy, getAbi("IZKChain"), defaultSigner);
+      const manager = new ethers.Contract(await diamond.getRollupDAManager(), getAbi("RollupDAManager"), l1Provider);
+      const [validator, scheme] = await diamond.getDAValidatorPair();
+      if (scheme === L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS && (await manager.isPairAllowed(validator, scheme))) {
+        continue;
+      }
+      fixtureBlobsValidator ??= await fixtureCreate2Contract(
+        l1Provider,
+        deploymentSalt,
+        stateDir,
+        "BlobsL1DAValidatorZKsyncOS"
+      );
+      if (!(await manager.isPairAllowed(fixtureBlobsValidator, L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS))) {
+        throw new Error(`Chain ${chain.chainId} no longer allows the fixture's blobs DA validator`);
+      }
+      await (await diamond.setDAValidatorPair(fixtureBlobsValidator, L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS)).wait();
+    }
 
     // ── Settle the fixture chains' genesis upgrade batch ──
     // Before the ownership handover: the default account is still the chains' admin here.
@@ -179,7 +204,6 @@ export async function runPipelineUpgradeScenario(scenario: PipelineUpgradeScenar
 
     // ── What a reviewer reads from the deployment's outputs, rebuilt from its config ──
     fs.mkdirSync(harnessDir, { recursive: true });
-    const deploymentSalt = readFixtureDeploymentSalt();
     const executorRecords = path.join(harnessDir, "fixture-executor-records.toml");
     await writeFixtureExecutorRecords(l1Provider, executorRecords, executors, deploymentSalt);
     const reviewedBuildHashes = path.join(harnessDir, "reviewed-build-hashes.json");
@@ -189,7 +213,12 @@ export async function runPipelineUpgradeScenario(scenario: PipelineUpgradeScenar
 
     // Each hop departs from the state the previous one left, and carries the EIP-7702 checker
     // forward the way a production env file does.
-    let eip7702Checker: string | undefined = await fixtureEip7702Checker(l1Provider, deploymentSalt, stateDir);
+    let eip7702Checker: string | undefined = await fixtureCreate2Contract(
+      l1Provider,
+      deploymentSalt,
+      stateDir,
+      "EIP7702Checker"
+    );
     for (const hop of scenario.hops) {
       eip7702Checker = await runRecurringHop(scenario, hop, {
         l1Provider,
@@ -254,26 +283,25 @@ async function writeFixtureExecutorRecords(
 }
 
 /**
- * The CTM's EIP-7702 checker: argument-less, so CREATE2 placed it from the deployment's salt and the
- * release's creation code alone. That code is the release's build, frozen next to its states, not
- * this one: a later release may change the checker.
+ * Resolve a CREATE2 deployment with no constructor arguments from the fixture's frozen release build.
  */
-async function fixtureEip7702Checker(
+async function fixtureCreate2Contract(
   provider: ethers.providers.JsonRpcProvider,
   salt: string,
-  stateDir: string
+  stateDir: string,
+  name: string
 ): Promise<string> {
   const hashesPath = path.join(stateDir, "AllContractsHashes.json");
   const hashes: { contractName: string; evmBytecodeHash: string }[] = JSON.parse(fs.readFileSync(hashesPath, "utf8"));
-  const release = hashes.find((h) => h.contractName === "l1-contracts/EIP7702Checker");
+  const release = hashes.find((h) => h.contractName === `l1-contracts/${name}`);
   if (!release) {
-    throw new Error(`EIP7702Checker is not in ${hashesPath}`);
+    throw new Error(`${name} is not in ${hashesPath}`);
   }
-  const checker = ethers.utils.getCreate2Address(DETERMINISTIC_CREATE2_FACTORY_ADDR, salt, release.evmBytecodeHash);
-  if ((await provider.getCode(checker)) === "0x") {
-    throw new Error(`no EIP-7702 checker at ${checker}, where the fixture's deployment placed it`);
+  const address = ethers.utils.getCreate2Address(DETERMINISTIC_CREATE2_FACTORY_ADDR, salt, release.evmBytecodeHash);
+  if ((await provider.getCode(address)) === "0x") {
+    throw new Error(`no ${name} at ${address}, where the fixture's deployment placed it`);
   }
-  return checker;
+  return address;
 }
 
 // ── Registry-driven hop ───────────────────────────────────────────────
