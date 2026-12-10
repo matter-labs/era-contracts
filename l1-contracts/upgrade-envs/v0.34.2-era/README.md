@@ -6,9 +6,12 @@ multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the validators
 chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes and the
 chain-creation params; there is no L2 upgrade transaction.
 
-| Environment                | Status                                                          |
-| -------------------------- | --------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Not generated. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+
+- stage: `output/stage/` is generate run [48620626599](https://github.com/matter-labs/era-contracts/actions/runs/48620626599)
+  (Sepolia block 12310767).
 
 Built from the unmerged #2760 (the verifier) with #2750's genesis (the Airbender key). Until those land, the generated
 addresses and hashes are placeholders.
