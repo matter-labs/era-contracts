@@ -143,6 +143,12 @@ interface IValidatorTimelock is IExecutor, ICommitter, IChainUpgrader {
     /// @param _address The address that may have the role.
     function hasRoleForChainId(uint256 _chainId, bytes32 _role, address _address) external view returns (bool);
 
+    /// @notice Sends `_proof`, as raw calldata, to the `GkrWhirVerifier` of the chain's Airbender v3 verifier, which
+    /// records its public input for `proveBatchesSharedBridge`, see {docs/era-airbender-v3-verifier.md}.
+    /// @param _chainAddress The chain whose verifier's `GkrWhirVerifier` receives the proof.
+    /// @param _proof The proof, without a selector.
+    function submitAirbenderV3Proof(address _chainAddress, bytes calldata _proof) external;
+
     // Chain interaction functions
     /// @dev Make a call to the zkChain diamond contract with the same calldata.
     function precommitSharedBridge(address _chainAddress, uint256 _l2BlockNumber, bytes calldata _l2Block) external;

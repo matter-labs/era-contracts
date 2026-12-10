@@ -27,16 +27,21 @@ The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbend
 
 ## Submitting a proof
 
-1. The prover's L1 sender calls `GkrWhirVerifier` with the raw proof as calldata. A rejected proof, or one under a chain
-   hash the adapter does not accept, reverts and records nothing. The call writes to the adapter, so it needs a
-   transaction of its own.
-2. `proveBatches` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
-   `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is the first word `GkrWhirVerifier` returned, unshifted.
+Both transactions go to the chain's `ValidatorTimelock` (or the `EraMultisigValidator` in front of it), from an
+address with `PROVER_ROLE`:
+
+1. `submitAirbenderV3Proof(chain, proof)` resolves `getVerifier().AIRBENDER_VERIFIER().GKR_WHIR_VERIFIER()` and calls it
+   with the raw proof as calldata. A rejected proof, or one under a chain hash the adapter does not accept, reverts with
+   the verifier's or the adapter's error and records nothing. It reverts with `AirbenderV3VerifierNotSet` if the
+   chain's verifier has no Airbender verifier. The call writes to the adapter, so it needs a transaction of its own.
+2. `proveBatchesSharedBridge` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
+   `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`,
+   unshifted, which the adapter's `MarkedVerified` event also reports.
 
 The server must wait for the first transaction to land before sending `proveBatches`, and resend both if the first one
 is dropped or reorged out. A record does not expire; it only ever proves the batch transition it commits to.
+`GkrWhirVerifier` accepts calls from anyone, so a proof sent to it directly is recorded too.
 
-The server finds `GkrWhirVerifier` on L1 as `EraMultiProofVerifier(verifier).AIRBENDER_VERIFIER().GKR_WHIR_VERIFIER()`.
 `verificationKeyHash(2)` returns the adapter's `verificationKeyHash()`.
 
 ## Accepted chain hashes

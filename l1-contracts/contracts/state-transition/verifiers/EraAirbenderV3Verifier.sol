@@ -3,6 +3,7 @@
 pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IVerificationRegistry} from "../../vendor/airbender-v3/IVerificationRegistry.sol";
 import {DeployFailed, InvalidProofFormat, UnacceptedChainHash, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
@@ -18,7 +19,7 @@ import {
 /// @notice Deploys the imported `GkrWhirVerifier` with itself as its registry, records the public inputs it verifies
 /// under an accepted recursion chain hash, and accepts a recorded public input of an Era batch, see
 /// {docs/era-airbender-v3-verifier.md}.
-contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry {
+contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry, IEraAirbenderV3Verifier {
     /// @notice Accepted chain hash of the EraVM program proof with no unrolled recursion layer.
     bytes32 public constant CHAIN_HASH_0 = ERA_AIRBENDER_V3_CHAIN_HASH_0;
     /// @notice Accepted chain hash of the EraVM program proof with one unrolled recursion layer.
@@ -29,8 +30,8 @@ contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Emitted when `GKR_WHIR_VERIFIER` records `publicInput`, verified under the chain hash `auxInput`.
     event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
 
-    /// @notice The imported GKR/WHIR L1 wrap verifier, deployed by the constructor.
-    address public immutable GKR_WHIR_VERIFIER;
+    /// @inheritdoc IEraAirbenderV3Verifier
+    address public immutable override GKR_WHIR_VERIFIER;
 
     bytes32 internal immutable VERIFICATION_KEY_HASH;
 
@@ -84,8 +85,8 @@ contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry {
         emit MarkedVerified(_publicInput, _auxInput);
     }
 
-    /// @notice Whether `GKR_WHIR_VERIFIER` verified `_publicInput` under an accepted chain hash.
-    function isVerified(bytes32 _publicInput) public view returns (bool) {
+    /// @inheritdoc IEraAirbenderV3Verifier
+    function isVerified(bytes32 _publicInput) public view override returns (bool) {
         return verifiedPublicInputs[_publicInput];
     }
 

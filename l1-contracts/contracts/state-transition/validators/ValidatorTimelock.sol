@@ -2,11 +2,15 @@
 pragma solidity 0.8.28;
 
 import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/access/Ownable2StepUpgradeable.sol";
+import {Address} from "@openzeppelin/contracts-v4/utils/Address.sol";
 import {AccessControlEnumerablePerChainAddressUpgradeable} from "../AccessControlEnumerablePerChainAddressUpgradeable.sol";
 import {LibMap} from "../libraries/LibMap.sol";
 import {Diamond} from "../libraries/Diamond.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
+import {IEraMultiProofVerifier} from "../chain-interfaces/IEraMultiProofVerifier.sol";
+import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {
+    AirbenderV3VerifierNotSet,
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
@@ -325,6 +329,20 @@ contract ValidatorTimelock is
         bytes calldata // _proofData (unused in this specific implementation)
     ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
         _propagateToAddress(_getPropagationAddress(_chainAddress));
+    }
+
+    /// @inheritdoc IValidatorTimelock
+    function submitAirbenderV3Proof(
+        address _chainAddress,
+        bytes calldata _proof
+    ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
+        address airbenderVerifier = address(
+            IEraMultiProofVerifier(IZKChain(_chainAddress).getVerifier()).AIRBENDER_VERIFIER()
+        );
+        if (airbenderVerifier == address(0)) {
+            revert AirbenderV3VerifierNotSet(_chainAddress);
+        }
+        Address.functionCall(IEraAirbenderV3Verifier(airbenderVerifier).GKR_WHIR_VERIFIER(), _proof);
     }
 
     /// @inheritdoc IValidatorTimelock
