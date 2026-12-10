@@ -12,8 +12,8 @@ import {
 } from "contracts/common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
 
-/// @notice Accepts the chain hashes it is constructed with instead of the production ones, which are zero until the
-/// EraVM prover release fills them.
+/// @notice Accepts the chain hashes it is constructed with instead of the production ones, so that upstream's fixture,
+/// a proof of another program, can be recorded.
 contract EraAirbenderV3VerifierHarness is EraAirbenderV3Verifier {
     bytes32[3] internal accepted;
 
@@ -273,16 +273,18 @@ contract EraAirbenderV3VerifierTest is Test {
         assertFalse(adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
-    function test_ProductionChainHashesAcceptNothingYet() public {
+    /// The production adapter accepts the EraVM program's chains only, not upstream's test program.
+    function test_ProductionAdapterRejectsAnotherProgram() public {
         EraAirbenderV3Verifier production = new EraAirbenderV3Verifier(
             _verifierCreationCode(),
             setupData,
             setupRuntimeHash,
             finalPc
         );
-        assertEq(production.CHAIN_HASH_0(), bytes32(0));
-        assertEq(production.CHAIN_HASH_1(), bytes32(0));
-        assertEq(production.CHAIN_HASH_2(), bytes32(0));
+        // eravm-airbender-verifier-v31.7.0-alpha.2, `l1-chain-hashes --zk-compression-exit`.
+        assertEq(production.CHAIN_HASH_0(), 0x6dbde47c19cb65b6e819fcb79085780e8a8b32c1a4e2348800c652dc3ab9d6ac);
+        assertEq(production.CHAIN_HASH_1(), 0xd6b55219cc1217eb26647448a4b08071fa7e61fb71aa41bf56d78a788c165d85);
+        assertEq(production.CHAIN_HASH_2(), 0xcafb03fe9fdf9cd1a8a8b8b689cf4c67760bc7b8d303cb5cf28a406a5e44b3bc);
         (bool success, bytes memory returnData) = production.GKR_WHIR_VERIFIER().call(proofBytes);
         assertFalse(success);
         assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));

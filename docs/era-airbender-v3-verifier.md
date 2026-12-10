@@ -43,8 +43,9 @@ The server finds `GkrWhirVerifier` on L1 as `EraMultiProofVerifier(verifier).AIR
 
 The chain hash commits to the proven EraVM program and every recursion program above it. A batch takes zero, one, or
 two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
-constants of `EraAirbenderV3Verifier`, zero until the EraVM prover release built on the pinned zksync-airbender
-exists; a zero hash accepts nothing. A new set of hashes needs a new adapter, whose records start empty.
+constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.2` with the
+zero-knowledge compression exit; a zero hash accepts nothing. A new set of hashes needs a new adapter, whose records
+start empty.
 
 `verificationKeyHash()` is computed once by the constructor from deployment-independent inputs:
 
@@ -60,8 +61,9 @@ whose immutables hold deployment-specific addresses.
 The adapter imports them from `EraAirbenderV3ChainHashes.sol`, generated from
 `tools/verifier-gen/data/EraAirbenderV3_chain_hashes.json`:
 
-1. Compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on the EraVM program
-   of the eravm-airbender-verifier release. Recursion paths `0`, `1` and `2+` are `CHAIN_HASH_0`, `_1`, `_2`.
+1. Compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on the release's
+   `app.bin`/`app.text`, adding `--zk-compression-exit` when its proofs use the zero-knowledge exit. Recursion paths
+   `0`, `1` and `2+` are `CHAIN_HASH_0`, `_1`, `_2`. They must equal the release's `l1_chain_hashes.json`.
 2. Write them into the data file with their provenance: the eravm-airbender-verifier release tag, the program's sha256,
    the zksync-airbender commit, the soundness mode and whether `--zk-compression-exit` was used. The generator rejects a
    non-zero hash without complete provenance.

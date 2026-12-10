@@ -1,14 +1,14 @@
 {
   "provenance": {
-    "eravm_airbender_verifier_tag": null,
-    "program_sha256": null,
-    "zksync_airbender_commit": null,
-    "soundness_mode": null,
-    "zk_compression_exit": null
+    "eravm_airbender_verifier_tag": "eravm-airbender-verifier-v31.7.0-alpha.2",
+    "program_sha256": "4c58c27cc956ed5a4b341ccacd836a55a8ebaeae019c4c93f92902fecee81440",
+    "zksync_airbender_commit": "b18faac88d4e50c3badb10bd98eab1dc9d50f3a7",
+    "soundness_mode": "ethproofs-soundcalc",
+    "zk_compression_exit": true
   },
   "chain_hashes": {
-    "CHAIN_HASH_0": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "CHAIN_HASH_1": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "CHAIN_HASH_2": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    "CHAIN_HASH_0": "0x6dbde47c19cb65b6e819fcb79085780e8a8b32c1a4e2348800c652dc3ab9d6ac",
+    "CHAIN_HASH_1": "0xd6b55219cc1217eb26647448a4b08071fa7e61fb71aa41bf56d78a788c165d85",
+    "CHAIN_HASH_2": "0xcafb03fe9fdf9cd1a8a8b8b689cf4c67760bc7b8d303cb5cf28a406a5e44b3bc"
   }
 }
