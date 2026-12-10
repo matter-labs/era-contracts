@@ -32,6 +32,7 @@ import {InitializeData} from "contracts/state-transition/chain-interfaces/IDiamo
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {CommitBatchInfo, CommitBatchInfoZKsyncOS} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
@@ -230,7 +231,7 @@ contract ExecutorTest is UtilsCallMockerTest {
                 )
             )
         );
-        PermissionlessValidator permissionlessValidatorImpl = new PermissionlessValidator(address(dummyBridgehub));
+        PermissionlessValidator permissionlessValidatorImpl = new PermissionlessValidator();
         TransparentUpgradeableProxy permissionlessValidatorProxy = new TransparentUpgradeableProxy(
             address(permissionlessValidatorImpl),
             makeAddr("permissionlessValidatorProxyAdmin"),
@@ -293,7 +294,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         // Testnet multi-proof verifier, so an empty proof settles.
         EraMultiProofTestnetVerifier testnetVerifier = new EraMultiProofTestnetVerifier(
             IVerifier(address(0)),
-            IVerifier(address(0))
+            IEraAirbenderV3Verifier(address(0))
         );
         // Mock the CTM to return a verifier for protocol version 0
         vm.mockCall(

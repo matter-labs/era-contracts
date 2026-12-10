@@ -347,8 +347,7 @@ abstract contract DeployCTMUtils is DeployUtils {
                     ctmAddresses.l1Specific.gkrWhirVerifierSetupData,
                     setupRuntimeHash,
                     finalPc,
-                    ctmAddresses.stateTransition.proxies.validatorTimelock,
-                    ctmAddresses.stateTransition.proxies.permissionlessValidator
+                    ctmAddresses.stateTransition.proxies.validatorTimelock
                 );
         } else if (compareStrings(contractName, "DefaultUpgrade")) {
             return abi.encode();
@@ -378,7 +377,7 @@ abstract contract DeployCTMUtils is DeployUtils {
         } else if (compareStrings(contractName, "BytecodesSupplier")) {
             return abi.encode();
         } else if (compareStrings(contractName, "PermissionlessValidator")) {
-            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub);
+            return abi.encode();
         } else if (compareStrings(contractName, "ProxyAdmin")) {
             return abi.encode();
         } else if (compareStrings(contractName, "GettersFacet")) {
