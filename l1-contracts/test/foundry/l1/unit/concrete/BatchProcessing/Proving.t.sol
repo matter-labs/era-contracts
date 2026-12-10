@@ -30,6 +30,7 @@ import {
     VerifiedBatchesExceedsCommittedBatches
 } from "contracts/common/L1ContractErrors.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
@@ -39,7 +40,9 @@ import {
 } from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
 import {
     ExpectingVerifier,
+    RevealingAirbenderV3Verifier,
     RevealingVerifier,
+    StubAirbenderV3Verifier,
     StubVerifier
 } from "foundry-test/l1/unit/concrete/state-transition/verifiers/VerifierStubs.sol";
 
@@ -286,15 +289,10 @@ contract ProvingTest is ExecutorTest {
                     )
                 )
             ),
-            IVerifier(
-                address(
-                    new ExpectingVerifier(
-                        _publicInput(genesisStoredBatchInfo.commitment, newStoredBatchInfo.airbenderCommitment)
-                    )
-                )
-            )
+            new StubAirbenderV3Verifier(true, bytes32(0))
         );
-        _proveWith(_multiProof());
+        // `EraMultiProofVerifier` requires the Airbender word to shift to the Airbender public input.
+        _proveWith(_multiProofWithAirbender(genesisStoredBatchInfo.commitment, newStoredBatchInfo.airbenderCommitment));
 
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
@@ -384,16 +382,14 @@ contract ProvingTest is ExecutorTest {
 
         _installVerifier(
             IVerifier(address(new ExpectingVerifier(_publicInput(prev.commitment, newStoredBatchInfo.commitment)))),
-            IVerifier(
-                address(
-                    new ExpectingVerifier(
-                        _publicInput(prev.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
-                    )
-                )
-            )
+            new StubAirbenderV3Verifier(true, bytes32(0))
         );
 
-        _proveWithPrev(prev, _multiProof(), newStoredBatchInfo);
+        _proveWithPrev(
+            prev,
+            _multiProofWithAirbender(prev.airbenderCommitment, newStoredBatchInfo.airbenderCommitment),
+            newStoredBatchInfo
+        );
 
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
@@ -402,7 +398,7 @@ contract ProvingTest is ExecutorTest {
     function test_multiProofVerifierReadsDisabledSystemsFromTheChain() public {
         _installVerifier(
             IVerifier(address(new StubVerifier(true, bytes32(0)))),
-            IVerifier(address(new StubVerifier(false, bytes32(0))))
+            new StubAirbenderV3Verifier(false, bytes32(0))
         );
 
         vm.expectRevert(AirbenderVerificationFailed.selector);
@@ -414,9 +410,24 @@ contract ProvingTest is ExecutorTest {
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
 
-    /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted; `proveBatches` carries
-    /// it as the Airbender v3 word. The adapter's `GkrWhirVerifier` is a `StatementReporter` and this contract is its
-    /// submitter: `EraAirbenderV3VerifierTest` covers the real proof.
+    /// Through the diamond: the Airbender record is looked up for the proving chain, the diamond the timelock submits for.
+    function test_airbenderRecordIsLookedUpForTheProvingChain() public {
+        _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), new RevealingAirbenderV3Verifier());
+        bytes32 word = keccak256(
+            abi.encodePacked(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
+        );
+
+        vm.expectRevert(
+            abi.encodeWithSelector(RevealingAirbenderV3Verifier.Revealed.selector, address(executor), word)
+        );
+        _proveWith(
+            _multiProofWithAirbender(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
+        );
+    }
+
+    /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted, for the chain;
+    /// `proveBatches` carries it as the Airbender v3 word. The adapter's `GkrWhirVerifier` is a `StatementReporter` and
+    /// this contract stands in for the timelock: `EraAirbenderV3VerifierTest` covers the real proof.
     function test_provesThroughARecordedAirbenderV3PublicInput() public {
         IExecutor.StoredBatchInfo memory prev = genesisStoredBatchInfo;
         prev.airbenderCommitment = Utils.randomBytes32("predecessorAirbenderCommitment");
@@ -431,7 +442,6 @@ contract ProvingTest is ExecutorTest {
             bytes32(0),
             0,
             address(this),
-            address(0),
             accepted
         );
         _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
@@ -445,7 +455,12 @@ contract ProvingTest is ExecutorTest {
         vm.expectRevert(AirbenderVerificationFailed.selector);
         _proveWithPrev(prev, proof, newStoredBatchInfo);
 
-        adapter.submitProof(abi.encode(airbenderPublicInput, chainHash));
+        // Another chain's record does not prove this chain's batch.
+        adapter.submitProof(makeAddr("otherChain"), abi.encode(airbenderPublicInput, chainHash));
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        _proveWithPrev(prev, proof, newStoredBatchInfo);
+
+        adapter.submitProof(address(executor), abi.encode(airbenderPublicInput, chainHash));
         _proveWithPrev(prev, proof, newStoredBatchInfo);
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
@@ -474,7 +489,7 @@ contract ProvingTest is ExecutorTest {
         return uint256(keccak256(abi.encodePacked(_prevCommitment, _commitment))) >> PUBLIC_INPUT_SHIFT;
     }
 
-    function _installVerifier(IVerifier _boojum, IVerifier _airbender) internal {
+    function _installVerifier(IVerifier _boojum, IEraAirbenderV3Verifier _airbender) internal {
         vm.etch(getters.getVerifier(), address(new EraMultiProofVerifier(_boojum, _airbender)).code);
     }
 
@@ -482,6 +497,17 @@ contract ProvingTest is ExecutorTest {
     function _multiProof() internal pure returns (uint256[] memory proof) {
         proof = new uint256[](1 + BOOJUM_FFLONK_PROOF_LENGTH + AIRBENDER_V3_PROOF_LENGTH);
         proof[0] = ERA_MULTI_PROOF_TYPE;
+    }
+
+    /// `_multiProof()` with the Airbender v3 word `keccak256(_prevAirbenderCommitment || _airbenderCommitment)`.
+    function _multiProofWithAirbender(
+        bytes32 _prevAirbenderCommitment,
+        bytes32 _airbenderCommitment
+    ) internal pure returns (uint256[] memory proof) {
+        proof = _multiProof();
+        proof[1 + BOOJUM_FFLONK_PROOF_LENGTH] = uint256(
+            keccak256(abi.encodePacked(_prevAirbenderCommitment, _airbenderCommitment))
+        );
     }
 
     function _proveWithPrev(

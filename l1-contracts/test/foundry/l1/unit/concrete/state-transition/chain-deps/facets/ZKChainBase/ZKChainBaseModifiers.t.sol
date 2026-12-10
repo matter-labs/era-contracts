@@ -17,6 +17,7 @@ import {RollupDAManager} from "contracts/state-transition/data-availability/Roll
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 
 import {NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
@@ -29,7 +30,7 @@ contract ZKChainBaseModifiersTest is UtilsCallMockerTest {
     UtilsFacet internal utilsFacet;
     DummyBridgehub internal dummyBridgehub;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     uint256 constant eraChainId = 9;
 
     function getAdminSelectors() internal pure returns (bytes4[] memory) {

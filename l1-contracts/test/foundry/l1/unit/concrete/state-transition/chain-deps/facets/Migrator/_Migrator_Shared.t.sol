@@ -12,13 +12,14 @@ import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {IMigrator} from "contracts/state-transition/chain-interfaces/IMigrator.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 
 contract MigratorTest is UtilsCallMockerTest {
     IMigrator internal migratorFacet;
     UtilsFacet internal utilsFacet;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     DummyBridgehub internal dummyBridgehub;
 
     function getMigratorSelectors() public pure returns (bytes4[] memory) {

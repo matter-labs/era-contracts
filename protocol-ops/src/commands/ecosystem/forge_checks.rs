@@ -1698,7 +1698,6 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             pins.setup_runtime_hash,
             U256::from(final_pc),
             VALIDATOR_TIMELOCK,
-            PERMISSIONLESS_VALIDATOR,
         )
             .abi_encode_params();
         let (adapter_tx, adapter) = deploy(SALT, &[bytecode(3), args].concat());
@@ -1718,18 +1717,13 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
     }
 
     const VALIDATOR_TIMELOCK: Address = Address::repeat_byte(0x0b);
-    const PERMISSIONLESS_VALIDATOR: Address = Address::repeat_byte(0x0c);
 
-    /// The Airbender v3 deployments, and the submitters, which had code at the fork block.
+    /// The Airbender v3 deployments, and the submitter, which had code at the fork block.
     fn airbender_v3_output([setup, adapter, gkr]: [Address; 3]) -> BTreeMap<Address, String> {
         BTreeMap::from([
             (
                 VALIDATOR_TIMELOCK,
                 "state_transition.validator_timelock_addr".to_string(),
-            ),
-            (
-                PERMISSIONLESS_VALIDATOR,
-                "state_transition.permissionless_validator_addr".to_string(),
             ),
             (
                 setup,

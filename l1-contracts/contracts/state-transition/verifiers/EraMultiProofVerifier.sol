@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 import {IEraMultiProofVerifier} from "../chain-interfaces/IEraMultiProofVerifier.sol";
+import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IGetters} from "../chain-interfaces/IGetters.sol";
 import {
     AirbenderVerificationFailed,
@@ -19,7 +20,8 @@ import {
     BOOJUM_FFLONK_PROOF_LENGTH,
     BOOJUM_PROOF_SYSTEM_MASK,
     DisabledProofSystems,
-    ERA_MULTI_PROOF_TYPE
+    ERA_MULTI_PROOF_TYPE,
+    PUBLIC_INPUT_SHIFT
 } from "../../common/Config.sol";
 
 /// @title Era Multi-Proof Verifier
@@ -34,7 +36,7 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
     IVerifier public immutable BOOJUM_VERIFIER;
 
     /// @inheritdoc IEraMultiProofVerifier
-    IVerifier public immutable AIRBENDER_VERIFIER;
+    IEraAirbenderV3Verifier public immutable AIRBENDER_VERIFIER;
 
     /// @dev Proof types under which `verificationKeyHash(uint256)` reports each key.
     uint256 internal constant BOOJUM_VERIFICATION_TYPE = 0;
@@ -44,7 +46,7 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
 
     /// @param _boojumVerifier The Boojum FFLONK verifier.
     /// @param _airbenderVerifier The `EraAirbenderV3Verifier`, or zero for a Boojum-only deployment.
-    constructor(IVerifier _boojumVerifier, IVerifier _airbenderVerifier) {
+    constructor(IVerifier _boojumVerifier, IEraAirbenderV3Verifier _airbenderVerifier) {
         BOOJUM_VERIFIER = _boojumVerifier;
         AIRBENDER_VERIFIER = _airbenderVerifier;
     }
@@ -74,7 +76,12 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
         }
 
         if (required & AIRBENDER_PROOF_SYSTEM_MASK != 0) {
-            if (!AIRBENDER_VERIFIER.verify(_publicInputs[1:2], _proof[1 + BOOJUM_FFLONK_PROOF_LENGTH:])) {
+            // Only the calling chain's own prover can have recorded it.
+            bytes32 airbenderPublicInput = bytes32(_proof[1 + BOOJUM_FFLONK_PROOF_LENGTH]);
+            if (
+                uint256(airbenderPublicInput) >> PUBLIC_INPUT_SHIFT != _publicInputs[1] ||
+                !AIRBENDER_VERIFIER.isVerified(msg.sender, airbenderPublicInput)
+            ) {
                 revert AirbenderVerificationFailed();
             }
         }
