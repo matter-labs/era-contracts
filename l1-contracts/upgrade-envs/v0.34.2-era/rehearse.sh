@@ -15,10 +15,10 @@
 #      arguments, the keys people read; and each chain's calls, built as protocol_ops' chain commands build them
 #   5. on the fork, as the real senders (impersonated): what must revert before governance, stages 0/1/2 with an
 #      unpause by anyone between 0 and 1, the validators and the CTM after them, each chain's timestamp, its upgrade
-#      through the ValidatorTimelock and, from the same state, through its ChainAdmin; the fixture sent to
-#      GkrWhirVerifier as a transaction, recording nothing; then on the upgraded chain the fixture through each submit
-#      path, an unrecorded input refused by the new verifier with Boojum disabled, and the fallback of disabling
-#      Airbender; and a test chain
+#      through the ValidatorTimelock and, from the same state, through its ChainAdmin; nothing recorded by the fixture
+#      sent to GkrWhirVerifier or by markVerified with Era's chain hash; then on the upgraded chain the fixture from
+#      every PROVER_ROLE holder on the timelock (at least one an EOA) and each multisig validator, an unrecorded input
+#      refused by the new verifier with Boojum disabled, and the fallback of disabling Airbender; and a test chain
 #
 # Usage:
 #   UPGRADE_ENV=<env> DEPLOYER=<eoa> L1_FORK_URL=<rpc> [FORK_BLOCK=<n>] [PORT=<p>] ./rehearse.sh
@@ -1183,14 +1183,23 @@ set_proof_system() {
 # first_prover VALIDATOR DIAMOND — the chain's first PROVER_ROLE holder on VALIDATOR, empty if none.
 first_prover() { call "$1" 'getRoleMember(address,bytes32,uint256)(address)' "$2" "$PROVER_ROLE" 0 2> /dev/null || true; }
 v3_flow() {
-  local id=$1 diamond=$2 admin=$3 owner=$4 prover m
+  local id=$1 diamond=$2 admin=$3 owner=$4 prover m n i eoas=0 code
   echo "== Chain $id: upstream's fixture through each submit path, verified, then UnacceptedChainHash"
-  prover=$(first_prover "$VT" "$diamond")
-  if [ -z "$prover" ]; then
-    fail "chain $id: no PROVER_ROLE holder on the ValidatorTimelock"
-  else
-    fixture_call "chain $id: ValidatorTimelock.submitAirbenderV3Proof from its prover $prover" \
+  # Every PROVER_ROLE holder on the timelock; the node sends from an EOA among them.
+  n=$(call "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$PROVER_ROLE" | first) || n=
+  case "$n" in '' | *[!0-9]*) fail "chain $id: PROVER_ROLE member count unreadable"; n=0 ;; esac
+  for ((i = 0; i < n; i++)); do
+    prover=$(call "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$PROVER_ROLE" "$i") || prover=
+    if [ -z "$prover" ]; then fail "chain $id: PROVER_ROLE member $i unreadable"; continue; fi
+    code=$(code_of "$prover")
+    [ "${#code}" -gt 2 ] || eoas=$((eoas + 1))
+    fixture_call "chain $id: ValidatorTimelock.submitAirbenderV3Proof from PROVER_ROLE holder $prover" \
       "$prover" "$VT" vt "$diamond" "$EXPECTED_UNACCEPTED"
+  done
+  if [ "$eoas" -gt 0 ]; then
+    echo "  OK   chain $id: $eoas of the $n PROVER_ROLE holders on the ValidatorTimelock are EOAs"
+  else
+    fail "chain $id: no EOA holds PROVER_ROLE on the ValidatorTimelock, so no node can submit v3 proofs"
   fi
   reverts "chain $id: ValidatorTimelock.submitAirbenderV3Proof from anyone else reverts with RoleAccessDenied" \
     "$ANYONE" "$VT" "$(cast calldata "$SIG_VT_SUBMIT" "$diamond" 0x)" 'RoleAccessDenied(address,bytes32,address)'
@@ -1235,17 +1244,30 @@ v3_flow() {
   chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
 }
 
-echo "== The fixture sent to GkrWhirVerifier directly, as a transaction: verified, nothing recorded"
-# GkrWhirVerifier reports to the adapter's markVerified, which ignores it: only submitProof records.
+echo "== Nothing records outside submitProof: the fixture sent to GkrWhirVerifier, and markVerified with Era's chain hash"
+# receipt_status HASH — a mined transaction's status (0x1 on success), empty if unreadable.
+receipt_status() {
+  [[ $1 =~ ^0x[0-9a-fA-F]{64}$ ]] || return 0
+  curl -sS --max-time 30 -H 'Content-Type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionReceipt\",\"params\":[\"$1\"]}" "$RPC" 2> /dev/null \
+    | python3 -c 'import json, sys; print((json.load(sys.stdin).get("result") or {}).get("status", ""))' 2> /dev/null || true
+}
+# GkrWhirVerifier reports to the adapter's markVerified, which ignores it.
 if hash=$(V3_SEND=1 fixture_post "$ANYONE" "$GKR" gkr "$ZERO") \
   && hash=$(python3 "$S/result.py" "$S/fixture_response.json" 2>&1); then
-  chk "the transaction from $ANYONE succeeded" "$(cast receipt "$hash" status --rpc-url "$RPC" 2> /dev/null | first)" 1
+  chk "the fixture sent to GkrWhirVerifier from $ANYONE: mined and succeeded" "$(receipt_status "$hash")" 0x1
 else
   fail "the fixture sent to GkrWhirVerifier: ${hash:-no answer}"
 fi
+# The fixture's chain hash isn't Era's, so also report an Era statement to markVerified directly.
+cast rpc anvil_setBalance "$GKR" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
+MARK_ERA=$(cast calldata 'markVerified(bytes32,bytes32)' "$V3_PI" "$SRC_CHAIN_HASH_0")
+send "$GKR" "$ADAPTER" "$MARK_ERA" "adapter.markVerified(input, CHAIN_HASH_0) from GkrWhirVerifier"
+send "$ANYONE" "$ADAPTER" "$MARK_ERA" "adapter.markVerified(input, CHAIN_HASH_0) from $ANYONE"
 for who in "$ANYONE" "$GKR" "$ZERO" $(cut -d ' ' -f 2 "$S/chains.txt"); do
-  chk "adapter: the fixture's input is not recorded for $who" \
-    "$(call "$ADAPTER" 'isVerified(address,bytes32)(bool)' "$who" "$FIXTURE_PUBLIC_INPUT")" false
+  chk "adapter: neither input is recorded for $who" \
+    "$(call "$ADAPTER" 'isVerified(address,bytes32)(bool)' "$who" "$FIXTURE_PUBLIC_INPUT"),$(call "$ADAPTER" \
+      'isVerified(address,bytes32)(bool)' "$who" "$V3_PI")" false,false
 done
 
 while read -r id diamond admin owner upgrader <&3; do

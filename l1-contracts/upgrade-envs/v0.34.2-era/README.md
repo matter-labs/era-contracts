@@ -110,7 +110,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 - `stage.toml`: versions and the testnet flag (checked against the CTM), salt, chain ids, the reused FFLONK verifier,
   the multisig validators to upgrade, and the committed v0.34.0 output whose creation params the script checks against
   the CTM's hashes.
-- `output/stage/`: committed from the generate run.
+- `output/stage/`: the generate run's outputs, committed after each run (none since #2764).
 - `rehearse.sh`: the checks behind `upgrade.toml`'s `verify_fork` and `verify_chain`; its header lists them and how to
   run it alone.
 

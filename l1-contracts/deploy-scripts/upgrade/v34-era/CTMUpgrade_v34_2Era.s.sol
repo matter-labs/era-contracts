@@ -513,9 +513,9 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         return vm.serializeBytes32(k, "upgrade_cut_hash", keccak256(upgradeCutData));
     }
 
-    /// @dev `verifier_fflonk_addr` and the ValidatorTimelock proxy are live contracts (protocol-ops checks the adapter's
-    ///      submitter against the latter); the rest are this run's deployments, zero for an EraMultisigValidator when
-    ///      none is listed. Key names as `DeployCTM` and `DefaultCTMUpgrade` write them.
+    /// @dev `verifier_fflonk_addr` and the ValidatorTimelock proxy are live contracts; the rest are this run's
+    ///      deployments, zero for an EraMultisigValidator when none is listed. Key names as `DeployCTM` and
+    ///      `DefaultCTMUpgrade` write them.
     function _serializeStateTransition() internal returns (string memory) {
         string memory k = "state_transition";
         StateTransitionContracts memory proxies = ctmAddresses.stateTransition.proxies;
