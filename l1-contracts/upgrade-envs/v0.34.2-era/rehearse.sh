@@ -6,15 +6,17 @@
 #   1. prepare (standalone only): CTMUpgrade_v34_2Era.prepare as a dry run from DEPLOYER, then its deployer
 #      transactions sent impersonated, each checked against EIP-7825's gas cap; forge builds into FOUNDRY_OUT (default:
 #      a temp dir), never out/. Writes output/$UPGRADE_ENV/ecosystem.toml
-#   2. CREATE2 provenance of the four deployer transactions, and of the GkrWhirVerifier the adapter deploys
-#   3. deployed code and keys, and upstream's v3 fixture proof: the new GkrWhirVerifier verifies it, then the adapter
-#      rejects it for its chain hash
+#   2. CREATE2 provenance of the deployer transactions (six, seven with a multisig validator), and of the
+#      GkrWhirVerifier the adapter deploys
+#   3. deployed code and keys; the new validator implementations keep every function of the live ones; upstream's v3
+#      fixture proof, refused when sent to GkrWhirVerifier directly and, submitted through the adapter, verified and
+#      then rejected for its chain hash
 #   4. the output decoded, only what step 5 can't show: the cut, the exact governance calls, the test calls'
 #      arguments, the keys people read; and each chain's calls, built as protocol_ops' chain commands build them
 #   5. on the fork, as the real senders (impersonated): what must revert before governance, stages 0/1/2 with an
-#      unpause by anyone between 0 and 1, the CTM after them, each chain's timestamp, its upgrade through the
-#      ValidatorTimelock and, from the same state, through its ChainAdmin; then on the upgraded chain a v3 input
-#      recorded by GkrWhirVerifier (impersonated) and accepted by the new verifier with Boojum disabled, and the
+#      unpause by anyone between 0 and 1, the validators and the CTM after them, each chain's timestamp, its upgrade
+#      through the ValidatorTimelock and, from the same state, through its ChainAdmin; then on the upgraded chain the
+#      fixture through each submit path, an unrecorded input refused by the new verifier with Boojum disabled, and the
 #      fallback of disabling Airbender; and a test chain
 #
 # Usage:
@@ -25,8 +27,8 @@
 #       protocol_ops' verify_fork: a fork the bundle was replayed on. No anvil, no prepare, no build; the deployer
 #       transactions come from prepare/ next to ECOSYSTEM_TOML.
 #   UPGRADE_ENV=<env> L1_RPC_URL=<chain> [ECOSYSTEM_TOML=<toml>] ./rehearse.sh --published-only
-#       Read-only, safe against the real chain: steps 2 and 3. Without prepare/ next to the output, the adapter's and
-#       the verifier's provenance needs l1-contracts/out; without ECOSYSTEM_TOML it reads the committed output.
+#       Read-only, safe against the real chain: steps 2 and 3. Without prepare/ next to the output, the provenance of
+#       contracts with constructor args needs l1-contracts/out; without ECOSYSTEM_TOML it reads the committed output.
 # Needs foundry (cast; anvil and forge standalone), curl and python3 >= 3.11 (tomllib). Sends only to an Anvil fork.
 set -Eeuo pipefail
 
@@ -114,6 +116,18 @@ send() {
   status=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status"))' "$S/receipt.json" 2> /dev/null) || status=
   if [ "$status" = "0x1" ]; then echo "  OK   $4"; else fail "$4 (status ${status:-none}: $(head -c 300 "$S/send.err"))"; fi
 }
+# reverts_with LABEL FROM TO DATA PATTERN — eth_call must revert, and cast's report must match PATTERN (grep -E).
+reverts_with() {
+  local out
+  if out=$(cast call --from "$2" "$3" "$4" --rpc-url "$RPC" 2>&1); then fail "$1: did not revert"; return 0; fi
+  grep -qi revert <<< "$out" || { fail "$1: failed without a revert: $(tail -1 <<< "$out" | head -c 200)"; return 0; }
+  if grep -qiE "$5" <<< "$out"; then echo "  OK   $1"; else fail "$1: reverted with $(tail -1 <<< "$out" | head -c 200)"; fi
+}
+# reverts LABEL FROM TO DATA ERROR_SIGNATURE — the same for a custom error; cast prints its selector, or its name when
+# it can decode it.
+reverts() { local sel; sel=$(cast sig "$5"); reverts_with "$1" "$2" "$3" "$4" "${sel#0x}|${5%%(*}"; }
+# An address with no role anywhere.
+ANYONE=0x1111111111111111111111111111111111111111
 
 : "${UPGRADE_ENV:?set UPGRADE_ENV to the environment (stage)}"
 [ -f "$HERE/$UPGRADE_ENV.toml" ] || die "no $HERE/$UPGRADE_ENV.toml"
@@ -158,6 +172,7 @@ facts = [
     ("SALT", env["create2_factory_salt"], WORD),
     ("CHAIN_IDS", " ".join(str(c) for c in env["chain_ids"]), r"[0-9]+( [0-9]+)*"),
     ("BOOJUM_VERIFIER", env["boojum_verifier"], ADDRESS),
+    ("MULTISIGS", " ".join(env["era_multisig_validators"]), rf"({ADDRESS}( {ADDRESS})*)?"),
     ("L1_CHAIN_ID", permanent["l1_chain_id"], NUMBER),
     ("FACTORY", permanent["permanent_contracts"]["create2_factory_addr"], ADDRESS),
     ("BRIDGEHUB", permanent["core_contracts"]["bridgehub_proxy_addr"], ADDRESS),
@@ -169,6 +184,9 @@ for key, name, field in [("ADAPTER", "EraAirbenderV3Verifier", "evmBytecodeHash"
                          ("VERIFIER", verifier_name, "evmBytecodeHash"),
                          ("DEFAULT_UPGRADE", "DefaultUpgrade", "evmBytecodeHash"),
                          ("DEFAULT_UPGRADE", "DefaultUpgrade", "evmDeployedBytecodeHash"),
+                         ("VT_IMPL", "ValidatorTimelock", "evmBytecodeHash"),
+                         ("PV_IMPL", "PermissionlessValidator", "evmBytecodeHash"),
+                         ("EMV_IMPL", "EraMultisigValidator", "evmBytecodeHash"),
                          ("FFLONK", "EraVerifierFflonk", "evmDeployedBytecodeHash")]:
     entry = evm.get(f"l1-contracts/{name}")
     if entry is None:
@@ -284,6 +302,7 @@ word() {
 fact CAH "$BRIDGEHUB" 'chainAssetHandler()(address)'
 fact SN "$CTM" 'serverNotifierAddress()(address)'
 fact VT "$CTM" 'validatorTimelockPostV29()(address)'
+fact PV "$CTM" 'PERMISSIONLESS_VALIDATOR()(address)'
 fact OLD_VERIFIER "$CTM" 'protocolVersionVerifier(uint256)(address)' "$OLD"
 fact OLD_BOOJUM "$OLD_VERIFIER" 'BOOJUM_VERIFIER()(address)'
 word OLD_VK "$OLD_VERIFIER" 'verificationKeyHash()(bytes32)'
@@ -355,13 +374,25 @@ export BROADCAST_LOG
 # The output's addresses, used below only after step 2 or 3 has tied them to reviewed code.
 python3 - <<'PYADDR' > "$S/addresses.env" || die "cannot read the addresses from $OUT"
 import os, re, tomllib
-st = tomllib.load(open(os.environ["OUT"], "rb"))["state_transition"]
-for name, key in [("FFLONK", "verifier_fflonk_addr"), ("ADAPTER", "airbender_verifier_addr"),
-                  ("GKR", "gkr_whir_verifier_addr"), ("SETUP", "gkr_whir_verifier_setup_data_addr"),
-                  ("VERIFIER", "verifier_addr"), ("DEFAULT_UPGRADE", "default_upgrade_addr")]:
-    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", st.get(key, "")):
-        raise SystemExit(f"  state_transition.{key}: malformed {st.get(key)!r}")
-    print(f"export {name}={st[key]}")
+out = tomllib.load(open(os.environ["OUT"], "rb"))
+st, cc = out["state_transition"], out["contracts_config"]
+ADDRESS = r"0x[0-9a-fA-F]{40}"
+for name, table, key in [("FFLONK", st, "verifier_fflonk_addr"), ("ADAPTER", st, "airbender_verifier_addr"),
+                         ("GKR", st, "gkr_whir_verifier_addr"), ("SETUP", st, "gkr_whir_verifier_setup_data_addr"),
+                         ("VERIFIER", st, "verifier_addr"), ("DEFAULT_UPGRADE", st, "default_upgrade_addr"),
+                         ("VT_IMPL", st, "validator_timelock_implementation_addr"),
+                         ("PV_IMPL", st, "permissionless_validator_implementation_addr"),
+                         # Zero when no multisig validator is listed.
+                         ("EMV_IMPL", st, "era_multisig_validator_implementation_addr"),
+                         ("OLD_VT_IMPL", cc, "old_validator_timelock_implementation"),
+                         ("OLD_PV_IMPL", cc, "old_permissionless_validator_implementation")]:
+    if not re.fullmatch(ADDRESS, table.get(key, "")):
+        raise SystemExit(f"  {key}: malformed {table.get(key)!r}")
+    print(f"export {name}={table[key]}")
+old = cc.get("old_era_multisig_validator_implementations")
+if not isinstance(old, list) or not all(re.fullmatch(ADDRESS, a) for a in old):
+    raise SystemExit(f"  old_era_multisig_validator_implementations: malformed {old!r}")
+print(f"export OLD_EMV_IMPLS='{' '.join(old)}'")
 PYADDR
 # shellcheck disable=SC1091
 . "$S/addresses.env"
@@ -391,18 +422,23 @@ def skip(name):
     print(f"  SKIP {name}")
 
 create2 = lambda deployer, salt, init_hash: "0x" + cast("keccak", "0xff" + deployer[2:] + salt[2:] + init_hash[2:])[-40:]
-addr = {k: E[k].lower() for k in ["SETUP", "ADAPTER", "GKR", "VERIFIER", "DEFAULT_UPGRADE"]}
+addr = {k: E[k].lower() for k in ["SETUP", "ADAPTER", "GKR", "VERIFIER", "DEFAULT_UPGRADE", "VT_IMPL", "PV_IMPL",
+                                   "EMV_IMPL"]}
 gkr_creation = open(f"{S}/gkr_creation.hex").read().strip()
 names = {"SETUP": "GkrWhirVerifierSetupData", "ADAPTER": "EraAirbenderV3Verifier", "VERIFIER": E["VERIFIER_NAME"],
-         "DEFAULT_UPGRADE": "DefaultUpgrade"}
-init_hash = {"SETUP": E["PIN_SETUP_INIT_KECCAK"], "ADAPTER": E["INIT_HASH_ADAPTER"], "VERIFIER": E["INIT_HASH_VERIFIER"],
-             "DEFAULT_UPGRADE": E["INIT_HASH_DEFAULT_UPGRADE"]}
+         "DEFAULT_UPGRADE": "DefaultUpgrade", "VT_IMPL": "ValidatorTimelock", "PV_IMPL": "PermissionlessValidator"}
+if E["MULTISIGS"]:
+    names["EMV_IMPL"] = "EraMultisigValidator"
+init_hash = {k: E["PIN_SETUP_INIT_KECCAK"] if k == "SETUP" else E[f"INIT_HASH_{k}"] for k in names}
 init_hash = {k: v.lower() for k, v in init_hash.items()}
 # Constructor args from reviewed inputs: the adapter's are the vendored GkrWhirVerifier creation code and the program
-# values next to it, with this deployment's setup data; the verifier's are the env's FFLONK verifier and the adapter.
-args = {"SETUP": "", "DEFAULT_UPGRADE": "",
-        "ADAPTER": cast("abi-encode", "f(bytes,address,bytes32,uint32)", gkr_creation, addr["SETUP"],
-                        E["PIN_SETUP_RUNTIME_HASH"], E["PIN_FINAL_PC"])[2:],
+# values next to it, this deployment's setup data and the CTM's validators; the verifier's are the env's FFLONK
+# verifier and the adapter; the validator implementations take the bridgehub.
+bridgehub_arg = cast("abi-encode", "f(address)", E["BRIDGEHUB"])[2:]
+args = {"SETUP": "", "DEFAULT_UPGRADE": "", "VT_IMPL": bridgehub_arg, "PV_IMPL": bridgehub_arg,
+        "EMV_IMPL": bridgehub_arg,
+        "ADAPTER": cast("abi-encode", "f(bytes,address,bytes32,uint32,address,address)", gkr_creation, addr["SETUP"],
+                        E["PIN_SETUP_RUNTIME_HASH"], E["PIN_FINAL_PC"], E["VT"], E["PV"])[2:],
         "VERIFIER": cast("abi-encode", "f(address,address)", E["BOOJUM_VERIFIER"], addr["ADAPTER"])[2:]}
 factory, salt = E["FACTORY"].lower(), E["SALT"].lower()
 
@@ -431,7 +467,7 @@ elif os.path.isfile(E["PREPARE_DIR"] + "/manifest.json"):
 
 if txs is not None:
     print(f"     {len(txs)} deployer transactions from {source}")
-    ok("exactly 4 deployer transactions", len(txs) == 4, f"{len(txs)}")
+    ok(f"exactly {len(names)} deployer transactions", len(txs) == len(names), f"{len(txs)}")
     senders = sorted({t[0] for t in txs})
     ok(f"one sender ({', '.join(senders)})", len(senders) == 1)
     if E.get("DEPLOYER"):
@@ -448,17 +484,17 @@ if txs is not None:
                 found = key
                 break
         if not found:
-            ok(f"init code ({len(init) // 2} bytes) is one of the four reviewed contracts with its constructor args", False)
+            ok(f"init code ({len(init) // 2} bytes) is one of the reviewed contracts with its constructor args", False)
             continue
         matched[found] = True
         address = create2(factory, tx_salt, cast("keccak", "0x" + init))
         ok(f"{names[found]}: salt = the env's, CREATE2 address = the output's {addr[found]}",
            tx_salt == salt and address == addr[found], f"salt {tx_salt}, address {address}")
     missing = [names[k] for k in names if k not in matched]
-    ok("each of the four deployed exactly once", not missing, f"missing {missing}")
+    ok(f"each of the {len(names)} deployed exactly once", not missing, f"missing {missing}")
 elif E["PUBLISHED_ONLY"] == "1":
-    # No transactions at hand: the address follows from the reviewed init code. The adapter's and the verifier's
-    # creation code is only in a build.
+    # No transactions at hand: the address follows from the reviewed init code. Contracts with constructor args need
+    # a build's creation code.
     for key in names:
         prefix = None
         if not args[key]:
@@ -537,6 +573,9 @@ for i in 0 1 2; do
   chk "adapter CHAIN_HASH_$i = EraAirbenderV3ChainHashes.sol" "$(call "$ADAPTER" "CHAIN_HASH_$i()(bytes32)")" "${!v}"
 done
 chk "adapter verificationKeyHash() = genesis Airbender key" "$(call "$ADAPTER" 'verificationKeyHash()(bytes32)')" "$VK_AIRBENDER"
+chk "adapter VALIDATOR_TIMELOCK = the CTM's ValidatorTimelock" "$(call "$ADAPTER" 'VALIDATOR_TIMELOCK()(address)')" "$VT"
+chk "adapter PERMISSIONLESS_VALIDATOR = the CTM's PermissionlessValidator" \
+  "$(call "$ADAPTER" 'PERMISSIONLESS_VALIDATOR()(address)')" "$PV"
 
 code=$(code_of "$VERIFIER")
 [ "${#code}" -gt 2 ] && echo "  OK   verifier $VERIFIER has code" || fail "verifier $VERIFIER: no code"
@@ -551,34 +590,135 @@ chk "verifier verificationKeyHash(2) = genesis Airbender key" "$(call "$VERIFIER
 chk "old verifier acceptedProofType = $ERA_V2_MULTI_PROOF_TYPE (the v2 layout this patch retires)" "$OLD_PROOF_TYPE" "$ERA_V2_MULTI_PROOF_TYPE"
 differs "new Airbender key differs from the old verifier's" "$VK_AIRBENDER" "$OLD_VK_AIRBENDER"
 
-echo "== Upstream's v3 fixture proof, sent to the new GkrWhirVerifier"
-# 109 KB of calldata: built into a request file and posted by curl, never passed as an argument.
+echo "== The validator implementations"
+# One line per upgraded proxy: name, proxy, live implementation (the output's), new implementation.
+{
+  echo "ValidatorTimelock $VT $OLD_VT_IMPL $VT_IMPL"
+  echo "PermissionlessValidator $PV $OLD_PV_IMPL $PV_IMPL"
+} > "$S/upgrades.txt"
+chk "the output's old multisig validator implementations: one per listed multisig validator" \
+  "$(wc -w <<< "$OLD_EMV_IMPLS" | tr -d ' ')" "$(wc -w <<< "$MULTISIGS" | tr -d ' ')"
+i=0
+for m in $MULTISIGS; do
+  i=$((i + 1))
+  echo "EraMultisigValidator $m $(cut -d ' ' -f "$i" <<< "$OLD_EMV_IMPLS") $EMV_IMPL" >> "$S/upgrades.txt"
+done
+[ -n "$MULTISIGS" ] || chk "no multisig validator listed: era_multisig_validator_implementation_addr = 0" "$EMV_IMPL" "$ZERO"
+# A proxy upgrade must not drop a function: compares the dispatchers' selectors (PUSH4 then EQ) of both runtimes.
+cat > "$S/dropped.py" <<'PYDROPPED'
+import sys
+def selectors(path):
+    code, found, i = bytes.fromhex(open(path).read().strip()[2:]), set(), 0
+    while i < len(code):
+        op = code[i]
+        width = op - 0x5f if 0x60 <= op <= 0x7f else 0
+        if width == 4 and i + 5 < len(code) and code[i + 5] == 0x14:
+            found.add("0x" + code[i + 1:i + 5].hex())
+        i += 1 + width
+    return found
+old, new = selectors(sys.argv[1]), selectors(sys.argv[2])
+if not old or not new:
+    sys.exit("no code")
+print(" ".join(sorted(old - new)) or "none")
+PYDROPPED
+while read -r name proxy old new <&3; do
+  chk "$name $proxy: new implementation $new: BRIDGE_HUB = the bridgehub" "$(call "$new" 'BRIDGE_HUB()(address)')" "$BRIDGEHUB"
+  differs "$name $proxy: the new implementation is not the live one" "$new" "$old"
+  cast code "$old" --rpc-url "$RPC" > "$S/old_code.hex" 2> /dev/null || : > "$S/old_code.hex"
+  cast code "$new" --rpc-url "$RPC" > "$S/new_code.hex" 2> /dev/null || : > "$S/new_code.hex"
+  chk "$name $proxy: the new implementation keeps every function of the live one $old (selectors dropped)" \
+    "$(python3 "$S/dropped.py" "$S/old_code.hex" "$S/new_code.hex" 2>&1)" none
+done 3< "$S/upgrades.txt"
+
+echo "== Upstream's v3 fixture proof"
+# 109 KB of calldata: built into request files and posted by curl, never passed as an argument. v3req.py's encoding is
+# checked against cast's on a short proof first.
 FIXTURE=$WT/test/foundry/l1/integration/fixtures/airbender-v3/ethproofs_single_tx_calldata.hex
-python3 - "$FIXTURE" "$GKR" > "$S/fixture_request.json" <<'PYFIXTURE' || fail "fixture unreadable (see above)"
-import json, re, sys
-data = open(sys.argv[1]).read().strip()
+SIG_SUBMIT_PROOF='submitProof(bytes)'
+SIG_VT_SUBMIT='submitAirbenderV3Proof(address,bytes)'
+SIG_PV_SETTLE='settleBatchesWithAirbenderV3Proof(address,uint256,uint256,bytes,bytes,bytes,bytes)'
+export SEL_SUBMIT_PROOF SEL_VT_SUBMIT SEL_PV_SETTLE
+SEL_SUBMIT_PROOF=$(cast sig "$SIG_SUBMIT_PROOF")
+SEL_VT_SUBMIT=$(cast sig "$SIG_VT_SUBMIT")
+SEL_PV_SETTLE=$(cast sig "$SIG_PV_SETTLE")
+cat > "$S/v3req.py" <<'PYV3REQ'
+# v3req.py PROOF_HEX_FILE KIND CHAIN TO FROM — the eth_call request (or, with TO = -, the calldata) sending the proof
+# by KIND: gkr (the raw GkrWhirVerifier calldata), adapter (submitProof), vt (submitAirbenderV3Proof),
+# pv (settleBatchesWithAirbenderV3Proof over batch 1 with empty commit, prove and execute data).
+import json, os, re, sys
+path, kind, chain, to, sender = sys.argv[1:]
+data = open(path).read().strip().removeprefix("0x")
 if not re.fullmatch(r"([0-9a-fA-F]{2})+", data):
-    sys.exit("  FAIL fixture: not hex")
-# 30M gas: verification takes a few million; providers cap eth_call well above that.
-print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
-                  "params": [{"to": sys.argv[2], "data": "0x" + data, "gas": hex(30_000_000)}, "latest"]}))
-PYFIXTURE
-EXPECTED_REVERT=$(cast sig 'UnacceptedChainHash(bytes32)')${FIXTURE_CHAIN_HASH#0x}
-if curl -sS --max-time 120 -H 'Content-Type: application/json' --data-binary "@$S/fixture_request.json" "$RPC" > "$S/fixture_response.json" 2> "$S/fixture.err"; then
-  python3 - "$S/fixture_response.json" > "$S/fixture_revert.txt" 2>&1 <<'PYREVERT' || true
+    sys.exit("proof: not hex")
+proof = bytes.fromhex(data)
+word = lambda n: n.to_bytes(32, "big")
+address = lambda a: bytes(12) + bytes.fromhex(a[2:])
+def encode(selector, args):
+    # args: ("w", 32-byte word) or ("b", bytes); dynamic values go to the tail in order.
+    head, tail = b"", b""
+    for kind_, value in args:
+        if kind_ == "w":
+            head += value
+        else:
+            head += word(32 * len(args) + len(tail))
+            tail += word(len(value)) + value + bytes(-len(value) % 32)
+    return bytes.fromhex(os.environ[selector][2:]) + head + tail
+calldata = {
+    "gkr": lambda: proof,
+    "adapter": lambda: encode("SEL_SUBMIT_PROOF", [("b", proof)]),
+    "vt": lambda: encode("SEL_VT_SUBMIT", [("w", address(chain)), ("b", proof)]),
+    "pv": lambda: encode("SEL_PV_SETTLE", [("w", address(chain)), ("w", word(1)), ("w", word(1)), ("b", b""), ("b", b""),
+                                           ("b", b""), ("b", proof)]),
+}[kind]()
+if to == "-":
+    print("0x" + calldata.hex())
+else:
+    # 30M gas: verification takes a few million; providers cap eth_call well above that.
+    print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                      "params": [{"from": sender, "to": to, "data": "0x" + calldata.hex(), "gas": hex(30_000_000)}, "latest"]}))
+PYV3REQ
+cat > "$S/revert.py" <<'PYREVERT'
+# revert.py RESPONSE — "revert <data>" for a reverted eth_call (data 0x when none), else what came back.
 import json, sys
 r = json.load(open(sys.argv[1]))
 if "result" in r:
     sys.exit(f"no revert: returned {r['result'][:80]}")
-data = (r.get("error") or {}).get("data")
+error = r.get("error") or {}
+data = error.get("data")
 data = data.get("data") if isinstance(data, dict) else data
-print(data or f"no revert data: {json.dumps(r.get('error'))[:200]}")
+if data is None and "revert" not in str(error.get("message", "")).lower():
+    sys.exit(f"failed without a revert: {json.dumps(error)[:200]}")
+print(f"revert {data or '0x'}")
 PYREVERT
-  GOT_REVERT=$(cat "$S/fixture_revert.txt")
-  chk "the fixture verifies, then the adapter reverts with UnacceptedChainHash(fixture's chain hash)" "$GOT_REVERT" "$EXPECTED_REVERT"
-else
-  fail "fixture eth_call: $(head -c 200 "$S/fixture.err")"
-fi
+echo 0xdeadbeef > "$S/short_proof.hex"
+chk "v3req.py's submitProof encoding = cast's" "$(python3 "$S/v3req.py" "$S/short_proof.hex" adapter - - -)" \
+  "$(cast calldata "$SIG_SUBMIT_PROOF" 0xdeadbeef)"
+chk "v3req.py's submitAirbenderV3Proof encoding = cast's" "$(python3 "$S/v3req.py" "$S/short_proof.hex" vt "$VT" - -)" \
+  "$(cast calldata "$SIG_VT_SUBMIT" "$VT" 0xdeadbeef)"
+chk "v3req.py's settleBatchesWithAirbenderV3Proof encoding = cast's" \
+  "$(python3 "$S/v3req.py" "$S/short_proof.hex" pv "$VT" - -)" "$(cast calldata "$SIG_PV_SETTLE" "$VT" 1 1 0x 0x 0x 0xdeadbeef)"
+# fixture_call LABEL FROM TO KIND CHAIN EXPECTED — the fixture sent by KIND must revert with exactly EXPECTED (revert
+# data); an empty EXPECTED accepts any revert.
+fixture_call() {
+  local got
+  python3 "$S/v3req.py" "$FIXTURE" "$4" "$5" "$3" "$2" > "$S/fixture_request.json" || { fail "$1: request not built"; return 0; }
+  if ! curl -sS --max-time 120 -H 'Content-Type: application/json' --data-binary "@$S/fixture_request.json" "$RPC" \
+    > "$S/fixture_response.json" 2> "$S/fixture.err"; then
+    fail "$1: eth_call: $(head -c 200 "$S/fixture.err")"
+    return 0
+  fi
+  got=$(python3 "$S/revert.py" "$S/fixture_response.json" 2>&1) || { fail "$1: $got"; return 0; }
+  if [ -z "$6" ]; then echo "  OK   $1 ($got)"; else chk "$1" "${got#revert }" "$6"; fi
+}
+EXPECTED_UNACCEPTED=$(cast sig 'UnacceptedChainHash(bytes32)')${FIXTURE_CHAIN_HASH#0x}
+fixture_call "the fixture sent to GkrWhirVerifier directly: verified, then refused with AirbenderV3SubmissionNotOpen" \
+  "$ANYONE" "$GKR" gkr "$ZERO" "$(cast sig 'AirbenderV3SubmissionNotOpen()')"
+fixture_call "adapter.submitProof(fixture) from the ValidatorTimelock: verified, then UnacceptedChainHash(its chain hash)" \
+  "$VT" "$ADAPTER" adapter "$ZERO" "$EXPECTED_UNACCEPTED"
+fixture_call "adapter.submitProof(fixture) from the PermissionlessValidator: the same" \
+  "$PV" "$ADAPTER" adapter "$ZERO" "$EXPECTED_UNACCEPTED"
+reverts "adapter.submitProof from anyone else reverts with Unauthorized" \
+  "$ANYONE" "$ADAPTER" "$(cast calldata "$SIG_SUBMIT_PROOF" 0x)" 'Unauthorized(address)'
 
 if [ "$PUBLISHED_ONLY" = "1" ]; then
   echo
@@ -607,6 +747,27 @@ done
 FIRST_ID=${CHAIN_IDS%% *}
 word BASE_TOKEN "$BRIDGEHUB" 'baseTokenAssetId(uint256)(bytes32)' "$FIRST_ID"
 export PUH BH_ADMIN INITIAL_CUT_HASH FDD_HASH BASE_TOKEN MAX_UINT
+PROVER_ROLE=$(cast keccak PROVER_ROLE)
+# slot_address NAME PROXY SLOT — an EIP-1967 address slot, exported; a failed read or a zero stops the run.
+slot_address() {
+  local w
+  w=$(cast storage "$2" "$3" --rpc-url "$RPC" 2> "$S/fact.err") || w=
+  [[ $w =~ ^0x0{24}([0-9a-fA-F]{40})$ && ! $w =~ ^0x0{64}$ ]] || die "$1 unreadable (${w:-no answer}): slot $3 of $2"
+  export "$1=0x${BASH_REMATCH[1]}"
+}
+IMPLEMENTATION_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+ADMIN_SLOT=0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103
+slot_address PROXY_ADMIN "$VT" "$ADMIN_SLOT"
+fact PROXY_ADMIN_OWNER "$PROXY_ADMIN" 'owner()(address)'
+slot_address LIVE_VT_IMPL "$VT" "$IMPLEMENTATION_SLOT"
+slot_address LIVE_PV_IMPL "$PV" "$IMPLEMENTATION_SLOT"
+LIVE_EMV_IMPLS=
+for m in $MULTISIGS; do
+  slot_address LIVE_EMV_IMPL "$m" "$IMPLEMENTATION_SLOT"
+  LIVE_EMV_IMPLS="$LIVE_EMV_IMPLS $LIVE_EMV_IMPL"
+done
+LIVE_EMV_IMPLS=${LIVE_EMV_IMPLS# }
+export PROXY_ADMIN LIVE_VT_IMPL LIVE_PV_IMPL LIVE_EMV_IMPLS
 
 echo "== The inputs against the chain"
 FAILED_BEFORE=$FAILED
@@ -617,8 +778,16 @@ chk "CTM upgradeCutHash(old) = 0: no upgrade registered yet" "$(call "$CTM" 'upg
   0x0000000000000000000000000000000000000000000000000000000000000000
 chk "CTM protocolVersionVerifier(new) = 0: no verifier registered yet" "$(call "$CTM" 'protocolVersionVerifier(uint256)(address)' "$NEW")" "$ZERO"
 chk "old verifier IS_TESTNET_VERIFIER = testnet_verifier" "$(call "$OLD_VERIFIER" 'IS_TESTNET_VERIFIER()(bool)')" "$TESTNET_LC"
+chk "the validators' ProxyAdmin $PROXY_ADMIN is the PUH's" "$PROXY_ADMIN_OWNER" "$PUH"
+slot_address PV_ADMIN "$PV" "$ADMIN_SLOT"
+chk "the PermissionlessValidator's ProxyAdmin = the ValidatorTimelock's" "$PV_ADMIN" "$PROXY_ADMIN"
+for m in $MULTISIGS; do
+  slot_address EMV_ADMIN "$m" "$ADMIN_SLOT"
+  chk "multisig validator $m: ProxyAdmin = the ValidatorTimelock's" "$EMV_ADMIN" "$PROXY_ADMIN"
+  chk "multisig validator $m: validatorTimelock() = the CTM's" "$(call "$m" 'validatorTimelock()(address)')" "$VT"
+done
 while read -r id diamond admin owner upgrader <&3; do
-  chk "chain $id: the bridgehub's chainTypeManager = the CTM" "$(call "$BRIDGEHUB" 'chainTypeManager(uint256)(address)' "$id")" "$CTM"
+  chk "chain $id: the bridgehub's chainTypeManager = the CTM""$(call "$BRIDGEHUB" 'chainTypeManager(uint256)(address)' "$id")" "$CTM"
   chk "chain $id: protocol version = old" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
   chk "chain $id: verifier = the old version's" "$(call "$diamond" 'getVerifier()(address)')" "$OLD_VERIFIER"
   chk "chain $id: settles on L1" "$(call "$diamond" 'getSettlementLayer()(address)')" "$ZERO"
@@ -727,9 +896,14 @@ def governance():
     patch = calldata("createNewPatchUpgrade(uint256,uint256,uint256,address,address)", E["OLD"], E["MAX_UINT"], E["NEW"],
                      E["VERIFIER"], E["DEFAULT_UPGRADE"])
     check("createNewPatchUpgrade selector", patch[:10], "0x81a8e48e")
+    upgrade = lambda proxy, impl: [E["PROXY_ADMIN"], 0, calldata("upgrade(address,address)", proxy, impl)]
+    validators = [upgrade(E["VT"], E["VT_IMPL"]), upgrade(E["PV"], E["PV_IMPL"])]
+    validators += [upgrade(m, E["EMV_IMPL"]) for m in E["MULTISIGS"].split()]
     check("stage 0 = [ChainAssetHandler.pauseMigration()]", stages[0], [[E["CAH"], 0, pause]])
-    check("stage 1 = [ChainAssetHandler.pauseMigration(), CTM.createNewPatchUpgrade(old, 2^256-1, new, verifier, DefaultUpgrade)]",
-          stages[1], [[E["CAH"], 0, pause], [E["CTM"], 0, patch]])
+    check("stage 1 = [ChainAssetHandler.pauseMigration(), ProxyAdmin.upgrade(proxy, new implementation) for the "
+          "ValidatorTimelock, the PermissionlessValidator and each listed multisig validator, "
+          "CTM.createNewPatchUpgrade(old, 2^256-1, new, verifier, DefaultUpgrade)]",
+          stages[1], [[E["CAH"], 0, pause]] + validators + [[E["CTM"], 0, patch]])
     check("stage 2 = [ChainAssetHandler.unpauseMigration()]", stages[2], [[E["CAH"], 0, unpause]])
 
 def test_calls():
@@ -764,11 +938,19 @@ def other_keys():
         ("deployed_addresses", "chain_asset_handler_addr", str, E["CAH"]),
         ("deployed_addresses", "server_notifier_proxy_addr", str, E["SN"]),
         ("deployed_addresses", "validator_timelock_addr", str, E["VT"]),
+        ("state_transition", "validator_timelock_addr", str, E["VT"]),
+        ("state_transition", "permissionless_validator_addr", str, E["PV"]),
+        ("contracts_config", "validators_proxy_admin", str, E["PROXY_ADMIN"]),
+        ("contracts_config", "old_validator_timelock_implementation", str, E["LIVE_VT_IMPL"]),
+        ("contracts_config", "old_permissionless_validator_implementation", str, E["LIVE_PV_IMPL"]),
         ("contracts", "create2_factory_addr", str, E["FACTORY"]), ("contracts", "create2_factory_salt", str, E["SALT"]),
     ]
     bad = [f"{t}.{k}" for t, k, kind, want in keys
            if get(t, k) is None or norm(num(get(t, k)) if kind is num else str(get(t, k))) != norm(num(want) if kind is num else want)]
     check(f"the {len(keys)} other output keys = the env's, the chain's and the genesis' (mismatches listed)", bad, [])
+    check("era_multisig_validators = the env's", get("contracts_config", "era_multisig_validators"), E["MULTISIGS"].split())
+    check("old_era_multisig_validator_implementations = their live implementations",
+          get("contracts_config", "old_era_multisig_validator_implementations"), E["LIVE_EMV_IMPLS"].split())
 
 def chain_calls():
     for cid, diamond, admin, owner, upgrader in chains:
@@ -796,16 +978,6 @@ PYSTATIC
 . "$S/expected.env"
 
 # ---------------------------------------------------------------- 5. the fork flow
-# reverts_with LABEL FROM TO DATA PATTERN — eth_call must revert, and cast's report must match PATTERN (grep -E).
-reverts_with() {
-  local out
-  if out=$(cast call --from "$2" "$3" "$4" --rpc-url "$RPC" 2>&1); then fail "$1: did not revert"; return 0; fi
-  grep -qi revert <<< "$out" || { fail "$1: failed without a revert: $(tail -1 <<< "$out" | head -c 200)"; return 0; }
-  if grep -qiE "$5" <<< "$out"; then echo "  OK   $1"; else fail "$1: reverted with $(tail -1 <<< "$out" | head -c 200)"; fi
-}
-# reverts LABEL FROM TO DATA ERROR_SIGNATURE — the same for a custom error; cast prints its selector, or its name when
-# it can decode it.
-reverts() { local sel; sel=$(cast sig "$5"); reverts_with "$1" "$2" "$3" "$4" "${sel#0x}|${5%%(*}"; }
 # emitted LABEL ADDRESS EVENT_SIGNATURE TOPICS DATA — $S/receipt.json holds exactly one such log with those leading
 # indexed arguments (space-separated numbers; none for an event without indexed arguments) and exactly that data.
 emitted() {
@@ -842,8 +1014,7 @@ for facet, selectors in sorted(facets):
 PYDUMP
 }
 
-ANYONE=0x1111111111111111111111111111111111111111
-for a in "$PUH" "$BH_ADMIN" "$ANYONE" "$GKR"; do cast rpc anvil_setBalance "$a" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null; done
+for a in "$PUH" "$BH_ADMIN" "$ANYONE"; do cast rpc anvil_setBalance "$a" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null; done
 while read -r _ _ _ owner upgrader <&3; do
   for a in "$owner" "$upgrader"; do
     [ "$a" = "$ZERO" ] || cast rpc anvil_setBalance "$a" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
@@ -855,10 +1026,32 @@ B_ADMIN=$(call "$CTM" 'admin()(address)')
 B_GENESIS_UPGRADE=$(call "$CTM" 'l1GenesisUpgrade()(address)')
 B_PARAMS_BLOCK=$(call "$CTM" 'newChainCreationParamsBlock(uint256)(uint256)' "$OLD" | first)
 echo "     CTM newChainCreationParamsBlock(old) = $B_PARAMS_BLOCK"
+# validators_state — what the validator upgrades must keep: the timelock's owner and delay, every chain's role members
+# on it, and each multisig validator's owner, timelock and threshold. A failed read prints UNREADABLE.
+validators_state() {
+  local id diamond role n i
+  read_or_flag() { call "$@" 2> /dev/null || echo UNREADABLE; }
+  echo "timelock owner $(read_or_flag "$VT" 'owner()(address)') delay $(read_or_flag "$VT" 'executionDelay()(uint32)')"
+  while read -r id diamond _ <&4; do
+    for role in COMMITTER_ROLE PROVER_ROLE EXECUTOR_ROLE REVERTER_ROLE UPGRADER_ROLE; do
+      n=$(read_or_flag "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$(cast keccak "$role")" | first)
+      echo "chain $id $role $n"
+      [[ $n =~ ^[0-9]+$ ]] || continue
+      for ((i = 0; i < n; i++)); do
+        echo "  $(read_or_flag "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$(cast keccak "$role")" "$i")"
+      done
+    done
+  done 4< "$S/chains.txt"
+  for m in $MULTISIGS; do
+    echo "multisig $m owner $(read_or_flag "$m" 'owner()(address)') timelock $(read_or_flag "$m" 'validatorTimelock()(address)')" \
+      "threshold $(read_or_flag "$m" 'threshold()(uint256)')"
+  done
+}
+validators_state > "$S/validators_before.txt"
 
 for n in 0 1 2; do [ -f "$S/stage$n.txt" ] || die "no stage $n calls from step 4 (see above)"; done
 echo "== Before governance"
-read -r _ PATCH_DATA < <(sed -n 2p "$S/stage1.txt" 2> /dev/null) || die "no stage 1 createNewPatchUpgrade call (see step 4)"
+read -r _ PATCH_DATA < <(tail -1 "$S/stage1.txt" 2> /dev/null) || die "no stage 1 createNewPatchUpgrade call (see step 4)"
 reverts "createNewPatchUpgrade without paused migrations reverts with MigrationsNotPaused" "$PUH" "$CTM" "$PATCH_DATA" 'MigrationsNotPaused()'
 while read -r id diamond admin owner upgrader <&3; do
   [ -f "$S/chain_$id.env" ] || { fail "chain $id: no calls from step 4 (see above)"; continue; }
@@ -916,6 +1109,41 @@ chk "owner unchanged" "$(call "$CTM" 'owner()(address)')" "$B_OWNER"
 chk "admin unchanged" "$(call "$CTM" 'admin()(address)')" "$B_ADMIN"
 chk "migrations unpaused" "$(call "$CAH" 'migrationPaused()(bool)')" false
 
+echo "== The validators after governance"
+while read -r name proxy _ new <&3; do
+  slot_address GOT "$proxy" "$IMPLEMENTATION_SLOT"
+  chk "$name $proxy: implementation = $new" "$GOT" "$new"
+  slot_address GOT "$proxy" "$ADMIN_SLOT"
+  chk "$name $proxy: ProxyAdmin unchanged" "$GOT" "$PROXY_ADMIN"
+done 3< "$S/upgrades.txt"
+validators_state > "$S/validators_after.txt"
+if grep -q UNREADABLE "$S/validators_before.txt" "$S/validators_after.txt"; then
+  fail "validator state unreadable: $(grep -h UNREADABLE "$S/validators_before.txt" "$S/validators_after.txt" | head -3)"
+elif diff "$S/validators_before.txt" "$S/validators_after.txt" > "$S/validators.diff"; then
+  echo "  OK   the timelock's owner, delay and role members, and each multisig validator's owner, timelock and" \
+    "threshold, unchanged ($(grep -c '^  ' "$S/validators_before.txt") role members)"
+else
+  fail "validator state changed: $(head -c 400 "$S/validators.diff")"
+fi
+while read -r id diamond _ <&3; do
+  chk "chain $id: chainExecutionDelay = 0" "$(call "$VT" 'chainExecutionDelay(address)(uint32)' "$diamond")" 0
+  chk "chain $id: getExecutionDelay = executionDelay" "$(call "$VT" 'getExecutionDelay(address)(uint32)' "$diamond")" \
+    "$(call "$VT" 'executionDelay()(uint32)')"
+done 3< "$S/chains.txt"
+# Proxies and implementations alike: initialized, or initializers disabled.
+INIT_VT=$(cast calldata 'initialize(address,uint32)' "$ANYONE" 0)
+INIT_PV=$(cast calldata 'initialize()')
+INIT_EMV=$(cast calldata 'initialize(address,uint32,address)' "$ANYONE" 0 "$VT")
+for target in "$VT" "$VT_IMPL"; do
+  reverts_with "ValidatorTimelock $target: initialize reverts" "$ANYONE" "$target" "$INIT_VT" 'already initialized'
+done
+for target in "$PV" "$PV_IMPL"; do
+  reverts_with "PermissionlessValidator $target: initialize reverts" "$ANYONE" "$target" "$INIT_PV" 'already initialized'
+done
+for target in $MULTISIGS ${MULTISIGS:+$EMV_IMPL}; do
+  reverts_with "EraMultisigValidator $target: initialize reverts" "$ANYONE" "$target" "$INIT_EMV" 'already initialized'
+done
+
 # after_upgrade LABEL ID DIAMOND BEFORE_DUMP — the chain is on the new version with the new verifier, nothing else moved.
 after_upgrade() {
   chk "$1: protocol version = new" "$(call "$3" 'getProtocolVersion()(uint256)' | first)" "$NEW"
@@ -931,9 +1159,10 @@ after_upgrade() {
   fi
 }
 
-# The v3 path on an upgraded chain. GkrWhirVerifier's only call out is markVerified, so sending that as GkrWhirVerifier
-# stands in for a verified proof. The router reads the policy from its caller, so router calls come from the diamond;
-# with Boojum disabled only the Airbender part of the proof is checked.
+# The v3 path on an upgraded chain. No input can be recorded here: the adapter records only within its own submitProof,
+# and no EraVM v3 proof exists. So the fixture goes through each submit path to the adapter's chain-hash check, and the
+# new verifier is shown refusing an unrecorded input. The router reads the policy from its caller, so router calls come
+# from the diamond; with Boojum disabled only the Airbender part of the proof is checked.
 V3_PI=$(cast keccak "v0.34.2 rehearsal: an Airbender v3 public input")
 read -r V3_PI_DEC V3_PI_SHIFTED < <(python3 -c 'import sys; v = int(sys.argv[1], 16); print(v, v >> 32)' "$V3_PI")
 ZEROS_24=$(python3 -c 'print(",".join(["0"] * 24))')
@@ -942,11 +1171,8 @@ V3_VERIFY=$(cast calldata 'verify(uint256[],uint256[])' "$V3_INPUTS" "[$ERA_MULT
 # The retired layout: [4, boojum 24 words, Airbender PLONK 44 words].
 V2_VERIFY=$(cast calldata 'verify(uint256[],uint256[])' "$V3_INPUTS" \
   "[$ERA_V2_MULTI_PROOF_TYPE,$(python3 -c 'print(",".join(["0"] * 68))')]")
-CH0=$SRC_CHAIN_HASH_0
-MARK_CH0=$(cast calldata 'markVerified(bytes32,bytes32)' "$V3_PI" "$CH0")
-MARK_FIXTURE=$(cast calldata 'markVerified(bytes32,bytes32)' "$V3_PI" "$FIXTURE_CHAIN_HASH")
+MARK_CH0=$(cast calldata 'markVerified(bytes32,bytes32)' "$V3_PI" "$SRC_CHAIN_HASH_0")
 FFLONK_REJECTS='commitment 0 is not on curve'
-V3_RECORDED=0
 proof_systems() { call "$1" 'disabledProofSystems()((bool,bool))' | tr -d '() '; }
 # set_proof_system ID DIAMOND ADMIN OWNER SYSTEM ENABLED — setProofSystemStatus through the ChainAdmin, from its owner.
 set_proof_system() {
@@ -955,30 +1181,43 @@ set_proof_system() {
   send "$4" "$3" "$(cast calldata "$MULTICALL" "[($2,0,$inner)]" true)" \
     "chain $1: ChainAdmin multicall(setProofSystemStatus($5, enabled $6))"
 }
+# first_prover VALIDATOR DIAMOND — the chain's first PROVER_ROLE holder on VALIDATOR, empty if none.
+first_prover() { call "$1" 'getRoleMember(address,bytes32,uint256)(address)' "$2" "$PROVER_ROLE" 0 2> /dev/null || true; }
 v3_flow() {
-  local id=$1 diamond=$2 admin=$3 owner=$4
-  echo "== Chain $id: an Airbender v3 proof through the new verifier, Boojum disabled"
+  local id=$1 diamond=$2 admin=$3 owner=$4 prover m
+  echo "== Chain $id: upstream's fixture through each submit path, verified, then UnacceptedChainHash"
+  prover=$(first_prover "$VT" "$diamond")
+  if [ -z "$prover" ]; then
+    fail "chain $id: no PROVER_ROLE holder on the ValidatorTimelock"
+  else
+    fixture_call "chain $id: ValidatorTimelock.submitAirbenderV3Proof from its prover $prover" \
+      "$prover" "$VT" vt "$diamond" "$EXPECTED_UNACCEPTED"
+  fi
+  reverts "chain $id: ValidatorTimelock.submitAirbenderV3Proof from anyone else reverts with RoleAccessDenied" \
+    "$ANYONE" "$VT" "$(cast calldata "$SIG_VT_SUBMIT" "$diamond" 0x)" 'RoleAccessDenied(address,bytes32,address)'
+  for m in $MULTISIGS; do
+    prover=$(first_prover "$m" "$diamond")
+    if [ -z "$prover" ]; then
+      fail "chain $id: no PROVER_ROLE holder on multisig validator $m"
+    else
+      fixture_call "chain $id: multisig validator $m.submitAirbenderV3Proof from its prover $prover" \
+        "$prover" "$m" vt "$diamond" "$EXPECTED_UNACCEPTED"
+    fi
+  done
+  fixture_call "chain $id: PermissionlessValidator.settleBatchesWithAirbenderV3Proof from anyone, before settling" \
+    "$ANYONE" "$PV" pv "$diamond" "$EXPECTED_UNACCEPTED"
+  reverts "adapter: markVerified from anyone but GkrWhirVerifier reverts with Unauthorized" \
+    "$ANYONE" "$ADAPTER" "$MARK_CH0" 'Unauthorized(address)'
+  reverts "adapter: markVerified from GkrWhirVerifier outside submitProof reverts with AirbenderV3SubmissionNotOpen" \
+    "$GKR" "$ADAPTER" "$MARK_CH0" 'AirbenderV3SubmissionNotOpen()'
+
+  echo "== Chain $id: an unrecorded Airbender v3 input through the new verifier, Boojum disabled"
   chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
   set_proof_system "$id" "$diamond" "$admin" "$owner" "$BOOJUM" false
   chk "chain $id: disabledProofSystems = (true, false)" "$(proof_systems "$diamond")" true,false
-  if [ "$V3_RECORDED" = "0" ]; then
-    chk "adapter: the input is not recorded yet" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI")" false
-    reverts "chain $id: verifier.verify of an unrecorded input reverts with AirbenderVerificationFailed" \
-      "$diamond" "$VERIFIER" "$V3_VERIFY" 'AirbenderVerificationFailed()'
-    reverts "adapter: markVerified from anyone but GkrWhirVerifier reverts with Unauthorized" \
-      "$ANYONE" "$ADAPTER" "$MARK_CH0" 'Unauthorized(address)'
-    reverts "adapter: markVerified under the fixture's chain hash reverts with UnacceptedChainHash" \
-      "$GKR" "$ADAPTER" "$MARK_FIXTURE" 'UnacceptedChainHash(bytes32)'
-    send "$GKR" "$ADAPTER" "$MARK_CH0" "adapter.markVerified(input, CHAIN_HASH_0) from GkrWhirVerifier, impersonated"
-    emitted "adapter emitted MarkedVerified(input, CHAIN_HASH_0)" "$ADAPTER" 'MarkedVerified(bytes32,bytes32)' "" \
-      "$(cast abi-encode 'f(bytes32,bytes32)' "$V3_PI" "$CH0")"
-    chk "adapter: isVerified(input)" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI")" true
-    chk "adapter: verify([input >> 32], [input]) = true" \
-      "$(call "$ADAPTER" 'verify(uint256[],uint256[])(bool)' "[$V3_PI_SHIFTED]" "[$V3_PI_DEC]")" true
-    V3_RECORDED=1
-  fi
-  chk "chain $id: verifier.verify([_, input >> 32], [$ERA_MULTI_PROOF_TYPE, 24 zero words, input]) = true" \
-    "$(call --from "$diamond" "$VERIFIER" 'verify(uint256[],uint256[])(bool)' "$V3_INPUTS" "[$ERA_MULTI_PROOF_TYPE,$ZEROS_24,$V3_PI_DEC]")" true
+  chk "adapter: the input is not recorded" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI")" false
+  reverts "chain $id: verifier.verify of an unrecorded input reverts with AirbenderVerificationFailed" \
+    "$diamond" "$VERIFIER" "$V3_VERIFY" 'AirbenderVerificationFailed()'
   reverts "chain $id: the v2 layout reverts with InvalidProofFormat" "$diamond" "$VERIFIER" "$V2_VERIFY" 'InvalidProofFormat()'
   set_proof_system "$id" "$diamond" "$admin" "$owner" "$BOOJUM" true
   chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
@@ -1024,6 +1263,9 @@ while read -r id diamond admin owner upgrader <&3; do
   else
     die "chain $id: state unreadable: $(head -c 300 "$S/dump.err")"
   fi
+  prover=$(first_prover "$VT" "$diamond")
+  [ -z "$prover" ] || fixture_call "chain $id: before its upgrade, submitAirbenderV3Proof reverts (v0.34.1's verifier)" \
+    "$prover" "$VT" vt "$diamond" ""
   SNAPSHOT=$(cast rpc evm_snapshot --rpc-url "$RPC" | python3 "$S/unwrap.py")
   echo "== Chain $id: upgrade through the ValidatorTimelock, from the UPGRADER_ROLE holder"
   # Whether the env's node can send this depends on which contract it proves through: see the README.

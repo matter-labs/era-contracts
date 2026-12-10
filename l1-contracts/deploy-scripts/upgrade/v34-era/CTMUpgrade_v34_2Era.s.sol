@@ -6,8 +6,11 @@ pragma solidity 0.8.28;
 import {Script, console2 as console} from "forge-std/Script.sol";
 import {stdToml} from "forge-std/StdToml.sol";
 import {SafeCast} from "@openzeppelin/contracts-v4/utils/math/SafeCast.sol";
+import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
+import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {Call} from "contracts/governance/Common.sol";
+import {StateTransitionContracts} from "contracts/common/StateTransitionTypes.sol";
 import {AIRBENDER_PROOF_SYSTEM_MASK, BOOJUM_PROOF_SYSTEM_MASK, ERA_MULTI_PROOF_TYPE} from "contracts/common/Config.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
@@ -23,6 +26,9 @@ import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {ProposedUpgradeLib} from "contracts/state-transition/libraries/ProposedUpgradeLib.sol";
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
+import {IEraMultisigValidator} from "contracts/state-transition/validators/interfaces/IEraMultisigValidator.sol";
+import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
+import {PermissionlessValidator} from "contracts/state-transition/validators/PermissionlessValidator.sol";
 import {IDefaultUpgrade} from "contracts/upgrades/IDefaultUpgrade.sol";
 
 import {Utils} from "../../utils/Utils.sol";
@@ -31,22 +37,14 @@ import {DeployCTML1OrGateway} from "../../ctm/DeployCTML1OrGateway.sol";
 import {DefaultCTMUpgrade} from "../default-upgrade/DefaultCTMUpgrade.s.sol";
 import {UpgradeHelperLib} from "../default-upgrade/UpgradeHelperLib.sol";
 
-/// @notice v34.2 Era: a verifier-only patch of an Era CTM. The chains get a multi-proof verifier whose Airbender
-/// verifier is `EraAirbenderV3Verifier` (proof type 10, `docs/era-airbender-v3-verifier.md`); the Boojum verifier and
-/// everything else stay.
-/// @dev Deploys, through CREATE2 with the input's salt, the Airbender v3 setup data contract, `EraAirbenderV3Verifier`
-/// (whose constructor deploys `GkrWhirVerifier`), the multi-proof verifier over the input's FFLONK verifier and the
-/// adapter, and `DefaultUpgrade`. Governance and the per-chain calls are v0.34.1's: stage 1 registers the patch with
-/// `createNewPatchUpgrade`, which builds the cut on chain and carries the creation params forward; each chain gets its
-/// timestamp and `upgradeChainFromVersion` from `protocol_ops chain` bundles.
-///
-/// The FFLONK verifier is not redeployed: the genesis keeps its key, so the input names a deployed one, checked by code
-/// and key. Where the old verifier already has that key it must be the live one. The old version may be any earlier
-/// patch of the same minor (testnet3 goes from v0.34.0), as `createNewPatchUpgrade` allows.
-///
-/// As in v0.34.1, only `DefaultCTMUpgrade`'s storage and deploy helpers are used (its flow is a minor upgrade's), and
-/// the test chain's creation params come from a committed output checked against the CTM's hashes, not from event logs,
-/// which pruning RPCs drop.
+/// @notice v34.2 Era: chains get a multi-proof verifier whose Airbender verifier is `EraAirbenderV3Verifier` (proof
+/// type 10, `docs/era-airbender-v3-verifier.md`); Boojum and the facets stay. The adapter records a proof only when the
+/// CTM's ValidatorTimelock or PermissionlessValidator submits it, so stage 1 first upgrades those (and the input's
+/// EraMultisigValidators), then calls `createNewPatchUpgrade`, which builds the cut on chain.
+/// @dev The FFLONK verifier is reused: the genesis keeps its key, so the input names a deployed one. The old version
+/// may be any earlier patch of the same minor (testnet3 goes from v0.34.0). As in v0.34.1, only `DefaultCTMUpgrade`'s
+/// storage and deploy helpers are used, and the test chain's creation params come from a committed output checked
+/// against the CTM's hashes (pruning RPCs drop the event logs).
 // solhint-disable-next-line contract-name-capwords
 contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
     using stdToml for string;
@@ -70,6 +68,8 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         bytes32 create2FactorySalt;
         uint256[] chainIds;
         address boojumVerifier;
+        /// @dev The EraMultisigValidator proxies in front of the CTM's ValidatorTimelock; may be empty.
+        address[] eraMultisigValidators;
     }
 
     PatchInput internal patchInput;
@@ -78,12 +78,20 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
     address internal oldVerifier;
     bytes32 internal newBoojumVk;
     bytes32 internal newAirbenderVk;
+    /// @dev The ProxyAdmin of every validator proxy this patch upgrades.
+    address internal validatorsProxyAdmin;
+    address internal oldValidatorTimelockImplementation;
+    address internal oldPermissionlessValidatorImplementation;
+    address[] internal oldEraMultisigValidatorImplementations;
+    /// @dev Zero when the input lists no EraMultisigValidator.
+    address internal eraMultisigValidatorImplementation;
 
     function prepare(string memory _permanentValuesPath, string memory _inputPath, string memory _outputPath) public {
         string memory root = vm.projectRoot();
         _loadInput(string.concat(root, _permanentValuesPath), string.concat(root, _inputPath));
         _checkLiveState();
         _initializePatchConfig();
+        _checkValidators();
 
         _deployPatchContracts();
         _checkDeployments();
@@ -108,6 +116,7 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         patchInput.create2FactorySalt = toml.readBytes32("$.create2_factory_salt");
         patchInput.chainIds = toml.readUintArray("$.chain_ids");
         patchInput.boojumVerifier = toml.readAddress("$.boojum_verifier");
+        patchInput.eraMultisigValidators = toml.readAddressArray("$.era_multisig_validators");
 
         string memory paramsToml = vm.readFile(
             string.concat(vm.projectRoot(), toml.readString("$.chain_creation_params_toml"))
@@ -213,14 +222,59 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         ctmAddresses.stateTransition.proxies.chainTypeManager = patchInput.ctm;
         ctmAddresses.stateTransition.proxies.serverNotifier = ctm.serverNotifierAddress();
         ctmAddresses.stateTransition.proxies.validatorTimelock = ctm.validatorTimelockPostV29();
+        ctmAddresses.stateTransition.proxies.permissionlessValidator = ctm.PERMISSIONLESS_VALIDATOR();
         ctmAddresses.stateTransition.verifiers.verifierFflonk = patchInput.boojumVerifier;
+    }
+
+    /// @dev Every validator proxy the patch upgrades must sit behind one ProxyAdmin owned by the CTM's owner, who
+    ///      executes stage 1.
+    function _checkValidators() internal {
+        address timelock = ctmAddresses.stateTransition.proxies.validatorTimelock;
+        address permissionless = ctmAddresses.stateTransition.proxies.permissionlessValidator;
+        require(timelock != address(0) && permissionless != address(0), "v34.2: CTM validator not set");
+        validatorsProxyAdmin = Utils.getProxyAdminAddress(timelock);
+        require(validatorsProxyAdmin != address(0), "v34.2: ValidatorTimelock has no ProxyAdmin");
+        require(
+            ProxyAdmin(validatorsProxyAdmin).owner() == ChainTypeManagerBase(patchInput.ctm).owner(),
+            "v34.2: validators' ProxyAdmin is not the CTM owner's"
+        );
+        require(
+            address(IValidatorTimelock(timelock).BRIDGE_HUB()) == address(bridgehub),
+            "v34.2: ValidatorTimelock bridgehub"
+        );
+        require(
+            Utils.getProxyAdminAddress(permissionless) == validatorsProxyAdmin,
+            "v34.2: PermissionlessValidator ProxyAdmin"
+        );
+        oldValidatorTimelockImplementation = Utils.getImplementation(timelock);
+        oldPermissionlessValidatorImplementation = Utils.getImplementation(permissionless);
+
+        uint256 multisigCount = patchInput.eraMultisigValidators.length;
+        for (uint256 i = 0; i < multisigCount; ++i) {
+            address multisig = patchInput.eraMultisigValidators[i];
+            for (uint256 j = 0; j < i; ++j) {
+                require(patchInput.eraMultisigValidators[j] != multisig, "v34.2: EraMultisigValidator listed twice");
+            }
+            require(
+                Utils.getProxyAdminAddress(multisig) == validatorsProxyAdmin,
+                "v34.2: EraMultisigValidator ProxyAdmin"
+            );
+            require(
+                IEraMultisigValidator(multisig).validatorTimelock() == timelock,
+                "v34.2: EraMultisigValidator is not in front of the CTM's ValidatorTimelock"
+            );
+            require(
+                address(IEraMultisigValidator(multisig).BRIDGE_HUB()) == address(bridgehub),
+                "v34.2: EraMultisigValidator bridgehub"
+            );
+            oldEraMultisigValidatorImplementations.push(Utils.getImplementation(multisig));
+        }
     }
 
     // ======================== Deployments ========================
 
-    /// @dev The four broadcasts, in order. The setup data contract is raw init code with no source, so it is deployed
-    ///      without `deploySimpleContract`'s Etherscan verification line. The multi-proof verifier's constructor args
-    ///      are `verifierFflonk` and `airbenderVerifier`, both set before it.
+    /// @dev The deployer's transactions, in order; each one's constructor args are set before it. The setup data
+    ///      contract has no source, so it skips `deploySimpleContract`'s Etherscan line.
     function _deployPatchContracts() internal {
         ctmAddresses.l1Specific.gkrWhirVerifierSetupData = deployViaCreate2(
             getCreationCode("GkrWhirVerifierSetupData", false)
@@ -231,6 +285,28 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         (, string memory verifierName) = DeployCTML1OrGateway.resolveChainVerifier(false, config.testnetVerifier);
         ctmAddresses.stateTransition.verifiers.verifier = deploySimpleContract(verifierName, false);
         ctmAddresses.stateTransition.defaultUpgrade = deployUsedUpgradeContract();
+        ctmAddresses.stateTransition.implementations.validatorTimelock = deploySimpleContract(
+            "ValidatorTimelock",
+            false
+        );
+        ctmAddresses.stateTransition.implementations.permissionlessValidator = deploySimpleContract(
+            "PermissionlessValidator",
+            false
+        );
+        if (patchInput.eraMultisigValidators.length > 0) {
+            eraMultisigValidatorImplementation = deploySimpleContract("EraMultisigValidator", false);
+        }
+    }
+
+    /// @dev The base has no case for `EraMultisigValidator`; like the other two validators it takes the bridgehub.
+    function getCreationCalldata(
+        string memory _contractName,
+        bool _isZKBytecode
+    ) internal view override returns (bytes memory) {
+        if (compareStrings(_contractName, "EraMultisigValidator")) {
+            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub);
+        }
+        return super.getCreationCalldata(_contractName, _isZKBytecode);
     }
 
     /// @dev `DefaultUpgrade`, as v0.34.1: v34's `EraSettlementLayerV34Upgrade` reverts unless every committed batch is
@@ -266,6 +342,35 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
             ctmAddresses.l1Specific.gkrWhirVerifierSetupData.codehash == setupRuntimeHash,
             "v34.2: setup data runtime hash"
         );
+        // The adapter has no zero checks: anything else would leave the chains no way to record a proof.
+        require(
+            EraAirbenderV3Verifier(adapter).VALIDATOR_TIMELOCK() ==
+                ctmAddresses.stateTransition.proxies.validatorTimelock,
+            "v34.2: adapter ValidatorTimelock"
+        );
+        require(
+            EraAirbenderV3Verifier(adapter).PERMISSIONLESS_VALIDATOR() ==
+                ctmAddresses.stateTransition.proxies.permissionlessValidator,
+            "v34.2: adapter PermissionlessValidator"
+        );
+        require(
+            address(IValidatorTimelock(ctmAddresses.stateTransition.implementations.validatorTimelock).BRIDGE_HUB()) ==
+                address(bridgehub),
+            "v34.2: ValidatorTimelock implementation bridgehub"
+        );
+        require(
+            address(
+                PermissionlessValidator(ctmAddresses.stateTransition.implementations.permissionlessValidator)
+                    .BRIDGE_HUB()
+            ) == address(bridgehub),
+            "v34.2: PermissionlessValidator implementation bridgehub"
+        );
+        if (eraMultisigValidatorImplementation != address(0)) {
+            require(
+                address(IEraMultisigValidator(eraMultisigValidatorImplementation).BRIDGE_HUB()) == address(bridgehub),
+                "v34.2: EraMultisigValidator implementation bridgehub"
+            );
+        }
     }
 
     // ======================== Upgrade data ========================
@@ -294,11 +399,17 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
     }
 
     /// @dev Re-pauses first: every PUH unfreeze unpauses migrations (an emergency execution's included, and anyone can
-    ///      call `PUH.reinforceUnfreeze()` between proposals), and `createNewPatchUpgrade` reverts unless paused.
+    ///      call `PUH.reinforceUnfreeze()` between proposals), and `createNewPatchUpgrade` reverts unless paused. The
+    ///      validators are upgraded before the patch is registered, so the submit path exists once a chain can move.
     function prepareStage1GovernanceCalls() public view override returns (Call[] memory calls) {
-        calls = new Call[](2);
+        Call[] memory validatorUpgrades = _validatorUpgradeCalls();
+        uint256 upgradeCount = validatorUpgrades.length;
+        calls = new Call[](upgradeCount + 2);
         calls[0] = preparePauseGatewayMigrationsCall()[0];
-        calls[1] = Call({
+        for (uint256 i = 0; i < upgradeCount; ++i) {
+            calls[1 + i] = validatorUpgrades[i];
+        }
+        calls[upgradeCount + 1] = Call({
             target: patchInput.ctm,
             value: 0,
             data: abi.encodeCall(
@@ -313,6 +424,36 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
                 )
             )
         });
+    }
+
+    /// @dev Plain `ProxyAdmin.upgrade`, as v31's ValidatorTimelock upgrade: the proxies are initialized, and the new
+    ///      implementations add no storage that needs it.
+    function _validatorUpgradeCalls() internal view returns (Call[] memory calls) {
+        uint256 multisigCount = patchInput.eraMultisigValidators.length;
+        calls = new Call[](2 + multisigCount);
+        calls[0] = _proxyUpgradeCall(
+            ctmAddresses.stateTransition.proxies.validatorTimelock,
+            ctmAddresses.stateTransition.implementations.validatorTimelock
+        );
+        calls[1] = _proxyUpgradeCall(
+            ctmAddresses.stateTransition.proxies.permissionlessValidator,
+            ctmAddresses.stateTransition.implementations.permissionlessValidator
+        );
+        for (uint256 i = 0; i < multisigCount; ++i) {
+            calls[2 + i] = _proxyUpgradeCall(patchInput.eraMultisigValidators[i], eraMultisigValidatorImplementation);
+        }
+    }
+
+    function _proxyUpgradeCall(address _proxy, address _implementation) internal view returns (Call memory) {
+        return
+            Call({
+                target: validatorsProxyAdmin,
+                value: 0,
+                data: abi.encodeCall(
+                    ProxyAdmin.upgrade,
+                    (ITransparentUpgradeableProxy(payable(_proxy)), _implementation)
+                )
+            });
     }
 
     function prepareStage2GovernanceCalls() public view override returns (Call[] memory calls) {
@@ -387,6 +528,11 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         vm.serializeBytes32(k, "old_verifier_vk_hash", old.verificationKeyHash());
         vm.serializeBytes32(k, "old_boojum_vk_hash", old.verificationKeyHash(BOOJUM_VK_TYPE));
         vm.serializeBytes32(k, "old_airbender_vk_hash", old.verificationKeyHash(AIRBENDER_VK_TYPE));
+        vm.serializeAddress(k, "validators_proxy_admin", validatorsProxyAdmin);
+        vm.serializeAddress(k, "old_validator_timelock_implementation", oldValidatorTimelockImplementation);
+        vm.serializeAddress(k, "old_permissionless_validator_implementation", oldPermissionlessValidatorImplementation);
+        vm.serializeAddress(k, "era_multisig_validators", patchInput.eraMultisigValidators);
+        vm.serializeAddress(k, "old_era_multisig_validator_implementations", oldEraMultisigValidatorImplementations);
         vm.serializeAddress(k, "verifier", address(verifier));
         vm.serializeUint(k, "accepted_proof_type", verifier.acceptedProofType());
         // The node stores the no-argument key as the patch's snark wrapper key.
@@ -397,11 +543,19 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         return vm.serializeBytes32(k, "upgrade_cut_hash", keccak256(upgradeCutData));
     }
 
-    /// @dev `verifier_fflonk_addr` is the reused one; the other addresses are this run's deployments, under the key
-    ///      names `DeployCTM` writes.
+    /// @dev `verifier_fflonk_addr` and the two validator proxies are live contracts (protocol-ops checks the adapter's
+    ///      constructor args against the latter); the rest are this run's deployments, zero for an EraMultisigValidator
+    ///      when none is listed. Key names as `DeployCTM` and `DefaultCTMUpgrade` write them.
     function _serializeStateTransition() internal returns (string memory) {
         string memory k = "state_transition";
+        StateTransitionContracts memory proxies = ctmAddresses.stateTransition.proxies;
+        StateTransitionContracts memory implementations = ctmAddresses.stateTransition.implementations;
         vm.serializeAddress(k, "chain_type_manager_proxy", patchInput.ctm);
+        vm.serializeAddress(k, "validator_timelock_addr", proxies.validatorTimelock);
+        vm.serializeAddress(k, "validator_timelock_implementation_addr", implementations.validatorTimelock);
+        vm.serializeAddress(k, "permissionless_validator_addr", proxies.permissionlessValidator);
+        vm.serializeAddress(k, "permissionless_validator_implementation_addr", implementations.permissionlessValidator);
+        vm.serializeAddress(k, "era_multisig_validator_implementation_addr", eraMultisigValidatorImplementation);
         vm.serializeAddress(k, "verifier_addr", ctmAddresses.stateTransition.verifiers.verifier);
         vm.serializeAddress(k, "verifier_fflonk_addr", ctmAddresses.stateTransition.verifiers.verifierFflonk);
         vm.serializeAddress(k, "airbender_verifier_addr", ctmAddresses.stateTransition.verifiers.airbenderVerifier);
