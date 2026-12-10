@@ -61,7 +61,7 @@ contract UpgradeLogicTest is DiamondCutTest {
         diamondInit = new DiamondInit(false);
         adminFacet = new AdminFacet(block.chainid, RollupDAManager(address(0)));
         gettersFacet = new GettersFacet();
-        permissionlessValidator = new PermissionlessValidator();
+        permissionlessValidator = new PermissionlessValidator(address(dummyBridgehub));
 
         // Mock CTM to return a verifier for protocol version 0
         address testnetVerifier = address(

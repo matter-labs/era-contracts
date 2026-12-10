@@ -16,8 +16,8 @@ import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 import {AirbenderV3VerifierNotSet, RoleAccessDenied, UnacceptedChainHash} from "contracts/common/L1ContractErrors.sol";
 import {EraAirbenderV3VerifierHarness} from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
 
-/// @notice `submitAirbenderV3Proof` with upstream's rc.1 fixture through a real `GkrWhirVerifier`, adapter and
-/// `EraMultiProofVerifier`. The chain diamond is mocked: the timelock only reads its admin, chain id and verifier.
+/// @notice `submitAirbenderV3Proof` with upstream's rc.1 fixture through a real `GkrWhirVerifier`, adapter (with the
+/// timelock as its submitter) and `EraMultiProofVerifier`. The chain diamond is mocked: the timelock only reads its admin, chain id and verifier.
 contract SubmitAirbenderV3ProofTest is Test {
     string internal constant VERIFIER_ARTIFACT = "contracts/vendor/airbender-v3/verifier.json";
     string internal constant SETUP_MANIFEST = "contracts/vendor/airbender-v3/setup.json";
@@ -143,6 +143,8 @@ contract SubmitAirbenderV3ProofTest is Test {
             setupData,
             setupRuntimeHash,
             finalPc,
+            address(timelock),
+            makeAddr("permissionlessValidator"),
             accepted
         );
         _setChainVerifier(new EraMultiProofVerifier(IVerifier(address(new EraVerifierFflonk())), adapter));

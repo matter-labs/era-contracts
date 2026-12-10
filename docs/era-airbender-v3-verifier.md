@@ -17,9 +17,12 @@ builds. This repository imports its build instead of compiling it (see [Provenan
   `contract.initcode`.
 - `EraAirbenderV3Verifier` (the adapter): `GkrWhirVerifier`'s registry, implementing the vendored
   `IVerificationRegistry`. Its constructor CREATE2s `GkrWhirVerifier` with a zero salt and itself as the registry;
-  `GKR_WHIR_VERIFIER()` returns it. `markVerified` accepts calls from `GKR_WHIR_VERIFIER` only, reverts with
-  `UnacceptedChainHash` unless the chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
-  `publicInput`. `verify(publicInputs, [publicInput])` returns true if
+  `GKR_WHIR_VERIFIER()` returns it. `submitProof(proof)` accepts calls from the CTM's `ValidatorTimelock` and
+  `PermissionlessValidator` only (`VALIDATOR_TIMELOCK`, `PERMISSIONLESS_VALIDATOR`, constructor arguments), and calls
+  `GKR_WHIR_VERIFIER` with the raw proof while a transient flag is set. `markVerified` accepts calls from
+  `GKR_WHIR_VERIFIER` only, reverts with `AirbenderV3SubmissionNotOpen` unless that flag is set, so a proof sent to
+  `GkrWhirVerifier` directly records nothing, reverts with `UnacceptedChainHash` unless the chain hash is one of the
+  [accepted ones](#accepted-chain-hashes), and records `publicInput`. `verify(publicInputs, [publicInput])` returns true if
   `uint256(publicInput) >> PUBLIC_INPUT_SHIFT == publicInputs[0]` and `publicInput` is recorded.
 
 The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)` as its public input, and
@@ -30,9 +33,9 @@ The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbend
 Both transactions go to the chain's `ValidatorTimelock` (or the `EraMultisigValidator` in front of it), from an
 address with `PROVER_ROLE`:
 
-1. `submitAirbenderV3Proof(chain, proof)` resolves `getVerifier().AIRBENDER_VERIFIER().GKR_WHIR_VERIFIER()` and calls it
-   with the raw proof as calldata. A rejected proof, or one under a chain hash the adapter does not accept, reverts with
-   the verifier's or the adapter's error and records nothing. It reverts with `AirbenderV3VerifierNotSet` if the
+1. `submitAirbenderV3Proof(chain, proof)` calls `submitProof(proof)` on the chain's `getVerifier().AIRBENDER_VERIFIER()`.
+   A rejected proof, or one under a chain hash the adapter does not accept, reverts with the verifier's or the adapter's
+   error and records nothing. It reverts with `AirbenderV3VerifierNotSet` if the
    chain's verifier has no Airbender verifier. The call writes to the adapter, so it needs a transaction of its own.
 2. `proveBatchesSharedBridge` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
    `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`,
@@ -40,7 +43,10 @@ address with `PROVER_ROLE`:
 
 The server must wait for the first transaction to land before sending `proveBatches`, and resend both if the first one
 is dropped or reorged out. A record does not expire; it only ever proves the batch transition it commits to.
-`GkrWhirVerifier` accepts calls from anyone, so a proof sent to it directly is recorded too.
+
+In priority mode, anyone settles through `PermissionlessValidator.settleBatchesWithAirbenderV3Proof`, which takes the
+Airbender v3 proof next to the commit, prove and execute data and submits it first, in the same transaction. The chain
+must be registered in the bridgehub. A chain that is not in priority mode rejects the commit, which reverts the record.
 
 `verificationKeyHash(2)` returns the adapter's `verificationKeyHash()`.
 

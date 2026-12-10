@@ -4,7 +4,9 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
+import {IVerificationRegistry} from "contracts/vendor/airbender-v3/IVerificationRegistry.sol";
 import {
+    AirbenderV3SubmissionNotOpen,
     DeployFailed,
     InvalidProofFormat,
     UnacceptedChainHash,
@@ -24,13 +26,17 @@ contract EraAirbenderV3VerifierHarness is EraAirbenderV3Verifier {
         address _setupData,
         bytes32 _setupRuntimeHash,
         uint32 _finalPc,
+        address _validatorTimelock,
+        address _permissionlessValidator,
         bytes32[3] memory _accepted
     )
         EraAirbenderV3Verifier(
             _storeAccepted(_gkrWhirVerifierCreationCode, _accepted),
             _setupData,
             _setupRuntimeHash,
-            _finalPc
+            _finalPc,
+            _validatorTimelock,
+            _permissionlessValidator
         )
     {}
 
@@ -53,7 +59,30 @@ contract EraAdapterDeployer {
         bytes32 _setupRuntimeHash,
         uint32 _finalPc
     ) external returns (EraAirbenderV3Verifier) {
-        return new EraAirbenderV3Verifier{salt: _salt}(_creationCode, _setupData, _setupRuntimeHash, _finalPc);
+        return
+            new EraAirbenderV3Verifier{salt: _salt}(
+                _creationCode,
+                _setupData,
+                _setupRuntimeHash,
+                _finalPc,
+                msg.sender,
+                address(0)
+            );
+    }
+}
+
+/// @notice Stands in for `GkrWhirVerifier` without a proof: reports the `(publicInput, chainHash)` it is called with to
+/// its registry, the first constructor argument, as `GkrWhirVerifier` does for a statement it verified.
+contract StatementReporter {
+    IVerificationRegistry internal immutable REGISTRY;
+
+    constructor(address _registry, address, bytes32, uint32) {
+        REGISTRY = IVerificationRegistry(_registry);
+    }
+
+    fallback() external {
+        (bytes32 publicInput, bytes32 chainHash) = abi.decode(msg.data, (bytes32, bytes32));
+        REGISTRY.markVerified(publicInput, chainHash);
     }
 }
 
@@ -99,6 +128,8 @@ contract EraAirbenderV3VerifierTest is Test {
     uint256 internal constant EIP170_LIMIT = 24_576;
     uint256 internal constant EIP3860_LIMIT = 49_152;
 
+    /// @dev This contract stands in for the `ValidatorTimelock`, the adapter's allowed submitter.
+    address internal permissionlessValidator = makeAddr("permissionlessValidator");
     address internal setupData;
     bytes32 internal setupRuntimeHash;
     uint32 internal finalPc;
@@ -178,7 +209,14 @@ contract EraAirbenderV3VerifierTest is Test {
     function test_AdapterInitCodeFitsEip3860() public view {
         bytes memory initCode = bytes.concat(
             type(EraAirbenderV3Verifier).creationCode,
-            abi.encode(_verifierCreationCode(), setupData, setupRuntimeHash, finalPc)
+            abi.encode(
+                _verifierCreationCode(),
+                setupData,
+                setupRuntimeHash,
+                finalPc,
+                address(this),
+                permissionlessValidator
+            )
         );
         assertLe(initCode.length, EIP3860_LIMIT);
         assertLe(address(adapter).code.length, EIP170_LIMIT);
@@ -188,35 +226,76 @@ contract EraAirbenderV3VerifierTest is Test {
         bytes memory creationCode = _verifierCreationCode();
         // `GkrWhirVerifier`'s constructor rejects a setup data contract whose code hash is not the given one.
         vm.expectRevert(DeployFailed.selector);
-        new EraAirbenderV3Verifier(creationCode, setupData, keccak256("another setup"), finalPc);
+        new EraAirbenderV3Verifier(
+            creationCode,
+            setupData,
+            keccak256("another setup"),
+            finalPc,
+            address(this),
+            permissionlessValidator
+        );
         vm.expectRevert(DeployFailed.selector);
-        new EraAirbenderV3Verifier("", setupData, setupRuntimeHash, finalPc);
+        new EraAirbenderV3Verifier("", setupData, setupRuntimeHash, finalPc, address(this), permissionlessValidator);
     }
 
-    // --- Transaction 1: the raw proof to `GkrWhirVerifier` records the public input ---
+    // --- Transaction 1: `submitProof` records the public input ---
 
-    function test_DirectVerifierCallRecordsThePublicInput() public {
+    function test_SubmitProofRecordsThePublicInput() public {
         assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
         vm.expectEmit(address(adapter));
         emit EraAirbenderV3Verifier.MarkedVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
-        bytes memory result = _verifyDirectlyOn(gkrWhirVerifier);
-        assertEq(result, abi.encode(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+        adapter.submitProof(proofBytes);
         assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
-    function test_DirectVerifierCallRevertsOnATamperedProofAndRecordsNothing() public {
-        bytes memory tampered = bytes.concat(proofBytes);
-        tampered[tampered.length / 2] ^= 0x01;
-        (bool success, ) = gkrWhirVerifier.call(tampered);
-        assertFalse(success);
+    function test_PermissionlessValidatorCanSubmit() public {
+        vm.prank(permissionlessValidator);
+        adapter.submitProof(proofBytes);
+        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    function testFuzz_SubmitProofRejectsAnyOtherCaller(address _caller) public {
+        vm.assume(_caller != address(this) && _caller != permissionlessValidator);
+        vm.prank(_caller);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
+        adapter.submitProof(proofBytes);
         assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
-    function test_DirectVerifierCallRevertsOnAnUnacceptedChainHashAndRecordsNothing() public {
-        EraAirbenderV3Verifier other = _harness(_accepting(keccak256("another program")));
-        (bool success, bytes memory returnData) = other.GKR_WHIR_VERIFIER().call(proofBytes);
+    /// `GkrWhirVerifier` accepts calls from anyone; a valid proof sent to it directly records nothing.
+    function test_DirectVerifierCallRevertsAndRecordsNothing() public {
+        (bool success, bytes memory returnData) = gkrWhirVerifier.call(proofBytes);
         assertFalse(success);
-        assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
+        assertEq(returnData, abi.encodeWithSelector(AirbenderV3SubmissionNotOpen.selector));
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    /// The submission closes when `submitProof` returns, also within the same transaction.
+    function test_SubmissionClosesAfterSubmitProof() public {
+        EraAirbenderV3Verifier reporting = _reportingHarness(_accepting(FIXTURE_CHAIN_HASH));
+        reporting.submitProof(abi.encode(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH));
+
+        bytes32 another = keccak256("another batch");
+        (bool success, bytes memory returnData) = reporting.GKR_WHIR_VERIFIER().call(
+            abi.encode(another, FIXTURE_CHAIN_HASH)
+        );
+        assertFalse(success);
+        assertEq(returnData, abi.encodeWithSelector(AirbenderV3SubmissionNotOpen.selector));
+        assertFalse(reporting.isVerified(another));
+    }
+
+    function test_SubmitProofRevertsOnATamperedProof() public {
+        bytes memory tampered = bytes.concat(proofBytes);
+        tampered[tampered.length / 2] ^= 0x01;
+        vm.expectRevert();
+        adapter.submitProof(tampered);
+        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    function test_SubmitProofRevertsOnAnUnacceptedChainHash() public {
+        EraAirbenderV3Verifier other = _harness(_accepting(keccak256("another program")));
+        vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
+        other.submitProof(proofBytes);
         assertFalse(other.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
@@ -227,20 +306,20 @@ contract EraAirbenderV3VerifierTest is Test {
         adapter.markVerified(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
     }
 
-    function testFuzz_MarkVerifiedRejectsAnUnacceptedChainHash(bytes32 _chainHash) public {
+    function testFuzz_RejectsAnUnacceptedChainHash(bytes32 _chainHash) public {
         vm.assume(_chainHash != FIXTURE_CHAIN_HASH);
-        vm.prank(gkrWhirVerifier);
+        EraAirbenderV3Verifier reporting = _reportingHarness(_accepting(FIXTURE_CHAIN_HASH));
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, _chainHash));
-        adapter.markVerified(FIXTURE_PUBLIC_INPUT, _chainHash);
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        reporting.submitProof(abi.encode(FIXTURE_PUBLIC_INPUT, _chainHash));
+        assertFalse(reporting.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
     /// The other two accepted slots are zero, which must still accept nothing.
-    function test_MarkVerifiedRejectsTheZeroChainHash() public {
-        vm.prank(gkrWhirVerifier);
+    function test_RejectsTheZeroChainHash() public {
+        EraAirbenderV3Verifier reporting = _reportingHarness(_accepting(FIXTURE_CHAIN_HASH));
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, bytes32(0)));
-        adapter.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
-        assertFalse(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        reporting.submitProof(abi.encode(FIXTURE_PUBLIC_INPUT, bytes32(0)));
+        assertFalse(reporting.isVerified(FIXTURE_PUBLIC_INPUT));
     }
 
     // --- Transaction 2: `verify` accepts a recorded public input ---
@@ -249,12 +328,12 @@ contract EraAirbenderV3VerifierTest is Test {
         uint256[] memory publicInputs = _publicInputs(FIXTURE_PUBLIC_INPUT);
         uint256[] memory proof = _adapterProof(FIXTURE_PUBLIC_INPUT);
         assertFalse(adapter.verify(publicInputs, proof), "not recorded yet");
-        _verifyDirectlyOn(gkrWhirVerifier);
+        adapter.submitProof(proofBytes);
         assertTrue(adapter.verify(publicInputs, proof));
     }
 
     function test_RejectsAWrongPublicInput() public {
-        _verifyDirectlyOn(gkrWhirVerifier);
+        adapter.submitProof(proofBytes);
         uint256[] memory proof = _adapterProof(FIXTURE_PUBLIC_INPUT);
         assertFalse(adapter.verify(_publicInputs(bytes32(uint256(1) << 100)), proof));
         // Same shifted value, but not the recorded word.
@@ -268,46 +347,39 @@ contract EraAirbenderV3VerifierTest is Test {
 
     function test_RejectsAPublicInputRecordedByAnotherAdapter() public {
         EraAirbenderV3Verifier other = _harness(_accepting(FIXTURE_CHAIN_HASH));
-        _verifyDirectlyOn(other.GKR_WHIR_VERIFIER());
+        other.submitProof(proofBytes);
         assertTrue(other.isVerified(FIXTURE_PUBLIC_INPUT));
         assertFalse(adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
     /// The production adapter accepts the EraVM program's chains only, not upstream's test program.
     function test_ProductionAdapterRejectsAnotherProgram() public {
-        EraAirbenderV3Verifier production = new EraAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
+        EraAirbenderV3Verifier production = _production();
         // eravm-airbender-verifier-v31.7.0-alpha.2, `l1-chain-hashes --zk-compression-exit`.
         assertEq(production.CHAIN_HASH_0(), 0x6dbde47c19cb65b6e819fcb79085780e8a8b32c1a4e2348800c652dc3ab9d6ac);
         assertEq(production.CHAIN_HASH_1(), 0xd6b55219cc1217eb26647448a4b08071fa7e61fb71aa41bf56d78a788c165d85);
         assertEq(production.CHAIN_HASH_2(), 0xcafb03fe9fdf9cd1a8a8b8b689cf4c67760bc7b8d303cb5cf28a406a5e44b3bc);
-        (bool success, bytes memory returnData) = production.GKR_WHIR_VERIFIER().call(proofBytes);
-        assertFalse(success);
-        assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
+        vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
+        production.submitProof(proofBytes);
         assertFalse(production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
     function test_AcceptsEveryAcceptedChainHash() public {
         bytes32[3] memory pins = [keccak256("0"), keccak256("1"), keccak256("2+")];
-        EraAirbenderV3Verifier verifier = _harness(pins);
+        EraAirbenderV3Verifier verifier = _reportingHarness(pins);
         for (uint256 i = 0; i < pins.length; ++i) {
             bytes32 publicInput = keccak256(abi.encode("batch", i));
             assertFalse(verifier.verify(_publicInputs(publicInput), _adapterProof(publicInput)), "not recorded yet");
-            vm.prank(verifier.GKR_WHIR_VERIFIER());
             vm.expectEmit(address(verifier));
             emit EraAirbenderV3Verifier.MarkedVerified(publicInput, pins[i]);
-            verifier.markVerified(publicInput, pins[i]);
+            verifier.submitProof(abi.encode(publicInput, pins[i]));
             assertTrue(verifier.verify(_publicInputs(publicInput), _adapterProof(publicInput)));
         }
     }
 
     function testFuzz_RejectsAnyOtherProofLength(uint8 _length) public {
         vm.assume(_length != 1);
-        _verifyDirectlyOn(gkrWhirVerifier);
+        adapter.submitProof(proofBytes);
         uint256[] memory proof = new uint256[](_length);
         if (_length > 0) {
             proof[0] = uint256(FIXTURE_PUBLIC_INPUT);
@@ -317,7 +389,7 @@ contract EraAirbenderV3VerifierTest is Test {
     }
 
     function test_RejectsSeveralPublicInputs() public {
-        _verifyDirectlyOn(gkrWhirVerifier);
+        adapter.submitProof(proofBytes);
         assertFalse(adapter.verify(new uint256[](2), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
@@ -333,12 +405,7 @@ contract EraAirbenderV3VerifierTest is Test {
         assertEq(preimage.length, 164);
         assertEq(adapter.verificationKeyHash(), keccak256(preimage));
 
-        EraAirbenderV3Verifier production = new EraAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
+        EraAirbenderV3Verifier production = _production();
         bytes32[3] memory productionChainHashes = [
             production.CHAIN_HASH_0(),
             production.CHAIN_HASH_1(),
@@ -357,15 +424,10 @@ contract EraAirbenderV3VerifierTest is Test {
         );
     }
 
-    /// Different deployers, salts and setup data addresses give verifiers with different code hashes (their immutables
-    /// hold those addresses) but the same verification key hash.
+    /// Different deployers, salts, submitters and setup data addresses give verifiers with different code hashes (their
+    /// immutables hold those addresses) but the same verification key hash.
     function test_VerificationKeyHashDoesNotDependOnTheDeployment() public {
-        EraAirbenderV3Verifier first = new EraAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
+        EraAirbenderV3Verifier first = _production();
         address otherSetupData = _create(vm.parseJsonBytes(vm.readFile(SETUP_MANIFEST), ".contract.initcode"));
         EraAirbenderV3Verifier second = new EraAdapterDeployer().deploy(
             keccak256("another network's salt"),
@@ -419,18 +481,37 @@ contract EraAirbenderV3VerifierTest is Test {
         uint32 _finalPc,
         bytes32[3] memory _accepted
     ) internal returns (EraAirbenderV3Verifier) {
-        return new EraAirbenderV3VerifierHarness(_creationCode, setupData, _setupRuntimeHash, _finalPc, _accepted);
+        return
+            new EraAirbenderV3VerifierHarness(
+                _creationCode,
+                setupData,
+                _setupRuntimeHash,
+                _finalPc,
+                address(this),
+                permissionlessValidator,
+                _accepted
+            );
     }
 
     function _harness(bytes32[3] memory _accepted) internal returns (EraAirbenderV3Verifier) {
         return _harnessOver(_verifierCreationCode(), setupRuntimeHash, finalPc, _accepted);
     }
 
-    /// @dev Transaction 1: the raw proof, without a selector, to a `GkrWhirVerifier`.
-    function _verifyDirectlyOn(address _verifier) internal returns (bytes memory result) {
-        bool success;
-        (success, result) = _verifier.call(proofBytes);
-        assertTrue(success, "GkrWhirVerifier rejected the proof");
+    /// @dev An adapter over a `StatementReporter`, so a test can record any statement through `submitProof`.
+    function _reportingHarness(bytes32[3] memory _accepted) internal returns (EraAirbenderV3Verifier) {
+        return _harnessOver(type(StatementReporter).creationCode, setupRuntimeHash, finalPc, _accepted);
+    }
+
+    function _production() internal returns (EraAirbenderV3Verifier) {
+        return
+            new EraAirbenderV3Verifier(
+                _verifierCreationCode(),
+                setupData,
+                setupRuntimeHash,
+                finalPc,
+                address(this),
+                permissionlessValidator
+            );
     }
 
     function _adapterProof(bytes32 _publicInput) internal pure returns (uint256[] memory proof) {

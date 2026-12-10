@@ -160,8 +160,6 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmAddresses.stateTransition.proxies.bytecodesSupplier
         ) = deployTuppWithContract("BytecodesSupplier", false);
 
-        deployVerifiers();
-
         (ctmAddresses.stateTransition.defaultUpgrade) = deploySimpleContract("DefaultUpgrade", false);
         (ctmAddresses.stateTransition.genesisUpgrade) = deploySimpleContract("L1GenesisUpgrade", false);
 
@@ -175,6 +173,9 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmAddresses.stateTransition.implementations.permissionlessValidator,
             ctmAddresses.stateTransition.proxies.permissionlessValidator
         ) = deployTuppWithContract("PermissionlessValidator", false);
+
+        // `EraAirbenderV3Verifier` takes the validator timelock and the permissionless validator.
+        deployVerifiers();
 
         (
             ctmAddresses.stateTransition.implementations.serverNotifier,

@@ -230,7 +230,7 @@ contract ExecutorTest is UtilsCallMockerTest {
                 )
             )
         );
-        PermissionlessValidator permissionlessValidatorImpl = new PermissionlessValidator();
+        PermissionlessValidator permissionlessValidatorImpl = new PermissionlessValidator(address(dummyBridgehub));
         TransparentUpgradeableProxy permissionlessValidatorProxy = new TransparentUpgradeableProxy(
             address(permissionlessValidatorImpl),
             makeAddr("permissionlessValidatorProxyAdmin"),

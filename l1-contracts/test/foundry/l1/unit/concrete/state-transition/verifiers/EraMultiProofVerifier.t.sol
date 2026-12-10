@@ -23,7 +23,7 @@ import {
 } from "contracts/common/L1ContractErrors.sol";
 import {ChainStub, RevealingVerifier, StubVerifier} from "./VerifierStubs.sol";
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
-import {EraAirbenderV3VerifierHarness, StandInVerifierA} from "./EraAirbenderV3Verifier.t.sol";
+import {EraAirbenderV3VerifierHarness, StatementReporter} from "./EraAirbenderV3Verifier.t.sol";
 import {PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
 
 contract EraMultiProofVerifierTest is Test {
@@ -258,8 +258,8 @@ contract EraMultiProofVerifierTest is Test {
     }
 }
 
-/// @notice `EraMultiProofVerifier` over a real `EraAirbenderV3Verifier`. Its `GkrWhirVerifier` is a stand-in and the
-/// record is made by pranking it: `EraAirbenderV3VerifierTest` covers the real proof.
+/// @notice `EraMultiProofVerifier` over a real `EraAirbenderV3Verifier`. Its `GkrWhirVerifier` is a `StatementReporter`
+/// and this contract is its submitter: `EraAirbenderV3VerifierTest` covers the real proof.
 contract EraMultiProofVerifierAirbenderV3Test is Test {
     bytes32 internal constant CHAIN_HASH = keccak256("eravm chain");
     bytes32 internal constant AIRBENDER_PUBLIC_INPUT = keccak256("prev airbender commitment || airbender commitment");
@@ -273,10 +273,12 @@ contract EraMultiProofVerifierAirbenderV3Test is Test {
         bytes32[3] memory accepted;
         accepted[0] = CHAIN_HASH;
         adapter = new EraAirbenderV3VerifierHarness(
-            type(StandInVerifierA).creationCode,
+            type(StatementReporter).creationCode,
             address(0),
             bytes32(0),
             0,
+            address(this),
+            address(0),
             accepted
         );
         verifier = new EraMultiProofVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
@@ -296,8 +298,7 @@ contract EraMultiProofVerifierAirbenderV3Test is Test {
     }
 
     function _record() internal {
-        vm.prank(adapter.GKR_WHIR_VERIFIER());
-        adapter.markVerified(AIRBENDER_PUBLIC_INPUT, CHAIN_HASH);
+        adapter.submitProof(abi.encode(AIRBENDER_PUBLIC_INPUT, CHAIN_HASH));
     }
 
     function test_acceptsARecordedPublicInput() public {

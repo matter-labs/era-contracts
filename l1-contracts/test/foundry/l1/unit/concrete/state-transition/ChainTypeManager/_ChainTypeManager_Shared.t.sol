@@ -96,7 +96,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         serverNotifier = makeAddr("serverNotifier");
         bridgehub = new L1Bridgehub(governor, MAX_NUMBER_OF_ZK_CHAINS);
         chainAssetHandler = new L1ChainAssetHandler(governor, address(bridgehub));
-        permissionlessValidator = new PermissionlessValidator();
+        permissionlessValidator = new PermissionlessValidator(address(bridgehub));
         messageroot = L1MessageRoot(
             address(
                 new TransparentUpgradeableProxy(

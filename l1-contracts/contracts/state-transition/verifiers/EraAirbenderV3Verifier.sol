@@ -3,9 +3,20 @@
 pragma solidity 0.8.28;
 
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
-import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
+import {Address} from "@openzeppelin/contracts-v4/utils/Address.sol";
+import {
+    ERA_AIRBENDER_V3_SUBMISSION_SLOT,
+    IEraAirbenderV3Verifier
+} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IVerificationRegistry} from "../../vendor/airbender-v3/IVerificationRegistry.sol";
-import {DeployFailed, InvalidProofFormat, UnacceptedChainHash, Unauthorized} from "../../common/L1ContractErrors.sol";
+import {TransientPrimitivesLib} from "../../common/libraries/TransientPrimitives/TransientPrimitives.sol";
+import {
+    AirbenderV3SubmissionNotOpen,
+    DeployFailed,
+    InvalidProofFormat,
+    UnacceptedChainHash,
+    Unauthorized
+} from "../../common/L1ContractErrors.sol";
 import {PUBLIC_INPUT_SHIFT} from "../../common/Config.sol";
 import {
     ERA_AIRBENDER_V3_CHAIN_HASH_0,
@@ -33,6 +44,12 @@ contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry, IEraAirbend
     /// @inheritdoc IEraAirbenderV3Verifier
     address public immutable override GKR_WHIR_VERIFIER;
 
+    /// @inheritdoc IEraAirbenderV3Verifier
+    address public immutable override VALIDATOR_TIMELOCK;
+
+    /// @inheritdoc IEraAirbenderV3Verifier
+    address public immutable override PERMISSIONLESS_VALIDATOR;
+
     bytes32 internal immutable VERIFICATION_KEY_HASH;
 
     mapping(bytes32 publicInput => bool verified) internal verifiedPublicInputs;
@@ -42,12 +59,18 @@ contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry, IEraAirbend
     /// @param _setupData The setup data contract `GkrWhirVerifier` reads its setup from.
     /// @param _setupRuntimeHash The setup data contract's runtime hash.
     /// @param _finalPc The wrap program's final PC.
+    /// @param _validatorTimelock The `ValidatorTimelock` allowed to submit proofs.
+    /// @param _permissionlessValidator The `PermissionlessValidator` allowed to submit proofs.
     constructor(
         bytes memory _gkrWhirVerifierCreationCode,
         address _setupData,
         bytes32 _setupRuntimeHash,
-        uint32 _finalPc
+        uint32 _finalPc,
+        address _validatorTimelock,
+        address _permissionlessValidator
     ) {
+        VALIDATOR_TIMELOCK = _validatorTimelock;
+        PERMISSIONLESS_VALIDATOR = _permissionlessValidator;
         bytes memory initCode = bytes.concat(
             _gkrWhirVerifierCreationCode,
             abi.encode(address(this), _setupData, _setupRuntimeHash, _finalPc)
@@ -70,13 +93,27 @@ contract EraAirbenderV3Verifier is IVerifier, IVerificationRegistry, IEraAirbend
         );
     }
 
+    /// @inheritdoc IEraAirbenderV3Verifier
+    function submitProof(bytes calldata _proof) external override {
+        if (msg.sender != VALIDATOR_TIMELOCK && msg.sender != PERMISSIONLESS_VALIDATOR) {
+            revert Unauthorized(msg.sender);
+        }
+        TransientPrimitivesLib.set(ERA_AIRBENDER_V3_SUBMISSION_SLOT, 1);
+        Address.functionCall(GKR_WHIR_VERIFIER, _proof);
+        TransientPrimitivesLib.set(ERA_AIRBENDER_V3_SUBMISSION_SLOT, 0);
+    }
+
     /// @notice Records that `GKR_WHIR_VERIFIER` verified `_publicInput` under the chain hash `_auxInput`.
-    /// @dev Reverts unless `_auxInput` is an accepted chain hash: `GkrWhirVerifier` does not check it.
+    /// @dev Reverts unless `_auxInput` is an accepted chain hash, since `GkrWhirVerifier` does not check it, and unless
+    /// called during `submitProof`, since anyone can call `GkrWhirVerifier`.
     /// @param _publicInput The verified public input: `keccak256(prevAirbenderCommitment || airbenderCommitment)`.
     /// @param _auxInput The recursion chain hash.
     function markVerified(bytes32 _publicInput, bytes32 _auxInput) external override {
         if (msg.sender != GKR_WHIR_VERIFIER) {
             revert Unauthorized(msg.sender);
+        }
+        if (TransientPrimitivesLib.getUint256(ERA_AIRBENDER_V3_SUBMISSION_SLOT) == 0) {
+            revert AirbenderV3SubmissionNotOpen();
         }
         if (!_isAcceptedChainHash(_auxInput)) {
             revert UnacceptedChainHash(_auxInput);

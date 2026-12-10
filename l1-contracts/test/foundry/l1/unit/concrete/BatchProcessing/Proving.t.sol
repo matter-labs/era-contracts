@@ -35,7 +35,7 @@ import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMul
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 import {
     EraAirbenderV3VerifierHarness,
-    StandInVerifierA
+    StatementReporter
 } from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
 import {
     ExpectingVerifier,
@@ -415,8 +415,8 @@ contract ProvingTest is ExecutorTest {
     }
 
     /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted; `proveBatches` carries
-    /// it as the Airbender v3 word. The record is made by pranking the adapter's `GkrWhirVerifier`:
-    /// `EraAirbenderV3VerifierTest` covers the real proof.
+    /// it as the Airbender v3 word. The adapter's `GkrWhirVerifier` is a `StatementReporter` and this contract is its
+    /// submitter: `EraAirbenderV3VerifierTest` covers the real proof.
     function test_provesThroughARecordedAirbenderV3PublicInput() public {
         IExecutor.StoredBatchInfo memory prev = genesisStoredBatchInfo;
         prev.airbenderCommitment = Utils.randomBytes32("predecessorAirbenderCommitment");
@@ -426,10 +426,12 @@ contract ProvingTest is ExecutorTest {
         bytes32[3] memory accepted;
         accepted[0] = chainHash;
         EraAirbenderV3Verifier adapter = new EraAirbenderV3VerifierHarness(
-            type(StandInVerifierA).creationCode,
+            type(StatementReporter).creationCode,
             address(0),
             bytes32(0),
             0,
+            address(this),
+            address(0),
             accepted
         );
         _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
@@ -443,8 +445,7 @@ contract ProvingTest is ExecutorTest {
         vm.expectRevert(AirbenderVerificationFailed.selector);
         _proveWithPrev(prev, proof, newStoredBatchInfo);
 
-        vm.prank(adapter.GKR_WHIR_VERIFIER());
-        adapter.markVerified(airbenderPublicInput, chainHash);
+        adapter.submitProof(abi.encode(airbenderPublicInput, chainHash));
         _proveWithPrev(prev, proof, newStoredBatchInfo);
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
