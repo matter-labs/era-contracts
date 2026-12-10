@@ -1,0 +1,114 @@
+# Era Airbender v3 verifier
+
+An Era batch is proven by Boojum (FFLONK) and Airbender v3 (GKR + WHIR), unless the chain disabled one of the two
+(`Admin.setProofSystemStatus`; never both). `EraMultiProofVerifier` holds both verifiers. The Airbender proof L1
+receives is the "L1 wrap" of the last recursion layer, checked by `GkrWhirVerifier`, which zksync-airbender generates and
+builds. This repository imports its build instead of compiling it (see [Provenance](#provenance)).
+
+## Contracts
+
+- `GkrWhirVerifier`: upstream's build (solc 0.8.38, Osaka, via-IR, one optimizer run, no metadata), deployed from the
+  creation code in `verifier.json`. It takes the raw proof as calldata, without a selector, and returns
+  `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25. Its immutables are the registry, the setup
+  data contract, that contract's runtime hash and the wrap program's final PC; it checks the setup data contract's
+  code hash. It does not check `chainHash`. Before returning, it reports the statement to its registry with
+  `markVerified(publicInput, chainHash)`.
+- The setup data contract: the wrap program's setup, read with EXTCODECOPY. Its init code is `setup.json`'s
+  `contract.initcode`.
+- `EraAirbenderV3Verifier` (the adapter): `GkrWhirVerifier`'s registry, implementing the vendored
+  `IVerificationRegistry`. Its constructor CREATE2s `GkrWhirVerifier` with a zero salt and itself as the registry;
+  `GKR_WHIR_VERIFIER()` returns it. `markVerified` accepts calls from `GKR_WHIR_VERIFIER` only, reverts with
+  `UnacceptedChainHash` unless the chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
+  `publicInput`. `verify(publicInputs, [publicInput])` returns true if
+  `uint256(publicInput) >> PUBLIC_INPUT_SHIFT == publicInputs[0]` and `publicInput` is recorded.
+
+The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)` as its public input, and
+`Executor` passes the same value shifted by `PUBLIC_INPUT_SHIFT` as the Airbender public input.
+
+## Submitting a proof
+
+1. The prover's L1 sender calls `GkrWhirVerifier` with the raw proof as calldata. A rejected proof, or one under a chain
+   hash the adapter does not accept, reverts and records nothing. The call writes to the adapter, so it needs a
+   transaction of its own.
+2. `proveBatches` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
+   `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is the first word `GkrWhirVerifier` returned, unshifted.
+
+The server must wait for the first transaction to land before sending `proveBatches`, and resend both if the first one
+is dropped or reorged out. A record does not expire; it only ever proves the batch transition it commits to.
+
+The server finds `GkrWhirVerifier` on L1 as `EraMultiProofVerifier(verifier).AIRBENDER_VERIFIER().GKR_WHIR_VERIFIER()`.
+`verificationKeyHash(2)` returns the adapter's `verificationKeyHash()`.
+
+## Accepted chain hashes
+
+The chain hash commits to the proven EraVM program and every recursion program above it. A batch takes zero, one, or
+two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
+constants of `EraAirbenderV3Verifier`, zero until the EraVM prover release built on the pinned zksync-airbender
+exists; a zero hash accepts nothing. A new set of hashes needs a new adapter, whose records start empty.
+
+`verificationKeyHash()` is computed once by the constructor from deployment-independent inputs:
+
+```solidity
+keccak256(abi.encodePacked(keccak256(creationCode), setupRuntimeHash, finalPc, CHAIN_HASH_0, CHAIN_HASH_1, CHAIN_HASH_2))
+```
+
+`finalPc` is 4 big-endian bytes, so the preimage is 164 bytes. It does not commit to `GkrWhirVerifier`'s code hash,
+whose immutables hold deployment-specific addresses.
+
+### Updating the chain hashes
+
+The adapter imports them from `EraAirbenderV3ChainHashes.sol`, generated from
+`tools/verifier-gen/data/EraAirbenderV3_chain_hashes.json`:
+
+1. Compute them with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc` on the EraVM program
+   of the eravm-airbender-verifier release. Recursion paths `0`, `1` and `2+` are `CHAIN_HASH_0`, `_1`, `_2`.
+2. Write them into the data file with their provenance: the eravm-airbender-verifier release tag, the program's sha256,
+   the zksync-airbender commit, the soundness mode and whether `--zk-compression-exit` was used. The generator rejects a
+   non-zero hash without complete provenance.
+3. Regenerate from `tools/verifier-gen/`:
+
+   ```bash
+   cargo run --bin zksync_verifier_contract_generator --release -- --variant era-airbender-v3 \
+     --era_airbender_v3_output_path ../../l1-contracts/contracts/state-transition/verifiers/EraAirbenderV3ChainHashes.sol
+   ```
+
+CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the committed one.
+
+## Deployment
+
+`DeployCTM` (with `airbender_verifier = true`) deploys, through the deterministic CREATE2 factory: the setup data
+contract, the adapter (which deploys `GkrWhirVerifier`), then `EraMultiProofVerifier` over `EraVerifierFflonk` and the
+adapter. The CTM output's `state_transition` table records them as `airbender_verifier_addr` (the adapter),
+`gkr_whir_verifier_addr` and `gkr_whir_verifier_setup_data_addr`.
+
+Gateway's CTM deployer deploys no Airbender verifier: its `EraMultiProofVerifier` has a zero Airbender verifier and
+requires Boojum only.
+
+## Provenance
+
+`l1-contracts/contracts/vendor/airbender-v3/` holds upstream's files from zksync-airbender v0.7.0-rc.1 (`b18faac88d`),
+unmodified: `verifier.json` and `setup.json` from
+`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`, and `src/IVerificationRegistry.sol` from there.
+`yarn check-airbender-v3-verifier` (CI job `check-airbender-v3-verifier`) checks them against upstream at that commit
+and rebuilds `GkrWhirVerifier.sol` with the recorded settings: the result must equal the imported creation code and
+runtime. `AIRBENDER_DIR` points it at a local zksync-airbender clone.
+
+### Updating the verifier
+
+1. Copy the three files from the new commit, set `UPSTREAM_COMMIT` in `l1-contracts/scripts/check-airbender-v3-verifier.ts`
+   and run it.
+2. Re-pin `EraAirbenderV3VerifierTest` (creation code and zeroed-runtime keccak256, runtime length, immutable offsets
+   from `immutable_references`, setup init code and runtime hashes, final PC) and `AirbenderV3Pins::VENDORED` in
+   `protocol-ops/src/commands/ecosystem/airbender_v3.rs`.
+3. Replace the fixture in `l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/` with the commit's
+   `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set `FIXTURE_PUBLIC_INPUT` and
+   `FIXTURE_CHAIN_HASH` from its `verified_mark.hex`.
+
+## Review
+
+`GkrWhirVerifier` and the setup data contract are not in `AllContractsHashes.json`. `EraAirbenderV3VerifierTest` pins
+the imported artifacts and verifies upstream's proof fixture with the deployed verifier. protocol-ops' built-in
+forge-script checks accept a deployment of the vendored setup data contract, hold an `EraAirbenderV3Verifier`'s
+constructor arguments to the pinned creation code, setup runtime hash and final PC and to the output's
+`gkr_whir_verifier_setup_data_addr`, and require `gkr_whir_verifier_addr` to be where the adapter deploys
+`GkrWhirVerifier`.

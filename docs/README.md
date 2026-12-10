@@ -5,3 +5,4 @@ The documentation for ZKsync Era smart contracts is maintained in the [zksync-er
 Notes on contracts that are not part of a protocol upgrade:
 
 - [Era maintenance-mode transaction filterer](era-maintenance-filterer.md)
+- [Era Airbender v3 verifier](era-airbender-v3-verifier.md)

@@ -1,0 +1,14 @@
+{
+  "provenance": {
+    "eravm_airbender_verifier_tag": null,
+    "program_sha256": null,
+    "zksync_airbender_commit": null,
+    "soundness_mode": null,
+    "zk_compression_exit": null
+  },
+  "chain_hashes": {
+    "CHAIN_HASH_0": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "CHAIN_HASH_1": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "CHAIN_HASH_2": "0x0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -456,6 +456,8 @@ error TransactionNotAllowed();
 error TxHashMismatch();
 // 0x2e311df8
 error TxnBodyGasLimitNotEnoughGas();
+// 0x1d621b92
+error UnacceptedChainHash(bytes32 chainHash);
 // 0xfcb9b2e1
 error UnallowedImplementation(bytes32 implementationHash);
 // 0x8e4a23d6
