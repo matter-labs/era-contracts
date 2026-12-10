@@ -13,8 +13,8 @@ withdrawal (see {protocol-docs/interop.md#atomic-bundles}). The only addition to
 **Indexed Merkle Tree (IMT)** per chain that records the flows' commitments, plus
 **IMT proofs** of them authenticated against the regular **interop-root channel**. There is no extra L1
 contract, no global-root registry, and no L2->L1 finality message — finality is proven, not dispatched.
-(Each inserted IMT leaf _is_ mirrored into an L2->L1 log, but purely so the tree stays reconstructible
-from L1 data; nothing reads it on L1. See {protocol-docs/atomicity/security.md#data-availability}.)
+(Each inserted IMT leaf is mirrored into an L2->L1 log for off-chain reconstruction from
+[published data](./security.md#data-availability).)
 
 ## How to read these docs
 

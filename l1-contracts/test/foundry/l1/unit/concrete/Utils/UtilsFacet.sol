@@ -286,10 +286,6 @@ contract UtilsFacet is ZKChainBase {
         return s.secondProofSystemRequired;
     }
 
-    function util_getPublishingDARequired() external view returns (bool) {
-        return s.publishingDARequired;
-    }
-
     function util_getDisabledProofSystems() external view returns (uint8) {
         return s.disabledProofSystems;
     }

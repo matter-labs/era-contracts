@@ -157,8 +157,7 @@ contract EnableInteropTest is InteropGatingDeployer {
         );
     }
 
-    /// @notice Once enabled, the chain admin can't move the chain to a DA pair that publishes nothing to L1, so the
-    /// interop data of the chain stays reconstructible from L1.
+    /// @notice The chain admin cannot switch to a non-publishing DA pair after enabling interop.
     function test_enableInterop_validiumPairRejectedAfterwards() public {
         _enableInterop(chainId);
         (address l1DAValidator, L2DACommitmentScheme scheme) = IGetters(chain).getDAValidatorPair();

@@ -78,14 +78,13 @@ position of the single `_imt` field (it reads the engine's `_height` from slot 0
 `_nodes[_height][0]` from the `_nodes` base slot 2), and an uninitialized tree reads as `bytes32(0)`.
 The layout must not be reorganized without a coordinated protocol change.
 
-The **leaves**, by contrast, are published — that is what keeps the tree reconstructible from L1. Every
-`insert` reports the inserted 32-byte value to the `INTEROP_COMMITMENT_LEAF_HOOK` system hook
+Every `insert` reports the inserted 32-byte value to the `INTEROP_COMMITMENT_LEAF_HOOK` system hook
 (`0x7004`, in `l1-contracts/contracts/common/l2-helpers/L2ContractAddresses.sol`), which ZKsync OS
 records as an L2->L1 log; a rejecting hook reverts the insert with `InteropCommitmentLeafHookFailed`.
 Only the values are logged, one per insert in insertion order — the `nextIndex`/`nextValue` links are
-re-derivable from the sorted set, so the whole tree can be rebuilt from the log stream alone. Because
-the mandatory L2->L1 log region is always committed to L1, this holds whatever DA configuration the
-chain runs; the argument is in {protocol-docs/atomicity/security.md#data-availability}.
+re-derivable from the sorted set, so the whole tree can be rebuilt from the log stream alone.
+The publishing DA requirement makes these logs available through L1 calldata or blobs. For the
+retention limit and chains enabled before v36, see [Data availability](./security.md#data-availability).
 
 Ahead of the hook call the contract burns the EVM-gas equivalent of recording one log
 (`L1MessageGasLib.estimateLogGas`, mirroring `L1Messenger.sendToL1`) by forwarding it to the self-only

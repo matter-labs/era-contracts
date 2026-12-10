@@ -120,8 +120,9 @@ trusted merely because the destination operator supplied them: when that destina
 the committed rolling hash.
 
 Proof service availability is a liveness concern, not a safety exception. Any party with the settled
-data may reconstruct proofs. Atomic IMT leaves are additionally recorded as mandatory L2-to-L1 logs so
-the commitment tree remains reconstructible from L1 even if a source operator withholds its state.
+data may reconstruct proofs. Atomic IMT leaves are recorded as mandatory L2-to-L1 logs and published
+under the publishing DA requirement, so reconstruction can proceed without the source operator's state.
+For blob retention and chains enabled before v36, see [Data availability](../atomicity/security.md#data-availability).
 
 The current route-specific proofs are detailed in [forms of finality](./forms_of_finality.md). Public
 pre-commit/parallel-building finality and dependency sets between mutually building batches are not

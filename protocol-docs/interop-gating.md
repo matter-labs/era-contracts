@@ -52,20 +52,20 @@ out of the chain admin's hands.
 
 ## Publishing DA requirement
 
-A refund needs the leaf set of the source chain's interop commitment tree, recoverable from L1 alone
-({protocol-docs/atomicity/security.md#data-availability}). The leaves are L2->L1 logs, which every batch commits to,
-but they reach L1 only if the chain's DA validator pair publishes the data: a validium pair
+A refund needs the leaf set of the source chain's interop commitment tree. Batches commit to the leaves
+as L2->L1 logs. The logs reach L1 only with a DA validator pair that publishes them. A validium pair
 (`ValidiumL1DAValidator` with `EMPTY_NO_DA`) publishes nothing.
+See [Data availability](./atomicity/security.md#data-availability).
 
 `AdminFacet.permanentlyRequirePublishingDA()` is called by the chain admin on the chain's settlement layer. It requires
 the chain's current DA validator pair to be one the `RollupDAManager` allows (`PublishingDANotAllowed`). The
-requirement is one-way (`PublishingDAAlreadyRequired`) and is read with `isPublishingDARequired()`. From then on,
-`setDAValidatorPair` accepts only pairs the `RollupDAManager` allows, as for a permanent rollup.
+requirement is one-way, and `setDAValidatorPair` accepts only pairs the `RollupDAManager` allows. Permanent
+rollups, including those configured before v36, already enforce this restriction alongside `FULL_PUBDATA`.
+`isPublishingDARequired()` reports either restriction. Calling the setter when either applies reverts with
+`PublishingDAAlreadyRequired`.
 
-Unlike a permanent rollup, the requirement leaves the pubdata content free: with `PubdataContent.LOGS_ONLY` only the
-L2->L1 log region, IMT leaves included, has to be published, and state diffs stay off L1. The `RollupDAManager`
-allows blob pairs, so the leaves are on L1 for the blob retention period only. Keeping them longer, for example for
-timeout proofs made after that period, relies on blob archives.
+Requiring publishing DA on its own leaves the pubdata content configurable. With `PubdataContent.LOGS_ONLY`
+only the L2->L1 log region, IMT leaves included, has to be published, and state diffs stay off L1.
 
 ## Enabling interop
 
@@ -267,8 +267,8 @@ Before enabling interop for X:
 2. Governance deregisters the chain's legacy pairs.
 3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
    can still be set later ([backfill](#backfill)).
-4. The admin sets a DA validator pair the `RollupDAManager` allows and calls `permanentlyRequirePublishingDA`, then
-   turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
+4. If `isPublishingDARequired()` returns false, the admin sets a DA validator pair the `RollupDAManager` allows and
+   calls `permanentlyRequirePublishingDA`. The admin then turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
 5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
@@ -298,8 +298,9 @@ affected users can't withdraw it.
 ### Other limitations
 
 - Enabled chains stay in the pool, even after an emergency ZiSK-off.
-- Chains enabled before v0.36.0 kept their flag without the [publishing DA](#publishing-da-requirement) check. Their
-  admins should call `permanentlyRequirePublishingDA`.
+- Chains enabled before v0.36.0 kept their flag without the [publishing DA](#publishing-da-requirement) check.
+  If `isPublishingDARequired()` returns false after the upgrade, the admin should configure an approved pair
+  and call `permanentlyRequirePublishingDA`.
 - Assets native to an enabled chain are not tracked by the pool ([interop pool](#interop-pool)).
 - Pre-upgrade history is trusted.
 - The CTM, the upgrade contracts and the verifier code are trusted.

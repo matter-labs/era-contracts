@@ -27,7 +27,7 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     // solhint-disable-next-line const-name-snakecase
     string public constant override getName = "ChainConfigFacet";
 
-    /// @notice The RollupDAManager that lists the DA validator pairs a permanent rollup may use.
+    /// @notice The RollupDAManager that lists approved publishing DA validator pairs.
     /// @dev Internal: AdminFacet serves the `ROLLUP_DA_MANAGER()` getter.
     RollupDAManager internal immutable ROLLUP_DA_MANAGER;
 

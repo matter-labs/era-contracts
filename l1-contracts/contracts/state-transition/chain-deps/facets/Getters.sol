@@ -117,7 +117,7 @@ contract GettersFacet is ZKChainBase, IGetters, ILegacyGetters, ISelfDescribingF
 
     /// @inheritdoc IGetters
     function isPublishingDARequired() external view returns (bool) {
-        return s.publishingDARequired;
+        return _isPublishingDARequired();
     }
 
     /// @inheritdoc IGetters

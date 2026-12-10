@@ -6,8 +6,10 @@ import {Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
 import {UtilsFacet} from "foundry-test/l1/unit/concrete/Utils/UtilsFacet.sol";
 
 import {AdminFacet} from "contracts/state-transition/chain-deps/facets/Admin.sol";
+import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
+import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
@@ -24,6 +26,7 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
     address internal admin;
     address internal blobsValidator;
     address internal validiumValidator;
+    IGetters internal getters;
 
     function setUp() public override {
         rollupDAManager = new RollupDAManager();
@@ -31,7 +34,7 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         validiumValidator = makeAddr("validiumValidator");
         rollupDAManager.updateDAPair(blobsValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS, true);
 
-        Diamond.FacetCut[] memory facetCuts = new Diamond.FacetCut[](2);
+        Diamond.FacetCut[] memory facetCuts = new Diamond.FacetCut[](3);
         bytes4[] memory adminSelectors = new bytes4[](4);
         adminSelectors[0] = IAdmin.permanentlyRequirePublishingDA.selector;
         adminSelectors[1] = IAdmin.setDAValidatorPair.selector;
@@ -49,12 +52,22 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
             isFreezable: true,
             selectors: Utils.getUtilsFacetSelectors()
         });
+        bytes4[] memory getterSelectors = new bytes4[](2);
+        getterSelectors[0] = IGetters.isPublishingDARequired.selector;
+        getterSelectors[1] = IGetters.getDAValidatorPair.selector;
+        facetCuts[2] = Diamond.FacetCut({
+            facet: address(new GettersFacet()),
+            action: Diamond.Action.Add,
+            isFreezable: false,
+            selectors: getterSelectors
+        });
 
         dummyBridgehub = new DummyBridgehub();
         mockDiamondInitInteropCenterCallsWithAddress(address(dummyBridgehub), address(0), bytes32(0));
         mockChainTypeManagerVerifier(testnetVerifier);
         address diamondProxy = Utils.makeDiamondProxy(facetCuts, address(dummyBridgehub));
         adminFacet = IAdmin(diamondProxy);
+        getters = IGetters(diamondProxy);
         utilsFacet = UtilsFacet(diamondProxy);
         admin = utilsFacet.util_getAdmin();
     }
@@ -75,7 +88,7 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         vm.prank(admin);
         adminFacet.permanentlyRequirePublishingDA();
 
-        assertTrue(utilsFacet.util_getPublishingDARequired());
+        assertTrue(getters.isPublishingDARequired());
     }
 
     function test_permanentlyRequirePublishingDA_revertWhen_validiumPair() public {
@@ -86,7 +99,7 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         vm.expectRevert(PublishingDANotAllowed.selector);
         adminFacet.permanentlyRequirePublishingDA();
 
-        assertFalse(utilsFacet.util_getPublishingDARequired());
+        assertFalse(getters.isPublishingDARequired());
     }
 
     /// @dev A chain created without a DA pair has none the `RollupDAManager` allows.
@@ -126,11 +139,9 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         vm.expectRevert(PublishingDANotAllowed.selector);
         adminFacet.setDAValidatorPair(validiumValidator, L2DACommitmentScheme.EMPTY_NO_DA);
 
-        assertEq(
-            uint8(utilsFacet.util_getL2DACommimentScheme()),
-            uint8(L2DACommitmentScheme.BLOBS_ZKSYNC_OS),
-            "the blobs pair stays"
-        );
+        (address validator, L2DACommitmentScheme scheme) = getters.getDAValidatorPair();
+        assertEq(validator, blobsValidator);
+        assertEq(uint8(scheme), uint8(L2DACommitmentScheme.BLOBS_ZKSYNC_OS));
     }
 
     /// @dev The pair has to stay publishing, not fixed: switching to another allowed pair is fine.
@@ -142,11 +153,9 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         vm.prank(admin);
         adminFacet.setDAValidatorPair(calldataValidator, L2DACommitmentScheme.PUBDATA_KECCAK256);
 
-        assertEq(
-            uint8(utilsFacet.util_getL2DACommimentScheme()),
-            uint8(L2DACommitmentScheme.PUBDATA_KECCAK256),
-            "switched to the other allowed pair"
-        );
+        (address validator, L2DACommitmentScheme scheme) = getters.getDAValidatorPair();
+        assertEq(validator, calldataValidator);
+        assertEq(uint8(scheme), uint8(L2DACommitmentScheme.PUBDATA_KECCAK256));
     }
 
     /// @dev Unlike a permanent rollup, the requirement leaves the pubdata content free: a validium-priced chain
@@ -160,11 +169,19 @@ contract PermanentlyRequirePublishingDATest is AdminTest {
         assertEq(uint8(utilsFacet.util_getPubdataContent()), uint8(PubdataContent.LOGS_ONLY));
     }
 
-    /// @dev A permanent rollup that also has the requirement keeps its own error.
-    function test_setDAValidatorPair_permanentRollupWithRequirement_revertsWithPermanentRollupError() public {
-        _requireWithBlobsPair();
+    function test_permanentRollupAlreadyRequiresPublishingDA() public {
+        vm.prank(admin);
+        adminFacet.setDAValidatorPair(blobsValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS);
+        assertFalse(getters.isPublishingDARequired());
+
         vm.prank(admin);
         adminFacet.makePermanentRollup();
+
+        assertTrue(getters.isPublishingDARequired());
+
+        vm.prank(admin);
+        vm.expectRevert(PublishingDAAlreadyRequired.selector);
+        adminFacet.permanentlyRequirePublishingDA();
 
         vm.prank(admin);
         vm.expectRevert(InvalidDAForPermanentRollup.selector);

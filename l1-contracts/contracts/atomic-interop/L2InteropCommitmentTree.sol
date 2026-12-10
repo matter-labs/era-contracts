@@ -55,10 +55,8 @@ contract L2InteropCommitmentTree is IL2InteropCommitmentTree {
         // Value / low-nullifier validation (non-zero, no duplicates, correct bracket) is enforced by
         // the engine and surfaces its own `IMT*` errors.
         (newIndex, newRoot) = _imt.insert(_value, _lowNullifierIndex);
-        // Record the inserted value as an L2->L1 log via the system hook, so the full set of inserted
-        // values — and therefore the whole tree — is always reconstructible from L1 DA, independently
-        // of the chain's state-diff DA choice. The values are logged in insertion order (one hook call
-        // per insert); the O(log n) `nextIndex`/`nextValue` links are re-derivable from the sorted set.
+        // Log leaves in insertion order for reconstruction from published data.
+        // See {protocol-docs/atomicity/security.md#data-availability}.
         _reportLeaf(_value);
         emit RootUpdated(newIndex, newRoot);
     }

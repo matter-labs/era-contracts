@@ -9,7 +9,7 @@ import {IMTLeaf} from "../common/libraries/IndexedMerkleTree.sol";
 /// O(log n) proofs of both membership and non-membership. The tree never publishes its root: the
 /// ZKsync OS bootloader snapshots it at every batch boundary into the chain batch root, which
 /// consuming chains authenticate via {AtomicInteropProof}. Each inserted leaf is reported to
-/// {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log so the tree stays reconstructible from L1 data.
+/// {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log for reconstruction from published data.
 /// Deployed as an L2 genesis predeploy (no constructor; seeded in `initL2`).
 /// See {protocol-docs/atomicity/imt.md}.
 interface IL2InteropCommitmentTree {

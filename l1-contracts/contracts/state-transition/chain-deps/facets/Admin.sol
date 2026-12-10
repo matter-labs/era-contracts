@@ -447,7 +447,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
 
     /// @inheritdoc IAdmin
     function permanentlyRequirePublishingDA() external onlyAdmin onlySettlementLayer {
-        if (s.publishingDARequired) {
+        if (_isPublishingDARequired()) {
             revert PublishingDAAlreadyRequired();
         }
         if (!ROLLUP_DA_MANAGER.isPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
