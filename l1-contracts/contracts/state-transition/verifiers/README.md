@@ -162,8 +162,8 @@ is the same on every network; see
 
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it. `contracts/vendor/airbender-v3/` holds
-upstream's files, taken unmodified at the pinned commit, zksync-airbender#612
-(`811de37bc`):
+upstream's files, taken unmodified at the pinned release, zksync-airbender
+`v0.7.0-rc.1` (commit `b18faac88`):
 
 - `verifier.json`, imported from the build in
   `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`: the
@@ -179,7 +179,7 @@ upstream's files, taken unmodified at the pinned commit, zksync-airbender#612
 
 `DeployCTM` reads the two JSON files.
 `scripts/check-airbender-v3-verifier.ts` (run by CI) checks that the three
-files are upstream's at the commit it records and that upstream's source there
+files are upstream's at the tag it records and that upstream's source there
 compiles to that creation code and runtime with the recorded settings, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 Lint and formatting skip them. Only the Ethproofs soundness mode is integrated.

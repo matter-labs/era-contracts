@@ -13,7 +13,10 @@ build as a bytecode artifact, together with the setup data contract it reads (se
 - `GkrWhirVerifier` is upstream's build (solc 0.8.38, Osaka, via-IR, one optimizer run, no
   metadata), deployed from the creation code in `verifier.json`. It takes the raw proof as calldata, without an ABI selector, and returns
   `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
-  It does not check which program the recursion proved. Its constructor keeps four values as
+  It does not check which program the recursion proved, but it does check the recursion chain's
+  state, the final registers x26..x29: the chain went through every step before the wrap in the
+  Ethproofs soundness mode, with that mode's number of compression proofs and a bounded number of
+  recursion layers. Its constructor keeps four values as
   immutables: the registry, the setup data contract, that contract's runtime hash and the wrap
   program's final PC. It checks the setup data contract's code hash at construction and on every
   proof, so it accepts proofs of that program only. It reports every statement it accepts to its
@@ -46,7 +49,7 @@ adapter's `ZKsyncOSVerifier`, each through the deterministic CREATE2 factory und
 `GKR_WHIR_VERIFIER` as `gkr_whir_verifier_addr`.
 
 Each runtime fits EIP-170's 24,576 bytes, so all of them deploy on Osaka: `GkrWhirVerifier` is
-20,235 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
+20,389 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
 verifier's creation code and stays within EIP-3860's 49,152 bytes (`ZKsyncOSAirbenderV3VerifierTest`
 checks all three).
 
@@ -131,8 +134,8 @@ Airbender PLONK verification key and the ZiSK pins.
 ## Provenance
 
 `l1-contracts/contracts/vendor/airbender-v3/` holds upstream's files, taken unmodified from
-zksync-airbender#612 (`811de37bc`), the pinned commit. Two of them are the imported verifier
-artifacts zksync-airbender publishes next to the generated verifier
+zksync-airbender's release `v0.7.0-rc.1` (commit `b18faac88`), the pinned tag. Two of them are
+the imported verifier artifacts zksync-airbender publishes next to the generated verifier
 (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied byte for byte:
 
 - `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
@@ -145,21 +148,21 @@ The third is the registry interface `GkrWhirVerifier` calls, `IVerificationRegis
 unmodified and compiled with the other L1 contracts; `verifier.json` records its sha256.
 
 `l1-contracts/scripts/check-airbender-v3-verifier.ts`, which CI runs
-(`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded commit
+(`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded tag
 and against the hashes `verifier.json` records,
 checks upstream's `GkrWhirVerifier.sol` there against the recorded source hash, and compiles it
 with the recorded settings (Foundry fetches the recorded solc): the result must be the imported
 creation code and runtime byte for byte. Set `AIRBENDER_DIR` to a local zksync-airbender clone to
 read upstream from it instead of GitHub. To verify a deployed `GkrWhirVerifier` on a block explorer,
-submit upstream's `GkrWhirVerifier.sol` at that commit with the settings `verifier.json` records
+submit upstream's `GkrWhirVerifier.sol` at that tag with the settings `verifier.json` records
 (solc 0.8.38, Osaka, via-IR, one optimizer run, `appendCBOR: false`, `bytecodeHash: none`) and
 the constructor arguments the adapter passed.
 
 ### Updating the verifier
 
-1. Copy the three files unmodified from the new zksync-airbender commit into
+1. Copy the three files unmodified from the new zksync-airbender release into
    `l1-contracts/contracts/vendor/airbender-v3/`: `verifier.json` and `setup.json`, and
-   `src/IVerificationRegistry.sol`. Set `UPSTREAM_COMMIT` in
+   `src/IVerificationRegistry.sol`. Set `UPSTREAM_REF` (the release tag) in
    `l1-contracts/scripts/check-airbender-v3-verifier.ts` and run it (`yarn check-airbender-v3-verifier`
    in `l1-contracts`).
 2. Run `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`: its
@@ -168,7 +171,7 @@ the constructor arguments the adapter passed.
    pins. Update the immutable offsets from `verifier.json`'s `immutable_references`, and
    `AirbenderV3Pins` in `protocol-ops` (see [Review](#review)).
 3. Replace the real-proof fixture under `l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/`
-   with the commit's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set
+   with the release's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set
    `FIXTURE_PUBLIC_INPUT` and `FIXTURE_CHAIN_HASH` in `ZKsyncOSAirbenderV3VerifierTest` from its
    `verified_mark.hex`.
 
