@@ -259,9 +259,9 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_ROOT_WRITERS_FEATURE));
     }
 
-    /// @notice The service transaction would fail on an L2 without the setter, leaving the feature on in L1 only.
-    function test_interopRootWriters_revertWhen_protocolVersionBelowV36() public {
-        uint256 oldVersion = INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION - 1;
+    /// @notice The v36 L2 Bridgehub can store a feature flag, but v36 root storage cannot register a writer.
+    function test_interopRootWriters_revertWhen_protocolVersionIsV36() public {
+        uint256 oldVersion = 0x2400000000;
         _mockProtocolVersion(chain, oldVersion);
 
         vm.expectRevert(abi.encodeWithSelector(InteropRootWritersNotSupported.selector, CHAIN_ID, oldVersion));

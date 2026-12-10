@@ -543,11 +543,11 @@ contract ChainRegistrationSenderUnitTest is Test {
         }
     }
 
-    /// @notice The writers ship in v0.36.0: on an older chain neither setting nor removing one reaches the L2, even
+    /// @notice The writers ship in v0.37.0: on a v0.36.0 chain neither setting nor removing one reaches the L2, even
     /// if the feature was recorded as enabled.
-    function test_setInteropRootWriter_revertWhen_protocolVersionBelowV36() public {
-        assertEq(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION, 0x2400000000, "v0.36.0");
-        uint256 oldVersion = INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION - 1;
+    function test_setInteropRootWriter_revertWhen_protocolVersionIsV36() public {
+        assertEq(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION, 0x2500000000, "v0.37.0");
+        uint256 oldVersion = 0x2400000000;
         _enableInteropRootWriters();
         _mockProtocolVersion(oldVersion);
 

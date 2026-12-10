@@ -180,21 +180,20 @@ the entire send revert, including its burns.
 
 ### Interop root writers
 
-From protocol version v0.36.0, a chain can also hold the roots of a source chain outside the ecosystem, written by an
+From protocol version v0.37.0, a chain can also hold the roots of a source chain outside the ecosystem, written by an
 address registered for that source chain: its **interop root writer**, for example an operator key or a light client
 of the source chain that the chain's admin trusts. The writer can be any address; the protocol checks only who calls.
 
 - `L2InteropRootStorage.addInteropRootFromWriter(InteropRoot)` adds a root of `interopRoot.chainId`. Only
   `interopRootWriter(chainId)` may call it, and only while the chain feature `INTEROP_ROOT_WRITERS_FEATURE`
-  ({protocol-docs/chain-features.md}) is enabled in the chain's `L2Bridgehub`. The root is stored
+  (see [chain features](./chain-features.md#features)) is enabled in the chain's `L2Bridgehub`. The root is stored
   under the same invariants as a bootloader import: `sides` holds
   exactly the root, the root and the timestamp are non-zero, a key is written once, and `latestInteropRootTimestamp`
   never decreases. `interopRoots` and `latestInteropRootTimestamp` read both kinds of root the same way. Atomic
   interop reads only the settlement layer's roots, under its chain id, for which no writer can be set.
 - Writes emit `InteropRootAddedByWriter`, not `InteropRootAdded`. ZKsync OS folds every `InteropRootAdded` of
   `L2InteropRootStorage` (its interop-root event hook) into the batch's `dependencyRootsRollingHash`, and the
-  settlement layer re-derives that hash only from its own message root
-  ({protocol-docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}), so a written root would
+  settlement layer re-derives that hash only from its own [message root](./message-root.md#interop-root-import-and-the-batch-execution-double-check), so a written root would
   make the batch unexecutable (`CommitBasedInteropNotSupported`). A written root is therefore **not** checked by the
   settlement layer: it is exactly as trustworthy as the writer.
 - A written root vouches only for its source chain's own messages. `L2MessageVerification` lets a proof name its
@@ -202,16 +201,15 @@ of the source chain that the chain's admin trusts. The writer can be any address
   writer's source chain as the settlement layer of another chain (`SettlementLayerIsWriterSource`). Otherwise the
   writer, or whoever controls the source chain's roots, could prove messages of any ZK chain to this chain. The
   source chain may name itself: when the source is an L1 and its writer writes the L1's `MessageRoot` root, a
-  message of the L1 is proven through the L1's own chain tree first. Nothing in this release appends to that tree;
-  the one-way bundles from an L1 planned for v37 do.
+  message of the L1 is proven through the L1's own chain tree first. The one-way bundles from an L1 will append to that tree.
   `isWriterSource(chainId)` records that a writer was ever set for `chainId`, and stays true after the writer is
   removed, as its roots do.
 - `setInteropRootWriter(sourceChainId, writer)` sets or (zero) removes a writer. It accepts only a service
   transaction, which `ChainRegistrationSender.setInteropRootWriter(chainId, sourceChainId, writer)` sends on L1, the
-  same route as the peer whitelist ({protocol-docs/interop-gating.md}) and the feature ({protocol-docs/chain-features.md}):
-  - L1 records the latest writer request so the planned v37 counterpart registration can check for a writer
-    selected under v36. The L2 applies the request when it executes the service transaction;
-  - the chain must run v0.36.0 or later (`INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION`, `InteropRootWritersNotSupported`
+  same route as the [peer whitelist](./interop-gating.md#interop-peer-whitelist) and the [feature flag](./chain-features.md#features):
+  - L1 records the latest writer request for counterpart registration. The L2 applies the request when it executes
+    the service transaction;
+  - the chain must run v0.37.0 or later (`INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION`, `InteropRootWritersNotSupported`
     otherwise), the first version whose `L2InteropRootStorage` has the writers. The chain's L2 runs its upgrade
     transaction before any later service transaction, so a chain that reports the version already has the setter;
   - the Bridgehub owner permanently enables `INTEROP_ROOT_WRITERS_FEATURE` for the chain. Once enabled, only the chain
@@ -219,11 +217,10 @@ of the source chain that the chain's admin trusts. The writer can be any address
     effective until the L2 executes the service transaction;
   - a source chain permanently belongs to one chain. The ChainRegistrationSender owner or the Bridgehub admin assigns it
     (`assignInteropRootSource(sourceChainId, chainId)`, recorded in `sourceChainsAssignedChain`), and a writer can be
-    set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). Asset ids are derived from the
-    origin chain's id ({protocol-docs/bridging.md#asset-ids-asset-handlers-deployment-trackers}), so a second chain
+    set only for a source assigned to the chain (`InteropRootSourceNotAssigned`). [Asset IDs](./bridging.md#asset-ids-asset-handlers-deployment-trackers)
+    are derived from the origin chain's ID, so a second chain
     with its own writer for the same source id could mint, with a root of its own, the bridged tokens the first
-    chain backs with real deposits. No protocol path in this release mints from a written root (atomic interop
-    reads only settlement-layer roots); the assignment persists because written roots and
+    chain backs with real deposits. Atomic interop reads only settlement-layer roots. The assignment persists because written roots and
     `isWriterSource` are permanent. A chain admin does not pick its own sources, since first-come claims would let
     a chain take the id of another chain's source;
   - only a chain outside the ecosystem is assigned: not L1 and not a registered ZK chain

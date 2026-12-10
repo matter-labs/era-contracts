@@ -43,7 +43,7 @@ interface IChainRegistrationSender {
     function interopRootWriter(uint256 _chainId, uint256 _sourceChainId) external view returns (address);
 
     /// @notice Sets the writer of `_sourceChainId`'s interop roots on `_chainId`, on L1 and on the chain's
-    /// `L2InteropRootStorage`, once the chain runs protocol version v0.36.0 or later. Setting a writer is callable by
+    /// `L2InteropRootStorage`, once the chain runs protocol version v0.37.0 or later. Setting a writer is callable by
     /// the admin of `_chainId` once the chain feature `INTEROP_ROOT_WRITERS_FEATURE` is enabled for it.
     /// Every update, including removal, requires the source to be assigned to `_chainId`.
     /// See {protocol-docs/interop.md#interop-root-writers}.

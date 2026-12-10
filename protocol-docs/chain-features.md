@@ -34,8 +34,8 @@ v36. The sender's own owner has no authority to set them.
   [interop root writers](./interop.md#interop-root-writers). It can't be disabled
   (`InteropRootWritersCannotBeDisabled`), as the chain may already hold written roots. It is the one feature the
   chain's L2 reads: enabling it also sends `setChainFeatureEnabled` to the chain's own `L2Bridgehub` as a service
-  transaction, where `L2InteropRootStorage` reads it. The service transaction would fail on an L2 without the setter,
-  leaving the feature on in L1 only, so it requires the chain's diamond to report v0.36.0 or later
+  transaction, where `L2InteropRootStorage` reads it. Enabling the feature requires the chain's diamond to report
+  v0.37.0 or later, when the L2 root storage can register writers
   (`INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION`, `InteropRootWritersNotSupported` otherwise); the chain's L2 runs its
   upgrade transaction before any later service transaction. Enabling it again sends it again.
 

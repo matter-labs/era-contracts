@@ -59,9 +59,8 @@ import {
 /// The retired version `0x01` registered any pair without consent.
 bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 
-/// @dev The first protocol version, v0.36.0, whose `L2Bridgehub` has `setChainFeatureEnabled` and whose
-/// `L2InteropRootStorage` has the interop root writers.
-uint256 constant INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION = 36 << SEMVER_MINOR_OFFSET;
+/// @dev The first protocol version whose `L2InteropRootStorage` supports interop root writers.
+uint256 constant INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION = 37 << SEMVER_MINOR_OFFSET;
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev

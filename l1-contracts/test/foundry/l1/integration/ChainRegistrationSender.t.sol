@@ -5,7 +5,10 @@ import {Vm} from "forge-std/Vm.sol";
 
 import {L2TransactionRequestTwoBridgesOuter} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {INTEROP_ROOT_WRITERS_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
-import {CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
+import {
+    CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION,
+    INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION
+} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {MailboxFacet} from "contracts/state-transition/chain-deps/facets/Mailbox.sol";
@@ -368,6 +371,12 @@ contract ChainRegistrationSenderTests is InteropGatingDeployer {
     function test_setChainFeatureEnabled_queuesWriterFeatureOnOwnChain() public {
         address governance = addresses.bridgehub.owner();
         uint256 peerPriorityTxs = IGetters(getZKChainAddress(peerChainId)).getTotalPriorityTxs();
+        // The fixture deploys at v36 genesis. Stub only the version check and exercise the actual priority queue.
+        vm.mockCall(
+            getZKChainAddress(chainId),
+            abi.encodeCall(IGetters.getProtocolVersion, ()),
+            abi.encode(INTEROP_ROOT_WRITERS_MIN_PROTOCOL_VERSION)
+        );
 
         vm.recordLogs();
         vm.prank(governance);
