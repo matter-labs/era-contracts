@@ -29,6 +29,10 @@ on:
 jobs:
   build-image:
     name: Build protocol ops Docker Image
+    # A pull request from a fork gets no secrets, so the token for the private cargo dependencies cannot be
+    # minted and the image cannot be built. The job is skipped there, and a skipped job does not block the
+    # pull request. The build then first runs on the push to main.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read

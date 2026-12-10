@@ -19,7 +19,9 @@ Before anyone sends:
    [Leg settings](03-reference.md#leg-settings)).
 3. Rebuild the other party's leg from the agreed terms and preview its hash yourself (an `eth_call` to
    `previewBundleHash` from their address on their chain). If it matches the hash they gave you, their leg
-   is exactly what you agreed: same calls, amounts, receiver and settings.
+   is exactly what you agreed: same calls, amounts, receiver and settings. This holds only if you trust the
+   code their transfer runs, such as the token and its hooks; see
+   [Building and sending a flow](03-reference.md#building-and-sending-a-flow) for what to check otherwise.
 4. Build the same flow definition from both bundle hashes.
 
 Then each party sends its leg with `InteropCenter.sendBundle`. Any account can deliver each leg with
