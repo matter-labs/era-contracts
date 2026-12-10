@@ -2,19 +2,16 @@
 
 Era's Airbender proofs move from the PLONK SNARK wrapper to Airbender v3: zksync-airbender v0.7.0-rc.1's L1
 GKR/WHIR verifier behind `EraAirbenderV3Verifier` (`docs/era-airbender-v3-verifier.md`). This patch gives the Era CTM a
-multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the validators that submit v3 proofs, and moves each
-chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes and the
-chain-creation params; there is no L2 upgrade transaction.
+multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the `ValidatorTimelock`, which submits v3 proofs,
+and moves each chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes
+and the chain-creation params; there is no L2 upgrade transaction.
 
-| Environment                | Status                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                              |
+| -------------------------- | ------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
 
-- stage: `output/stage/` is generate run [48620626599](https://github.com/matter-labs/era-contracts/actions/runs/48620626599)
-  (Sepolia block 12310767).
-
-Built from the unmerged #2760 (the verifier) with #2750's genesis (the Airbender key). Until those land, the generated
-addresses and hashes are placeholders.
+Built from the unmerged #2760 (the verifier, with #2764) and #2750's genesis (the Airbender key). Until those land, the
+generated addresses and hashes are placeholders.
 
 ## What changes
 
@@ -25,13 +22,13 @@ addresses and hashes are placeholders.
     (CREATE2, salt 0) with itself as the registry;
   - `EraMultiProofTestnetVerifier` over the FFLONK verifier and the adapter;
   - `DefaultUpgrade`;
-  - new `ValidatorTimelock` and `PermissionlessValidator` implementations, and an `EraMultisigValidator` one if the env
-    lists any (stage lists none, see below). Each takes the bridgehub.
+  - a new `ValidatorTimelock` implementation, and an `EraMultisigValidator` one if the env lists any (stage lists none,
+    see below). Each takes the bridgehub.
 - **Reused:** the FFLONK verifier named in `<env>.toml` (`boojum_verifier`). The genesis FFLONK key `0x1249034b…` is the
   one v0.34.1 deployed, so stage reuses v0.34.1's `EraVerifierFflonk`.
-- **Governance:** stage 0 pauses migrations. Stage 1 pauses them again, upgrades the `ValidatorTimelock`, the
-  `PermissionlessValidator` and each listed `EraMultisigValidator` with `ProxyAdmin.upgrade` (no initializer), then
-  calls `CTM.createNewPatchUpgrade(v0.34.1, no deadline, v0.34.2, verifier, DefaultUpgrade)`. Stage 2 unpauses.
+- **Governance:** stage 0 pauses migrations. Stage 1 pauses them again, upgrades the `ValidatorTimelock` and each
+  listed `EraMultisigValidator` with `ProxyAdmin.upgrade` (no initializer), then calls
+  `CTM.createNewPatchUpgrade(v0.34.1, no deadline, v0.34.2, verifier, DefaultUpgrade)`. Stage 2 unpauses.
 - **Per chain:** as v0.34.1. Each chain gets its ServerNotifier timestamp and
   `upgradeChainFromVersion(diamond, v0.34.1, cut)` from `protocol_ops chain` bundles.
 - **Keys:** `verificationKeyHash()` and `verificationKeyHash(0)` stay the FFLONK key. `verificationKeyHash(2)` becomes
@@ -42,19 +39,19 @@ addresses and hashes are placeholders.
 
 - v0.34.1, type 4: `[4, Boojum 24 words, Airbender PLONK 44 words]`, checked in one `proveBatches`.
 - v0.34.2, type 10: `[10, Boojum 24 words, Airbender public input]`. The Airbender proof goes first, in
-  `ValidatorTimelock.submitAirbenderV3Proof(chain, proof)` from a `PROVER_ROLE` holder (in priority mode,
-  `PermissionlessValidator.settleBatchesWithAirbenderV3Proof`). The adapter accepts submissions only from those two
-  contracts, has `GkrWhirVerifier` verify the proof, and records the public input if its chain hash is one of Era's;
-  `proveBatches` then checks that the input was recorded. Verification costs a few million gas and the proof is about
-  109 KB of calldata.
+  `ValidatorTimelock.submitAirbenderV3Proof(chain, proof)` from the chain's `PROVER_ROLE` holder. The timelock passes it
+  to the chain's adapter, which accepts submissions only from the timelock, has `GkrWhirVerifier` verify the proof, and
+  records the public input for that chain if the proof's chain hash is one of Era's; `proveBatches` then checks the
+  record under the proving chain. A proof sent to `GkrWhirVerifier` directly verifies but records nothing.
+  Verification costs a few million gas and the proof is about 109 KB of calldata.
 
 A chain's verifier changes at `upgradeChainFromVersion`: every proof sent before it must be type 4, every proof after it
 type 10.
 
 ## The validators
 
-Stage's live `ValidatorTimelock` and `PermissionlessValidator` have no submit path, so both are upgraded. The new
-implementations bring everything merged since the live ones were built:
+Stage's live `ValidatorTimelock` has no submit path, so it is upgraded. The new implementations bring everything merged
+since the live ones were built:
 
 - `ValidatorTimelock` (live implementation from v0.31.0-interopB): `submitAirbenderV3Proof`, and the per-chain execution
   delay of #2439. A chain's admin can raise its own delay (`increaseChainExecutionDelay`), the owner can set any
@@ -62,15 +59,14 @@ implementations bring everything merged since the live ones were built:
   delay is capped at `MAX_EXECUTION_DELAY` (30 days). With no chain delay set, execution behaves as before. Storage: the
   chain delays take one slot of the gap. On stage the timelock also serves chains 37111, 6475 and 123, whose admins
   gain the same right.
-- `PermissionlessValidator`: `settleBatchesWithAirbenderV3Proof`, and a `BRIDGE_HUB` immutable it checks the chain
-  against. No storage changes.
 - `EraMultisigValidator`: `submitAirbenderV3Proof`, forwarded to its timelock. Stage's (`0x7de6…3275`) is left alone:
   it runs the one-time-key variant (`4efd1f754`, `vb/evm-1908-2fa-one-time-keys`), which this base would replace. So
   stage's node must send `submitAirbenderV3Proof` to the `ValidatorTimelock`, where its prover EOAs also hold
   `PROVER_ROLE` for chain 499.
 
-`rehearse.sh` fails if a new implementation drops a function of the live one, but it doesn't compare storage layouts:
-before listing an environment's multisig validators, check both.
+The `PermissionlessValidator` isn't used on Era chains and stays as it is. `rehearse.sh` fails if a new implementation
+drops a function of the live one, but it doesn't compare storage layouts: before listing an environment's multisig
+validators, check both.
 
 ## Executing it
 
@@ -89,7 +85,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
      (`setProofSystemStatus(Airbender, false)`), after which only the Boojum part of a type-10 proof is checked. Check
      that the server can send such proofs.
 2. **Deploy** the bundle with `deploy-ecosystem-upgrade.yaml`. `verify_chain` must pass. Etherscan:
-   - the adapter, the verifier, `DefaultUpgrade` and the validator implementations from the bundle's verification
+   - the adapter, the verifier, `DefaultUpgrade` and the timelock implementation from the bundle's verification
      commands;
    - `GkrWhirVerifier` by hand: standard JSON input from zksync-airbender `b18faac88` (`src/GkrWhirVerifier.sol`),
      solc 0.8.38, EVM osaka, via-IR, optimizer with 1 run, `bytecode_hash = none`, no CBOR metadata, constructor args
@@ -99,7 +95,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 3. **Governance:** `output/stage/EXECUTE.md` (`approveHash` on each Board member Safe, then `executeEmergencyUpgrade`),
    in one sitting once step 1 holds. Then require `CTM.protocolVersion() = 146028888066`,
    `protocolVersionVerifier(146028888066)` = the output's `verifier`, `upgradeCutHash(146028888065)` =
-   `upgrade_cut_hash`, migrations unpaused, and the validator proxies on the output's `*_implementation_addr`.
+   `upgrade_cut_hash`, migrations unpaused, and the timelock on the output's `validator_timelock_implementation_addr`.
 4. **Timestamp**, only at the agreed switch-over, sent by the ChainAdmin's owner, from the bundle
    `protocol_ops chain set-upgrade-timestamp --env stage --chain-id 499 --new-protocol-version 146028888066 --upgrade-timestamp 1 --l1-rpc-url <rpc> --out <dir>`
    writes. Once it passes, the node can upgrade the chain itself: `0x62F9…C89F3` holds the timelock's `UPGRADER_ROLE`
@@ -120,9 +116,10 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 ## Not covered by the checks
 
-- An Era batch proven with v3, and so a recorded input accepted by the new verifier. No EraVM v3 proof exists yet:
-  upstream's fixture proof is verified by the deployed `GkrWhirVerifier` and rejected by the adapter for its chain hash,
-  which isn't Era's. A record can't be made otherwise: the adapter takes one only during its own `submitProof`.
+- An Era batch proven with v3: a recorded input accepted by the new verifier, and one chain's record refused for
+  another (the unit tests cover it). No EraVM v3 proof exists yet: upstream's fixture proof is verified by the deployed
+  `GkrWhirVerifier` and rejected by the adapter for its chain hash, which isn't Era's, and only the timelock's
+  submission records anything.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract, the adapter and the
   timelock implementation need about 26.4M, 37.0M and 16.9M gas (estimated on 2026-12-10). `protocol_ops` sizes each
