@@ -590,8 +590,8 @@ keccak256)`) — it is the identity check, which proves their code but not the v
    governance-phase declarations: one for one, in declared order, every declaration present; a
    replacement's `forward` is declared like any other call.
 
-The tool's full checklist, including what it deliberately does not check, is in
-[`ai-review/docs/protocol-ops.md`](ai-review/docs/protocol-ops.md).
+The tool's full checklist, including what it deliberately does not check, is in its module docs,
+[`protocol-ops/src/upgrade_verification/registry/mod.rs`](../protocol-ops/src/upgrade_verification/registry/mod.rs).
 
 Its limits, stated so they are not mistaken for coverage: the salt is a package input, so an
 attacker free to choose both a salt and a counterfeit deployment faces the standard ~2^80 CREATE2

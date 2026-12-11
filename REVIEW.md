@@ -132,7 +132,7 @@ Why: a new branch, partner or release should need no workflow edit.
 
 ## What to check: workflows, `package.json`, `foundry*.toml`, Dockerfiles, harnesses, fixtures
 
-For changes to workflows, `package.json` scripts, `foundry*.toml` profiles, Dockerfiles, test harnesses or fixtures. Breaks here are silent: a gate that can't fail looks like a gate that passes, so per-PR CI won't catch them. Raise breaks as `should-fix` or `blocker`, as the top of this file says. For getting CI green see [`docs/ai-review/docs/ci-green.md`](docs/ai-review/docs/ci-green.md).
+For changes to workflows, `package.json` scripts, `foundry*.toml` profiles, Dockerfiles, test harnesses or fixtures. Breaks here are silent: a gate that can't fail looks like a gate that passes, so per-PR CI won't catch them. Raise breaks as `should-fix` or `blocker`, as the top of this file says.
 
 ### What does the gate actually verify?
 

@@ -31,101 +31,15 @@ Unless the user explicitly asks about Era:
 
 1. Avoid using magic numbers. Most constant numbers especially for system params / well known chain ids must be represented as a constant.
 2. All constants should be placed in the dedicated file (e.g. `common/Config.sol` in `l1-contracts`). if you do not know where to put the constant to, please closely analyze the corresponding project. If this file can not be found, please create one.
-3. Function parameters must be prefixed with `_` (e.g. `_value`, `_owner`). This convention applies to all functions across all contracts.
-4. Always use `{ }` for `if` blocks — never inline the body (`if (cond) revert X();` is forbidden; write `if (cond) { revert X(); }`). The same applies to `for`/`while` bodies.
-5. Declare custom errors in the dedicated error file for the component, never inside contracts or interfaces.
-6. Never write doc comments (`///` natspec) for custom errors — error files contain only the `// 0x<selector>` lines maintained by the errors lint. Put any rationale at the revert site instead. When a new file with errors is added, register it in the errors lint (`CONTRACTS_DIRECTORIES` in `l1-contracts/scripts/errors-lint.ts`) and run `yarn errors-lint --fix`.
-7. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
+3. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
+
+## Rules the checks enforce
+
+`yarn lint:check` runs `conventions-lint`, which enforces: no try/catch and no low-level `staticcall`, no direct storage writes in tests (`vm.store`, `stdstore`, `*_setStorageAt`), no inline ABIs in TypeScript or Rust, braces on every `if`/`for`/`while` body, `_`-prefixed parameters, custom errors only in the errors files and no natspec there, every job in its workflow's gate, no bare `vm.expectRevert()`, and no `revert(x, mload(x))`. `yarn l1 errors-lint` owns the errors files. Their messages say why and what to do instead. A new exception is a hand edit of `conventions-lint.json` that the PR owner approves.
+
+Removing or rewriting an existing try/catch or `staticcall` in a protocol contract changes protocol behaviour, and so does a new call to a helper that wraps one (`BridgeHelper.getERC20Getters`), which the checks can't see. Either needs the PR owner's approval.
 
 ## Solidity code rules
-
-### No try-catch or staticcall
-
-Don't use try-catch or a low-level `staticcall`. The only exceptions are the ones under "Scope" below.
-
-Patterns this rules out:
-
-```solidity
-// Swallowing a revert:
-try contract.someFunction() returns (address result) {
-    // ...
-} catch {
-    return address(0);
-}
-
-// Probing with a low-level call:
-(bool ok, bytes memory data) = target.staticcall(abi.encodeWithSignature("someFunction()"));
-if (ok) {
-    return abi.decode(data, (address));
-}
-
-// The same probe behind a helper:
-address result = _tryAddress(target, "someFunction()");
-```
-
-What to do instead:
-
-- If a function reverts, it means the contract is not properly initialized or the script is being called at the wrong time
-- Fix that root cause instead of handling or catching the revert
-- Query protocol version, check initialization state, or restructure when the script runs
-
-Why:
-
-- try-catch and staticcall hide real errors instead of fixing them
-- These patterns make debugging extremely difficult
-- They mask initialization issues and timing problems
-- The codebase should fail fast and clearly, not silently return defaults
-
-Scope:
-
-- The rule stops our own code from hiding failures of our own contracts and scripts.
-- It does not forbid protocol code that probes arbitrary third-party contracts where "unsupported"
-  is a valid, specified answer (for example a base token without `name()`/`symbol()` or one
-  returning `bytes32`, where a typed call would make the chain impossible to create or upgrade).
-- Never remove or rewrite an existing try/catch or `staticcall` in protocol contracts to satisfy
-  this rule, because that changes protocol behaviour; raise it with the PR owner.
-- A new use needs the owner's approval and a comment naming the "unsupported" answer it handles.
-
-### No storage-slot overrides in tests
-
-Don't override storage slots in tests. This rules out:
-
-- `anvil_setStorageAt` to set contract state
-- Any direct manipulation of storage slots to bypass contract logic
-
-What to do instead:
-
-- Use real contract calls and flows to achieve the desired state
-- If a flow requires multiple steps (e.g., a chain migration), implement all steps properly
-- If a relay transaction fails, fix the root cause instead of setting storage directly
-
-Why:
-
-- Storage slot overrides hide real bugs in the test setup
-- They make tests fragile and tightly coupled to storage layout
-- Real flows validate that the contracts work correctly end-to-end
-- Storage layouts change between versions, silently breaking tests
-
-### No inline ABIs in TypeScript
-
-Don't declare an ABI inline in TypeScript:
-
-```typescript
-// Not this:
-const someAbi = ["function someMethod(uint256 param) view returns (address)"];
-const contract = new Contract(addr, someAbi, provider);
-```
-
-What to do instead:
-
-- Always import ABIs from the centralized `contracts.ts` file (or equivalent ABI module)
-- If an ABI doesn't exist yet, add it to `contracts.ts` and import it
-
-Why:
-
-- Inline ABIs are duplicated across files and easily go out of sync with actual contracts
-- Centralized ABIs are easier to maintain and update when contracts change
-- Import-based ABIs provide a single source of truth
 
 ### Constructors and Immutables
 
@@ -163,93 +77,6 @@ Do not write comments that explain how Solidity works, or that preempt a misread
 ### SDKs, tests, scripts
 
 - Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `protocol-docs/` for protocol context instead of restating it in comments.
-
-## Protocol Versions That Ship Out of Order (Server Side)
-
-Sometimes an environment needs a protocol version that server `dev` already uses for something else. Example (2026-09):
-stage's Era chains got v0.33.0 = compiler only (zksolc 1.5.17 + DSE bootloader, from `draft-v31`), while server `dev`
-used Version33 for the undeployed force-fail/Airbender release. The procedure is written for the EraVM line: the Era
-paths it names (`configs/genesis/era/`, `upgrade-envs/v0.31.0-interopB/foundry-upgrade.toml`) do not exist on the
-ZKsync OS-only `draft/v0.34.0` line. Terms used below:
-
-- **Deployment candidate:** the exact era-contracts commit going to the environment (here `draft-v31` at v0.33.0).
-- **Dev integration:** the contracts commit server `dev` checks out after the change: `dev`'s current `contracts` pin
-  with the deployment candidate merged in, renumbered to the next minor.
-
-The server uses contracts in two ways: **prebuilt** bootloaders per VM in `etc/multivm_bootloaders/<vm>/`, used for
-`eth_call` and fee estimation and chosen per protocol version in `core/lib/vm_executor/src/oneshot/contracts.rs`; and the
-**checked-out** `contracts` submodule, used only for init (genesis, ecosystem init, CI).
-
-- **Contracts (dev integration).** Record server `dev`'s `contracts` submodule SHA, create an era-contracts branch from
-  it, merge the deployment candidate in, and renumber it to the next minor. Don't substitute a newer feature branch
-  (e.g. `draft-v34-era-only`): features the server doesn't support yet make the server PR depend on unmerged server work.
-  Then:
-  - relabel `configs/genesis/era/latest.{json,toml}`;
-  - in `l1-contracts/upgrade-envs/v0.31.0-interopB/foundry-upgrade.toml`, set `old_protocol_version` to the new genesis
-    version and `[contracts].new_protocol_version` and `latest_protocol_version` to the next minor;
-  - regenerate `AllContractsHashes.json` (CI), then the Era genesis from the CI Linux build artifacts with the server
-    repo's `genesis_generator` (no workflow does this step), then the anvil chain states. On merge conflicts in derived
-    files, regenerate them instead of picking either side.
-- **Server mapping.** Write down the intended protocol → VM → prebuilt mapping and check it in tests.
-  - Add the deployment candidate's bootloaders as a new prebuilt folder built from its CI Linux artifacts (macOS zksolc
-    output differs), with the source commit in the folder's `commit` file. Never change a folder older versions use.
-  - Move the old meaning up one version by reviewing each gate of the old version by what it does (state keeper,
-    consensus conversion, oneshot mapping, tests), not by search-and-replace: a blanket rename would also move the new
-    mapping. In 2026-09: V33 → V32 VM + DSE prebuilts; force-fail/Airbender → V34.
-  - Keep `latest()` equal to the dev integration's genesis version and `next()` above it.
-  - Refresh the checkout line's prebuilts (e.g. `vm_force_fail`) from the dev integration's CI Linux artifacts; their
-    `proved_batch` hash must equal its genesis `bootloader_hash`.
-- **Prover.** `PROVER_PROTOCOL_VERSION` equals the dev integration's genesis minor (the prover e2e needs that). A prover
-  proves one protocol version, so the deployment candidate's prover is never built from `dev`.
-- **Server PRs** (for out-of-order releases; neither is stacked on another open server PR):
-  - **Validation PR.** In zksync-era-private, create a base branch from the last validated server commit (the previous
-    `era-validated/<version>` tag; a PR base must be a branch) and a candidate branch from it. Pin `contracts` to the
-    deployment candidate, add any server changes it needs, and open the PR. Validate before the upgrade is activated.
-    The only accepted failure is the Airbender e2e's missing-verifier failure when the candidate has no Airbender
-    verifier; investigate anything else. When green, push `era-validated/<version>` at the PR head, then close the PR
-    and delete both branches. The environment's prover, and its node until the dev PR is released, are cut from that
-    tag.
-  - **Dev PR.** Adds the new prebuilts and mapping and pins the dev integration; it must pass CI for its own pin. Cut the
-    environment's node from `dev` only after it lands: before that, `dev` maps the version to its old meaning.
-- **Feature lines.** Owners of feature branches (e.g. `draft-v34-era-only`) merge the dev integration into their branch
-  (no force-push) and regenerate derived files. The feature becomes the checkout through its own server PR, which adds
-  the server support, refreshes the prebuilts and moves the pin together.
-- **Example (2026-09).** The v0.33.0 validation PR passed on a base cut from the last server commit before the
-  force-fail integration; no `era-validated` tag exists yet. A later server PR that pinned `draft-v34-era-only`
-  therefore depended on unmerged server support for contracts #2451 ("require both Boojum and Airbender proofs"),
-  which is what the rules above avoid.
-- A bootloader change needs a minor bump: patch upgrades cannot set the bootloader.
-
-## Executing Stage and Testnet Upgrades
-
-- **Order.** Use the exact reviewed contracts commit and its generated outputs:
-  1. the deployments and factory-dependency publication, verified on chain;
-  2. the ecosystem governance transactions;
-  3. each chain's upgrade (and its timestamp operation where needed), once the environment runs a node and prover for
-     the new version.
-
-  The upgrade's own README lists its prerequisites.
-
-- **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
-  the intended transactions. The generate pipeline writes it for prepare-all upgrades and for forge-script upgrades that
-  configure `[execution]` in `upgrade.toml`; the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
-  into `--out`, but only warn if rendering fails. By hand:
-  `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
-  must already contain the prerequisite deployments. Don't hand-assemble transactions.
-- **Sending.** Send from the owning EOA in MetaMask, with the key from a restricted 1Password vault; never paste keys
-  into a terminal. Before signing, check the network and that the runbook's sender still holds the authority on chain.
-  Require a successful receipt before the next tx. Afterwards verify the ecosystem state (e.g. the CTM's
-  `protocolVersion()`), each chain's protocol version after its upgrade, and that batches keep being produced and proven.
-- **Owners** (reference values from 2026-09; check before use):
-  - stage: `0xd669494442609879b209CcA8eba2BdC904D2E69D`, owner of the 12 member Safes behind the Emergency Upgrade Board
-    (`approveHash` on each, then `executeEmergencyUpgrade`);
-  - testnet2 (the customer ZKsync OS testnets): `0xD64e136566a9E04eb05B30184fF577F52682D182`, same emergency path;
-  - testnet3 (EraVM) and stage3: `0xeC6A5c568A59C0858ed6680A6862d64aA2DA8D4b` and
-    `0xd2d5391421f98A0086F4143D2EA0337a31Ca89E5`, through a legacy `Governance` (`scheduleTransparent` + `execute`);
-  - chain upgrades are a ChainAdmin `multicall` from that ChainAdmin's owner.
-- **Parked.** A two-person-approval executor for these governance/owner transactions, keeping keys in GitHub secrets,
-  exists but is parked (era-contracts #2540, Linear EVM-1731): security vetoed GitHub-held keys for customer testnets.
-  The deployer workflow (`deploy-ecosystem-upgrade.yaml`) is separate and still used.
 
 ## Testing Guidelines
 
@@ -331,49 +158,6 @@ committed anvil-interop chain states; regenerate those too if a bump changes it.
 One anvil is pinned separately: [`.github/amsterdam-anvil.env`](.github/amsterdam-anvil.env), for
 the L1 of the Glamsterdam gas check only. Its header says what it covers and when to bump it.
 
-### Building Artifacts
-
-Before running tests, build the artifacts from the repository root:
-
-```bash
-yarn l1 build:foundry
-```
-
-### Running Tests
-
-```bash
-# Run l1-contracts foundry tests
-cd l1-contracts
-yarn test:foundry
-```
-
-### Running Anvil Interop Tests
-
-```bash
-cd l1-contracts
-
-# Run with pre-generated chain states (fastest, ~180s)
-yarn test:hardhat:interop
-
-# Use port offset to avoid conflicts with other Anvil instances
-ANVIL_INTEROP_PORT_OFFSET=100 yarn test:hardhat:interop
-
-# Force fresh deployment (skips pre-generated states, ~330s)
-ANVIL_INTEROP_FRESH_DEPLOY=1 yarn test:hardhat:interop
-
-# Keep chains running after tests (for debugging with cast)
-ANVIL_INTEROP_KEEP_CHAINS=1 yarn test:hardhat:interop
-```
-
-After modifying mock system contracts (e.g., `MockL1MessengerHook`, `MockMintBaseTokenHook`), regenerate chain states:
-
-```bash
-cd l1-contracts
-forge build
-cd test/anvil-interop
-npx ts-node setup-and-dump-state.ts
-```
-
 ### Common Issues
 
 1. **Stale compilation cache**: after large batches of file restores/deletions, forge's incremental cache can go inconsistent (e.g. a deployer's embedded `type(X).creationCode` differing from X's own artifact). Run `rm -rf cache out` (or `forge clean`) and rebuild before chasing phantom failures, and always clean-build before hash checks.
@@ -381,39 +165,6 @@ npx ts-node setup-and-dump-state.ts
 2. **Config lock errors**: Some tests may fail with "Can't acquire config lock". This is usually a transient issue - try running the tests again.
 
 3. **L1-context vs L2-context tests**: Tests in `l2-tests-in-l1-context` run L2 logic in an L1 environment. Some L2 system contract features may not work as expected in these tests, so assertions should account for this limitation.
-
-4. **zkstack-out artifacts out of date**: If CI fails with "l1-contracts/zkstack-out is out of date", you need to regenerate the compiled artifacts. This happens when you modify interface files (e.g., adding events, functions). Run:
-
-   ```bash
-   cd l1-contracts
-   forge build
-   yarn copy-to-zkstack-out
-   cd ..
-   yarn prettier:fix  # Required to add trailing newlines to JSON files
-   ```
-
-   Then commit the updated JSON files in `zkstack-out/`.
-
-5. **Selectors out of date**: If CI fails with selectors check, regenerate them:
-
-   ```bash
-   cd l1-contracts
-   yarn selectors --fix
-   ```
-
-   Then commit the updated `selectors` file.
-
-6. **Facet self-descriptions out of date**: every diamond facet's `selectors()` is generated from its
-   ABI. If `FacetSelfDescription.t.sol` or the `Check facet self-descriptions` CI step fails after a
-   facet gained, lost or changed a function, regenerate them:
-
-   ```bash
-   cd l1-contracts
-   forge build
-   yarn facet-selectors --fix
-   ```
-
-   Then commit the rewritten facets. Never edit a `selectors()` list by hand.
 
 ## Order of Work
 
@@ -453,7 +204,8 @@ Each step once, in this order:
 1. Make the tree compile — contracts, deploy scripts, tests, TypeScript.
 2. `cd l1-contracts && yarn test:foundry` — the whole suite, green.
 3. `cd l1-contracts && yarn errors-lint --fix` — **only if** an error declaration was added or removed.
-4. `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` from the repository root.
+4. `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` from the repository root, then
+   `yarn lint:check`, `yarn l1 errors-lint --check` and `yarn l1 solc-warnings`.
 5. Commit.
 6. Only then, regenerate artifacts.
 
@@ -478,33 +230,19 @@ of the contract sources. A one-line contract edit invalidates all of them, and a
 takes tens of minutes. Regenerating early therefore guarantees doing it again.
 
 They also depend on each other, so the order within regeneration matters: hashes
-(`update-hashes-on-demand`, CI is its only oracle), then the ZKsync OS genesis image, then the
+(`yarn calculate-hashes:fix` after a clean local build; CI's Linux build is authoritative), then the ZKsync OS genesis image, then the
 anvil-interop chain states (chain creation reads the genesis root), then the registry manifests
 (they are generated against those states).
+`yarn l1 regen` reads the existing genesis image, so refresh genesis first if its inputs changed;
+the **Update All Generated Artifacts** workflow refreshes the CI-checked artifacts on a PR.
 
 ## Before Pushing Changes
 
 Push only from a state that has been through **Order of Work** above: the full suite green, then one
 lint and format pass, then the commit. Re-running those gates per edit does not make CI more likely
 to pass; it only makes the work slower.
-
-### Running Linting and Formatting
-
-From the repository root:
-
-```bash
-# Fix Solidity linting issues
-yarn lint:sol --fix --noPrompt
-
-# Fix TypeScript linting issues
-yarn lint:ts --fix
-
-# Fix formatting issues
-yarn prettier:fix
-
-# Check solc warnings (needs forge; ~5s)
-yarn l1 solc-warnings
-```
+Before pushing a behavioral change or a review fix, run the fresh-context `ai-review` skill on the diff
+and fix the findings it confirms.
 
 ### solc warnings
 
@@ -520,15 +258,9 @@ warning, and fails on exceptions solc no longer reports.
 Fix the warning rather than adding an exception: an unused parameter an interface requires loses its
 name (`uint256,`), and a contract with a payable `fallback` gets a `receive` running the same logic.
 
-### Pre-Push Checklist
+## Reviewing a change
 
-1. **Run foundry tests**: `cd l1-contracts && yarn test:foundry`
-2. **Run the errors lint**, only if an error declaration changed: `cd l1-contracts && yarn errors-lint --fix`
-3. **Run linting fixes**, one pass: `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` (a `.sol` change by `lint:sol --fix` means re-testing, see Order of Work)
-4. **Check solc warnings**: `yarn l1 solc-warnings`
-5. **Review what you're about to push** when it addresses review comments or changes behavior: run `/ai-review` (Codex: `$ai-review`), which also checks the diff against [`REVIEW.md`](REVIEW.md). Fix what it confirms. After two rounds, leave anything still open to a human.
-6. **Verify no uncommitted changes**: `git status`
-7. **Commit and push**: only after all checks pass
+Read [`REVIEW.md`](REVIEW.md) and each guide in `docs/ai-review/docs/` whose "Relevant files" cover the diff.
 
 ## PR Description Maintenance
 
@@ -544,7 +276,7 @@ Either way, push only to your own feature branch: never push directly to `main`,
 
 ### Never Force Push
 
-Don't use `git push --force`, `git push --force-with-lease` or `git push -f`, and don't use `git commit --amend`. Force pushing rewrites history and can cause issues for others working on the same branch.
+Don't use `git push --force`, `git push --force-with-lease` or `git push -f`, and don't use `git commit --amend`. Force pushing rewrites history and can cause issues for others working on the same branch. Don't skip hooks either (`--no-verify`). Signing is the other way round: commit with `--no-gpg-sign`, and the PR's owner signs the commits once before merge (the protected branches require signed commits).
 
 If you need to make additional changes, create a new commit and use a regular `git push`:
 

@@ -21,7 +21,7 @@ go through the real L2 asset-router authorization check.
 
 ## How to run locally
 
-Build the artifacts first (see "Building Artifacts" in the repository's `AGENTS.md`), then from `l1-contracts/`:
+Build the artifacts first (`yarn l1 build:foundry` from the repository root), then from `l1-contracts/`:
 
 ```shell
 forge test --ffi --match-path 'test/foundry/l1/invariant/*'

@@ -60,6 +60,10 @@
 //! would be a second implementation to keep in sync, which is exactly what the registry model
 //! set out to remove. The only object `validate()` it calls is the arriving release's, which
 //! reads no live state; the others judge the state at execution, which a review cannot see.
+//!
+//! It judges each governance call by its direct target. The calls nested in a declared multicall
+//! or forwarder carry only the wrapper's authority as far as the checks see, so a reviewer reads
+//! them.
 
 use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;

@@ -138,8 +138,8 @@ chain on the CTM is below v35 when the package lands the v36 CTM, by the edge in
 infrastructure row swapping the CTM proxy (step 6),
 and that the calldata governance signs invokes the reviewed upgrade, in canonical order, and
 nothing else. What it
-checks and deliberately does not is in
-[`docs/ai-review/docs/protocol-ops.md`](../../../docs/ai-review/docs/protocol-ops.md).
+checks and deliberately does not is in its module docs,
+[`protocol-ops/src/upgrade_verification/registry/mod.rs`](../../../protocol-ops/src/upgrade_verification/registry/mod.rs).
 
 ## 5. Deployer broadcast
 
@@ -287,8 +287,22 @@ rollup one or the no-DA validator the chain runs today.
 
 ## Preparing the scripts for a new upgrade
 
-Open the release with `yarn new-release <name>` (repo root): it bumps the genesis protocol version,
-creates `upgrade-envs/v0.<minor>.0-<name>/` from the current release's inputs with fresh salts, and
+On the next release's branch, merge the outgoing release's branch first. From the repo root, preview
+the plan and review its changes before creating the release:
+
+```sh
+yarn new-release <name> --previous-release-ref <outgoing-release-ref> --dry-run
+```
+
+After reviewing the preview, create the release:
+
+```sh
+yarn new-release <name> --previous-release-ref <outgoing-release-ref>
+```
+
+The explicit ref freezes the outgoing release's chain states for the upgrade tests; the local
+snapshots on the next release's branch may already include new contracts. `new-release` bumps the
+genesis protocol version, creates `upgrade-envs/v0.<minor>.0-<name>/` from the current release's inputs with fresh salts, and
 generates `v<minor>/CoreUpgrade_v<minor>` and `CTMUpgrade_v<minor>` as plain subclasses of the default
 scripts unless the branch already carries them. protocol-ops' defaults and the generate workflow
 follow the genesis version, so they move with the bump. The header of `scripts/new-release.ts`
@@ -327,6 +341,11 @@ admin call the version needs beyond the executor legs is a `declareExternalActio
 Register new L2 built-ins in `SystemContractsProcessing.s.sol` and, for the genesis path, in the
 genesis generator, so that upgraded and freshly created chains match
 ([`docs/ai-review/docs/genesis-and-upgrades.md`](../../../docs/ai-review/docs/genesis-and-upgrades.md)).
+
+After the release-specific scripts and inputs are ready, run `cd protocol-ops && cargo test`, both
+Anvil upgrade suites (`yarn test:upgrade` and `yarn test:upgrade-recurring` in
+`l1-contracts/test/anvil-interop`), and the Foundry upgrade suite
+(`forge test --ffi --match-path 'test/foundry/l1/integration/UpgradeTest*'` in `l1-contracts`).
 
 ## Testing an upgrade end to end
 
