@@ -23,8 +23,8 @@ addresses and hashes are placeholders.
     (CREATE2, salt 0) with itself as the registry;
   - `EraMultiProofTestnetVerifier` over the FFLONK verifier and the adapter;
   - `DefaultUpgrade`;
-  - a new `ValidatorTimelock` implementation, and an `EraMultisigValidator` one if the env lists any (stage lists none,
-    see below). Each takes the bridgehub.
+  - a new `ValidatorTimelock` implementation, and an `EraMultisigValidator` one if the env lists any (stage lists
+    `0x7De6…3275`). Each takes the bridgehub.
 - **Reused:** the FFLONK verifier named in `<env>.toml` (`boojum_verifier`). The genesis FFLONK key `0x1249034b…` is the
   one v0.34.1 deployed, so stage reuses v0.34.1's `EraVerifierFflonk`.
 - **Governance:** stage 0 pauses migrations. Stage 1 pauses them again, upgrades the `ValidatorTimelock` and each
@@ -51,8 +51,9 @@ type 10.
 
 ## The validators
 
-Stage's live `ValidatorTimelock` has no submit path, so it is upgraded. The new implementations bring everything merged
-since the live ones were built:
+The server (zksync-era-private#303) sends `submitAirbenderV3Proof` to the same address as its commits, proofs and
+executions: on stage that is the multisig validator, which forwards it to the timelock. Neither live implementation has
+the submit path, so both are upgraded, and each brings everything merged since it was built:
 
 - `ValidatorTimelock` (live implementation from v0.31.0-interopB): `submitAirbenderV3Proof`, and the per-chain execution
   delay of #2439. A chain's admin can raise its own delay (`increaseChainExecutionDelay`), the owner can set any
@@ -60,10 +61,10 @@ since the live ones were built:
   delay is capped at `MAX_EXECUTION_DELAY` (30 days). With no chain delay set, execution behaves as before. Storage: the
   chain delays take one slot of the gap. On stage the timelock also serves chains 37111, 6475 and 123, whose admins
   gain the same right.
-- `EraMultisigValidator`: `submitAirbenderV3Proof`, forwarded to its timelock. Stage's (`0x7de6…3275`) is left alone:
-  it runs the one-time-key variant (`4efd1f754`, `vb/evm-1908-2fa-one-time-keys`), which this base would replace. So
-  stage's node must send `submitAirbenderV3Proof` to the `ValidatorTimelock`, where its prover EOAs also hold
-  `PROVER_ROLE` for chain 499.
+- `EraMultisigValidator` (stage's `0x7De6…3275`, live implementation from #2737's one-time-key branch):
+  `submitAirbenderV3Proof` only, forwarded to its timelock, where it holds `PROVER_ROLE` for chain 499. The live one
+  already signs #2737's `approvalDigest` (same digest on chain), and the source adds no storage, so members, threshold,
+  used keys and pending approvals carry over.
 
 The `PermissionlessValidator` isn't used on Era chains and stays as it is. `rehearse.sh` fails if a new implementation
 drops a function of the live one, but it doesn't compare storage layouts: before listing an environment's multisig
@@ -75,8 +76,8 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 1. **Prerequisites.**
    - The contracts commit: #2760 and the genesis merged, or a commit agreed with their owners.
-   - The server and provers send v3 proofs: `submitAirbenderV3Proof` to the `ValidatorTimelock` (on stage, not the
-     multisig validator), then type-10 `proveBatches`; the Airbender prover's key is `0xf4c2d706…`.
+   - The server and provers send v3 proofs (zksync-era-private#303): `submitAirbenderV3Proof`, then type-10
+     `proveBatches`, both to the multisig validator on stage; the Airbender prover's key is `0xf4c2d706…`.
    - The validator changes above are reviewed: they apply to every chain behind the timelock, at stage 1, whatever the
      chain's version.
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
@@ -86,7 +87,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
      (`setProofSystemStatus(Airbender, false)`), after which only the Boojum part of a type-10 proof is checked. Check
      that the server can send such proofs.
 2. **Deploy** the bundle with `deploy-ecosystem-upgrade.yaml`. `verify_chain` must pass. Etherscan:
-   - the adapter, the verifier, `DefaultUpgrade` and the timelock implementation from the bundle's verification
+   - the adapter, the verifier, `DefaultUpgrade` and both validator implementations from the bundle's verification
      commands;
    - `GkrWhirVerifier` by hand: standard JSON input from zksync-airbender `b18faac88` (`src/GkrWhirVerifier.sol`),
      solc 0.8.38, EVM osaka, via-IR, optimizer with 1 run, `bytecode_hash = none`, no CBOR metadata, constructor args
@@ -96,11 +97,12 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 3. **Governance:** `output/stage/EXECUTE.md` (`approveHash` on each Board member Safe, then `executeEmergencyUpgrade`),
    in one sitting once step 1 holds. Then require `CTM.protocolVersion() = 146028888066`,
    `protocolVersionVerifier(146028888066)` = the output's `verifier`, `upgradeCutHash(146028888065)` =
-   `upgrade_cut_hash`, migrations unpaused, and the timelock on the output's `validator_timelock_implementation_addr`.
+   `upgrade_cut_hash`, migrations unpaused, and the timelock and multisig validator on the output's
+   `validator_timelock_implementation_addr` and `era_multisig_validator_implementation_addr`.
 4. **Timestamp**, only at the agreed switch-over, sent by the ChainAdmin's owner, from the bundle
    `protocol_ops chain set-upgrade-timestamp --env stage --chain-id 499 --new-protocol-version 146028888066 --upgrade-timestamp 1 --l1-rpc-url <rpc> --out <dir>`
-   writes. Once it passes, the node can upgrade the chain itself: `0x62F9…C89F3` holds the timelock's `UPGRADER_ROLE`
-   for chain 499.
+   writes. Once it passes, the node can upgrade the chain itself: `0x62F9…C89F3` holds `UPGRADER_ROLE` for chain 499
+   on the multisig validator, which holds it on the timelock.
 5. **The chain upgrade**, if the node hasn't sent it: the ChainAdmin's owner sends the bundle
    `protocol_ops chain upgrade --env stage --chain-id 499 --l1-rpc-url <rpc> --out <dir>` writes.
 6. **Afterwards:** chain 499 is on v0.34.2 with the new verifier, both proof systems required, and batches keep being
@@ -127,6 +129,8 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   transaction from a live estimate, below the 200M block limit. The rehearsal's per-transaction cap check holds only
   where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
+- 2FA execution through the upgraded multisig validator (`approveHash`, then `executeBatches`): only its owner,
+  threshold and role members are checked unchanged.
 - The Board path itself; `rehearse.sh` sends the stages as the PUH.
 
 ## testnet3 and mainnet
