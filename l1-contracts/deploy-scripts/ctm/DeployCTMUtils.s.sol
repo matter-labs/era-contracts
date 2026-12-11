@@ -346,8 +346,7 @@ abstract contract DeployCTMUtils is DeployUtils {
                     BytecodeUtils.readAirbenderV3VerifierBytecode(),
                     ctmAddresses.l1Specific.gkrWhirVerifierSetupData,
                     setupRuntimeHash,
-                    finalPc,
-                    ctmAddresses.stateTransition.proxies.validatorTimelock
+                    finalPc
                 );
         } else if (compareStrings(contractName, "DefaultUpgrade")) {
             return abi.encode();

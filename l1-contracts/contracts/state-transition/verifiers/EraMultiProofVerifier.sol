@@ -76,11 +76,10 @@ contract EraMultiProofVerifier is IVerifier, IEraMultiProofVerifier {
         }
 
         if (required & AIRBENDER_PROOF_SYSTEM_MASK != 0) {
-            // Only the calling chain's own prover can have recorded it.
             bytes32 airbenderPublicInput = bytes32(_proof[1 + BOOJUM_FFLONK_PROOF_LENGTH]);
             if (
                 uint256(airbenderPublicInput) >> PUBLIC_INPUT_SHIFT != _publicInputs[1] ||
-                !AIRBENDER_VERIFIER.isVerified(msg.sender, airbenderPublicInput)
+                !AIRBENDER_VERIFIER.isVerified(airbenderPublicInput)
             ) {
                 revert AirbenderVerificationFailed();
             }

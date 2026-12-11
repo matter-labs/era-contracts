@@ -410,24 +410,22 @@ contract ProvingTest is ExecutorTest {
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
 
-    /// Through the diamond: the Airbender record is looked up for the proving chain, the diamond the timelock submits for.
-    function test_airbenderRecordIsLookedUpForTheProvingChain() public {
+    /// Through the diamond: the Airbender record is looked up for the batch's unshifted Airbender word.
+    function test_airbenderRecordIsLookedUpForTheBatchWord() public {
         _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), new RevealingAirbenderV3Verifier());
         bytes32 word = keccak256(
             abi.encodePacked(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
         );
 
-        vm.expectRevert(
-            abi.encodeWithSelector(RevealingAirbenderV3Verifier.Revealed.selector, address(executor), word)
-        );
+        vm.expectRevert(abi.encodeWithSelector(RevealingAirbenderV3Verifier.Revealed.selector, word));
         _proveWith(
             _multiProofWithAirbender(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
         );
     }
 
-    /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted, for the chain;
-    /// `proveBatches` carries it as the Airbender v3 word. The adapter's `GkrWhirVerifier` is a `StatementReporter` and
-    /// this contract stands in for the timelock: `EraAirbenderV3VerifierTest` covers the real proof.
+    /// Transaction 1 recorded `keccak256(prevAirbenderCommitment || airbenderCommitment)`, unshifted; `proveBatches`
+    /// carries it as the Airbender v3 word. The adapter's `GkrWhirVerifier` is a `StatementReporter`:
+    /// `EraAirbenderV3VerifierTest` covers the real proof.
     function test_provesThroughARecordedAirbenderV3PublicInput() public {
         IExecutor.StoredBatchInfo memory prev = genesisStoredBatchInfo;
         prev.airbenderCommitment = Utils.randomBytes32("predecessorAirbenderCommitment");
@@ -441,7 +439,6 @@ contract ProvingTest is ExecutorTest {
             address(0),
             bytes32(0),
             0,
-            address(this),
             accepted
         );
         _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
@@ -455,12 +452,8 @@ contract ProvingTest is ExecutorTest {
         vm.expectRevert(AirbenderVerificationFailed.selector);
         _proveWithPrev(prev, proof, newStoredBatchInfo);
 
-        // Another chain's record does not prove this chain's batch.
-        adapter.submitProof(makeAddr("otherChain"), abi.encode(airbenderPublicInput, chainHash));
-        vm.expectRevert(AirbenderVerificationFailed.selector);
-        _proveWithPrev(prev, proof, newStoredBatchInfo);
-
-        adapter.submitProof(address(executor), abi.encode(airbenderPublicInput, chainHash));
+        (bool success, ) = adapter.GKR_WHIR_VERIFIER().call(abi.encode(airbenderPublicInput, chainHash));
+        assertTrue(success);
         _proveWithPrev(prev, proof, newStoredBatchInfo);
         assertEq(getters.getTotalBlocksVerified(), 1);
     }

@@ -1661,16 +1661,14 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             .enumerate()
             .map(|(i, address)| (*address, format!("state_transition.key{i}")))
             .collect();
-        run_with_output(txs, output, deployed)
+        run_with_output(txs, output)
     }
 
-    /// `undeployed`: the output addresses without code at the fork block.
     fn run_with_output(
         txs: &[SafeTx],
         output: BTreeMap<Address, String>,
-        undeployed: &[Address],
     ) -> (Vec<String>, Vec<Address>) {
-        let undeployed = undeployed.iter().copied().collect();
+        let undeployed = output.keys().copied().collect();
         let mut report = Report::default();
         let found = identify_deployments(
             txs,
@@ -1697,7 +1695,6 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             setup,
             pins.setup_runtime_hash,
             U256::from(final_pc),
-            VALIDATOR_TIMELOCK,
         )
             .abi_encode_params();
         let (adapter_tx, adapter) = deploy(SALT, &[bytecode(3), args].concat());
@@ -1716,15 +1713,8 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
         ([setup_tx, adapter_tx], [setup, adapter, gkr])
     }
 
-    const VALIDATOR_TIMELOCK: Address = Address::repeat_byte(0x0b);
-
-    /// The Airbender v3 deployments, and the submitter, which had code at the fork block.
     fn airbender_v3_output([setup, adapter, gkr]: [Address; 3]) -> BTreeMap<Address, String> {
         BTreeMap::from([
-            (
-                VALIDATOR_TIMELOCK,
-                "state_transition.validator_timelock_addr".to_string(),
-            ),
             (
                 setup,
                 "state_transition.gkr_whir_verifier_setup_data_addr".to_string(),
@@ -1740,7 +1730,7 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
     #[test]
     fn identifies_the_airbender_v3_deployments() {
         let (txs, addresses) = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc);
-        let (errors, found) = run_with_output(&txs, airbender_v3_output(addresses), &addresses);
+        let (errors, found) = run_with_output(&txs, airbender_v3_output(addresses));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(found, addresses);
     }
@@ -1749,8 +1739,8 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
     fn rejects_an_airbender_v3_adapter_off_the_pins() {
         let (txs, addresses) = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc + 1);
         let [setup, _, gkr] = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc).1;
-        let deployed = [setup, addresses[1], gkr];
-        let (errors, found) = run_with_output(&txs, airbender_v3_output(deployed), &deployed);
+        let output = airbender_v3_output([setup, addresses[1], gkr]);
+        let (errors, found) = run_with_output(&txs, output);
         assert!(errors[0].contains("final PC"), "{errors:?}");
         assert!(
             errors[1].contains("no deployer transaction deploys it"),
