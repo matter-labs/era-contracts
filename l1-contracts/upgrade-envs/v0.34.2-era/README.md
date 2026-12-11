@@ -6,9 +6,12 @@ multi-proof verifier for the v3 proof layout as v0.34.2 and moves each chain to 
 nothing else changes: no facets, no validators, no L2 upgrade transaction, no base-system hashes, no chain-creation
 params.
 
-| Environment                | Status                                                              |
-| -------------------------- | ------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+
+- stage: `output/stage/` is generate run [48800111567](https://github.com/matter-labs/era-contracts/actions/runs/48800111567)
+  (Sepolia block 12316170).
 
 Built from the unmerged #2750 at `6bb27402f`: the genesis, with the Airbender key, on #2760 at `3f9060882` (the
 verifier, with the chain hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`). Until those land, the generated
@@ -101,7 +104,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   sending `markVerified` as `GkrWhirVerifier`.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract and the adapter need about
-  26M and 36M gas. `protocol_ops` sizes each transaction from a live estimate, below the 200M block limit. The
+  26.4M and 34.1M gas (estimated on 2026-12-11). `protocol_ops` sizes each transaction from a live estimate, below the 200M block limit. The
   rehearsal's per-transaction cap check holds only where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
 - The Board path itself; `rehearse.sh` sends the stages as the PUH.
