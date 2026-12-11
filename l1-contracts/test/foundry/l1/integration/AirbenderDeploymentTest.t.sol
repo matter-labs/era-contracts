@@ -66,7 +66,7 @@ contract AirbenderDeploymentTest is L1ContractDeployer, ZKChainDeployer, TokenDe
         assertEq(vm.parseTomlAddress(output, string.concat(prefix, "airbender_verifier_addr")), address(adapter));
         assertEq(vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_addr")), gkrWhirVerifier);
         assertEq(
-            vm.parseTomlAddress(output, string.concat(prefix, "validator_timelock_addr")),
+            vm.parseTomlAddress(output, "$.deployed_addresses.validator_timelock_addr"),
             adapter.VALIDATOR_TIMELOCK()
         );
         address setupData = vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_setup_data_addr"));

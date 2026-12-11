@@ -59,7 +59,7 @@ type does not overlap with ZKsync OS's 6–9.
 
 The chain hash commits to the proven EraVM program and every recursion program above it. A batch takes zero, one, or
 two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
-constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.2` with the
+constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.3` with the
 zero-knowledge compression exit; a zero hash accepts nothing. A new set of hashes needs a new adapter, whose records
 start empty.
 
