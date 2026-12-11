@@ -59,7 +59,12 @@ contract EraAirbenderV3Verifier is IVerificationRegistry, IEraAirbenderV3Verifie
 
     mapping(bytes32 publicInput => bool verified) internal verifiedPublicInputs;
 
-    /// @dev The aggregated statements `GKR_WHIR_VERIFIER` verified under an accepted aggregated chain hash.
+    /// @dev The aggregated statements `GKR_WHIR_VERIFIER` verified under an accepted aggregated chain hash. Kept apart
+    /// from `verifiedPublicInputs` on purpose: a batch public input `keccak256(prevCommitment || commitment)` and a
+    /// two-batch aggregate `keccak256(pi_1 || pi_2)` have the same 64-byte preimage shape, so in one mapping either could
+    /// be taken for the other. Here the chain hash of the proving program picks the mapping, so `isVerified` only sees
+    /// EraVM guest outputs (proven directly or opened from an aggregate) and `recordAggregatedBatches` only opens
+    /// aggregator outputs, for any batch count. The aggregator only accepts EraVM guest proofs, so aggregates do not nest.
     mapping(bytes32 aggregatePublicInput => bool verified) internal verifiedAggregates;
 
     /// @notice Deploys `GKR_WHIR_VERIFIER` with CREATE2 and a zero salt, with this contract as its registry.
