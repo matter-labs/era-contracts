@@ -6,15 +6,13 @@ multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the `Validator
 and moves each chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes
 and the chain-creation params; there is no L2 upgrade transaction.
 
-| Environment                | Status                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                              |
+| -------------------------- | ------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
 
-- stage: `output/stage/` is generate run [48641106370](https://github.com/matter-labs/era-contracts/actions/runs/48641106370)
-  (Sepolia block 12311239).
-
-Built from the unmerged #2760 (the verifier, with #2764) and #2750's genesis (the Airbender key). Until those land, the
-generated addresses and hashes are placeholders.
+Built from the unmerged #2760 (the verifier, with #2764 and the chain hashes of
+`eravm-airbender-verifier-v31.7.0-alpha.3`) and #2750's genesis (the Airbender key). Until those land, the generated
+addresses and hashes are placeholders.
 
 ## What changes
 
@@ -35,7 +33,7 @@ generated addresses and hashes are placeholders.
 - **Per chain:** as v0.34.1. Each chain gets its ServerNotifier timestamp and
   `upgradeChainFromVersion(diamond, v0.34.1, cut)` from `protocol_ops chain` bundles.
 - **Keys:** `verificationKeyHash()` and `verificationKeyHash(0)` stay the FFLONK key. `verificationKeyHash(2)` becomes
-  the adapter's `0x667bac3e…`, the keccak of `GkrWhirVerifier`'s creation-code hash, the setup runtime hash, the final
+  the adapter's `0xf4c2d706…`, the keccak of `GkrWhirVerifier`'s creation-code hash, the setup runtime hash, the final
   PC and the three accepted chain hashes (was the PLONK key `0x010341d9…`).
 
 ## The proof
@@ -78,7 +76,7 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 1. **Prerequisites.**
    - The contracts commit: #2760 and the genesis merged, or a commit agreed with their owners.
    - The server and provers send v3 proofs: `submitAirbenderV3Proof` to the `ValidatorTimelock` (on stage, not the
-     multisig validator), then type-10 `proveBatches`; the Airbender prover's key is `0x667bac3e…`.
+     multisig validator), then type-10 `proveBatches`; the Airbender prover's key is `0xf4c2d706…`.
    - The validator changes above are reviewed: they apply to every chain behind the timelock, at stage 1, whatever the
      chain's version.
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
