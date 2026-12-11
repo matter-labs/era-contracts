@@ -149,6 +149,13 @@ interface IValidatorTimelock is IExecutor, ICommitter, IChainUpgrader {
     /// @param _proof The proof, without a selector.
     function submitAirbenderV3Proof(address _chainAddress, bytes calldata _proof) external;
 
+    /// @notice Has the chain's Airbender v3 verifier record each of `_batchPublicInputs` for the chain's
+    /// `proveBatchesSharedBridge`, once their `keccak256` was verified by sending an aggregated proof to its
+    /// `GkrWhirVerifier` directly, see {docs/era-airbender-v3-verifier.md}.
+    /// @param _chainAddress The chain whose Airbender v3 verifier records the batch public inputs.
+    /// @param _batchPublicInputs The public inputs of the aggregated batch proofs, in the aggregator's order.
+    function recordAirbenderV3AggregatedBatches(address _chainAddress, bytes32[] calldata _batchPublicInputs) external;
+
     // Chain interaction functions
     /// @dev Make a call to the zkChain diamond contract with the same calldata.
     function precommitSharedBridge(address _chainAddress, uint256 _l2BlockNumber, bytes calldata _l2Block) external;
