@@ -23,17 +23,6 @@ import {
 import {EraAirbenderV3AggregatingHarness, StatementReporter} from "./EraAirbenderV3Verifier.t.sol";
 import {ChainStub, StubVerifier} from "./VerifierStubs.sol";
 
-/// @notice Stands in for `GkrWhirVerifier` at almost no cost, for the gas measurements: returns its calldata as the
-/// verified `abi.encode(publicInput, chainHash)` without reporting it.
-contract EchoingVerifier {
-    fallback() external {
-        assembly {
-            calldatacopy(0, 0, calldatasize())
-            return(0, calldatasize())
-        }
-    }
-}
-
 /// @notice The aggregated flow: an aggregated proof sent to `GkrWhirVerifier` directly reports its statement to
 /// `markVerified` (transaction 1), then `recordAggregatedBatches` records the batch public inputs it hashes for a chain
 /// (transaction 2). No aggregator program exists yet, so `GkrWhirVerifier` is a `StatementReporter`, which reports and
