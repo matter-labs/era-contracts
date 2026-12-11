@@ -1,13 +1,13 @@
 /// Checks the upstream files in `contracts/vendor/airbender-v3/`, the imported Airbender v3 L1 verifier artifacts and
-/// the vendored registry interface, against zksync-airbender at the commit they come from:
-///   1. verifier.json, setup.json and IVerificationRegistry.sol are byte-identical to upstream's at that commit, and
+/// the vendored registry interface, against zksync-airbender at the release they come from:
+///   1. verifier.json, setup.json and IVerificationRegistry.sol are byte-identical to upstream's at that release, and
 ///      the latter two have the sha256 verifier.json records;
 ///   2. upstream's GkrWhirVerifier.sol there has the source sha256 verifier.json records;
 ///   3. compiling it with the settings verifier.json records yields exactly its creation code and its runtime with
 ///      the immutables zeroed.
 ///
 /// Usage: yarn check-airbender-v3-verifier
-/// Reads upstream from GitHub, or from AIRBENDER_DIR, a local zksync-airbender clone holding the commit. Requires
+/// Reads upstream from GitHub, or from AIRBENDER_DIR, a local zksync-airbender clone holding the tag. Requires
 /// forge, which fetches the recorded solc.
 
 import { execFileSync } from "child_process";
@@ -17,8 +17,8 @@ import * as os from "os";
 import * as path from "path";
 
 const UPSTREAM_REPO = "matter-labs/zksync-airbender";
-// zksync-airbender#612. Re-point to the merge commit once it lands.
-const UPSTREAM_COMMIT = "811de37bc703e4a7440fa66a1b41b9dc5fa7d7e0";
+// The release tag, at commit b18faac88d4e50c3badb10bd98eab1dc9d50f3a7.
+const UPSTREAM_REF = "v0.7.0-rc.1";
 const UPSTREAM_DIR = "verifier_evm/generated_contracts/ethproofs_soundcalc/merged";
 
 const VENDOR_DIR = path.join(__dirname, "..", "contracts", "vendor", "airbender-v3");
@@ -44,9 +44,9 @@ interface VerifierJson {
 async function fetchUpstream(_file: string): Promise<Buffer> {
   const airbenderDir = process.env.AIRBENDER_DIR;
   if (airbenderDir) {
-    return execFileSync("git", ["-C", airbenderDir, "show", `${UPSTREAM_COMMIT}:${UPSTREAM_DIR}/${_file}`]);
+    return execFileSync("git", ["-C", airbenderDir, "show", `${UPSTREAM_REF}:${UPSTREAM_DIR}/${_file}`]);
   }
-  const url = `https://raw.githubusercontent.com/${UPSTREAM_REPO}/${UPSTREAM_COMMIT}/${UPSTREAM_DIR}/${_file}`;
+  const url = `https://raw.githubusercontent.com/${UPSTREAM_REPO}/${UPSTREAM_REF}/${UPSTREAM_DIR}/${_file}`;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`${url}: HTTP ${response.status}`);
@@ -69,7 +69,7 @@ async function main() {
   for (const file of ["verifier.json", "setup.json"]) {
     check(
       (await fetchUpstream(file)).equals(fs.readFileSync(path.join(VENDOR_DIR, file))),
-      `${file} differs from ${UPSTREAM_REPO}@${UPSTREAM_COMMIT}:${UPSTREAM_DIR}/${file}`
+      `${file} differs from ${UPSTREAM_REPO}@${UPSTREAM_REF}:${UPSTREAM_DIR}/${file}`
     );
   }
 
@@ -136,9 +136,7 @@ bytecode_hash = "${compiler.bytecode_hash}"
     built.deployedBytecode.object === verifier.runtime_code_immutables_zeroed,
     "the rebuilt runtime differs from verifier.json's runtime_code_immutables_zeroed"
   );
-  console.log(
-    `verifier.json and setup.json are ${UPSTREAM_REPO}@${UPSTREAM_COMMIT}'s, and its source rebuilds to them.`
-  );
+  console.log(`verifier.json and setup.json are ${UPSTREAM_REPO}@${UPSTREAM_REF}'s, and its source rebuilds to them.`);
 }
 
 main().catch((error) => {

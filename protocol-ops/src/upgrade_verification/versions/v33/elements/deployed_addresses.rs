@@ -1115,8 +1115,9 @@ fn verify_ctm_base_provenance(
 
 const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
 
-/// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender#612 (`811de37bc`) publishes,
-/// imported unmodified into `l1-contracts/contracts/vendor/airbender-v3/` (`verifier.json`, `setup.json`).
+/// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender v0.7.0-rc.1
+/// (`b18faac88`) publishes, imported unmodified into `l1-contracts/contracts/vendor/airbender-v3/`
+/// (`verifier.json`, `setup.json`).
 #[derive(Debug)]
 struct AirbenderV3Pins {
     /// keccak256 of `GkrWhirVerifier`'s creation code, without constructor arguments (`verifier.json`
@@ -1132,12 +1133,12 @@ impl AirbenderV3Pins {
     /// Kept in sync with the imported artifacts and `ZKsyncOSAirbenderV3VerifierTest` by this module's tests.
     const IMPORTED: Self = Self {
         creation_code_keccak256: b256!(
-            "e459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727"
+            "c5c184d1ff651cb9947f96ea465f65fa97dbea9c9a816428b98cf482db0b5d62"
         ),
         setup_runtime_hash: b256!(
-            "ad8ed6c0df059aa4706acd69c7b17aee4c8ae9efac001db3dfc3e8baaf0140bd"
+            "0e6b2c3178d3cbbefec96074e4ad3a4092c58dde7baa8e3ded4cc29b04012bf6"
         ),
-        final_pc: 275_060,
+        final_pc: 278_032,
     };
 }
 

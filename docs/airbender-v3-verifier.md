@@ -13,7 +13,10 @@ build as a bytecode artifact, together with the setup data contract it reads (se
 - `GkrWhirVerifier` is upstream's build (solc 0.8.38, Osaka, via-IR, one optimizer run, no
   metadata), deployed from the creation code in `verifier.json`. It takes the raw proof as calldata, without an ABI selector, and returns
   `(publicInput, chainHash)`: the proven registers x10..x17 and x18..x25, each a little-endian u32.
-  It does not check which program the recursion proved. Its constructor keeps four values as
+  It does not check which program the recursion proved, but it does check the recursion chain's
+  state, the final registers x26..x29: the chain went through every step before the wrap in the
+  Ethproofs soundness mode, with that mode's number of compression proofs and a bounded number of
+  recursion layers. Its constructor keeps four values as
   immutables: the registry, the setup data contract, that contract's runtime hash and the wrap
   program's final PC. It checks the setup data contract's code hash at construction and on every
   proof, so it accepts proofs of that program only. It reports every statement it accepts to its
@@ -46,7 +49,7 @@ adapter's `ZKsyncOSVerifier`, each through the deterministic CREATE2 factory und
 `GKR_WHIR_VERIFIER` as `gkr_whir_verifier_addr`.
 
 Each runtime fits EIP-170's 24,576 bytes, so all of them deploy on Osaka: `GkrWhirVerifier` is
-20,235 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
+20,389 bytes and the setup data contract 16,666 bytes. The adapter's init code carries the
 verifier's creation code and stays within EIP-3860's 49,152 bytes (`ZKsyncOSAirbenderV3VerifierTest`
 checks all three).
 
@@ -83,7 +86,11 @@ commit to the aggregator program and the single-batch chains it accepts. Its pub
 range. A single-batch proof cannot match a range fold, nor the reverse, without a keccak collision.
 
 The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with every ZKsync OS or
-aggregator program. They are zero until a release fills them, and a zero value accepts nothing.
+aggregator program. They are the chains of proofs made with the ZK compression exit
+(zksync-airbender's `--zk-compression-exit`, whose repeatable compression guest ends with a
+zero-knowledge masking sequence), so the adapter accepts only such proofs: a proof made with the
+plain exit carries another chain hash and is rejected. Each release fills them, with the provenance
+in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`; a zero value accepts nothing.
 `markVerified` checks the chain hash when the verifier reports a statement, so a new set of values
 needs a new adapter, whose records start empty.
 
@@ -107,32 +114,84 @@ contract's addresses, which depend on the deployment's CREATE2 salt.
 
 The adapter takes the six values from `ZKsyncOSAirbenderV3ChainHashes.sol`, next to it, which
 `tools/verifier-gen` generates from `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`, the way
-it generates `ZiskVerifier` from the ZiSK pins:
+it generates `ZiskVerifier` from the ZiSK pins. To fill them from a ZKsync OS release, run from this
+repository's root, with `gh` (read access to `matter-labs/zksync-os-private`), Rust, `jq` and
+Foundry. `AIRBENDER_REF` is `UPSTREAM_REF` of `l1-contracts/scripts/check-airbender-v3-verifier.ts`,
+the zksync-airbender release whose verifier is imported:
 
-1. Compute the hashes with zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
-   on the release's `multiblock_batch` program (`SINGLE_BATCH_CHAIN_HASH_*`) and aggregator program
-   (`AGGREGATED_CHAIN_HASH_*`). Its recursion paths `0`, `1` and `2+` are the suffixes `_0`, `_1`
-   and `_2`.
-2. Write them into the data file, with their provenance: the ZKsync OS release tag, the sha256 of
-   the two program binaries, the zksync-airbender commit and the soundness mode
-   (`ethproofs-soundcalc`). The generator rejects a malformed value, and a non-zero hash without
-   complete provenance.
-3. Regenerate the constants from `tools/verifier-gen/`, then ship a new verifier:
+```bash
+TAG=v0.7.0-v3-rc1          # the ZKsync OS release
+AIRBENDER_REF=v0.7.0-rc.1
+CONTRACTS=$(pwd)
+ASSETS=$(mktemp -d)
 
-   ```bash
-   cargo run -- --variant airbender-v3 \
-     --airbender_v3_output_path ../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3ChainHashes.sol
-   ```
+# 1. Download the two programs and the aggregator's accepted set, and check them against checksums.txt.
+gh release download "$TAG" -R matter-labs/zksync-os-private -D "$ASSETS" \
+  -p multiblock_batch.bin -p multiblock_batch.text -p aggregator.bin -p aggregator.text \
+  -p aggregator_accepted_chain_hashes.json -p checksums.txt
+(cd "$ASSETS" && sha256sum -c --ignore-missing checksums.txt)
 
-CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the committed one. It
+# 2. Compute the L1 chain hashes of the ZK compression exit.
+git clone --depth 1 --branch "$AIRBENDER_REF" https://github.com/matter-labs/zksync-airbender "$ASSETS/zksync-airbender"
+cd "$ASSETS/zksync-airbender"
+for program in multiblock_batch aggregator; do
+  cargo run --release -p cli -- l1-chain-hashes --soundness-mode ethproofs-soundcalc --zk-compression-exit --json \
+    --bin "$ASSETS/$program.bin" --text "$ASSETS/$program.text" > "$ASSETS/$program.l1.json"
+  jq -e '.compression_exit == "ZkMasking"' "$ASSETS/$program.l1.json"
+done
+
+# 3. Cross-check: the batch program's unified chains are the set the aggregator was built with, from this binary.
+cargo run --release -p cli -- l1-chain-hashes --soundness-mode ethproofs-soundcalc --target recursion-unified --json \
+  --bin "$ASSETS/multiblock_batch.bin" --text "$ASSETS/multiblock_batch.text" > "$ASSETS/multiblock_batch.unified.json"
+diff <(jq -S .chain_hashes "$ASSETS/multiblock_batch.unified.json") \
+  <(jq -S .chain_hashes "$ASSETS/aggregator_accepted_chain_hashes.json") && echo "accepted set: OK"
+[ "$(jq -r .app_bin_keccak256 "$ASSETS/aggregator_accepted_chain_hashes.json")" = \
+  "$({ printf 0x; xxd -p "$ASSETS/multiblock_batch.bin" | tr -d '\n'; } | cast keccak)" ] && echo "batch binary: OK"
+
+# 4. Fill the data file. The unrolled layers "0", "1" and "2+" are the suffixes _0, _1 and _2.
+cd "$CONTRACTS/tools/verifier-gen"
+sha() { awk -v file="$1" '$2 == file { print $1 }' "$ASSETS/checksums.txt"; }
+jq --arg tag "$TAG" --arg batch "$(sha multiblock_batch.bin)" --arg aggregator "$(sha aggregator.bin)" \
+  --arg commit "$(git -C "$ASSETS/zksync-airbender" rev-parse HEAD)" \
+  --slurpfile single "$ASSETS/multiblock_batch.l1.json" --slurpfile aggregated "$ASSETS/aggregator.l1.json" '
+  .provenance = {
+    zksync_os_tag: $tag,
+    multiblock_batch_sha256: $batch,
+    aggregator_sha256: $aggregator,
+    zksync_airbender_commit: $commit,
+    soundness_mode: "ethproofs-soundcalc"
+  }
+  | .chain_hashes = {
+    SINGLE_BATCH_CHAIN_HASH_0: $single[0].chain_hashes["0"],
+    SINGLE_BATCH_CHAIN_HASH_1: $single[0].chain_hashes["1"],
+    SINGLE_BATCH_CHAIN_HASH_2: $single[0].chain_hashes["2+"],
+    AGGREGATED_CHAIN_HASH_0: $aggregated[0].chain_hashes["0"],
+    AGGREGATED_CHAIN_HASH_1: $aggregated[0].chain_hashes["1"],
+    AGGREGATED_CHAIN_HASH_2: $aggregated[0].chain_hashes["2+"]
+  }' data/AirbenderV3_chain_hashes.json > "$ASSETS/chain_hashes.json"
+mv "$ASSETS/chain_hashes.json" data/AirbenderV3_chain_hashes.json
+
+# 5. Regenerate the constants.
+cargo run --release --bin zksync_verifier_contract_generator -- --variant airbender-v3 \
+  --airbender_v3_output_path ../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3ChainHashes.sol
+
+# 6. Test. test_ProductionAdapterAcceptsEachOfItsChainHashes runs instead of skipping.
+cd "$CONTRACTS/l1-contracts"
+forge test --match-contract ZKsyncOSAirbenderV3VerifierTest
+yarn test:foundry
+```
+
+The generator rejects a malformed value, and a non-zero hash without complete provenance. CI
+(`check-verifier-generator-l1`) regenerates the file and diffs it against the committed one: it
 checks that the contract matches the data file, not that the hashes match the programs, as for the
-Airbender PLONK verification key and the ZiSK pins.
+Airbender PLONK verification key and the ZiSK pins. New values change the adapter's bytecode, so
+the PR needs the "Update All Generated Artifacts" run before merge.
 
 ## Provenance
 
 `l1-contracts/contracts/vendor/airbender-v3/` holds upstream's files, taken unmodified from
-zksync-airbender#612 (`811de37bc`), the pinned commit. Two of them are the imported verifier
-artifacts zksync-airbender publishes next to the generated verifier
+zksync-airbender's release `v0.7.0-rc.1` (commit `b18faac88`), the pinned tag. Two of them are
+the imported verifier artifacts zksync-airbender publishes next to the generated verifier
 (`verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`), copied byte for byte:
 
 - `verifier.json`: `GkrWhirVerifier`'s creation code without constructor arguments, its runtime
@@ -145,21 +204,21 @@ The third is the registry interface `GkrWhirVerifier` calls, `IVerificationRegis
 unmodified and compiled with the other L1 contracts; `verifier.json` records its sha256.
 
 `l1-contracts/scripts/check-airbender-v3-verifier.ts`, which CI runs
-(`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded commit
+(`check-airbender-v3-verifier`), checks the three files against upstream's at the recorded tag
 and against the hashes `verifier.json` records,
 checks upstream's `GkrWhirVerifier.sol` there against the recorded source hash, and compiles it
 with the recorded settings (Foundry fetches the recorded solc): the result must be the imported
 creation code and runtime byte for byte. Set `AIRBENDER_DIR` to a local zksync-airbender clone to
 read upstream from it instead of GitHub. To verify a deployed `GkrWhirVerifier` on a block explorer,
-submit upstream's `GkrWhirVerifier.sol` at that commit with the settings `verifier.json` records
+submit upstream's `GkrWhirVerifier.sol` at that tag with the settings `verifier.json` records
 (solc 0.8.38, Osaka, via-IR, one optimizer run, `appendCBOR: false`, `bytecodeHash: none`) and
 the constructor arguments the adapter passed.
 
 ### Updating the verifier
 
-1. Copy the three files unmodified from the new zksync-airbender commit into
+1. Copy the three files unmodified from the new zksync-airbender release into
    `l1-contracts/contracts/vendor/airbender-v3/`: `verifier.json` and `setup.json`, and
-   `src/IVerificationRegistry.sol`. Set `UPSTREAM_COMMIT` in
+   `src/IVerificationRegistry.sol`. Set `UPSTREAM_REF` (the release tag) in
    `l1-contracts/scripts/check-airbender-v3-verifier.ts` and run it (`yarn check-airbender-v3-verifier`
    in `l1-contracts`).
 2. Run `forge test --match-contract ZKsyncOSAirbenderV3VerifierTest --match-test MatchesThePin`: its
@@ -168,7 +227,7 @@ the constructor arguments the adapter passed.
    pins. Update the immutable offsets from `verifier.json`'s `immutable_references`, and
    `AirbenderV3Pins` in `protocol-ops` (see [Review](#review)).
 3. Replace the real-proof fixture under `l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/`
-   with the commit's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set
+   with the release's `verifier_evm/debug_data/ethproofs_soundcalc/single_tx_calldata.hex`, and set
    `FIXTURE_PUBLIC_INPUT` and `FIXTURE_CHAIN_HASH` in `ZKsyncOSAirbenderV3VerifierTest` from its
    `verified_mark.hex`.
 

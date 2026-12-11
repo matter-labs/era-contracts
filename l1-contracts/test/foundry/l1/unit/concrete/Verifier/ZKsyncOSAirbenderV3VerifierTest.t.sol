@@ -83,27 +83,27 @@ contract AcceptingVerifier {
 }
 
 contract ZKsyncOSAirbenderV3VerifierTest is Test {
-    /// @dev The Airbender v3 artifacts zksync-airbender publishes (#612, 811de37bc), imported unmodified.
+    /// @dev The Airbender v3 artifacts zksync-airbender publishes (v0.7.0-rc.1, b18faac88), imported unmodified.
     string internal constant VERIFIER_ARTIFACT = "contracts/vendor/airbender-v3/verifier.json";
     string internal constant SETUP_MANIFEST = "contracts/vendor/airbender-v3/setup.json";
     /// @dev Upstream's pinned build of the verifier: its creation code, its runtime with the four immutables zeroed and
     /// the runtime's length, and the setup data contract's init code and runtime. A mismatch means an imported
     /// artifact changed: re-pin in the same change.
-    bytes32 internal constant RUNTIME_KECCAK256 = 0xe6f7ec57ea15636e6c5371d4693190118330885f64dad9396e7ab04b4587894c;
+    bytes32 internal constant RUNTIME_KECCAK256 = 0xacc5732cd1d1798d08c5ba43c3f47d91cfd715e5f18e898fe8c90ff53bafb4b1;
     bytes32 internal constant CREATION_CODE_KECCAK256 =
-        0xe459328e72338cceb7ebaccbd942a1f6a8964c7a1a855aa23f82879e9da0a727;
-    uint256 internal constant RUNTIME_LENGTH = 20_235;
+        0xc5c184d1ff651cb9947f96ea465f65fa97dbea9c9a816428b98cf482db0b5d62;
+    uint256 internal constant RUNTIME_LENGTH = 20_389;
     bytes32 internal constant SETUP_INITCODE_KECCAK256 =
-        0x3f7bcec24a97b99474c7d16c1457837601f2c7bd02c2604bae662d7b046d1eab;
+        0xafe46a6af4f5bd5cdce039cac01ae401793e8a385f9e28edc2a32fd7129a968a;
     bytes32 internal constant SETUP_RUNTIME_KECCAK256 =
-        0xad8ed6c0df059aa4706acd69c7b17aee4c8ae9efac001db3dfc3e8baaf0140bd;
-    uint256 internal constant FINAL_PC = 275_060;
+        0x0e6b2c3178d3cbbefec96074e4ad3a4092c58dde7baa8e3ded4cc29b04012bf6;
+    uint256 internal constant FINAL_PC = 278_032;
     string internal constant PROOF_FIXTURE =
         "test/foundry/l1/integration/fixtures/airbender-v3/ethproofs_single_tx_calldata.hex";
     /// @dev The statement the fixture proves (zksync-airbender `verifier_evm/debug_data/ethproofs_soundcalc`): the
     /// test program's output registers x10..x17 and its recursion chain hash x18..x25.
     bytes32 internal constant FIXTURE_PUBLIC_INPUT = 0x9000000000000000000000000000000000000000000000000000000000000000;
-    bytes32 internal constant FIXTURE_CHAIN_HASH = 0x43c172b69f5440c824731869bed6720f004ec52ab0b3d57f1b932d08457e1d46;
+    bytes32 internal constant FIXTURE_CHAIN_HASH = 0x612e1b71d97566bba4acdf70c0f59894960cc92b1c96d0e370d241f91928524b;
     /// @dev EIP-170's runtime size limit, which Osaka (mainnet) enforces.
     uint256 internal constant EIP170_LIMIT = 24_576;
     /// @dev EIP-3860's init code size limit.
@@ -308,14 +308,9 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertFalse(adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
-    /// The unset (zero) production chain hashes record nothing, so the adapter accepts nothing.
-    function test_ProductionChainHashesAcceptNothingYet() public {
-        ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
+    /// The production adapter rejects the fixture's chain hash, whose test program is not ZKsync OS, and zero.
+    function test_ProductionAdapterRejectsTheFixtureAndZeroChainHashes() public {
+        ZKsyncOSAirbenderV3Verifier production = _production();
         (bool success, bytes memory returnData) = production.GKR_WHIR_VERIFIER().call(proofBytes);
         assertFalse(success);
         assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
@@ -323,6 +318,31 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, bytes32(0)));
         production.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
         assertFalse(production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
+    }
+
+    /// The production adapter accepts each of its six chain hashes, and all six are set.
+    /// @dev Skipped while every production chain hash is zero: they are filled from the ZKsync OS release binaries
+    /// ({docs/airbender-v3-verifier.md#updating-the-chain-hashes}), and until then the adapter accepts nothing. Once
+    /// any is set, all six must be.
+    function test_ProductionAdapterAcceptsEachOfItsChainHashes() public {
+        ZKsyncOSAirbenderV3Verifier production = _production();
+        bytes32[6] memory chainHashes = _chainHashesOf(production);
+        bool anySet;
+        for (uint256 i = 0; i < chainHashes.length; ++i) {
+            anySet = anySet || chainHashes[i] != bytes32(0);
+        }
+        if (!anySet) {
+            vm.skip(true);
+        }
+        for (uint256 i = 0; i < chainHashes.length; ++i) {
+            assertTrue(chainHashes[i] != bytes32(0), "unset chain hash");
+            bytes32 publicInput = keccak256(abi.encode("folded batch range", i));
+            vm.prank(production.GKR_WHIR_VERIFIER());
+            vm.expectEmit(address(production));
+            emit ZKsyncOSAirbenderV3Verifier.MarkedVerified(publicInput, chainHashes[i]);
+            production.markVerified(publicInput, chainHashes[i]);
+            assertTrue(production.verify(_publicInputs(publicInput), _adapterProof(publicInput)));
+        }
     }
 
     /// A public input marked under any accepted chain hash verifies, with the public input as the only proof word.
@@ -378,20 +398,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertEq(preimage.length, 260);
         assertEq(adapter.verificationKeyHash(), keccak256(preimage));
 
-        ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
-        bytes32[6] memory productionChainHashes = [
-            production.SINGLE_BATCH_CHAIN_HASH_0(),
-            production.SINGLE_BATCH_CHAIN_HASH_1(),
-            production.SINGLE_BATCH_CHAIN_HASH_2(),
-            production.AGGREGATED_CHAIN_HASH_0(),
-            production.AGGREGATED_CHAIN_HASH_1(),
-            production.AGGREGATED_CHAIN_HASH_2()
-        ];
+        ZKsyncOSAirbenderV3Verifier production = _production();
+        bytes32[6] memory productionChainHashes = _chainHashesOf(production);
         assertEq(
             production.verificationKeyHash(),
             keccak256(
@@ -527,6 +535,24 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         require(deployed != address(0), "deployment failed");
     }
 
+    /// @dev The adapter as `DeployCTM` deploys it, over the production chain hashes.
+    function _production() internal returns (ZKsyncOSAirbenderV3Verifier) {
+        return new ZKsyncOSAirbenderV3Verifier(_verifierCreationCode(), setupData, setupRuntimeHash, finalPc);
+    }
+
+    /// @dev `_adapter`'s six accepted chain hashes, in the adapter's order.
+    function _chainHashesOf(ZKsyncOSAirbenderV3Verifier _adapter) internal view returns (bytes32[6] memory) {
+        return
+            [
+                _adapter.SINGLE_BATCH_CHAIN_HASH_0(),
+                _adapter.SINGLE_BATCH_CHAIN_HASH_1(),
+                _adapter.SINGLE_BATCH_CHAIN_HASH_2(),
+                _adapter.AGGREGATED_CHAIN_HASH_0(),
+                _adapter.AGGREGATED_CHAIN_HASH_1(),
+                _adapter.AGGREGATED_CHAIN_HASH_2()
+            ];
+    }
+
     /// @dev The verifier's creation code, without constructor arguments, from the imported artifact.
     function _verifierCreationCode() internal view returns (bytes memory) {
         return vm.parseJsonBytes(vm.readFile(VERIFIER_ARTIFACT), ".creation_code");
@@ -537,7 +563,7 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
     /// reference each. They are pinned with the runtime, which `test_DeployedRuntimeMatchesThePin` hashes with them
     /// zeroed.
     function _immutableSlots() internal pure returns (uint256[][] memory slots) {
-        uint256[4] memory offsets = [uint256(11_097), 16, 55, 145];
+        uint256[4] memory offsets = [uint256(11_208), 16, 55, 145];
         slots = new uint256[][](offsets.length);
         for (uint256 i = 0; i < offsets.length; ++i) {
             slots[i] = new uint256[](1);

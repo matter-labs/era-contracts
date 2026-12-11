@@ -146,9 +146,10 @@ recursion chain hashes, and reverts otherwise:
 took zero, one, or two or more unrolled recursion layers, and
 `AGGREGATED_CHAIN_HASH_0`, `_1` and `_2` for an aggregated proof whose
 aggregator proof took zero, one, or two or more. Each release fills them from
-zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
-on its ZKsync OS and aggregator programs; until then they are zero, and a zero
-hash accepts nothing. They live in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`
+zksync-airbender's
+`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc --zk-compression-exit`
+on its ZKsync OS and aggregator programs, so only proofs made with the ZK
+compression exit are accepted; a zero hash accepts nothing. They live in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`
 with their provenance, and `tools/verifier-gen` (`--variant airbender-v3`)
 generates `ZKsyncOSAirbenderV3ChainHashes.sol` from it, which the adapter
 imports. CI checks that the committed file matches the data file, not that the
@@ -162,8 +163,8 @@ is the same on every network; see
 
 `GkrWhirVerifier` is not compiled here. zksync-airbender generates it and
 publishes its build next to it. `contracts/vendor/airbender-v3/` holds
-upstream's files, taken unmodified at the pinned commit, zksync-airbender#612
-(`811de37bc`):
+upstream's files, taken unmodified at the pinned release, zksync-airbender
+`v0.7.0-rc.1` (commit `b18faac88`):
 
 - `verifier.json`, imported from the build in
   `verifier_evm/generated_contracts/ethproofs_soundcalc/merged/`: the
@@ -179,7 +180,7 @@ upstream's files, taken unmodified at the pinned commit, zksync-airbender#612
 
 `DeployCTM` reads the two JSON files.
 `scripts/check-airbender-v3-verifier.ts` (run by CI) checks that the three
-files are upstream's at the commit it records and that upstream's source there
+files are upstream's at the tag it records and that upstream's source there
 compiles to that creation code and runtime with the recorded settings, see
 [docs/airbender-v3-verifier.md](../../../../docs/airbender-v3-verifier.md).
 Lint and formatting skip them. Only the Ethproofs soundness mode is integrated.

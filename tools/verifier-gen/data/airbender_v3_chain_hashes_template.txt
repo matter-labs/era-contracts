@@ -7,7 +7,8 @@ pragma solidity 0.8.28;
 // `docs/airbender-v3-verifier.md#updating-the-chain-hashes`.
 //
 // The recursion chain hashes `ZKsyncOSAirbenderV3Verifier` accepts. A zero hash accepts no proof. Computed with
-// zksync-airbender's `cli l1-chain-hashes` on:
+// zksync-airbender's `cli l1-chain-hashes --zk-compression-exit`, so they accept only proofs made with the ZK
+// compression exit, on:
 // - ZKsync OS release: {{zksync_os_tag}}
 // - multiblock_batch program sha256: {{multiblock_batch_sha256}}
 // - aggregator program sha256: {{aggregator_sha256}}

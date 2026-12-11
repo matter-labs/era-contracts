@@ -24,9 +24,8 @@ import {
 contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took no unrolled recursion layer.
     /// @dev The six values are generated into `ZKsyncOSAirbenderV3ChainHashes.sol` from
-    /// `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`, see {docs/airbender-v3-verifier.md}.
-    /// TODO: set them from the ZKsync OS and aggregator programs this release proves
-    /// (`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`). A zero hash accepts no proof.
+    /// `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`, see {docs/airbender-v3-verifier.md}. A zero hash accepts
+    /// no proof.
     bytes32 public constant SINGLE_BATCH_CHAIN_HASH_0 = AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_0;
     /// @notice Accepted recursion chain hash of a single-batch proof whose batch took one unrolled recursion layer.
     bytes32 public constant SINGLE_BATCH_CHAIN_HASH_1 = AIRBENDER_V3_SINGLE_BATCH_CHAIN_HASH_1;
