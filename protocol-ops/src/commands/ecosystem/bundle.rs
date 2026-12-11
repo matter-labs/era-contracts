@@ -37,7 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
 use crate::commands::ecosystem::deployer_plan;
-use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
+use crate::commands::ecosystem::upgrade::{self, GovernanceReplay, UpgradePrepareAllArgs};
 use crate::commands::ecosystem::verifier_only_check;
 use crate::commands::ecosystem::verify_bootstrap::{self, VerifyBootstrapArgs};
 use crate::common::anvil::{send_impersonated_tx, set_balance};
@@ -1509,7 +1509,7 @@ pub async fn fork_with_upgrade(
         ecosystem_toml: bundle_dir.join("ecosystem.toml"),
         work_dir: work_dir.to_path_buf(),
     };
-    let legacy_stages = read_fork_governance(&paths.ecosystem_toml)?;
+    let governance = read_fork_governance(&paths.ecosystem_toml)?;
     logger::step(format!(
         "Replaying the {} upgrade of {} on a fork ({})",
         metadata.upgrade,
@@ -1535,7 +1535,7 @@ pub async fn fork_with_upgrade(
         env_cfg.bridgehub(),
         env_cfg.governance_kind(),
         &paths,
-        legacy_stages,
+        governance,
     )
     .await?;
     Ok(UpgradedFork { anvil })
@@ -1549,12 +1549,15 @@ async fn apply_upgrade_on_fork(
     bridgehub: Address,
     governance_kind: GovernanceKind,
     paths: &BundlePaths,
-    legacy_stages: Option<[Vec<GovernanceCall>; 3]>,
+    governance: ForkGovernance,
 ) -> anyhow::Result<()> {
     broadcast_manifest_impersonated(rpc_url, paths).await?;
-    if let Some(stages) = legacy_stages {
-        return execute_governance_stages(rpc_url, bridgehub, &stages).await;
-    }
+    let plan = match governance {
+        ForkGovernance::Staged(stages) => {
+            return execute_governance_stages(rpc_url, bridgehub, &stages).await;
+        }
+        ForkGovernance::SingleBundle(plan) => plan,
+    };
     let mut runner = ForgeRunner::on_existing_fork(&SharedRunArgs {
         l1_rpc_url: rpc_url.to_owned(),
         out: None,
@@ -1562,14 +1565,8 @@ async fn apply_upgrade_on_fork(
         forge_args: Default::default(),
     })?;
     let sender = upgrade::governance_sender(&runner, bridgehub, governance_kind).await?;
-    upgrade::replay_governance_calls(
-        &mut runner,
-        &sender,
-        bridgehub,
-        &[&paths.ecosystem_toml],
-        governance_kind,
-    )
-    .await?;
+    plan.execute(&mut runner, &sender, bridgehub, governance_kind)
+        .await?;
     Ok(())
 }
 
@@ -1653,7 +1650,7 @@ pub async fn run_apply_upgrade_on_fork(args: ApplyUpgradeOnForkArgs) -> anyhow::
         ecosystem_toml: args.governance_toml,
         work_dir,
     };
-    let legacy_stages = read_fork_governance(&paths.ecosystem_toml)?;
+    let governance = read_fork_governance(&paths.ecosystem_toml)?;
     let targets: BTreeSet<Address> = read_manifest(&paths.manifest)?
         .bundles
         .iter()
@@ -1667,26 +1664,33 @@ pub async fn run_apply_upgrade_on_fork(args: ApplyUpgradeOnForkArgs) -> anyhow::
         args.bridgehub,
         governance_kind,
         &paths,
-        legacy_stages,
+        governance,
     )
     .await
 }
 
-fn read_fork_governance(path: &Path) -> anyhow::Result<Option<[Vec<GovernanceCall>; 3]>> {
+#[derive(Debug)]
+enum ForkGovernance {
+    Staged([Vec<GovernanceCall>; 3]),
+    SingleBundle(Box<GovernanceReplay>),
+}
+
+fn read_fork_governance(path: &Path) -> anyhow::Result<ForkGovernance> {
     let toml = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    legacy_governance_stages(&toml).with_context(|| format!("parsing {}", path.display()))
+    fork_governance(&toml, path).with_context(|| format!("parsing {}", path.display()))
 }
 
 /// Older deploy bundles carry three stages. Single-bundle packages use the registry replay.
-fn legacy_governance_stages(toml: &str) -> anyhow::Result<Option<[Vec<GovernanceCall>; 3]>> {
-    let root: toml::Table = toml::from_str(toml).context("reading governance TOML")?;
+fn fork_governance(toml: &str, path: &Path) -> anyhow::Result<ForkGovernance> {
+    let root: toml::Value = toml::from_str(toml).context("reading governance TOML")?;
     let calls = root
         .get("governance_calls")
         .and_then(toml::Value::as_table)
         .context("missing [governance_calls] table")?;
     if calls.contains_key("calls") {
-        upgrade::governance_executions(toml)?;
-        return Ok(None);
+        return Ok(ForkGovernance::SingleBundle(Box::new(
+            GovernanceReplay::prepare(path, &root)?,
+        )));
     }
     let stage = |key| {
         let encoded = calls
@@ -1695,7 +1699,7 @@ fn legacy_governance_stages(toml: &str) -> anyhow::Result<Option<[Vec<Governance
             .with_context(|| format!("missing [governance_calls] {key}"))?;
         decode_calls(encoded).with_context(|| format!("decoding [governance_calls] {key}"))
     };
-    Ok(Some([
+    Ok(ForkGovernance::Staged([
         stage("stage0_calls")?,
         stage("stage1_calls")?,
         stage("stage2_calls")?,
@@ -1822,7 +1826,12 @@ mod tests {
         let toml = format!(
             "[governance_calls]\nstage0_calls = \"{empty}\"\nstage1_calls = \"{encoded}\"\nstage2_calls = \"{empty}\""
         );
-        let [stage0, stage1, stage2] = legacy_governance_stages(&toml).unwrap().unwrap();
+        let path = Path::new("ecosystem.toml");
+        let ForkGovernance::Staged([stage0, stage1, stage2]) =
+            fork_governance(&toml, path).unwrap()
+        else {
+            panic!("expected three governance stages");
+        };
         assert!(stage0.is_empty());
         assert!(stage2.is_empty());
         assert_eq!(stage1.len(), 2);
@@ -1832,19 +1841,37 @@ mod tests {
             assert_eq!(decoded.data, call.data);
         }
         let single = format!("[governance_calls]\ncalls = \"{encoded}\"");
-        assert!(legacy_governance_stages(&single).unwrap().is_none());
-        assert!(legacy_governance_stages(&single.replace(&encoded, "0x1234")).is_err());
+        assert!(matches!(
+            fork_governance(&single, path).unwrap(),
+            ForkGovernance::SingleBundle(_)
+        ));
+        assert!(fork_governance(&single.replace(&encoded, "0x1234"), path).is_err());
         let missing_stage = format!("[governance_calls]\nstage0_calls = \"{empty}\"");
-        assert!(legacy_governance_stages(&missing_stage)
+        assert!(fork_governance(&missing_stage, path)
             .unwrap_err()
             .to_string()
             .contains("stage1_calls"));
         for refused in ["0xzz", "0x1234"] {
             assert!(
-                legacy_governance_stages(&toml.replace(&encoded, refused)).is_err(),
+                fork_governance(&toml.replace(&encoded, refused), path).is_err(),
                 "{refused:?}"
             );
         }
+    }
+
+    #[test]
+    fn replay_preflight_refuses_a_registry_bundle_without_its_ctm() {
+        use crate::common::governance_calls::encode_calls;
+
+        let calls = [GovernanceCall {
+            target: Address::repeat_byte(0x11),
+            value: U256::ZERO,
+            data: alloy::primitives::keccak256(b"migrate()")[..4].to_vec(),
+        }];
+        let encoded = alloy::hex::encode_prefixed(encode_calls(&calls));
+        let summary = format!("[governance_calls]\ncalls = \"{encoded}\"");
+        let error = fork_governance(&summary, Path::new("ecosystem.toml")).unwrap_err();
+        assert!(format!("{error:#}").contains("[ctms] missing"), "{error:#}");
     }
 
     #[test]

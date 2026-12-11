@@ -428,41 +428,82 @@ pub async fn replay_governance_calls(
     }
     let mut governance_addr = Address::ZERO;
     for toml_path in governance_tomls {
+        let input = fs::read_to_string(toml_path)
+            .with_context(|| format!("reading {}", toml_path.display()))?;
+        let root =
+            toml::from_str(&input).with_context(|| format!("parsing {}", toml_path.display()))?;
+        let plan = GovernanceReplay::prepare(toml_path, &root)?;
+        governance_addr = plan
+            .execute(runner, sender, bridgehub, governance_kind)
+            .await?;
+    }
+    Ok(governance_addr)
+}
+
+#[derive(Debug)]
+pub(super) struct GovernanceReplay {
+    toml_path: PathBuf,
+    executions: GovernanceExecutions,
+    package: Option<RegistryPackage>,
+}
+
+impl GovernanceReplay {
+    pub(super) fn prepare(toml_path: &Path, root: &toml::Value) -> anyhow::Result<Self> {
         let context = || format!("governance bundle ({})", toml_path.display());
-        let executions = read_governance_executions(toml_path).with_context(context)?;
-        governance_addr =
+        let executions = governance_executions_from(root).with_context(context)?;
+        let package =
+            RegistryPackage::from_toml_if_registry(toml_path, root).with_context(context)?;
+        Ok(Self {
+            toml_path: toml_path.to_path_buf(),
+            executions,
+            package,
+        })
+    }
+
+    pub(super) async fn execute(
+        self,
+        runner: &mut ForgeRunner,
+        sender: &Wallet,
+        bridgehub: Address,
+        governance_kind: GovernanceKind,
+    ) -> anyhow::Result<Address> {
+        let context = || format!("governance bundle ({})", self.toml_path.display());
+        let governance =
             crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub)
                 .await
                 .context("Failed to auto-resolve governance address from bridgehub")?;
-        logger::info(format!(
-            "Governance (auto-resolved): {:#x}",
-            governance_addr
-        ));
+        logger::info(format!("Governance (auto-resolved): {governance:#x}"));
         governance_execute(
             runner,
             sender,
-            governance_addr,
+            governance,
             governance_kind,
             "CTM-domain ProxyAdmin split",
-            toml_path,
-            &executions.split,
+            &self.toml_path,
+            &self.executions.split,
         )
         .with_context(context)?;
         governance_execute(
             runner,
             sender,
-            governance_addr,
+            governance,
             governance_kind,
             "governance bundle",
-            toml_path,
-            &executions.bundle,
+            &self.toml_path,
+            &self.executions.bundle,
         )
         .with_context(context)?;
-        expect_applied(&runner.rpc_url, toml_path, governance_addr, bridgehub)
-            .await
-            .with_context(context)?;
+        expect_applied(
+            &runner.rpc_url,
+            &self.toml_path,
+            self.package.as_ref(),
+            governance,
+            bridgehub,
+        )
+        .await
+        .with_context(context)?;
+        Ok(governance)
     }
-    Ok(governance_addr)
 }
 
 /// When `governance_toml` is a registry package, holds the fork state after its bundle against
@@ -472,10 +513,11 @@ pub async fn replay_governance_calls(
 async fn expect_applied(
     rpc_url: &str,
     governance_toml: &Path,
+    package: Option<&RegistryPackage>,
     governance: Address,
     bridgehub: Address,
 ) -> anyhow::Result<()> {
-    let Some(package) = RegistryPackage::load_if_registry(governance_toml)? else {
+    let Some(package) = package else {
         logger::info(format!(
             "{} is not a registry package: no post-state to check",
             governance_toml.display()
@@ -485,7 +527,7 @@ async fn expect_applied(
     logger::step("Checking the state the bundle left");
     let provider = crate::common::ethereum::get_provider(rpc_url)?;
     let mut result = VerificationResult::default();
-    applied::verify_applied(&provider, &package, governance, bridgehub, &mut result).await;
+    applied::verify_applied(&provider, package, governance, bridgehub, &mut result).await;
     result
         .ensure_success()
         .context("the replayed bundle executed but did not leave the state its package describes")
@@ -493,33 +535,28 @@ async fn expect_applied(
 
 /// One governance TOML's executions, in the order governance runs them.
 #[derive(Debug)]
-pub(super) struct GovernanceExecutions {
+struct GovernanceExecutions {
     /// Its `[ctms.*.ctm_proxy_admin_split] calls`, in CTM-key order.
     split: Vec<GovernanceCall>,
     /// Its `[governance_calls] calls`.
     bundle: Vec<GovernanceCall>,
 }
 
-fn read_governance_executions(governance_toml: &Path) -> anyhow::Result<GovernanceExecutions> {
-    let toml_content = fs::read_to_string(governance_toml).with_context(|| {
-        format!(
-            "Failed to read governance TOML: {}",
-            governance_toml.display()
-        )
-    })?;
-    governance_executions(&toml_content)
-}
-
-pub(super) fn governance_executions(toml_content: &str) -> anyhow::Result<GovernanceExecutions> {
+#[cfg(test)]
+fn governance_executions(toml_content: &str) -> anyhow::Result<GovernanceExecutions> {
     let root: toml::Value =
         toml::from_str(toml_content).context("Failed to parse governance TOML")?;
+    governance_executions_from(&root)
+}
+
+fn governance_executions_from(root: &toml::Value) -> anyhow::Result<GovernanceExecutions> {
     let upgrade_output: EcosystemUpgradeOutput = root
         .clone()
         .try_into()
         .context("Failed to parse governance TOML")?;
     let bundle =
         decode_calls(&upgrade_output.governance_calls.calls).context("decode governance calls")?;
-    let split = ctm_proxy_admin_split_of(&root, &bundle)?;
+    let split = ctm_proxy_admin_split_of(root, &bundle)?;
     Ok(GovernanceExecutions { split, bundle })
 }
 
@@ -2245,9 +2282,16 @@ mod tests {
             ),
         )
         .unwrap();
-        expect_applied(UNREACHABLE, &plain, Address::ZERO, Address::ZERO)
-            .await
-            .expect("a TOML that is no registry package is not read back");
+        let plain_plan = RegistryPackage::load_if_registry(&plain).unwrap();
+        expect_applied(
+            UNREACHABLE,
+            &plain,
+            plain_plan.as_ref(),
+            Address::ZERO,
+            Address::ZERO,
+        )
+        .await
+        .expect("a TOML that is no registry package is not read back");
 
         let doc = merge_prepare_outputs(
             prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
@@ -2257,9 +2301,16 @@ mod tests {
         .unwrap();
         let package = dir.path().join("ecosystem.toml");
         fs::write(&package, toml::to_string(&doc).unwrap()).unwrap();
-        let err = expect_applied(UNREACHABLE, &package, Address::ZERO, Address::ZERO)
-            .await
-            .expect_err("an unreadable post-state is not a landed one");
+        let registry_plan = RegistryPackage::load_if_registry(&package).unwrap();
+        let err = expect_applied(
+            UNREACHABLE,
+            &package,
+            registry_plan.as_ref(),
+            Address::ZERO,
+            Address::ZERO,
+        )
+        .await
+        .expect_err("an unreadable post-state is not a landed one");
         assert!(
             format!("{err:#}").contains("did not leave the state its package describes"),
             "{err:#}"
