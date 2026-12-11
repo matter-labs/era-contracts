@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {ECDSAUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/utils/cryptography/ECDSAUpgradeable.sol";
 import {EIP712Upgradeable} from "@openzeppelin/contracts-upgradeable-v4/utils/cryptography/EIP712Upgradeable.sol";
+import {MerkleProofUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/utils/cryptography/MerkleProofUpgradeable.sol";
 import {AddressHasNoCode} from "../../common/L1ContractErrors.sol";
 import {
     AlreadySigned,
     ExecutionDelayNotConfigurable,
     InitializeNotAvailable,
+    InvalidKeySignature,
+    KeyAlreadyUsed,
+    KeyNotInPool,
     MemberAlreadyExists,
     MemberDoesNotExist,
     NotEnoughSignatures,
@@ -21,7 +26,7 @@ import {IEraMultisigValidator} from "./interfaces/IEraMultisigValidator.sol";
 /// @notice A multisig wrapper around `ValidatorTimelock` that requires a threshold of approvals
 /// before batch execution can proceed. Designed for Era chains (not ZKsync OS chains) that want
 /// additional security through 2FA: independent nodes verify the execution and sign off on the
-/// state transition before it can be finalized on L1.
+/// state transition before it can be finalized on L1. Members sign with one-time keys.
 /// @dev This contract sits between the executor EOA and the `ValidatorTimelock`. Commit and prove
 /// calls are forwarded directly, while execute calls require that enough multisig members have
 /// pre-approved the exact execution parameters via `approveHash`.
@@ -35,24 +40,34 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
             "ExecuteBatches(address chainAddress,uint256 processBatchFrom,uint256 processBatchTo,bytes batchData)"
         );
 
+    /// @dev EIP-712 typehash for the Approval struct, which a member's one-time key signs to approve a hash.
+    bytes32 internal constant APPROVAL_TYPEHASH = keccak256("Approval(bytes32 keysRoot,bytes32 hash)");
+
     /// @inheritdoc IEraMultisigValidator
     address public override validatorTimelock;
 
-    /// @inheritdoc IEraMultisigValidator
-    mapping(address => bool) public override executionMultisigMember;
-
-    /// @inheritdoc IEraMultisigValidator
-    mapping(address => mapping(bytes32 => bool)) public override individualApprovals;
-
-    /// @dev Addresses that have approved a given hash. Iterated at execution time
-    /// to count only current members.
-    mapping(bytes32 => address[]) internal hashApprovers;
+    /// @dev Members and approvals from when members were plain addresses. Unused, kept for the storage layout.
+    mapping(address => bool) private __DEPRECATED_executionMultisigMember;
+    mapping(address => mapping(bytes32 => bool)) private __DEPRECATED_individualApprovals;
+    mapping(bytes32 => address[]) private __DEPRECATED_hashApprovers;
 
     /// @inheritdoc IEraMultisigValidator
     uint256 public override threshold;
 
+    /// @inheritdoc IEraMultisigValidator
+    mapping(bytes32 keysRoot => bool isMember) public override executionMultisigMember;
+
+    /// @inheritdoc IEraMultisigValidator
+    mapping(address key => bool used) public override usedKeys;
+
+    /// @inheritdoc IEraMultisigValidator
+    mapping(bytes32 keysRoot => mapping(bytes32 hash => bool approved)) public override individualApprovals;
+
+    /// @dev Members that have approved a given hash. Iterated at execution time to count only current members.
+    mapping(bytes32 hash => bytes32[] keysRoots) internal hashApprovers;
+
     /// @dev Reserved storage space to allow for layout changes in future upgrades.
-    uint256[44] private __gap;
+    uint256[40] private __gap;
 
     constructor(address _bridgeHub) ValidatorTimelock(_bridgeHub) {
         _disableInitializers();
@@ -84,22 +99,48 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
     }
 
     /// @inheritdoc IEraMultisigValidator
-    function approveHash(bytes32 _hash) external {
-        if (!executionMultisigMember[msg.sender]) {
+    function approveHash(
+        bytes32 _keysRoot,
+        bytes32 _hash,
+        bytes calldata _signature,
+        bytes32[] calldata _proof
+    ) external {
+        if (!executionMultisigMember[_keysRoot]) {
             revert NotSigner();
         }
-        if (individualApprovals[msg.sender][_hash]) {
+        if (individualApprovals[_keysRoot][_hash]) {
             revert AlreadySigned();
         }
-        individualApprovals[msg.sender][_hash] = true;
-        hashApprovers[_hash].push(msg.sender);
-        emit HashApproved(msg.sender, _hash);
+        // The key signs a digest computed here, never `_hash` itself: from a public key alone, anyone can make a valid
+        // signature of some random hash, which would let them use up a key whose public key an approval exposed.
+        (address key, ECDSAUpgradeable.RecoverError error) = ECDSAUpgradeable.tryRecover(
+            approvalDigest(_keysRoot, _hash),
+            _signature
+        );
+        if (error != ECDSAUpgradeable.RecoverError.NoError) {
+            revert InvalidKeySignature();
+        }
+        if (!MerkleProofUpgradeable.verifyCalldata(_proof, _keysRoot, _keyLeaf(key))) {
+            revert KeyNotInPool(_keysRoot, key);
+        }
+        if (usedKeys[key]) {
+            revert KeyAlreadyUsed(key);
+        }
+        usedKeys[key] = true;
+        individualApprovals[_keysRoot][_hash] = true;
+        hashApprovers[_hash].push(_keysRoot);
+        emit HashApproved(_keysRoot, key, _hash);
+    }
+
+    /// @inheritdoc IEraMultisigValidator
+    function approvalDigest(bytes32 _keysRoot, bytes32 _hash) public view returns (bytes32) {
+        return _hashTypedDataV4(keccak256(abi.encode(APPROVAL_TYPEHASH, _keysRoot, _hash)));
     }
 
     /// @inheritdoc IEraMultisigValidator
     function getApprovals(bytes32 _hash) public view returns (uint256) {
         uint256 count = 0;
-        address[] storage approvers = hashApprovers[_hash];
+        bytes32[] storage approvers = hashApprovers[_hash];
         uint256 length = approvers.length;
         for (uint256 i = 0; i < length; ++i) {
             if (executionMultisigMember[approvers[i]]) {
@@ -117,26 +158,26 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
 
     /// @inheritdoc IEraMultisigValidator
     function changeExecutionMultisigMember(
-        address[] calldata _addressesToAdd,
-        address[] calldata _addressesToRemove
+        bytes32[] calldata _keysRootsToAdd,
+        bytes32[] calldata _keysRootsToRemove
     ) external onlyOwner {
-        uint256 removeLength = _addressesToRemove.length;
+        uint256 removeLength = _keysRootsToRemove.length;
         for (uint256 i = 0; i < removeLength; ++i) {
-            address member = _addressesToRemove[i];
-            if (!executionMultisigMember[member]) {
-                revert MemberDoesNotExist(member);
+            bytes32 keysRoot = _keysRootsToRemove[i];
+            if (!executionMultisigMember[keysRoot]) {
+                revert MemberDoesNotExist(keysRoot);
             }
-            executionMultisigMember[member] = false;
-            emit MultisigMemberChanged(member, false);
+            executionMultisigMember[keysRoot] = false;
+            emit MultisigMemberChanged(keysRoot, false);
         }
-        uint256 addLength = _addressesToAdd.length;
+        uint256 addLength = _keysRootsToAdd.length;
         for (uint256 i = 0; i < addLength; ++i) {
-            address member = _addressesToAdd[i];
-            if (executionMultisigMember[member]) {
-                revert MemberAlreadyExists(member);
+            bytes32 keysRoot = _keysRootsToAdd[i];
+            if (executionMultisigMember[keysRoot]) {
+                revert MemberAlreadyExists(keysRoot);
             }
-            executionMultisigMember[member] = true;
-            emit MultisigMemberChanged(member, true);
+            executionMultisigMember[keysRoot] = true;
+            emit MultisigMemberChanged(keysRoot, true);
         }
     }
 
@@ -241,5 +282,10 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
                     )
                 )
             );
+    }
+
+    /// @dev The leaf of `_key` in a pool's Merkle tree, as in OpenZeppelin's `StandardMerkleTree` of `address` values.
+    function _keyLeaf(address _key) internal pure returns (bytes32) {
+        return keccak256(bytes.concat(keccak256(abi.encode(_key))));
     }
 }

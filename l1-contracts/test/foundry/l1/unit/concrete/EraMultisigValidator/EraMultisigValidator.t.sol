@@ -17,7 +17,9 @@ import {AddressHasNoCode, RoleAccessDenied} from "contracts/common/L1ContractErr
 import {
     AlreadySigned,
     ExecutionDelayNotConfigurable,
-    InitializeNotAvailable,
+    InvalidKeySignature,
+    KeyAlreadyUsed,
+    KeyNotInPool,
     MemberAlreadyExists,
     MemberDoesNotExist,
     NotEnoughSignatures,
@@ -25,6 +27,23 @@ import {
 } from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 contract EraMultisigValidatorTest is Test {
+    /// @dev A member's pool of one-time keys. The tree is laid out as OpenZeppelin's `StandardMerkleTree` does it:
+    /// leaves sorted by hash, nodes in a flat array with the root first.
+    struct KeyPool {
+        address[] keys;
+        uint256[] privateKeys;
+        bytes32[] nodes;
+        // Position of each key's leaf in `nodes`, in key order.
+        uint256[] leafPositions;
+        // Index of the next unused key, for `_approve`.
+        uint256 nextKey;
+    }
+
+    // Odd, so that the tree is unbalanced and proofs have different lengths.
+    uint256 internal constant POOL_SIZE = 5;
+    // Order of the secp256k1 group, to build the high-s twin of a signature.
+    uint256 internal constant SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+
     EraMultisigValidator eraMultisig;
     ValidatorTimelock validatorTimelock;
     DummyBridgehub dummyBridgehub;
@@ -33,10 +52,15 @@ contract EraMultisigValidatorTest is Test {
     address owner;
     address chainAddress;
     address executor;
-    address member1;
-    address member2;
-    address member3;
+    address relayer;
     address nonMember;
+
+    KeyPool internal pool1;
+    KeyPool internal pool2;
+    KeyPool internal pool3;
+    bytes32 root1;
+    bytes32 root2;
+    bytes32 root3;
 
     uint256 chainId;
     uint32 executionDelay;
@@ -51,9 +75,7 @@ contract EraMultisigValidatorTest is Test {
         owner = makeAddr("owner");
         chainAddress = makeAddr("chainAddress");
         executor = makeAddr("executor");
-        member1 = makeAddr("member1");
-        member2 = makeAddr("member2");
-        member3 = makeAddr("member3");
+        relayer = makeAddr("relayer");
         nonMember = makeAddr("nonMember");
 
         chainId = 1;
@@ -111,14 +133,10 @@ contract EraMultisigValidatorTest is Test {
         eraMultisig.addValidatorForChainId(chainId, executor);
 
         // Setup default multisig: 3 members, threshold 2
-        address[] memory membersToAdd = new address[](3);
-        membersToAdd[0] = member1;
-        membersToAdd[1] = member2;
-        membersToAdd[2] = member3;
-        address[] memory membersToRemove = new address[](0);
-
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(membersToAdd, membersToRemove);
+        root1 = _buildPool(pool1, "member1");
+        root2 = _buildPool(pool2, "member2");
+        root3 = _buildPool(pool3, "member3");
+        _changeMembers(_roots(root1, root2, root3), new bytes32[](0));
         vm.prank(owner);
         eraMultisig.changeThreshold(2);
     }
@@ -149,6 +167,30 @@ contract EraMultisigValidatorTest is Test {
             );
     }
 
+    /// @dev Like `_deployEraMultisig`, but the proxy is placed at `_at`: its creation code runs there, as forge-std's
+    /// `deployCodeTo` does, so the constructor initializes the proxy's own storage.
+    function _deployEraMultisigAt(
+        address _at,
+        address _owner,
+        uint32 _delay,
+        address _validatorTimelock
+    ) internal returns (address) {
+        ProxyAdmin admin = new ProxyAdmin();
+        EraMultisigValidator impl = new EraMultisigValidator(address(dummyBridgehub));
+        bytes memory initData = abi.encodeCall(IEraMultisigValidator.initialize, (_owner, _delay, _validatorTimelock));
+        vm.etch(
+            _at,
+            abi.encodePacked(
+                type(TransparentUpgradeableProxy).creationCode,
+                abi.encode(address(impl), address(admin), initData)
+            )
+        );
+        (bool success, bytes memory runtimeCode) = _at.call("");
+        require(success, "proxy deployment failed");
+        vm.etch(_at, runtimeCode);
+        return _at;
+    }
+
     function _sampleBatchData() internal pure returns (uint256, uint256, bytes memory) {
         return (1, 10, hex"aabbccdd");
     }
@@ -156,6 +198,118 @@ contract EraMultisigValidatorTest is Test {
     function _sampleHash() internal view returns (bytes32) {
         (uint256 from, uint256 to, bytes memory data) = _sampleBatchData();
         return eraMultisig.calculateHash(chainAddress, from, to, data);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    //                      ONE-TIME KEY POOLS
+    // ═══════════════════════════════════════════════════════════════════
+
+    /// @dev Fills `_pool` with `POOL_SIZE` fresh keys and returns its root.
+    function _buildPool(KeyPool storage _pool, string memory _label) internal returns (bytes32) {
+        address[] memory keys = new address[](POOL_SIZE);
+        uint256[] memory privateKeys = new uint256[](POOL_SIZE);
+        for (uint256 i = 0; i < POOL_SIZE; ++i) {
+            (keys[i], privateKeys[i]) = makeAddrAndKey(string.concat(_label, "-key-", vm.toString(i)));
+        }
+        return _setPool(_pool, keys, privateKeys);
+    }
+
+    function _setPool(
+        KeyPool storage _pool,
+        address[] memory _keys,
+        uint256[] memory _privateKeys
+    ) internal returns (bytes32) {
+        (bytes32[] memory nodes, uint256[] memory leafPositions) = _buildTree(_keys);
+        _pool.keys = _keys;
+        _pool.privateKeys = _privateKeys;
+        _pool.nodes = nodes;
+        _pool.leafPositions = leafPositions;
+        _pool.nextKey = 0;
+        return nodes[0];
+    }
+
+    function _keyLeaf(address _key) internal pure returns (bytes32) {
+        return keccak256(bytes.concat(keccak256(abi.encode(_key))));
+    }
+
+    function _hashPair(bytes32 _a, bytes32 _b) internal pure returns (bytes32) {
+        return _a < _b ? keccak256(abi.encodePacked(_a, _b)) : keccak256(abi.encodePacked(_b, _a));
+    }
+
+    function _buildTree(
+        address[] memory _keys
+    ) internal pure returns (bytes32[] memory nodes, uint256[] memory leafPositions) {
+        uint256 count = _keys.length;
+        bytes32[] memory leaves = new bytes32[](count);
+        uint256[] memory order = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            leaves[i] = _keyLeaf(_keys[i]);
+            order[i] = i;
+        }
+        // Insertion sort of the key indices by leaf hash.
+        for (uint256 i = 1; i < count; ++i) {
+            for (uint256 j = i; j > 0 && leaves[order[j - 1]] > leaves[order[j]]; --j) {
+                (order[j - 1], order[j]) = (order[j], order[j - 1]);
+            }
+        }
+        nodes = new bytes32[](2 * count - 1);
+        leafPositions = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            uint256 position = nodes.length - 1 - i;
+            nodes[position] = leaves[order[i]];
+            leafPositions[order[i]] = position;
+        }
+        for (uint256 i = nodes.length - count; i > 0; --i) {
+            nodes[i - 1] = _hashPair(nodes[2 * i - 1], nodes[2 * i]);
+        }
+    }
+
+    function _proof(KeyPool storage _pool, uint256 _keyIndex) internal view returns (bytes32[] memory proof) {
+        uint256 position = _pool.leafPositions[_keyIndex];
+        uint256 length = 0;
+        for (uint256 i = position; i > 0; i = (i - 1) / 2) {
+            ++length;
+        }
+        proof = new bytes32[](length);
+        for (uint256 k = 0; position > 0; ++k) {
+            proof[k] = _pool.nodes[position % 2 == 1 ? position + 1 : position - 1];
+            position = (position - 1) / 2;
+        }
+    }
+
+    /// @dev The signature of key `_keyIndex` approving `_hash` for the member owning `_pool`.
+    function _signature(KeyPool storage _pool, uint256 _keyIndex, bytes32 _hash) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(
+            _pool.privateKeys[_keyIndex],
+            eraMultisig.approvalDigest(_pool.nodes[0], _hash)
+        );
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// @dev Approves `_hash` for the member owning `_pool` with its next unused key, submitted by a relayer.
+    function _approve(KeyPool storage _pool, bytes32 _hash) internal returns (address key) {
+        uint256 keyIndex = _pool.nextKey++;
+        key = _pool.keys[keyIndex];
+        bytes32 root = _pool.nodes[0];
+        vm.prank(relayer);
+        eraMultisig.approveHash(root, _hash, _signature(_pool, keyIndex, _hash), _proof(_pool, keyIndex));
+    }
+
+    function _changeMembers(bytes32[] memory _toAdd, bytes32[] memory _toRemove) internal {
+        vm.prank(owner);
+        eraMultisig.changeExecutionMultisigMember(_toAdd, _toRemove);
+    }
+
+    function _roots(bytes32 _root) internal pure returns (bytes32[] memory roots) {
+        roots = new bytes32[](1);
+        roots[0] = _root;
+    }
+
+    function _roots(bytes32 _rootA, bytes32 _rootB, bytes32 _rootC) internal pure returns (bytes32[] memory roots) {
+        roots = new bytes32[](3);
+        roots[0] = _rootA;
+        roots[1] = _rootB;
+        roots[2] = _rootC;
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -233,100 +387,68 @@ contract EraMultisigValidatorTest is Test {
     // ═══════════════════════════════════════════════════════════════════
 
     function test_changeMembers_addsMembers() public view {
-        assertTrue(eraMultisig.executionMultisigMember(member1));
-        assertTrue(eraMultisig.executionMultisigMember(member2));
-        assertTrue(eraMultisig.executionMultisigMember(member3));
+        assertTrue(eraMultisig.executionMultisigMember(root1));
+        assertTrue(eraMultisig.executionMultisigMember(root2));
+        assertTrue(eraMultisig.executionMultisigMember(root3));
     }
 
     function test_changeMembers_removesMembers() public {
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member3;
+        _changeMembers(new bytes32[](0), _roots(root3));
 
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
-
-        assertFalse(eraMultisig.executionMultisigMember(member3));
+        assertFalse(eraMultisig.executionMultisigMember(root3));
     }
 
     function test_changeMembers_emitsEventsOnAdd() public {
-        address newMember = makeAddr("newMember");
-        address[] memory toAdd = new address[](1);
-        toAdd[0] = newMember;
-        address[] memory toRemove = new address[](0);
+        bytes32 newRoot = keccak256("newRoot");
 
         vm.prank(owner);
         vm.expectEmit(true, false, false, true, address(eraMultisig));
-        emit IEraMultisigValidator.MultisigMemberChanged(newMember, true);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        emit IEraMultisigValidator.MultisigMemberChanged(newRoot, true);
+        eraMultisig.changeExecutionMultisigMember(_roots(newRoot), new bytes32[](0));
     }
 
     function test_changeMembers_emitsEventsOnRemove() public {
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
-
         vm.prank(owner);
         vm.expectEmit(true, false, false, true, address(eraMultisig));
-        emit IEraMultisigValidator.MultisigMemberChanged(member1, false);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        emit IEraMultisigValidator.MultisigMemberChanged(root1, false);
+        eraMultisig.changeExecutionMultisigMember(new bytes32[](0), _roots(root1));
     }
 
     function test_changeMembers_revertsIfNotOwner() public {
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](0);
-
         vm.prank(nonMember);
         vm.expectRevert("Ownable: caller is not the owner");
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        eraMultisig.changeExecutionMultisigMember(new bytes32[](0), new bytes32[](0));
     }
 
     function test_changeMembers_revertsIfAddingExistingMember() public {
-        address[] memory toAdd = new address[](1);
-        toAdd[0] = member1; // already a member
-        address[] memory toRemove = new address[](0);
-
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(MemberAlreadyExists.selector, member1));
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        vm.expectRevert(abi.encodeWithSelector(MemberAlreadyExists.selector, root1));
+        eraMultisig.changeExecutionMultisigMember(_roots(root1), new bytes32[](0));
     }
 
     function test_changeMembers_revertsIfRemovingNonMember() public {
-        address nonMember_ = makeAddr("nonMember2");
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = nonMember_;
+        bytes32 unknownRoot = keccak256("unknownRoot");
 
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(MemberDoesNotExist.selector, nonMember_));
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        vm.expectRevert(abi.encodeWithSelector(MemberDoesNotExist.selector, unknownRoot));
+        eraMultisig.changeExecutionMultisigMember(new bytes32[](0), _roots(unknownRoot));
     }
 
     function test_changeMembers_addAndRemoveInSameCall() public {
-        address newMember = makeAddr("newMember");
-        address[] memory toAdd = new address[](1);
-        toAdd[0] = newMember;
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
+        // A member rotating to a new pool: the old root goes out and the new one comes in atomically.
+        bytes32 newRoot = keccak256("newRoot");
 
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        _changeMembers(_roots(newRoot), _roots(root1));
 
-        assertTrue(eraMultisig.executionMultisigMember(newMember));
-        assertFalse(eraMultisig.executionMultisigMember(member1));
+        assertTrue(eraMultisig.executionMultisigMember(newRoot));
+        assertFalse(eraMultisig.executionMultisigMember(root1));
     }
 
-    function test_changeMembers_removeAndAddSameAddress() public {
-        // Remove and then add the same address in one call — add wins (executed second)
-        address[] memory toAdd = new address[](1);
-        toAdd[0] = member1;
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
+    function test_changeMembers_removeAndAddSameRoot() public {
+        // Remove and then add the same root in one call — add wins (executed second)
+        _changeMembers(_roots(root1), _roots(root1));
 
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
-
-        assertTrue(eraMultisig.executionMultisigMember(member1));
+        assertTrue(eraMultisig.executionMultisigMember(root1));
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -336,64 +458,320 @@ contract EraMultisigValidatorTest is Test {
     function test_approveHash_recordsApproval() public {
         bytes32 hash = _sampleHash();
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
+        address key = _approve(pool1, hash);
 
-        assertTrue(eraMultisig.individualApprovals(member1, hash));
+        assertTrue(eraMultisig.individualApprovals(root1, hash));
+        assertTrue(eraMultisig.usedKeys(key));
+        assertFalse(eraMultisig.usedKeys(pool1.keys[1]));
+        assertEq(eraMultisig.getApprovals(hash), 1);
     }
 
     function test_approveHash_emitsEvent() public {
         bytes32 hash = _sampleHash();
 
-        vm.prank(member1);
-        vm.expectEmit(true, true, false, true, address(eraMultisig));
-        emit IEraMultisigValidator.HashApproved(member1, hash);
-        eraMultisig.approveHash(hash);
+        vm.expectEmit(true, true, true, true, address(eraMultisig));
+        emit IEraMultisigValidator.HashApproved(root1, pool1.keys[0], hash);
+        _approve(pool1, hash);
     }
 
-    function test_approveHash_revertsIfNotMember() public {
+    function test_approveHash_anyoneCanSubmit() public {
+        // The submitter is irrelevant: the signature decides which member approves.
         bytes32 hash = _sampleHash();
+        bytes memory signature = _signature(pool1, 0, hash);
+        bytes32[] memory proof = _proof(pool1, 0);
 
         vm.prank(nonMember);
-        vm.expectRevert(NotSigner.selector);
-        eraMultisig.approveHash(hash);
+        eraMultisig.approveHash(root1, hash, signature, proof);
+
+        assertTrue(eraMultisig.individualApprovals(root1, hash));
     }
 
-    function test_approveHash_revertsOnDoubleApproval() public {
+    function test_approveHash_revertsIfRootNotMember() public {
+        KeyPool storage outsiderPool = pool3;
+        _changeMembers(new bytes32[](0), _roots(root3));
         bytes32 hash = _sampleHash();
+        bytes memory signature = _signature(outsiderPool, 0, hash);
+        bytes32[] memory proof = _proof(outsiderPool, 0);
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
+        vm.expectRevert(NotSigner.selector);
+        eraMultisig.approveHash(root3, hash, signature, proof);
+    }
 
-        vm.prank(member1);
+    function test_approveHash_revertsIfMemberAlreadyApprovedWithAnotherKey() public {
+        // One member counts once per hash, whatever key of its pool signs.
+        bytes32 hash = _sampleHash();
+        _approve(pool1, hash);
+        bytes memory signature = _signature(pool1, 1, hash);
+        bytes32[] memory proof = _proof(pool1, 1);
+
         vm.expectRevert(AlreadySigned.selector);
-        eraMultisig.approveHash(hash);
+        eraMultisig.approveHash(root1, hash, signature, proof);
+    }
+
+    function test_approveHash_revertsIfKeyAlreadyUsed() public {
+        bytes32 hash1 = eraMultisig.calculateHash(chainAddress, 1, 10, hex"aa");
+        bytes32 hash2 = eraMultisig.calculateHash(chainAddress, 1, 10, hex"bb");
+        address key = _approve(pool1, hash1);
+        bytes memory signature = _signature(pool1, 0, hash2);
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyAlreadyUsed.selector, key));
+        eraMultisig.approveHash(root1, hash2, signature, proof);
+    }
+
+    function test_approveHash_keyInTwoPoolsCanSignOnlyOnce() public {
+        // A misconfigured pool shares a key with member1's pool. The key is single-use across all pools.
+        KeyPool storage overlappingPool = pool3;
+        address[] memory keys = new address[](2);
+        uint256[] memory privateKeys = new uint256[](2);
+        (keys[0], privateKeys[0]) = (pool1.keys[0], pool1.privateKeys[0]);
+        (keys[1], privateKeys[1]) = makeAddrAndKey("overlapping-key-1");
+        _changeMembers(new bytes32[](0), _roots(root3));
+        bytes32 overlappingRoot = _setPool(overlappingPool, keys, privateKeys);
+        _changeMembers(_roots(overlappingRoot), new bytes32[](0));
+
+        bytes32 hash = _sampleHash();
+        address key = _approve(pool1, hash);
+        bytes memory signature = _signature(overlappingPool, 0, hash);
+        bytes32[] memory proof = _proof(overlappingPool, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyAlreadyUsed.selector, key));
+        eraMultisig.approveHash(overlappingRoot, hash, signature, proof);
+    }
+
+    function test_approveHash_revertsIfKeyNotInPool() public {
+        // member2's key, with a valid proof against member2's root, can't approve for member1.
+        bytes32 hash = _sampleHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool2.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
+        bytes memory signature = abi.encodePacked(r, s, v);
+        bytes32[] memory proof = _proof(pool2, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, pool2.keys[0]));
+        eraMultisig.approveHash(root1, hash, signature, proof);
+    }
+
+    function test_approveHash_revertsOnProofOfAnotherKey() public {
+        bytes32 hash = _sampleHash();
+        bytes memory signature = _signature(pool1, 0, hash);
+        bytes32[] memory proof = _proof(pool1, 1);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, pool1.keys[0]));
+        eraMultisig.approveHash(root1, hash, signature, proof);
+    }
+
+    function test_approveHash_revertsOnSignatureOfAnotherHash() public {
+        // A signature of another hash recovers some unrelated address, which is not in the pool.
+        bytes32 hash = _sampleHash();
+        bytes32 otherHash = keccak256("otherHash");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, otherHash));
+        address recovered = ecrecover(eraMultisig.approvalDigest(root1, hash), v, r, s);
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, recovered));
+        eraMultisig.approveHash(root1, hash, abi.encodePacked(r, s, v), proof);
+    }
+
+    function test_approveHash_revertsOnHighSSignature() public {
+        // The high-s twin of a valid signature recovers the same key, but is rejected as malleable.
+        bytes32 hash = _sampleHash();
+        bytes32 digest = eraMultisig.approvalDigest(root1, hash);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], digest);
+        bytes32 highS = bytes32(SECP256K1_N - uint256(s));
+        uint8 flippedV = v == 27 ? 28 : 27;
+        assertEq(ecrecover(digest, flippedV, r, highS), pool1.keys[0]);
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(InvalidKeySignature.selector);
+        eraMultisig.approveHash(root1, hash, abi.encodePacked(r, highS, flippedV), proof);
+    }
+
+    function test_approveHash_revertsOnShortSignature() public {
+        // 64-byte (EIP-2098) signatures are not accepted.
+        bytes32 hash = _sampleHash();
+        (, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(InvalidKeySignature.selector);
+        eraMultisig.approveHash(root1, hash, abi.encodePacked(r, s), proof);
+    }
+
+    function test_approvalDigest_isEip712HashOfApproval() public view {
+        bytes32 hash = _sampleHash();
+        bytes32 domainSeparator = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("EraMultisigValidator"),
+                keccak256("1"),
+                block.chainid,
+                address(eraMultisig)
+            )
+        );
+        bytes32 structHash = keccak256(abi.encode(keccak256("Approval(bytes32 keysRoot,bytes32 hash)"), root1, hash));
+
+        assertEq(
+            eraMultisig.approvalDigest(root1, hash),
+            keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash))
+        );
+    }
+
+    function test_approveHash_revertsOnSignatureOfRawHash() public {
+        // The key must sign the approval digest: a signature of the hash itself recovers an unrelated address.
+        bytes32 hash = _sampleHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], hash);
+        address recovered = ecrecover(eraMultisig.approvalDigest(root1, hash), v, r, s);
+        bytes32[] memory proof = _proof(pool1, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, root1, recovered));
+        eraMultisig.approveHash(root1, hash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(pool1.keys[0]));
+    }
+
+    function test_approveHash_revertsOnSignatureForAnotherRoot() public {
+        // A key in two pools: its signature approving for member1 can't be submitted for the other member.
+        address[] memory keys = new address[](2);
+        uint256[] memory privateKeys = new uint256[](2);
+        (keys[0], privateKeys[0]) = (pool1.keys[0], pool1.privateKeys[0]);
+        (keys[1], privateKeys[1]) = makeAddrAndKey("overlapping-key-1");
+        _changeMembers(new bytes32[](0), _roots(root3));
+        bytes32 overlappingRoot = _setPool(pool3, keys, privateKeys);
+        _changeMembers(_roots(overlappingRoot), new bytes32[](0));
+
+        bytes32 hash = _sampleHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pool1.privateKeys[0], eraMultisig.approvalDigest(root1, hash));
+        address recovered = ecrecover(eraMultisig.approvalDigest(overlappingRoot, hash), v, r, s);
+        bytes32[] memory proof = _proof(pool3, 0);
+
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, overlappingRoot, recovered));
+        eraMultisig.approveHash(overlappingRoot, hash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(pool1.keys[0]));
     }
 
     function test_approveHash_multipleMembers() public {
         bytes32 hash = _sampleHash();
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
+        _approve(pool3, hash);
 
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
-
-        assertEq(eraMultisig.getApprovals(hash), 2);
+        assertEq(eraMultisig.getApprovals(hash), 3);
     }
 
-    function test_approveHash_differentHashesAreIndependent() public {
+    function test_approveHash_differentHashesUseDifferentKeys() public {
         bytes32 hash1 = eraMultisig.calculateHash(chainAddress, 1, 10, hex"aa");
         bytes32 hash2 = eraMultisig.calculateHash(chainAddress, 1, 10, hex"bb");
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash1);
+        address key1 = _approve(pool1, hash1);
+        address key2 = _approve(pool1, hash2);
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash2);
-
+        assertTrue(key1 != key2);
+        assertTrue(eraMultisig.usedKeys(key1));
+        assertTrue(eraMultisig.usedKeys(key2));
         assertEq(eraMultisig.getApprovals(hash1), 1);
         assertEq(eraMultisig.getApprovals(hash2), 1);
+    }
+
+    function test_approveHash_wholePoolCanBeUsed() public {
+        // Every key in the pool, including the ones with the longest and shortest proofs, signs exactly once.
+        for (uint256 i = 0; i < POOL_SIZE; ++i) {
+            bytes32 hash = keccak256(abi.encode("batch", i));
+            address key = _approve(pool1, hash);
+            assertEq(key, pool1.keys[i]);
+            assertTrue(eraMultisig.individualApprovals(root1, hash));
+        }
+    }
+
+    function testFuzz_approveHash_keyIsSingleUse(bytes32 _hash, bytes32 _otherHash, uint256 _keyIndex) public {
+        vm.assume(_hash != _otherHash);
+        _keyIndex = bound(_keyIndex, 0, POOL_SIZE - 1);
+        bytes32[] memory proof = _proof(pool1, _keyIndex);
+
+        eraMultisig.approveHash(root1, _hash, _signature(pool1, _keyIndex, _hash), proof);
+
+        bytes memory signature = _signature(pool1, _keyIndex, _otherHash);
+        vm.expectRevert(abi.encodeWithSelector(KeyAlreadyUsed.selector, pool1.keys[_keyIndex]));
+        eraMultisig.approveHash(root1, _otherHash, signature, proof);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    //                      EN-2FA SERVER COMPATIBILITY
+    // ═══════════════════════════════════════════════════════════════════
+
+    // Foundry's public test mnemonic, with the first 5 keys at the paths the en-2fa server derives:
+    // `m/44'/60'/<i>'/0/0`. The server's tests pin the same root, proof, approval digest and signature,
+    // and match the root against OpenZeppelin's `StandardMerkleTree` JS implementation.
+    string internal constant EN2FA_TEST_MNEMONIC = "test test test test test test test test test test test junk";
+    bytes32 internal constant EN2FA_TEST_ROOT = 0xfef0cf5a93f4da64d140ce2c8a71770564d2b58847e693f4a2e5b3606dc075df;
+    // The validator address and chain the server's approval vector is signed for: the approval digest depends on both.
+    // The address is `makeAddr("en2faTestValidator")`, an account address, so no deployment in these tests can take it.
+    address internal constant EN2FA_TEST_VALIDATOR = 0x424264EE7243df612d20D90D1f93105E151e3cC9;
+    uint256 internal constant EN2FA_TEST_CHAIN_ID = 31337;
+
+    function test_keyTree_matchesEn2faServerRoot() public {
+        address[] memory keys = new address[](POOL_SIZE);
+        for (uint256 i = 0; i < POOL_SIZE; ++i) {
+            string memory path = string.concat("m/44'/60'/", vm.toString(i), "'/0/");
+            keys[i] = vm.addr(vm.deriveKey(EN2FA_TEST_MNEMONIC, path, 0));
+        }
+
+        (bytes32[] memory nodes, ) = _buildTree(keys);
+
+        assertEq(nodes[0], EN2FA_TEST_ROOT);
+    }
+
+    /// @dev The proof of key 1 (m/44'/60'/1'/0/0) in the server's test pool.
+    function _en2faKey1Proof() internal pure returns (bytes32[] memory proof) {
+        proof = new bytes32[](3);
+        proof[0] = 0x9867e386a1b56200fd13ad1dfa586e2cf724aff5278b218daba3a4f1fd0a419b;
+        proof[1] = 0xd791b4384f11048b2330e9ec924a5c80226526b5e9d7f65537637981af4d404f;
+        proof[2] = 0x005f59c2268e3481a8407b7c7248fc03e603df7ba0475fefa8597579b945ae35;
+    }
+
+    function test_approveHash_rejectsSignatureForgedFromPublicKey() public {
+        // From key 1's public key alone, which any of its approvals exposes, anyone can make valid signatures of random
+        // hashes: pick a and b, let R = aG + bQ, then r = R.x and s = r / b sign e = a * s. This one was made that way.
+        address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
+        bytes32 forgedHash = 0xe525f543992107f492d07dc63ccf34785911a61314ff58a229847aba2ee7c8f7;
+        uint8 v = 27;
+        bytes32 r = 0x95210b8587f71ca60d1f7ac8aa325a454e82a97ed05d73c280859808ee148ac8;
+        bytes32 s = 0x6d0a5c94901c2a7582f8843810ec14fe6f24aeb8054726b3e479fcff62309316;
+        assertEq(ecrecover(forgedHash, v, r, s), key);
+        _changeMembers(_roots(EN2FA_TEST_ROOT), new bytes32[](0));
+
+        // The key signs the approval digest, which the forger can't steer, so the forgery recovers an unrelated address
+        // and the key stays unused.
+        address recovered = ecrecover(eraMultisig.approvalDigest(EN2FA_TEST_ROOT, forgedHash), v, r, s);
+        bytes32[] memory proof = _en2faKey1Proof();
+        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, EN2FA_TEST_ROOT, recovered));
+        vm.prank(relayer);
+        eraMultisig.approveHash(EN2FA_TEST_ROOT, forgedHash, abi.encodePacked(r, s, v), proof);
+        assertFalse(eraMultisig.usedKeys(key));
+    }
+
+    function test_approveHash_acceptsEn2faServerApproval() public {
+        // The approval the server sends for key 1 (m/44'/60'/1'/0/0). Its signature covers the approval digest for the
+        // validator address and chain the server's tests pin, so the validator is deployed at that address rather than
+        // wherever `setUp`'s deployment lands, which depends on the test environment.
+        vm.chainId(EN2FA_TEST_CHAIN_ID);
+        eraMultisig = EraMultisigValidator(
+            _deployEraMultisigAt(EN2FA_TEST_VALIDATOR, owner, executionDelay, address(validatorTimelock))
+        );
+        address key = 0x8C8d35429F74ec245F8Ef2f4Fd1e551cFF97d650;
+        bytes32 hash = keccak256("en-2fa one-time key vector");
+        assertEq(
+            eraMultisig.approvalDigest(EN2FA_TEST_ROOT, hash),
+            0xa62ae9d396c46b74caf78f2c208d2946d6ba910d80617d5f362392142fc5e2a4
+        );
+        bytes
+            memory signature = hex"5ac6e4f05a82d8062d71350cc26a934c46cb38ae71b438eb4943be5fa2bb5a0f7e2ccf99a98cb21045686b5f4d8e04a25f25a0358d616801f9422645b470b94e1b";
+        _changeMembers(_roots(EN2FA_TEST_ROOT), new bytes32[](0));
+
+        vm.expectEmit(true, true, true, true, address(eraMultisig));
+        emit IEraMultisigValidator.HashApproved(EN2FA_TEST_ROOT, key, hash);
+        vm.prank(relayer);
+        eraMultisig.approveHash(EN2FA_TEST_ROOT, hash, signature, _en2faKey1Proof());
+
+        assertTrue(eraMultisig.usedKeys(key));
+        assertTrue(eraMultisig.individualApprovals(EN2FA_TEST_ROOT, hash));
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -408,20 +786,12 @@ contract EraMultisigValidatorTest is Test {
     function test_getApprovals_countsOnlyCurrentMembers() public {
         bytes32 hash = _sampleHash();
 
-        // member1 and member2 approve
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
 
         assertEq(eraMultisig.getApprovals(hash), 2);
 
-        // Remove member1
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        _changeMembers(new bytes32[](0), _roots(root1));
 
         // Only member2's approval counts now
         assertEq(eraMultisig.getApprovals(hash), 1);
@@ -430,27 +800,16 @@ contract EraMultisigValidatorTest is Test {
     function test_getApprovals_readdedMemberCountsAgain() public {
         bytes32 hash = _sampleHash();
 
-        // member1 approves
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
 
         assertEq(eraMultisig.getApprovals(hash), 1);
 
-        // Remove member1
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        _changeMembers(new bytes32[](0), _roots(root1));
 
         assertEq(eraMultisig.getApprovals(hash), 0);
 
-        // Re-add member1 — their old approval should count again
-        address[] memory reAdd = new address[](1);
-        reAdd[0] = member1;
-        address[] memory noRemove = new address[](0);
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(reAdd, noRemove);
+        // Re-add root1 — its old approval should count again
+        _changeMembers(_roots(root1), new bytes32[](0));
 
         assertEq(eraMultisig.getApprovals(hash), 1);
     }
@@ -458,25 +817,31 @@ contract EraMultisigValidatorTest is Test {
     function test_getApprovals_removingAllMembersZeroesCount() public {
         bytes32 hash = _sampleHash();
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
-        vm.prank(member3);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
+        _approve(pool3, hash);
 
         assertEq(eraMultisig.getApprovals(hash), 3);
 
-        // Remove all members
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](3);
-        toRemove[0] = member1;
-        toRemove[1] = member2;
-        toRemove[2] = member3;
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        _changeMembers(new bytes32[](0), _roots(root1, root2, root3));
 
         assertEq(eraMultisig.getApprovals(hash), 0);
+    }
+
+    function test_getApprovals_rotatedMemberCountsOnce() public {
+        // member1 approves, then rotates to a new pool. Its old approval stops counting and its new pool approves
+        // again, so member1 still counts once.
+        bytes32 hash = _sampleHash();
+        _approve(pool1, hash);
+        KeyPool storage newPool1 = pool3;
+        _changeMembers(new bytes32[](0), _roots(root3));
+        bytes32 newRoot1 = _buildPool(newPool1, "member1-rotated");
+
+        _changeMembers(_roots(newRoot1), _roots(root1));
+        assertEq(eraMultisig.getApprovals(hash), 0);
+
+        _approve(newPool1, hash);
+        assertEq(eraMultisig.getApprovals(hash), 1);
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -487,11 +852,13 @@ contract EraMultisigValidatorTest is Test {
         (uint256 from, uint256 to, bytes memory data) = _sampleBatchData();
         bytes32 hash = eraMultisig.calculateHash(chainAddress, from, to, data);
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
 
+        vm.expectCall(
+            address(validatorTimelock),
+            abi.encodeCall(IExecutor.executeBatchesSharedBridge, (chainAddress, from, to, data))
+        );
         vm.prank(executor);
         eraMultisig.executeBatchesSharedBridge(chainAddress, from, to, data);
     }
@@ -501,8 +868,7 @@ contract EraMultisigValidatorTest is Test {
         bytes32 hash = eraMultisig.calculateHash(chainAddress, from, to, data);
 
         // Only 1 approval, threshold is 2
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
 
         vm.prank(executor);
         vm.expectRevert(NotEnoughSignatures.selector);
@@ -533,17 +899,11 @@ contract EraMultisigValidatorTest is Test {
         bytes32 hash = eraMultisig.calculateHash(chainAddress, from, to, data);
 
         // Both member1 and member2 approve (meets threshold of 2)
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
 
         // Remove member1 — drops valid approvals to 1
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
+        _changeMembers(new bytes32[](0), _roots(root1));
 
         vm.prank(executor);
         vm.expectRevert(NotEnoughSignatures.selector);
@@ -554,24 +914,12 @@ contract EraMultisigValidatorTest is Test {
         (uint256 from, uint256 to, bytes memory data) = _sampleBatchData();
         bytes32 hash = eraMultisig.calculateHash(chainAddress, from, to, data);
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
 
-        // Remove member1
-        address[] memory toAdd = new address[](0);
-        address[] memory toRemove = new address[](1);
-        toRemove[0] = member1;
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(toAdd, toRemove);
-
-        // Re-add member1 — restores to 2 valid approvals
-        address[] memory reAdd = new address[](1);
-        reAdd[0] = member1;
-        address[] memory noRemove = new address[](0);
-        vm.prank(owner);
-        eraMultisig.changeExecutionMultisigMember(reAdd, noRemove);
+        // Remove member1, then re-add it — restores to 2 valid approvals
+        _changeMembers(new bytes32[](0), _roots(root1));
+        _changeMembers(_roots(root1), new bytes32[](0));
 
         vm.prank(executor);
         eraMultisig.executeBatchesSharedBridge(chainAddress, from, to, data);
@@ -593,12 +941,9 @@ contract EraMultisigValidatorTest is Test {
         (uint256 from, uint256 to, bytes memory data) = _sampleBatchData();
         bytes32 hash = eraMultisig.calculateHash(chainAddress, from, to, data);
 
-        vm.prank(member1);
-        eraMultisig.approveHash(hash);
-        vm.prank(member2);
-        eraMultisig.approveHash(hash);
-        vm.prank(member3);
-        eraMultisig.approveHash(hash);
+        _approve(pool1, hash);
+        _approve(pool2, hash);
+        _approve(pool3, hash);
 
         vm.prank(executor);
         vm.expectRevert(NotEnoughSignatures.selector);
