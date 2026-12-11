@@ -1186,10 +1186,10 @@
   {
     "contractName": "l1-contracts/ZKsyncOSAirbenderV3Verifier",
     "evmBytecodePath": "/l1-contracts/out/ZKsyncOSAirbenderV3Verifier.sol/ZKsyncOSAirbenderV3Verifier.json",
-    "evmBytecodeHash": "0xe667ec0849fec40dbd0682dd3f1212d833d90f2f502e831977c6ecd49fcf7b4b",
-    "evmDeployedBytecodeHash": "0x85a7e970e855b02882baa8f4f1c0b1fece7ef8db4f835f1ea728270e4c50e23b",
-    "evmDeployedBytecodeBlakeHash": "0x61c9b339d74ffa643f1ee6f10b652aef755ed9c9f08ee2778faf4be284cfead3",
-    "evmDeployedBytecodeLength": 1421
+    "evmBytecodeHash": "0xb32ef099c138a3cb04de5fd1d8ac0fedef6773dd11727078764ae9bbe97ef314",
+    "evmDeployedBytecodeHash": "0x977897afe55d48e7e7e28e35bd7dc46c71c70d34ecbf21cf80522ab8afb9b921",
+    "evmDeployedBytecodeBlakeHash": "0x7cd5bc4fb2cab00f8b9567ee81679db6a4cce8505509472b577d2e993abcae5f",
+    "evmDeployedBytecodeLength": 1836
   },
   {
     "contractName": "l1-contracts/ZKsyncOSTestnetVerifier",
