@@ -15,7 +15,7 @@
     {
       "name": "ZKsyncOS",
       "isZKsyncOS": true,
-      "ctmProxy": "0xbC4aDc153358184E1360C11649b8995112eC29A9",
+      "ctmProxy": "0x55FF3672a518A417aEc67513903F33A8722Ec50B",
       "release": {
         "diamondInit": {
           "address": "0x54B8d8E2455946f2A5B8982283f2359812e815ce"
@@ -87,7 +87,7 @@
         }
       },
       "transition": {
-        "fromRelease": "0x2BF61119C57c09e92430403700E21b74d2873bD3",
+        "fromRelease": "0xE8E98F17Fc005Fca2b0B6536bE25a6BDf40970d3",
         "chainUpgradeEngine": {
           "address": "0x38A70c040CA5F5439ad52d0e821063b0EC0B52b6"
         },
