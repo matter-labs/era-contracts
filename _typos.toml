@@ -3,6 +3,9 @@
 extend-exclude = [
     "/l1-contracts/lib/",
     "/l1-contracts/out/",
+    # The Airbender v3 L1 verifier artifacts and registry interface published by zksync-airbender, taken unmodified.
+    "/l1-contracts/contracts/vendor/airbender-v3/",
+    "/l1-contracts/test/foundry/l1/integration/fixtures/airbender-v3/",
     "/l1-contracts/node_modules/",
     "/l1-contracts/artifacts",
     "/l1-contracts-foundry/lib/",

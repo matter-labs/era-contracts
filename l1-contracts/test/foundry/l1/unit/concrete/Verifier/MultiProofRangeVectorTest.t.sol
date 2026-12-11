@@ -5,7 +5,8 @@ import {
     ProofSystem,
     DisabledProofSystems,
     PUBLIC_INPUT_SHIFT,
-    ZISK_SNARK_PROOF_LENGTH
+    ZISK_SNARK_PROOF_LENGTH,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
 } from "contracts/common/Config.sol";
 
 import {Test} from "forge-std/Test.sol";
@@ -106,7 +107,13 @@ contract MultiProofRangeVectorTest is Test {
         // public values from its own pins; the SNARK stand-in accepts iff the
         // reconstructed signal equals the one this vector implies.
         ziskVerifier = new ZiskVerifier(IZiskSnarkVerifier(address(new ExpectSignalSnarkVerifier(_expectedSignal()))));
-        verifier = new MultiProofVerifier(IVerifier(address(new MockPassVerifier())), IVerifier(address(ziskVerifier)));
+        verifier = new MultiProofVerifier(
+            IVerifier(address(new MockPassVerifier())),
+            IVerifier(address(ziskVerifier)),
+            IVerifier(address(new MockPassVerifier())),
+            address(this),
+            false
+        );
     }
 
     /// @dev The per-batch public inputs as L1 consumes them: each commitment
@@ -158,12 +165,13 @@ contract MultiProofRangeVectorTest is Test {
         return uint256(sha256(preimage)) % RFIELD;
     }
 
-    /// @dev Build a type-5 proof with an opaque ZiSK SNARK section (the
+    /// @dev Build a type-7 proof with an opaque ZiSK SNARK section (the
     ///      reconstruction never reads it).
     function _rangeProof(uint256 _previousHash) internal pure returns (uint256[] memory proof) {
         uint256 airbenderLen = 2;
-        proof = new uint256[](3 + airbenderLen + ZISK_SNARK_PROOF_LENGTH);
-        proof[0] = 5; // MULTI_PROOF_TYPE
+        uint256 airbenderV3Len = 2;
+        proof = new uint256[](3 + airbenderLen + ZISK_SNARK_PROOF_LENGTH + airbenderV3Len);
+        proof[0] = ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
         proof[1] = _previousHash;
         proof[2] = airbenderLen;
     }

@@ -28,6 +28,7 @@ import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters
 import {MigratorFacet} from "contracts/state-transition/chain-deps/facets/Migrator.sol";
 import {CommitterFacet} from "contracts/state-transition/chain-deps/facets/Committer.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
+import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
 
 import {CTMDeployedAddresses, Config, DeployCTMUtils} from "./DeployCTMUtils.s.sol";
 import {CoreContract} from "../ecosystem/CoreContract.sol";
@@ -209,10 +210,31 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
 
         delete ctmAddresses.multiProof;
         (, string memory verifierName) = DeployCTML1OrGateway.resolveMainVerifier(config.testnetVerifier);
+        deployAirbenderV3Verifiers(verifierName);
         deployMultiProofVerifiers(deploySimpleContract(verifierName));
     }
 
-    /// @notice Deploys the multiproof verifier and its ZiSK components.
+    /// @notice Deploys the Airbender v3 component of the multiproof verifier.
+    /// @param _zksyncOSVerifierName The ZKsync OS verifier the Airbender component uses, so that both get the same
+    /// testnet mock support.
+    function deployAirbenderV3Verifiers(string memory _zksyncOSVerifierName) internal {
+        ctmAddresses.multiProof.gkrWhirVerifierSetupData = deploySimpleContract("GkrWhirVerifierSetupData");
+        ctmAddresses.multiProof.airbenderV3Adapter = deploySimpleContract("ZKsyncOSAirbenderV3Verifier");
+        ctmAddresses.multiProof.gkrWhirVerifier = ZKsyncOSAirbenderV3Verifier(
+            ctmAddresses.multiProof.airbenderV3Adapter
+        ).GKR_WHIR_VERIFIER();
+        // `getCreationCalldata` gives a ZKsync OS verifier the PLONK sub-verifier, so this one is passed the adapter
+        // here.
+        ctmAddresses.multiProof.airbenderV3Verifier = deployViaCreate2AndNotify(
+            getCreationCode(_zksyncOSVerifierName),
+            abi.encode(ctmAddresses.multiProof.airbenderV3Adapter),
+            _zksyncOSVerifierName,
+            string.concat(_zksyncOSVerifierName, " (Airbender v3)")
+        );
+    }
+
+    /// @notice Deploys the multiproof verifier and its ZiSK components. The Airbender v3 component must be deployed
+    /// first.
     /// @param _airbenderVerifier Deployed Airbender component.
     function deployMultiProofVerifiers(address _airbenderVerifier) internal {
         // Single-VK lane: every proof, single batch or many, verifies through
@@ -349,6 +371,22 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
                 ctmAddresses.multiProof.ziskTestnetVerifier
             );
         }
+        vm.serializeAddress(
+            "state_transition",
+            "gkr_whir_verifier_setup_data_addr",
+            ctmAddresses.multiProof.gkrWhirVerifierSetupData
+        );
+        vm.serializeAddress("state_transition", "gkr_whir_verifier_addr", ctmAddresses.multiProof.gkrWhirVerifier);
+        vm.serializeAddress(
+            "state_transition",
+            "airbender_v3_adapter_addr",
+            ctmAddresses.multiProof.airbenderV3Adapter
+        );
+        vm.serializeAddress(
+            "state_transition",
+            "airbender_v3_verifier_addr",
+            ctmAddresses.multiProof.airbenderV3Verifier
+        );
         vm.serializeAddress(
             "state_transition",
             "multi_proof_verifier_addr",

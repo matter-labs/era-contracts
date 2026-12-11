@@ -15,6 +15,8 @@ error AddressHasNoCode(address);
 error AddressMismatch(address expected, address supplied);
 // 0x42573d7a
 error AddressNotZero();
+// 0xd387a781
+error AirbenderV3VerificationFailed();
 // 0x2271414b
 error AirbenderVerificationFailed();
 // 0xb577eb6c
@@ -420,6 +422,8 @@ error TooManyFactoryDeps();
 error TooMuchGas();
 // 0x00c5a6a9
 error TransactionNotAllowed();
+// 0x1d621b92
+error UnacceptedChainHash(bytes32 chainHash);
 // 0xfcb9b2e1
 error UnallowedImplementation(bytes32 implementationHash);
 // 0x8e4a23d6

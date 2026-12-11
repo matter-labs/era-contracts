@@ -354,6 +354,32 @@ impl VerificationResult {
         );
     }
 
+    /// Requires `address` to be a CREATE2 deployment of `expected_file` and returns its recorded
+    /// constructor arguments, for a caller that checks them itself. Counts the deployment as
+    /// verified for the init-code coverage.
+    pub(crate) fn expect_create2_file(
+        &mut self,
+        verifiers: &Verifiers,
+        address: &Address,
+        expected_file: &str,
+    ) -> Option<Vec<u8>> {
+        self.verified_create2.insert(*address);
+        let network = &verifiers.network_verifier;
+        let Some(deployed_file) = network.create2_known_bytecodes.get(address) else {
+            self.report_error(&format!(
+                "Address {address:#?} {expected_file} is not present in the create2 deployments"
+            ));
+            return None;
+        };
+        if deployed_file != expected_file {
+            self.report_error(&format!(
+                "Bytecode from wrong file: Expected {expected_file} got {deployed_file} at {address}"
+            ));
+            return None;
+        }
+        network.create2_constructor_params.get(address).cloned()
+    }
+
     pub(crate) fn expect_create2_params_internal(
         &mut self,
         verifiers: &Verifiers,

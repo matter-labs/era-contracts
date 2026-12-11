@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+
+pragma solidity 0.8.28;
+
+// GENERATED FILE, DO NOT EDIT. `cargo run -- --variant airbender-v3` in `tools/verifier-gen/` generates it from
+// `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`: edit that file and regenerate, see
+// `docs/airbender-v3-verifier.md#updating-the-chain-hashes`.
+//
+// The recursion chain hashes `ZKsyncOSAirbenderV3Verifier` accepts. A zero hash accepts no proof. Computed with
+// zksync-airbender's `cli l1-chain-hashes --zk-compression-exit`, so they accept only proofs made with the ZK
+// compression exit, on:
+// - ZKsync OS release: {{zksync_os_tag}}
+// - multiblock_batch program sha256: {{multiblock_batch_sha256}}
+// - aggregator program sha256: {{aggregator_sha256}}
+// - zksync-airbender commit: {{zksync_airbender_commit}}
+// - soundness mode: {{soundness_mode}}
+
+{{chain_hash_constants}}

@@ -20,6 +20,7 @@ import {BytecodesSupplier} from "contracts/upgrades/BytecodesSupplier.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
 import {DeployUtils} from "../utils/deploy/DeployUtils.sol";
+import {BytecodeUtils} from "../utils/bytecode/BytecodeUtils.s.sol";
 import {ChainCreationParamsLib} from "./ChainCreationParamsLib.sol";
 
 import {StateTransitionDeployedAddresses, ChainCreationParamsConfig, CoreDeployedAddresses} from "../utils/Types.sol";
@@ -42,6 +43,9 @@ struct Config {
 ///         optimizer-free coverage build allows.
 struct MultiProofConfig {
     address ziskRangeVerifierAddr;
+    /// @notice The initial `MultiProofVerifier.airbenderV2Optional`: whether chains may opt out of Airbender v2. Off unless
+    ///         the config sets `airbender_v2_optional`.
+    bool airbenderV2Optional;
 }
 
 struct ContractsConfig {
@@ -97,6 +101,9 @@ abstract contract DeployCTMUtils is DeployUtils {
         // When set, deploy uses this verifier instead of deploying the default ZiskVerifier.
         if (toml.keyExists("$.zisk_range_verifier_addr")) {
             config.multiProof.ziskRangeVerifierAddr = toml.readAddress("$.zisk_range_verifier_addr");
+        }
+        if (toml.keyExists("$.airbender_v2_optional")) {
+            config.multiProof.airbenderV2Optional = toml.readBool("$.airbender_v2_optional");
         }
         if (toml.keyExists("$.zk_token_asset_id")) {
             config.zkTokenAssetId = toml.readBytes32("$.zk_token_asset_id");
@@ -246,6 +253,17 @@ abstract contract DeployCTMUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "PilfflonkVerifier")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifierSetupData")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "ZKsyncOSAirbenderV3Verifier")) {
+            (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
+            return
+                abi.encode(
+                    BytecodeUtils.readAirbenderV3VerifierBytecodeL1(),
+                    ctmAddresses.multiProof.gkrWhirVerifierSetupData,
+                    setupRuntimeHash,
+                    finalPc
+                );
         } else if (compareStrings(contractName, "ZiskVerifier")) {
             return abi.encode(ctmAddresses.multiProof.ziskSnarkVerifier);
         } else if (compareStrings(contractName, "ZiskTestnetVerifier")) {
@@ -260,7 +278,16 @@ abstract contract DeployCTMUtils is DeployUtils {
             if (config.testnetVerifier) {
                 ziskRangeVerifier = ctmAddresses.multiProof.ziskTestnetVerifier;
             }
-            return abi.encode(ctmAddresses.multiProof.airbenderVerifier, ziskRangeVerifier);
+            // CTM governance owns it: only it can let chains opt out of Airbender v2.
+            require(ctmAddresses.admin.governance != address(0), "Governance address is not set");
+            return
+                abi.encode(
+                    ctmAddresses.multiProof.airbenderVerifier,
+                    ziskRangeVerifier,
+                    ctmAddresses.multiProof.airbenderV3Verifier,
+                    ctmAddresses.admin.governance,
+                    config.multiProof.airbenderV2Optional
+                );
         } else if (compareStrings(contractName, "MultiProofTestnetVerifier")) {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);
         } else if (compareStrings(contractName, "DefaultUpgrade")) {

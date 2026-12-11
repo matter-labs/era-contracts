@@ -1,6 +1,8 @@
 tools/verifier-gen/data
 l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierPlonk.sol
 l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol
+# Airbender v3 L1 verifier artifacts and registry interface published by zksync-airbender, taken unmodified
+l1-contracts/contracts/vendor/airbender-v3
 l1-contracts/lib
 lib
 node_modules/
