@@ -81,8 +81,9 @@ const ENV_ANVIL_PORTS: [(&str, u16); 7] = [
     ("stage3", 29_557),
 ];
 const REPLAY_PORT_OFFSET: u16 = 1;
-/// [`fork_with_upgrade`]'s fork: next to the two above, so it can run beside either.
-const UPGRADED_FORK_PORT_OFFSET: u16 = 2;
+/// [`fork_with_upgrade`]'s fork takes whichever port is free: it runs beside any env's
+/// rehearsal or replay, and nothing outside the process needs to find it.
+const ANY_FREE_PORT: u16 = 0;
 /// Gas limit of a governance call sent on [`fork_with_upgrade`]'s fork.
 const GOVERNANCE_CALL_GAS_LIMIT: u64 = 30_000_000;
 const ANVIL_GAS_PRICE_WEI: u64 = 1_000_000_000;
@@ -446,8 +447,8 @@ fn anvil_port(env: &str) -> anyhow::Result<u16> {
         })
 }
 
-/// Start an anvil fork of `fork_url` on `port`, pinned to `fork_block` when given, with every
-/// account impersonatable. The fork is stopped when the returned instance is dropped.
+/// Start an anvil fork of `fork_url` on `port` (0: one the system picks), pinned to `fork_block`
+/// when given, with every account impersonatable. The fork is stopped when the returned instance is dropped.
 fn start_fork(
     port: u16,
     fork_url: &str,
@@ -1475,11 +1476,7 @@ pub async fn fork_with_upgrade(
     if metadata.l1.forked_at_block.is_none() {
         logger::warn("the bundle records no fork height; forking at the chain tip, which reverts if its contracts are deployed");
     }
-    let anvil = start_fork(
-        anvil_port(&env_cfg.env)? + UPGRADED_FORK_PORT_OFFSET,
-        fork_url,
-        metadata.l1.forked_at_block,
-    )?;
+    let anvil = start_fork(ANY_FREE_PORT, fork_url, metadata.l1.forked_at_block)?;
     let rpc_url = anvil.endpoint();
     let chain_id = get_provider(&rpc_url)?
         .get_chain_id()
