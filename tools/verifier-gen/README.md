@@ -32,8 +32,8 @@ This will:
 
 ### Era Airbender v3 Variant
 
-Generates `data/EraAirbenderV3ChainHashes.sol`, the recursion chain hashes `EraAirbenderV3Verifier` accepts, from
-`data/EraAirbenderV3_chain_hashes.json`. See `docs/era-airbender-v3-verifier.md`.
+Generates `data/EraAirbenderV3ChainHashes.sol`, the recursion chain hashes `EraAirbenderV3Verifier` accepts for
+single-batch and aggregated proofs, from `data/EraAirbenderV3_chain_hashes.json`. See `docs/era-airbender-v3-verifier.md`.
 
 ```shell
 cargo run --bin zksync_verifier_contract_generator --release -- --variant era-airbender-v3

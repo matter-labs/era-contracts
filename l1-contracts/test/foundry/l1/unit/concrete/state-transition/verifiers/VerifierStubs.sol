@@ -91,6 +91,12 @@ contract StubAirbenderV3Verifier is IEraAirbenderV3Verifier {
         return address(0);
     }
 
+    function recordAggregatedBatches(bytes32[] calldata) external pure {}
+
+    function isAggregateVerified(bytes32) external pure returns (bool) {
+        return false;
+    }
+
     function isVerified(bytes32) external view virtual returns (bool) {
         return RECORDED;
     }
