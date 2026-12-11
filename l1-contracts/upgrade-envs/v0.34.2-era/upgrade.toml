@@ -1,5 +1,5 @@
 # How the generate / replay / deploy pipeline handles this upgrade (protocol-ops/src/common/upgrade_descriptor.rs).
-# One forge script prepares it; its only L1 transactions are CREATE2 deployments.
+# One forge script prepares it; its only L1 transactions are four CREATE2 deployments.
 prepare = "forge-script"
 script = "deploy-scripts/upgrade/v34-era/CTMUpgrade_v34_2Era.s.sol:CTMUpgrade_v34_2Era"
 signature = "prepare(string,string,string)"
@@ -8,8 +8,8 @@ args = [
   "/upgrade-envs/v0.34.2-era/{env}.toml",
   "/upgrade-envs/v0.34.2-era/output/{env}/ecosystem.toml",
 ]
-# On the fork the bundle was replayed on: provenance, code and keys, the validator upgrades, governance, both
-# chain-upgrade paths, the v3 submit paths, the proof-system fallback, a test chain.
+# On the fork the bundle was replayed on: provenance, code and keys, the v3 record path, governance, both
+# chain-upgrade paths, the proof-system fallback, a test chain.
 verify_fork = ["bash", "upgrade-envs/v0.34.2-era/rehearse.sh"]
 # Read-only against the real chain: every deployed contract has the reviewed code.
 verify_chain = ["bash", "upgrade-envs/v0.34.2-era/rehearse.sh", "--published-only"]
