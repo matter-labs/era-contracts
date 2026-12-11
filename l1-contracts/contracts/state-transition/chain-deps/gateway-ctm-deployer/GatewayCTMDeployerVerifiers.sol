@@ -7,6 +7,7 @@ import {EraMultiProofVerifier} from "../../verifiers/EraMultiProofVerifier.sol";
 import {EraMultiProofTestnetVerifier} from "../../verifiers/EraMultiProofTestnetVerifier.sol";
 
 import {IVerifier} from "../../chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "../../chain-interfaces/IEraAirbenderV3Verifier.sol";
 
 import {WrongCTMDeployerVariant} from "../../../common/L1ContractErrors.sol";
 
@@ -41,11 +42,17 @@ contract GatewayCTMDeployerVerifiers {
         // No Airbender verifier is deployed on Gateway, so Gateway chains require Boojum only.
         if (_config.testnetVerifier) {
             result.verifier = address(
-                new EraMultiProofTestnetVerifier{salt: salt}(IVerifier(result.verifierFflonk), IVerifier(address(0)))
+                new EraMultiProofTestnetVerifier{salt: salt}(
+                    IVerifier(result.verifierFflonk),
+                    IEraAirbenderV3Verifier(address(0))
+                )
             );
         } else {
             result.verifier = address(
-                new EraMultiProofVerifier{salt: salt}(IVerifier(result.verifierFflonk), IVerifier(address(0)))
+                new EraMultiProofVerifier{salt: salt}(
+                    IVerifier(result.verifierFflonk),
+                    IEraAirbenderV3Verifier(address(0))
+                )
             );
         }
 

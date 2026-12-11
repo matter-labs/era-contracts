@@ -78,14 +78,18 @@ struct DisabledProofSystems {
 uint8 constant BOOJUM_PROOF_SYSTEM_MASK = uint8(1 << uint8(ProofSystem.Boojum));
 uint8 constant AIRBENDER_PROOF_SYSTEM_MASK = uint8(1 << uint8(ProofSystem.Airbender));
 
-/// @dev `_proof[0]` of the combined Era proof carrying both a Boojum and an Airbender sub-proof.
-uint256 constant ERA_MULTI_PROOF_TYPE = 4;
+/// @dev `_proof[0]` of the combined Era proof carrying a Boojum and an Airbender v3 sub-proof.
+uint256 constant ERA_MULTI_PROOF_TYPE = 10;
 
 /// @dev Number of words in a Boojum FFLONK proof.
 uint256 constant BOOJUM_FFLONK_PROOF_LENGTH = 24;
 
-/// @dev Number of words in an Airbender PLONK SNARK proof.
-uint256 constant AIRBENDER_SNARK_PROOF_LENGTH = 44;
+/// @dev Number of words of the Airbender v3 sub-proof: the public input `GkrWhirVerifier` recorded.
+uint256 constant AIRBENDER_V3_PROOF_LENGTH = 1;
+
+/// @dev The fewest batch public inputs an aggregated Airbender v3 proof covers: the aggregator program's minimum. A single
+/// batch may also go through the aggregator; an empty list has nothing to record.
+uint256 constant AIRBENDER_V3_MIN_AGGREGATED_BATCHES = 1;
 
 /// @dev The maximum number of L2 gas that a user can request for an L2 transaction
 uint256 constant MAX_GAS_PER_TRANSACTION = 80_000_000;

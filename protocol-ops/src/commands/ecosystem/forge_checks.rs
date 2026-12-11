@@ -8,9 +8,11 @@
 //!   addresses have code, the output's CTM is the bridgehub's for the reference chain, and its
 //!   supplier is the CTM's;
 //! - provenance (fork): each deployer tx is a CREATE2 deployment through the env's factory of
-//!   a bytecode in `AllContractsHashes.json`, or a publication; one salt; each deployment is an
-//!   output address, and each output address without code at the fork block is deployed
-//!   exactly once;
+//!   a bytecode in `AllContractsHashes.json` or of the vendored Airbender v3 setup data contract,
+//!   or a publication; one salt; each deployment is an output address, and each output address
+//!   without code at the fork block is deployed exactly once. An `EraAirbenderV3Verifier`'s
+//!   arguments are held to the vendored verifier ([`airbender_v3::check_adapter`]), and the
+//!   `GkrWhirVerifier` it deploys counts as deployed by its tx;
 //! - replay (fork): the ServerNotifier upgrade and stages 0–2 from their real senders, the CTM
 //!   checked after each, with anyone's `PUH.reinforceUnfreeze()` before stage 1, which must still
 //!   pass; the reference chain's timestamp and upgrade as `chain
@@ -34,6 +36,7 @@ use alloy::sol_types::{SolCall, SolError, SolValue};
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::commands::ecosystem::airbender_v3::{self, AirbenderV3Pins};
 use crate::common::abi::chain_admin_ownable::IChainAdminOwnable;
 use crate::common::abi::upgrade_errors::{DeadlineNotYetPassed, NotAllBatchesExecuted};
 use crate::common::abi::{
@@ -387,6 +390,7 @@ fn identify_deployments(
     hashes: &BytecodeVerifier,
     report: &mut Report,
 ) -> Vec<Address> {
+    let airbender_v3_pins = &AirbenderV3Pins::VENDORED;
     let publish = [
         IBytecodesSupplierPublish::publishEraBytecodeCall::SELECTOR,
         IBytecodesSupplierPublish::publishEraBytecodesCall::SELECTOR,
@@ -422,7 +426,12 @@ fn identify_deployments(
             Some(_) => {}
         }
         let address = compute_create2_address_evm(factory, tx_salt, keccak256(init_code));
-        let Some((contract, _)) = hashes.try_parse_bytecode(init_code) else {
+        let parsed = if airbender_v3_pins.is_setup_data_init_code(init_code) {
+            Some((airbender_v3::SETUP_DATA_CONTRACT.to_string(), Vec::new()))
+        } else {
+            hashes.try_parse_bytecode(init_code)
+        };
+        let Some((contract, constructor_args)) = parsed else {
             report.error(format!(
                 "{label}: the init code for {address} is no bytecode of AllContractsHashes.json \
                  followed by constructor args"
@@ -439,6 +448,19 @@ fn identify_deployments(
             report.error(format!("{label} deploys {address} a second time"));
         } else {
             deployments.push(address);
+            if contract == airbender_v3::ADAPTER_FILE {
+                match airbender_v3::check_adapter(
+                    address,
+                    &constructor_args,
+                    output,
+                    airbender_v3_pins,
+                ) {
+                    Ok(gkr_whir_verifier) => deployments.push(gkr_whir_verifier),
+                    Err(error) => {
+                        report.error(format!("{label}: {contract} at {address}: {error}"))
+                    }
+                }
+            }
         }
     }
     for address in undeployed {
@@ -1598,6 +1620,7 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             hashes: vec![
                 entry("l1-contracts/Facet", 1),
                 entry("da-contracts/Checker", 2),
+                entry(airbender_v3::ADAPTER_FILE, 3),
             ],
         })
     }
@@ -1638,7 +1661,14 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             .enumerate()
             .map(|(i, address)| (*address, format!("state_transition.key{i}")))
             .collect();
-        let undeployed = deployed.iter().copied().collect();
+        run_with_output(txs, output)
+    }
+
+    fn run_with_output(
+        txs: &[SafeTx],
+        output: BTreeMap<Address, String>,
+    ) -> (Vec<String>, Vec<Address>) {
+        let undeployed = output.keys().copied().collect();
         let mut report = Report::default();
         let found = identify_deployments(
             txs,
@@ -1650,6 +1680,73 @@ test_create_chain_caller = "0x00000000000000000000000000000000000000a4"
             &mut report,
         );
         (report.errors, found)
+    }
+
+    /// The setup data contract and an adapter over it; returns them and the adapter's verifier.
+    fn airbender_v3_deployments(final_pc: u32) -> ([SafeTx; 2], [Address; 3]) {
+        let pins = AirbenderV3Pins::VENDORED;
+        let creation_code = airbender_v3::vendored_hex("verifier.json", "/creation_code");
+        let (setup_tx, setup) = deploy(
+            SALT,
+            &airbender_v3::vendored_hex("setup.json", "/contract/initcode"),
+        );
+        let args = (
+            creation_code.clone(),
+            setup,
+            pins.setup_runtime_hash,
+            U256::from(final_pc),
+        )
+            .abi_encode_params();
+        let (adapter_tx, adapter) = deploy(SALT, &[bytecode(3), args].concat());
+        let verifier_init = [
+            creation_code.clone(),
+            (
+                adapter,
+                setup,
+                pins.setup_runtime_hash,
+                U256::from(pins.final_pc),
+            )
+                .abi_encode_params(),
+        ]
+        .concat();
+        let gkr = adapter.create2(B256::ZERO, keccak256(verifier_init));
+        ([setup_tx, adapter_tx], [setup, adapter, gkr])
+    }
+
+    fn airbender_v3_output([setup, adapter, gkr]: [Address; 3]) -> BTreeMap<Address, String> {
+        BTreeMap::from([
+            (
+                setup,
+                "state_transition.gkr_whir_verifier_setup_data_addr".to_string(),
+            ),
+            (
+                adapter,
+                "state_transition.airbender_verifier_addr".to_string(),
+            ),
+            (gkr, "state_transition.gkr_whir_verifier_addr".to_string()),
+        ])
+    }
+
+    #[test]
+    fn identifies_the_airbender_v3_deployments() {
+        let (txs, addresses) = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc);
+        let (errors, found) = run_with_output(&txs, airbender_v3_output(addresses));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(found, addresses);
+    }
+
+    #[test]
+    fn rejects_an_airbender_v3_adapter_off_the_pins() {
+        let (txs, addresses) = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc + 1);
+        let [setup, _, gkr] = airbender_v3_deployments(AirbenderV3Pins::VENDORED.final_pc).1;
+        let output = airbender_v3_output([setup, addresses[1], gkr]);
+        let (errors, found) = run_with_output(&txs, output);
+        assert!(errors[0].contains("final PC"), "{errors:?}");
+        assert!(
+            errors[1].contains("no deployer transaction deploys it"),
+            "{errors:?}"
+        );
+        assert_eq!(found, [setup, addresses[1]]);
     }
 
     #[test]

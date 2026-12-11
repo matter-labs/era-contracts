@@ -3,6 +3,7 @@
 pragma solidity ^0.8.21;
 
 import {IVerifier} from "./IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "./IEraAirbenderV3Verifier.sol";
 
 /// @title Era multi-proof verifier interface
 /// @author Matter Labs
@@ -13,9 +14,9 @@ interface IEraMultiProofVerifier {
     // solhint-disable-next-line func-name-mixedcase
     function BOOJUM_VERIFIER() external view returns (IVerifier);
 
-    /// @return The Airbender verifier.
+    /// @return The Airbender v3 verifier, or zero for a Boojum-only deployment.
     // solhint-disable-next-line func-name-mixedcase
-    function AIRBENDER_VERIFIER() external view returns (IVerifier);
+    function AIRBENDER_VERIFIER() external view returns (IEraAirbenderV3Verifier);
 
     /// @notice Whether an empty proof skips verification.
     // solhint-disable-next-line func-name-mixedcase

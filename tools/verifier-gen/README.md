@@ -30,6 +30,15 @@ This will:
 - Use input files: `data/ZKsyncOS_plonk_scheduler_key.json`, `data/ZKsyncOS_fflonk_scheduler_key.json`
 - Generate outputs: `data/ZKsyncOSVerifierPlonk.sol`, `data/ZKsyncOSVerifierFflonk.sol`
 
+### Era Airbender v3 Variant
+
+Generates `data/EraAirbenderV3ChainHashes.sol`, the recursion chain hashes `EraAirbenderV3Verifier` accepts for
+single-batch and aggregated proofs, from `data/EraAirbenderV3_chain_hashes.json`. See `docs/era-airbender-v3-verifier.md`.
+
+```shell
+cargo run --bin zksync_verifier_contract_generator --release -- --variant era-airbender-v3
+```
+
 ### 3. Airbender Variant
 
 Generates only the PLONK verifier for the Airbender (RISC-V) FRI proof wrapped into a PLONK SNARK. Airbender has no

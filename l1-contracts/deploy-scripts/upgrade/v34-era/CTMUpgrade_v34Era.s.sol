@@ -167,7 +167,7 @@ contract CTMUpgrade_v34Era is Script, DefaultCTMUpgrade {
     function saveOutputVersionSpecific() internal override {
         string memory path = upgradeConfig.outputPath;
         vm.writeToml(
-            vm.toString(ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk),
+            vm.toString(ctmAddresses.stateTransition.verifiers.airbenderVerifier),
             path,
             ".state_transition.airbender_verifier_addr"
         );
