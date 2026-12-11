@@ -109,9 +109,8 @@ deploys one CTM for one VM type (`--vm-type zksyncos|eravm`):
 - **Verifiers.** The PLONK verifier and the main verifier for the VM; with `testnet_verifier` the
   main verifier is the testnet variant, which accepts unproven batches and must never be used on
   mainnet.
-- **Upgrade contracts.** The VM's `DefaultUpgrade` (stored on the CTM via `setDefaultUpgrade`;
-  verifier-only upgrades run it) and `L1GenesisUpgrade` (runs the genesis upgrade of every new
-  chain).
+- **Upgrade contracts.** `DefaultUpgrade` is deployed for future transitions, which pin their own
+  engine. `L1GenesisUpgrade` runs the genesis upgrade of every new chain.
 - **Operator infrastructure.** `ValidatorTimelock`, `PermissionlessValidator`, `BytecodesSupplier`
   (all proxies) and `ServerNotifier` (proxy; pointed at the CTM), plus `EIP7702Checker` and
   `Multicall3` if the network lacks it.

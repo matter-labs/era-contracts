@@ -24,4 +24,4 @@ Platform clients can query the getter initially and refresh it after `NewDisable
 
 Every CTM deploy and upgrade installs the multi-proof verifier, and every chain takes it from the CTM when it is created or upgraded. Whether a chain proves with ZiSK is the chain's own choice.
 
-The disable bit is zero on a new diamond. `RegisterZKChain` disables ZiSK at creation unless the deployer passes `protocol-ops chain init --enable-zisk`. The v34 release tool applied the same opt-in policy when that release installed `setProofSystemStatus`. v36 registry-driven upgrades preserve the chain's configured choice. Migrating a diamond to a settlement layer also starts with ZiSK enabled because its migration data omits the bit.
+The disable bit is zero on a new diamond. `RegisterZKChain` disables ZiSK at creation unless the deployer passes `protocol-ops chain init --enable-zisk`. The v34 release tool applied the same opt-in policy when that release installed `setProofSystemStatus`. Recurring registry upgrades preserve the chain's configured choice. Migrating a diamond to a settlement layer also starts with ZiSK enabled because its migration data omits the bit.

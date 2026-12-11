@@ -42,8 +42,8 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long)]
     pub chains: Chains,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.36.0-v36`: picks the
-    /// eligible chains and names the scenarios. Blank: none.
+    /// Upgrade directory under `l1-contracts/upgrade-envs/` for chain eligibility and scenario names.
+    /// Blank: none.
     #[clap(long, default_value = "")]
     pub upgrade: String,
 

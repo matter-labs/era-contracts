@@ -113,8 +113,9 @@ use views::CommittedUpgradeView;
 /// token asset id an installed release's force deployments are held against ([`genesis`]); a
 /// replacement, or an upgrade without a transition leg, installs no release and does not need the
 /// token. The env's permanent values are also what the members' constructor arguments are held
-/// against where they come from the env ([`member_construction`]), and checks the verifier's components. `expected_bridgehub` replaces the env's
-/// `bridgehub_proxy_addr` as the reviewed Bridgehub; a run naming neither is refused.
+/// against where they come from the env ([`member_construction`]). The review also checks the
+/// verifier's components. `expected_bridgehub` replaces the env's `bridgehub_proxy_addr` as the
+/// reviewed Bridgehub. The review requires one of those values.
 /// `expected_zk_token_asset_id` replaces the env's `zk_token_asset_id`. `contract_hashes`
 /// replaces the committed `AllContractsHashes.json` the build is held against (see the
 /// `--contract-hashes` help).

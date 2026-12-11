@@ -77,6 +77,5 @@ The runbook for preparing, verifying and executing an upgrade is
 ## Pointers from code
 
 Code comments stay minimal and reference these files as `{docs/<name>.md}` instead of restating them (see the
-"Documentation and Comments" section of `AGENTS.md`). Contract sources write the same pointer as
-`{protocol-docs/<name>.md}`, from when the protocol docs had their own folder. Both forms resolve here, and
-`yarn docs-anchor-lint` checks that every pointer does.
+"Documentation and Comments" section of `AGENTS.md`). Older branches may use `{protocol-docs/<name>.md}`,
+from when the protocol docs had their own folder. `yarn docs-anchor-lint` checks that both forms resolve here.
