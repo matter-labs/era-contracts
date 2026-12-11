@@ -52,8 +52,8 @@ Untrusted input:
   balances, the bridge's holdings of other tokens, or other chains' escrow. A token that is not widely used is
   not itself a target. If a non-standard token only loses, freezes or misaccounts its own bridged balance, so
   that only the people who chose to hold it are affected, do not report it.
-- Custom asset handlers and asset deployment trackers: anyone can deploy one, and it is trusted only for
-  its own asset.
+- Custom asset handlers and asset deployment trackers: anyone can deploy one, an asset gets one only through
+  governance (`L1AssetRouter.setAssetDeploymentTracker`), and it is trusted only for its own asset.
 - Batch data, DA pubdata and proofs submitted by chain operators, or by anyone in Priority Mode (see the trust
   assumptions and Priority Mode below).
 
@@ -96,7 +96,10 @@ Untrusted input:
   72M gas limit, and sent from `SERVICE_TRANSACTION_SENDER`, which `L2Bridgehub` and `L2ChainAssetHandler`
   trust on L2. Only the senders that `onlyServiceTransaction` lists may send one: the chain's own diamond
   (only from `Admin.allowEvmEmulation`, which a ZKsync OS chain cannot call), `L1ChainAssetHandler` (Gateway
-  only) and the bridgehub's `chainRegistrationSender` (not deployed).
+  only) and the bridgehub's `chainRegistrationSender`. A chain admin grants a peer through `allowInteropPeer`.
+  The chain admin or the registration sender's owner can revoke pairs through `deregisterInteropPairs`.
+  Both actions send service transactions to the L2 Bridgehub. Anyone can resubmit a registration for an
+  allowed pair through a caller-funded deposit. See [Interop peer whitelist](../docs/interop-gating.md#interop-peer-whitelist).
 - `ZKsyncOSTestnetVerifier` is never used on mainnet. Findings that need it are out of scope.
 
 ## Gateway
@@ -182,9 +185,9 @@ Highest priority (they hold funds, mint base token, or decide what L1 accepts):
 - Atomic interop refunds (`l1-contracts/contracts/atomic-interop/`, `AtomicFlowManager`,
   `L2AssetRouter.recoverAtomicCall`, `docs/atomicity/`): each leg of a flow is either delivered or refunded,
   never both.
-- `l1-contracts/contracts/core/`: `L1Bridgehub`, `L1MessageRoot`, the entry points of `L1ChainAssetHandler`
-  that are reachable while every chain settles on L1 (see Gateway), and their L2 counterparts `L2Bridgehub`,
-  `L2MessageRoot` and `L2ChainAssetHandler`.
+- `l1-contracts/contracts/core/`: `L1Bridgehub`, `L1MessageRoot`, `ChainRegistrationSender`, the entry points
+  of `L1ChainAssetHandler` that are reachable while every chain settles on L1 (see Gateway), and their L2
+  counterparts `L2Bridgehub`, `L2MessageRoot` and `L2ChainAssetHandler`.
 - L2 message verification: `l1-contracts/contracts/interop/L2MessageVerification.sol`,
   `interop/L2InteropRootStorage.sol` and `atomic-interop/L2InteropCommitmentTree.sol`.
 - `l1-contracts/contracts/state-transition/`: `ZKsyncOSChainTypeManager` and its base, `validators/`
@@ -217,8 +220,8 @@ In scope without a section here yet, rated by the severity rules below: the rest
 `assertRecoveryIsAccountingNeutral` checks can block a recovery.
 
 Out of scope: `dev-contracts/`, `test/`, `deploy-scripts/`, `scripts/`, `script-interfaces/`, `upgrade-system/`,
-`tools/`, `protocol-ops/`, `lib/`, `Dummy*` contracts, `ZKsyncOSTestnetVerifier`, `ChainRegistrationSender` (not
-deployed), the Gateway-only code listed under Gateway and the Era-only code listed under EraVM chains.
+`tools/`, `protocol-ops/`, `lib/`, `Dummy*` contracts, `ZKsyncOSTestnetVerifier`, the Gateway-only code listed
+under Gateway and the Era-only code listed under EraVM chains.
 
 ## How to exercise it
 
@@ -249,11 +252,12 @@ deployed), the Gateway-only code listed under Gateway and the Era-only code list
   minting unbacked tokens or base token; finalizing a withdrawal twice, or one never initiated on L2;
   delivering and also refunding the same atomic interop leg; forging an L2->L1 message, or one attributed to
   another chain; an L1 contract acting on L2 from its own, unaliased address; sending a service transaction
-  from anyone other than the senders `onlyServiceTransaction` lists, or anyone choosing the target or calldata
-  of one; L1 executing a batch that was not proven, or whose proven public
-  input differs from what was committed; one chain spending or minting against another chain's balance; an
-  ordinary L2 account reaching a function that an L2 system contract restricts to the system; migrating a chain
-  while migrations are disabled; taking over governance, an upgrade path or another chain's admin.
+  from anyone other than the senders `onlyServiceTransaction` lists, or anyone choosing its target or calldata
+  beyond the checked inputs its sender takes (such as the peer chain IDs); L1 executing a batch that was not
+  proven, or whose proven public input differs from what was committed; one chain spending or minting
+  against another chain's balance; an ordinary L2 account reaching a function that an L2 system contract
+  restricts to the system; migrating a chain while migrations are disabled; taking over governance, an upgrade
+  path or another chain's admin.
 - High: temporary freezing of funds; blocking deposits or withdrawals for every chain, or for a chain other
   than the attacker's; skipping, reordering or censoring priority transactions; a transaction that halts
   batch production, produces a batch that cannot be proven or settled (shown from the code here, since ZKsync
@@ -268,9 +272,20 @@ deployed), the Gateway-only code listed under Gateway and the Era-only code list
 
 Known and accepted; do not report:
 
-- An L1->L2 transaction credits the value above its gas cost to the sender (`from`) and refunds only unused gas
-  to the refund recipient. For a deposit through a second bridge the sender is that bridge's alias, which keeps
-  the surplus until governance moves it.
+- On v33 chains, ZKsync OS credits the deposit of a successful L1->L2 transaction, minus the maximum fee, to
+  the sender (`from`), and refunds only unused gas to the refund recipient; for a failed one, the refund
+  recipient gets everything but the fee. For a deposit through a second bridge the sender is
+  that bridge's alias, so the surplus of successful deposits collects there. A successful deposit through
+  `L1AssetRouter` with a non-zero `l2Value` pays that value out of the alias's balance, so anyone depositing
+  an asset whose handlers on both sides accept value can spend the surplus. `NativeTokenVault` and
+  `ChainAssetHandler` reject value, and a custom handler needs governance (see Untrusted input). The surplus
+  is dust when `mintValue` comes from a fee estimate; a depositor who sends more gives up the excess.
+- `L2InteropHandler.executeAtomicBundle` and `verifyAtomicBundle` check a leg against the bundle's own
+  `sourceChainId` and do not bind it to the chain whose commitment tree proves the leg. `InteropCenter` stamps
+  `block.chainid` into every bundle, `AtomicFlowManager.append` takes legs only from `InteropCenter` and only
+  with this chain as their source, and `L2InteropCommitmentTree.insert` takes leaves only from the flow
+  manager. Using this needs a leaf those checks would not write or a broken proof system; a way around those
+  checks or the proof verification is still in scope.
 - Publishing a bytecode in `BytecodesSupplier` ahead of a prepared `publishEVMBytecodes` call (the path ZKsync
   OS upgrades use) so that the call reverts: publishing is permissionless, and the deployer prepares the call
   again.

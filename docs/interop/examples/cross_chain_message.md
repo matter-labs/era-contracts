@@ -9,7 +9,8 @@ call.
 1. Encode the recipient as an ERC-7930 EVM address containing chain B's chain ID and recipient address.
 2. Choose an unused `interopBundleSalt` for the controller.
 3. Call `previewMessageHash` through `eth_call` with the recipient, payload, and all non-atomic
-   attributes. The quoter always reverts with `InteropPreviewHash(bundleHash)`; decode that revert.
+   attributes. Once it has built the bundle, the quoter reverts with `InteropPreviewHash(bundleHash)`;
+   decode that revert.
 4. Build an `AtomicFlowPreimage` containing the previewed hash and chain A as its source. For a one-leg
    flow, the strictly ascending bundle-hash requirement is trivially satisfied. Choose a deadline in
    the L1 settlement-layer timestamp domain.

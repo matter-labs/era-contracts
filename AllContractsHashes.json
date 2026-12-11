@@ -506,10 +506,10 @@
   {
     "contractName": "l1-contracts/GatewayCTMDeployerVerifiers",
     "evmBytecodePath": "/l1-contracts/out/GatewayCTMDeployerVerifiers.sol/GatewayCTMDeployerVerifiers.json",
-    "evmBytecodeHash": "0x75ea37ad4be788798352576d3a8107bf46e2f1337899bd41b846bd76d3614c0f",
-    "evmDeployedBytecodeHash": "0xc12638f84f75a57c830fbac70cd8e2478d3ecb809fcac79eaa79a3e75791a91f",
-    "evmDeployedBytecodeBlakeHash": "0xa4e64ecba259ffc739229957e7a28417c17923f1570e76d5a0c188f3f6e8c200",
-    "evmDeployedBytecodeLength": 202
+    "evmBytecodeHash": "0xeb61ce7926ca847e1f02456c03abb7cb1da0f5a03f5c7a6db36c0112056f59f1",
+    "evmDeployedBytecodeHash": "0x484a493f07c43459d5d34d2abfdc9a16f31b1f9026568e7f9ec411b9c6e63e1e",
+    "evmDeployedBytecodeBlakeHash": "0x3dcbaf162e9bbdcbed1369799ceeeaf0542f614e508b67ea9a1c845d4a752c5a",
+    "evmDeployedBytecodeLength": 256
   },
   {
     "contractName": "l1-contracts/GatewayTransactionFilterer",
@@ -1410,10 +1410,10 @@
   {
     "contractName": "l1-contracts/ZKsyncOSVerifierPlonk",
     "evmBytecodePath": "/l1-contracts/out/ZKsyncOSVerifierPlonk.sol/ZKsyncOSVerifierPlonk.json",
-    "evmBytecodeHash": "0x43022a4d5cad984010eadb1d40000bd811e6d78829b19f994f16cc12a7e59eb2",
-    "evmDeployedBytecodeHash": "0x1ea5524db58bf43716254d1f385833343e654c5532d8ee52ed28214b94dd3347",
-    "evmDeployedBytecodeBlakeHash": "0x8cf8153cd3d2cfa453f564c6bc6d9dcedc08b3647e7204c856e04a5dc2ad385d",
-    "evmDeployedBytecodeLength": 17171
+    "evmBytecodeHash": "0x80bb654467c26ab66cc4ed59b436b3e0755e074d31e4bc4d5978a5b32c702541",
+    "evmDeployedBytecodeHash": "0x9a2ea6957f6fa0afbaa3c93fecdf096f0635f0aa9a8227b5ff244e754886fc04",
+    "evmDeployedBytecodeBlakeHash": "0x4090dc6681b80f3a2a58ea30355ef99b9d268ad5eb294f6647e77f9b564e99e3",
+    "evmDeployedBytecodeLength": 17225
   },
   {
     "contractName": "l1-contracts/ZiskTestnetVerifier",

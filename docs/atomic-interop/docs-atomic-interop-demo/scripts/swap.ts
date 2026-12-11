@@ -100,7 +100,8 @@ export async function main() {
   };
 
   // 2. Preview both legs, each from its sender's address on its own chain. Each party can run both
-  //    previews: a matching hash shows that the other leg pays what was agreed.
+  //    previews: a matching hash shows that the other leg pays what was agreed, if you trust the code its
+  //    transfer runs, as with DemoToken (see "Building and sending a flow" in 03-reference.md).
   const leg1Hash = await previewBundleHash(chainA, alice.address, [leg1.destination, leg1.calls, leg1.attributes]);
   const leg2Hash = await previewBundleHash(chainB, bob.address, [leg2.destination, leg2.calls, leg2.attributes]);
 
