@@ -103,17 +103,19 @@ deploy bundle. The script checks there that the deployed VK equals `configs/gene
 
 ## Running it
 
-In CI, on a branch of this repository with this directory:
+Run these commands from `main` with a protocol-ops image built for the verifier upgrade.
+This directory preserves the historical inputs and outputs on v36. Its prepare script and the
+per-chain crossing for v0.33 are available on the release line.
 
 ```bash
 # 1. the ecosystem calldata, the deploy bundle, EXECUTE.md and the ecosystem scenario
-gh workflow run generate-ecosystem-upgrade-calldata.yaml --ref <branch> -f upgrade=v0.33.2-verifier \
+gh workflow run generate-ecosystem-upgrade-calldata.yaml --ref main -f upgrade=v0.33.2-verifier \
   -f environment=<env> -f deployer_address=<the EOA that will deploy> [-f fork_block=<n>] [-f commit_outputs=true]
 # 2. the deployments
-gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> -f environment=<env> -f generate_run_id=<run id>
+gh workflow run deploy-ecosystem-upgrade.yaml --ref main -f environment=<env> -f generate_run_id=<run id>
 # 3. governance sends the transactions of step 1's EXECUTE.md (in its artifact)
 # 4. the chains: every chain still on v0.33.0 (`eligible`), or a list of ids
-gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environment=<env> -f chains=eligible \
+gh workflow run generate-chain-upgrade-calldata.yaml --ref main -f environment=<env> -f chains=eligible \
   -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 [-f assert_tx_origin=false]
 ```
 

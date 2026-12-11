@@ -256,7 +256,7 @@ on:
   workflow_dispatch:
     inputs:
       upgrade:
-        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. BLANK = the current release (the upgrade-envs/v<major>.<minor>.<patch>-* dir of configs/genesis/zksync-os/latest.json's version), the release's prepare-all + verify-bootstrap flow; a forge-script upgrade runs its declared script and checks."
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ with an upgrade.toml. Blank selects the image's current release. Supply the directory explicitly for older images without dev upgrade-kind --current-release."
         required: false
         default: ""
         type: string
@@ -369,6 +369,9 @@ jobs:
           # string (no newline either), since it goes into $GITHUB_ENV.
           if ! [[ "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
             echo "::error::invalid upgrade '$UPGRADE': expected a directory name under upgrade-envs/"; exit 1
+          fi
+          if ! [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$ENVIRONMENT" = "." ] || [ "$ENVIRONMENT" = ".." ]; then
+            echo "::error::invalid environment '$ENVIRONMENT': expected an upgrade environment name"; exit 1
           fi
           echo "UPGRADE=$UPGRADE" >> "$GITHUB_ENV"
           echo "upgrade=$UPGRADE" >> "$GITHUB_OUTPUT"
@@ -484,14 +487,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          # The env dir: everything this run wrote (ecosystem.toml, EXECUTE.md and the
-          # transactions it renders, Etherscan commands, simulator inputs and scenario) next to
-          # the committed files it left alone. The deploy bundle has its own artifact.
           path: |
-            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/
-            !l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/deploy-bundle/
-            !l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/prepare/
-            !l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/fork-rehearsal/
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/ecosystem.toml
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/extra-verification-logs.txt
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/EXECUTE.md
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/execution.json
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/emergency-upgrade-board.json
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/sim-inputs/
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/simulator/
           if-no-files-found: warn
           retention-days: 30
 
@@ -661,7 +664,21 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          path: l1-contracts/upgrade-envs/${{ needs.regen.outputs.upgrade }}/output/${{ inputs.environment }}
+          path: ${{ runner.temp }}/upgrade-calldata
+
+      - name: Copy the outputs to commit
+        env:
+          UPGRADE: ${{ needs.regen.outputs.upgrade }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          SOURCE="$RUNNER_TEMP/upgrade-calldata"
+          DESTINATION="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
+          mkdir -p "$DESTINATION"
+          cp "$SOURCE/ecosystem.toml" "$DESTINATION/"
+          if [ -f "$SOURCE/extra-verification-logs.txt" ]; then
+            cp "$SOURCE/extra-verification-logs.txt" "$DESTINATION/"
+          fi
 
       # The MatterLabs Bots GitHub App, scoped to this repository's contents: the org's way to push
       # from CI (RELEASE_TOKEN, the bot user's token, is being retired).

@@ -6,13 +6,8 @@
 //!   `verify-bootstrap` (the registry verifier) on its output. Only the release's own upgrade
 //!   directory (`env_config::default_upgrade`) can use it, since that is where those commands
 //!   read their inputs.
-//! - `prepare = "prepare-all"` with `verifier_only = true`: `upgrade-prepare-all --verifier-only`,
-//!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
-//!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
-//!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks are built in
-//!   (`commands::ecosystem::verifier_only_check`). This branch only records such upgrades: it has
-//!   neither their prepare script nor the per-stage emergency proposal script, so every command
-//!   that would run one refuses ([`UpgradeDescriptor::load_runnable`]).
+//! - `prepare = "prepare-all"` with `verifier_only = true`: a historical verifier-only upgrade.
+//!   Run it from its release branch (`main` for v0.33.2-verifier).
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
 //!   The upgrade supplies its own checks, since `verify-bootstrap` only knows the release's
@@ -43,7 +38,7 @@ pub const EXECUTION_OUTPUT: &str = "execution.json";
 pub enum UpgradeDescriptor {
     /// `upgrade-prepare-all`, then `verify-bootstrap`.
     PrepareAll,
-    /// `upgrade-prepare-all --verifier-only` and the built-in verifier-only checks.
+    /// A verifier-only upgrade recorded for the release that shipped it.
     VerifierOnly,
     /// One forge script whose broadcasts are the deployer's bundle.
     ForgeScript(ForgeScriptUpgrade),
@@ -59,56 +54,6 @@ enum RawDescriptor {
         verifier_only: bool,
     },
     ForgeScript(ForgeScriptUpgrade),
-}
-
-/// The prepare script of a verifier-only upgrade, relative to `l1-contracts/`.
-pub const VERIFIER_ONLY_SCRIPT: &str =
-    "deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol:ZKsyncOSVerifierOnlyUpgrade";
-
-/// Refuse a verifier-only upgrade on a checkout without [`VERIFIER_ONLY_SCRIPT`]. This branch does
-/// not have it: the script is written against the contracts of the release it shipped with, so the
-/// upgrade is generated from that release's branch.
-pub fn ensure_verifier_only_script(upgrade: &str) -> anyhow::Result<()> {
-    ensure_verifier_only_script_in(&paths::resolve_l1_contracts_path()?, upgrade)
-}
-
-fn ensure_verifier_only_script_in(l1_contracts: &Path, upgrade: &str) -> anyhow::Result<()> {
-    let file = VERIFIER_ONLY_SCRIPT
-        .split(':')
-        .next()
-        .unwrap_or(VERIFIER_ONLY_SCRIPT);
-    anyhow::ensure!(
-        l1_contracts.join(file).is_file(),
-        "{upgrade} is a verifier-only upgrade, which this branch cannot prepare or check: \
-         {file} is not in this checkout. Run it from the branch of the release it belongs to \
-         (`main` for v0.33.2-verifier)"
-    );
-    Ok(())
-}
-
-/// `upgrade-envs/<upgrade>/<env>.toml`, the verifier-only prepare's input.
-pub fn verifier_only_input(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> {
-    Ok(upgrade_dir(upgrade)?.join(format!("{env}.toml")))
-}
-
-/// The verifier-only prepare as a forge-script run: [`VERIFIER_ONLY_SCRIPT`]'s
-/// `prepare(permanent_values, input, output)` with `upgrade-envs/permanent-values/<env>.toml`
-/// (for its `governance_kind`) and `upgrade-envs/<upgrade>/<env>.toml` in and
-/// `output/<env>/ecosystem.toml` out. Its checks are built in, so it declares none.
-pub fn verifier_only_prepare(upgrade: &str) -> anyhow::Result<ForgeScriptUpgrade> {
-    validate_upgrade_name(upgrade)?;
-    Ok(ForgeScriptUpgrade {
-        script: VERIFIER_ONLY_SCRIPT.to_string(),
-        signature: "prepare(string,string,string)".to_string(),
-        args: vec![
-            format!("/upgrade-envs/permanent-values/{ENV_PLACEHOLDER}.toml"),
-            format!("/upgrade-envs/{upgrade}/{ENV_PLACEHOLDER}.toml"),
-            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/ecosystem.toml"),
-        ],
-        verify_fork: Vec::new(),
-        verify_chain: Vec::new(),
-        execution: None,
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -183,11 +128,11 @@ impl UpgradeDescriptor {
     }
 
     /// [`Self::load`] for a command about to run the upgrade: also refuses one this checkout
-    /// cannot run ([`ensure_verifier_only_script`]), before anything is forked or sent.
+    /// cannot run, before anything is forked or sent.
     pub fn load_runnable(upgrade: &str) -> anyhow::Result<Self> {
         let descriptor = Self::load(upgrade)?;
         if matches!(descriptor, Self::VerifierOnly) {
-            ensure_verifier_only_script(upgrade)?;
+            anyhow::bail!("{upgrade} is a historical verifier-only upgrade. Use its release branch (`main` for v0.33.2-verifier)");
         }
         Ok(descriptor)
     }
@@ -338,22 +283,11 @@ verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-on
     }
 
     #[test]
-    fn parses_verifier_only_and_builds_its_prepare() {
+    fn parses_historical_verifier_only() {
         assert_eq!(
             UpgradeDescriptor::parse("prepare = \"prepare-all\"\nverifier_only = true\n").unwrap(),
             UpgradeDescriptor::VerifierOnly
         );
-        let prepare = verifier_only_prepare("v0.33.2-verifier").unwrap();
-        assert_eq!(
-            prepare.args_for("testnet"),
-            vec![
-                "/upgrade-envs/permanent-values/testnet.toml".to_string(),
-                "/upgrade-envs/v0.33.2-verifier/testnet.toml".to_string(),
-                "/upgrade-envs/v0.33.2-verifier/output/testnet/ecosystem.toml".to_string(),
-            ]
-        );
-        prepare.calldata("testnet").unwrap();
-        assert!(verifier_only_prepare("../x").is_err());
         // `verifier_only` belongs to prepare-all only.
         assert!(
             UpgradeDescriptor::parse(&format!("{FORGE_SCRIPT}verifier_only = true\n")).is_err()
@@ -450,42 +384,14 @@ output = "execution.json"
     }
 
     #[test]
-    fn a_verifier_only_upgrade_needs_its_script_in_the_checkout() {
-        let l1_contracts = tempfile::tempdir().unwrap();
-        let error = ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier")
-            .unwrap_err()
-            .to_string();
+    fn loads_the_current_release_and_refuses_historical_verifier_only() {
+        if paths::resolve_l1_contracts_path().is_err() {
+            return;
+        }
+        let error = UpgradeDescriptor::load_runnable("v0.33.2-verifier").unwrap_err();
         assert!(
-            error.contains("v0.33.2-verifier is a verifier-only upgrade"),
+            error.to_string().contains("Use its release branch"),
             "{error}"
-        );
-        assert!(
-            error.contains("ZKsyncOSVerifierOnlyUpgrade.s.sol is not in this checkout"),
-            "{error}"
-        );
-        assert!(error.contains("`main`"), "{error}");
-
-        let script = l1_contracts
-            .path()
-            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap());
-        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-        std::fs::write(&script, "").unwrap();
-        ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier").unwrap();
-    }
-
-    /// A command that runs an upgrade refuses the committed verifier-only one exactly when this
-    /// checkout lacks its script; the release's own upgrade always loads.
-    #[test]
-    fn a_runnable_descriptor_has_its_script() {
-        let Ok(root) = paths::resolve_l1_contracts_path() else {
-            return; // no checkout around the test binary
-        };
-        let has_script = root
-            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap())
-            .is_file();
-        assert_eq!(
-            UpgradeDescriptor::load_runnable("v0.33.2-verifier").is_ok(),
-            has_script
         );
         assert_eq!(
             UpgradeDescriptor::load_runnable(default_upgrade().unwrap()).unwrap(),

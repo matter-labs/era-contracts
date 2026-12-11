@@ -7,9 +7,8 @@ import { join } from "path";
 // file (GitHub slug rules). Keeps doc pointers from silently rotting as `docs/` evolves.
 // See AGENTS.md "Documentation and Comments".
 //
-// `{docs/...}` is the same pointer under the folder's old name and resolves
-// against `docs/` too: contract sources keep it, since rewriting a comment changes the
-// contract's metadata hash.
+// `{protocol-docs/...}` is the same pointer under the folder's old name and resolves
+// against `docs/` too.
 //
 // Parsing is deliberately two-phase, so the lint fails CLOSED:
 //   1. DISCOVERY finds every `{docs/…}` / `{protocol-docs…}` candidate with a permissive pattern.
@@ -35,9 +34,9 @@ const UNTERMINATED_RE = /\{(?:docs\/|protocol-docs)[^}\n]*$/gm;
 // would fail open, silently passing a real-looking typo such as `{docs/interop.md#a...b}`.
 // Adding a template here is a deliberate, reviewable act.
 const SYNTAX_DOC_TEMPLATES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["AGENTS.md", new Set(["{docs/<path>.md}", "{docs/<path>.md}"])],
-  ["CLAUDE.md", new Set(["{docs/<path>.md}", "{docs/<path>.md}"])],
-  ["docs/README.md", new Set(["{docs/<name>.md}", "{docs/<name>.md}"])],
+  ["AGENTS.md", new Set(["{docs/<path>.md}", "{protocol-docs/<path>.md}"])],
+  ["CLAUDE.md", new Set(["{docs/<path>.md}", "{protocol-docs/<path>.md}"])],
+  ["docs/README.md", new Set(["{docs/<name>.md}", "{protocol-docs/<name>.md}"])],
 ]);
 
 // True only for an exact (file, candidate) pair on the allowlist above.
@@ -246,8 +245,8 @@ function selftest(): number {
   // unicode anchors are legal on GitHub
   expectOk("{docs/interop.md#überblick}", "interop.md", "#überblick");
   // the folder's old name resolves to the same doc
-  expectOk("{docs/interop.md#send-flow}", "interop.md", "#send-flow");
-  expectOk("{docs/atomicity/flow.md}", "atomicity/flow.md", undefined);
+  expectOk("{protocol-docs/interop.md#send-flow}", "interop.md", "#send-flow");
+  expectOk("{protocol-docs/atomicity/flow.md}", "atomicity/flow.md", undefined);
 
   // malformed — each of these used to be silently ignored
   expectBad("{docs/interop.md#does.not-exist}"); // '.' illegal in an anchor
@@ -258,7 +257,7 @@ function selftest(): number {
   expectBad("{docs/}"); // no file at all
   expectBad("{protocol-docs}");
   expectBad("{docs/interop.md #send-flow}");
-  expectBad("{docs/interop.md#has space}");
+  expectBad("{protocol-docs/interop.md#has space}");
   expectBad("{protocol-docsx/interop.md}"); // only the exact old folder name is an alias
 
   // ellipsis/angle-bracket typos must be reported as malformed, never treated as templates
@@ -272,7 +271,7 @@ function selftest(): number {
     }
   };
   expectTemplate("AGENTS.md", "{docs/<path>.md}", true);
-  expectTemplate("AGENTS.md", "{docs/<path>.md}", true);
+  expectTemplate("AGENTS.md", "{protocol-docs/<path>.md}", true);
   expectTemplate("docs/README.md", "{docs/<name>.md}", true);
   // same string, file not on the allowlist -> not exempt
   expectTemplate("docs/interop.md", "{docs/<name>.md}", false);
@@ -283,12 +282,12 @@ function selftest(): number {
   // discovery: both prefixes are found (a typo after them included); a bare `{docs` is not
   const found = (s: string) => [...s.matchAll(CANDIDATE_RE)].map((m) => m[0]).join("|");
   if (
-    found("{docs/a.md} {docs/b.md#c} {protocol-docsx/d.md} {docs} {docsx}") !==
-    "{docs/a.md}|{docs/b.md#c}|{protocol-docsx/d.md}"
+    found("{docs/a.md} {protocol-docs/b.md#c} {protocol-docsx/d.md} {docs} {docsx}") !==
+    "{docs/a.md}|{protocol-docs/b.md#c}|{protocol-docsx/d.md}"
   ) {
     failures.push("discovery: CANDIDATE_RE regressed");
   }
-  if (!"see {docs/a.md".match(UNTERMINATED_RE) || !"see {docs/a.md".match(UNTERMINATED_RE)) {
+  if (!"see {docs/a.md".match(UNTERMINATED_RE) || !"see {protocol-docs/a.md".match(UNTERMINATED_RE)) {
     failures.push("discovery: UNTERMINATED_RE regressed");
   }
 

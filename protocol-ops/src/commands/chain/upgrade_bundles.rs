@@ -42,7 +42,7 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long)]
     pub chains: Chains,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.33.2-verifier`: picks the
+    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.36.0-v36`: picks the
     /// eligible chains and names the scenarios. Blank: none.
     #[clap(long, default_value = "")]
     pub upgrade: String,
@@ -61,11 +61,6 @@ pub struct ChainUpgradeBundlesArgs {
     /// `false` passes `--skip-tx-origin-assertion`.
     #[clap(long, action = ArgAction::Set, default_value_t = true)]
     pub assert_tx_origin: bool,
-
-    /// `chain upgrade --enable-zisk`, for every chain of the run. A flag, as on `chain upgrade`:
-    /// the workflow passes it only when its checkbox is ticked.
-    #[clap(long, default_value_t = false)]
-    pub enable_zisk: bool,
 
     /// `chain upgrade --l1-tx-filtering`, for every chain of the run; there is no default.
     #[clap(long, value_enum)]
@@ -278,7 +273,6 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
         l1_da_validator: None,
         l2_da_commitment_scheme: None,
         acknowledge_unrecommended_noda: args.acknowledge_unrecommended_noda,
-        enable_zisk: args.enable_zisk,
         l1_tx_filtering: args.l1_tx_filtering,
         skip_tx_origin_assertion,
         shared,
@@ -359,7 +353,6 @@ mod tests {
         };
         assert!(!upgrade.acknowledge_unrecommended_noda);
         assert!(!upgrade.skip_tx_origin_assertion);
-        assert!(!upgrade.enable_zisk);
         assert_eq!(upgrade.l1_tx_filtering, L1TxFiltering::Unchanged);
     }
 
@@ -394,39 +387,6 @@ mod tests {
         assert!(parse(Some("unchanged")).is_ok());
         for refused in [None, Some("choose"), Some("")] {
             assert!(parse(refused).is_err(), "{refused:?}");
-        }
-    }
-
-    /// The workflow appends a bare `--enable-zisk` when its checkbox is ticked, and nothing
-    /// otherwise.
-    #[test]
-    fn the_zisk_opt_in_reaches_every_chain() {
-        let argv = |zisk: &[&'static str]| {
-            let mut argv = vec![
-                "upgrade-bundles",
-                "--env",
-                "testnet",
-                "--l1-rpc-url",
-                "http://l1",
-                "--chains",
-                "5790,61703",
-                "--l1-tx-filtering",
-                "unchanged",
-                "--out",
-                "/contracts/work",
-            ];
-            argv.extend(zisk);
-            argv
-        };
-        for (zisk, enabled) in [(&[][..], false), (&["--enable-zisk"][..], true)] {
-            let args = ChainUpgradeBundlesArgs::try_parse_from(argv(zisk)).unwrap();
-            for chain_id in [5790, 61703] {
-                let steps = chain_steps(&args, chain_id);
-                let [ChainStep::Upgrade(upgrade)] = steps.as_slice() else {
-                    panic!("expected the upgrade step alone");
-                };
-                assert_eq!(upgrade.enable_zisk, enabled);
-            }
         }
     }
 

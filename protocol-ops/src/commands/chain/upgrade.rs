@@ -105,10 +105,6 @@ struct DaPair {
 /// sets no DA keeps the setup it runs today; `--acknowledge-unrecommended-noda` then accepts it,
 /// whatever it is.
 ///
-/// A chain entering v34 also gets ZiSK disabled in the same multicall, unless
-/// `--enable-zisk`: it starts with ZiSK enabled, and a chain on a multi-proof
-/// verifier would otherwise need a ZiSK proof for its first v34 batch.
-///
 /// `--l1-tx-filtering` is always given: `enable` makes the same multicall also
 /// enable L1 transaction filtering, `unchanged` leaves the chain's setting alone.
 /// With `enable`, the chain's node must produce the new version's blocks with
@@ -162,11 +158,6 @@ pub struct ChainUpgradeArgs {
     /// setup it runs today, whatever it is, full pubdata delivered nothing included.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
-
-    /// Keep ZiSK enabled when the upgrade takes the chain into v34. Without it the bundle disables
-    /// ZiSK in the same transaction as the cut. Upgrades that start at v34 or later never touch it.
-    #[clap(long, default_value_t = false)]
-    pub enable_zisk: bool,
 
     /// What to do about L1 transaction filtering; there is no default. `enable` needs an upgrade
     /// that lands on a version with the setter (v34 or later), or the bundle is refused. With
@@ -340,7 +331,6 @@ async fn run_one(
                 pubdataContent: da_move.pubdata_content.unwrap_or_default() as u8,
                 shouldSetDaValidatorPair: da_move.pair.is_some(),
                 shouldSetPubdataContent: da_move.pubdata_content.is_some(),
-                enableZisk: args.enable_zisk,
                 enableL1TxFiltering: enable_l1_tx_filtering,
             },
         })

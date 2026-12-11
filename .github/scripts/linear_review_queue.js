@@ -156,7 +156,7 @@ async function github(path) {
   return response.json();
 }
 
-async function prFiles(url) {
+async function changedPullRequestFiles(url) {
   const [, repo, number] = PR_URL.exec(url);
   const files = [];
   for (let page = 1; page <= MAX_FILE_PAGES; page++) {
@@ -217,7 +217,7 @@ async function area(pr) {
       }
     }
   }
-  const files = await prFiles(pr.url);
+  const files = await changedPullRequestFiles(pr.url);
   if (!files) {
     return null;
   }
