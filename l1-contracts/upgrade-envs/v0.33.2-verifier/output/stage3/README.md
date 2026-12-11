@@ -74,8 +74,8 @@ already verified.
 | per-chain cut bundles vs `[chain_upgrades.<id>].chain_admin_calldata`                | byte-identical, all six                                                                                                                                                                                                                                                                       |
 | transaction-simulator run on all seven scenarios, one fork                           | `✅ All simulations succeed!` for each: the ecosystem file, then all six chains taking the timestamp and the cut                                                                                                                                                                              |
 
-`rehearse.sh` was this directory's rehearsal script when these checks ran; f4777d583 replaced it with
-`upgrade-prepare-all --verifier-only` and its built-in checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`).
+`rehearse.sh` was this directory's rehearsal script when these checks ran. On the release branch (`main`),
+f4777d583 replaced it with `upgrade-prepare-all --verifier-only` and its built-in checks.
 
 The per-chain bundles and `[chain_upgrades.<id>]` these checks read are no longer committed:
 `generate-chain-upgrade-calldata.yaml` regenerates the bundles and their scenarios into its run's artifact.

@@ -385,8 +385,7 @@ jobs:
               echo "::error::No config for upgrade '$UPGRADE' / env '$ENVIRONMENT' at $f — commit it and release an image with it."; exit 1
             fi
           done
-          # Only `prepare-all` emits sim-inputs/ below; a verifier-only upgrade is `prepare-all` +
-          # `verifier_only = true`.
+          # Only `prepare-all` emits sim-inputs/ below.
           PREPARE_KIND="$(bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" dev upgrade-kind --upgrade "$UPGRADE")"
           echo "upgrade=$UPGRADE prepare=$PREPARE_KIND"
           echo "PREPARE_KIND=$PREPARE_KIND" >> "$GITHUB_ENV"
@@ -480,8 +479,7 @@ jobs:
             --ack test_upgrade_chain_zkos --out "$SCENARIO"
           echo "scenario: $SCENARIO"
 
-      # Upload only the calldata deliverables; the verification logs travel in the
-      # deploy bundle below.
+      # Upload the calldata deliverables and Etherscan commands. The deploy bundle is separate.
       - name: Upload calldata artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -641,8 +639,8 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Opt-in (`commit_outputs`): commit the env dir the regen uploaded to the dispatched
-  # branch, once the bundle hand-off was proven too. The gitignore keeps all but ecosystem.toml
-  # and the Etherscan commands out. Commits with a MatterLabs Bots App token,
+  # branch, once the bundle hand-off was proven too. Copy only ecosystem.toml and the Etherscan
+  # commands. Commits with a MatterLabs Bots App token,
   # so the branch must live in this repository.
   # ─────────────────────────────────────────────────────────────────────────────
   commit-outputs:

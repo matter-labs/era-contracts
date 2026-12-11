@@ -1111,9 +1111,8 @@ struct ExecutionTx {
 }
 
 /// On a legacy-`Governance` env, write the `[governance_operations]` of the upgrade's
-/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage, see
-/// `ZKsyncOSVerifierOnlyUpgrade`) as the transactions the `Governance` owner sends, to
-/// `output/<env>/execution.json`. `None` when the upgrade writes no such section.
+/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage) to `output/<env>/execution.json`.
+/// These are the transactions the `Governance` owner sends. `None` when the upgrade writes no such section.
 async fn write_governance_operations(
     env_cfg: &EnvConfig,
     rpc_url: &str,

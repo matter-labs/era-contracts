@@ -38,7 +38,7 @@ on:
         options: [choose, enable, unchanged]
 
       enable_zisk:
-        description: "For v35 release images only. Keep ZiSK enabled when an upgrade first installs proof-system controls. Leave unchecked for v36, whose upgrades preserve the chain's setting."
+        description: "Use only with release images that support the chain-upgrade --enable-zisk flag. Keeps ZiSK enabled when the upgrade first installs proof-system controls."
         required: false
         type: boolean
         default: false
@@ -48,7 +48,7 @@ on:
         type: string
         default: ""
       upgrade:
-        description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.36.0-v36: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ for chain eligibility and simulator scenario names. Bundles and scenarios stay in the run's artifact."
         required: false
         type: string
         default: ""

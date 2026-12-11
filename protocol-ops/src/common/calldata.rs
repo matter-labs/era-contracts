@@ -53,7 +53,8 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
     ),
     ("ZK chain", "setProofSystemStatus(uint8,bool)"),
     ("ZK chain", "setZKsyncOSL1TxFiltering(bool)"),
-    // ChainTypeManager
+    // ChainTypeManager (`setNewVersionUpgrade` is the pre-registry commit, kept to decode the
+    // committed runbooks of shipped releases)
     (
         "ChainTypeManager",
         "setNewVersionUpgrade(((address,uint8,bool,bytes4[])[],address,bytes),uint256,uint256,uint256,address)",
@@ -68,14 +69,11 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
     ),
     ("ChainTypeManager", "setDefaultUpgrade(address)"),
     // Registry upgrade executors: an upgrade's legs (CoreUpgradeExecutor, CTMUpgradeExecutor) and
-    // the owner-gated `forward` (a replacement, the bootstrap's ServerNotifier acceptance)
+    // the owner-gated `forward` (a replacement)
     ("CoreUpgradeExecutor", "applyL1Upgrade(address)"),
     ("CTMUpgradeExecutor", "applyInfrastructureUpgrade(address)"),
     ("CTMUpgradeExecutor", "applyCTMUpgrade(address)"),
     (ANY_CONTRACT, "forward((address,uint256,bytes)[])"),
-    // RegistryBootstrapMigration (the v35 bootstrap edge and its completion check)
-    ("RegistryBootstrapMigration", "migrate()"),
-    ("RegistryBootstrapMigration", "validateApplied()"),
     // Bridgehub
     (
         "Bridgehub",
@@ -127,7 +125,6 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
     // (Transparent) ProxyAdmin
     ("ProxyAdmin", "upgrade(address,address)"),
     ("ProxyAdmin", "upgradeAndCall(address,address,bytes)"),
-    ("ProxyAdmin", "changeProxyAdmin(address,address)"),
 ];
 
 /// A function of [`KNOWN_FUNCTIONS`].
@@ -396,4 +393,24 @@ pub(crate) fn wrapped(data: &[u8]) -> Option<Wrapped> {
         calls,
         operation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_registry_bootstrap_calls_are_unknown() {
+        for signature in [
+            "migrate()",
+            "validateApplied()",
+            "changeProxyAdmin(address,address)",
+        ] {
+            let selector = Function::parse(signature).unwrap().selector();
+            assert!(
+                known(selector.as_slice()).is_none(),
+                "{signature} is still decoded"
+            );
+        }
+    }
 }

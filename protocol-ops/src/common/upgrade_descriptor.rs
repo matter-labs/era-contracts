@@ -137,7 +137,8 @@ impl UpgradeDescriptor {
         Ok(descriptor)
     }
 
-    /// The kind the workflows branch on: `prepare-all`, `verifier-only` or `forge-script`.
+    /// The descriptor's declared kind. Workflows read this through [`Self::load_runnable`],
+    /// which rejects historical verifier-only upgrades.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::PrepareAll => "prepare-all",

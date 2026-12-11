@@ -64,13 +64,13 @@ chain keeps its validator pair and pubdata content.
 
 ## Files
 
-This directory holds data only. The pipeline runs it as a verifier-only upgrade, so another VK-only upgrade
-is a copy of `upgrade.toml` and the `<env>.toml` inputs in a new directory, with no script of its own.
+This directory preserves the inputs and outputs for the v0.33.2 verifier-only upgrade. The verifier-only
+pipeline described here belongs to the release branch (`main` for this upgrade).
 
-- `upgrade.toml`: `prepare = "prepare-all"` with `verifier_only = true`. The generate / deploy pipeline
-  (`protocol-ops/src/common/upgrade_descriptor.rs`) then runs `protocol_ops ecosystem upgrade-prepare-all
---verifier-only --upgrade v0.33.2-verifier --env <env>`, writes the execution transactions, and checks the
-  result with its built-in verifier-only checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`):
+- `upgrade.toml`: `prepare = "prepare-all"` with `verifier_only = true`. On the release branch, the
+  generate / deploy pipeline runs `protocol_ops ecosystem upgrade-prepare-all --verifier-only --upgrade
+v0.33.2-verifier --env <env>`, writes the execution transactions, and checks the result with
+  `protocol-ops/src/commands/ecosystem/verifier_only_check.rs`:
   - on the generation fork, after the deploy bundle: the deployments and their wiring, the execution
     transactions carry exactly stages 0-2 of `[governance_calls]`, the stages from the CTM owner, a chain
     created after the upgrade, and the resulting CTM state. The per-chain upgrades are not replayed here: the

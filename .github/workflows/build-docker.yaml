@@ -141,7 +141,7 @@ jobs:
       # The ecosystem-upgrade workflows' commands, through protocol-ops.sh in this image, then a
       # partner's chain commands, by `docker run` (docs/protocol-ops-for-partners.md). Not on
       # drafts: it verifies the build against AllContractsHashes.json, which a PR regenerates last
-      # (docs/ai-review/docs/ci-green.md, "CI tiers").
+      # (.github/workflows/README.md#ci-tiers).
       - name: Install Foundry (the release flow's L1)
         if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         uses: ./.github/actions/install-foundry

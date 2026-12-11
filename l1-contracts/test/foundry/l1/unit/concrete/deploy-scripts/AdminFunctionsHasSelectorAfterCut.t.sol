@@ -32,6 +32,7 @@ contract AdminFunctionsSelectorHarness is AdminFunctions {
 /// `setZKsyncOSL1TxFiltering` after the cut.
 contract AdminFunctionsHasSelectorAfterCutTest is Test {
     address internal constant FACET = address(0xFACE);
+    address internal constant REPLACED_FACET = address(0xBEEF);
     bytes4 internal constant SETTER = IAdmin.setZKsyncOSL1TxFiltering.selector;
 
     AdminFunctionsSelectorHarness internal harness;
@@ -122,6 +123,20 @@ contract AdminFunctionsHasSelectorAfterCutTest is Test {
     function test_cutRemovingSetter_chainWithSetter_isFalse() public {
         chain.setFacetAddress(SETTER, FACET);
         assertFalse(_hasSetterAfterCut(_cut(_selectorsWithSetter(), _selectorsWithoutSetter())));
+    }
+
+    function test_cutReplacingSetter_chainWithSetter_isTrue() public {
+        chain.setFacetAddress(SETTER, REPLACED_FACET);
+        bytes4[] memory selectors = new bytes4[](1);
+        selectors[0] = SETTER;
+        Diamond.FacetCut[] memory facetCuts = new Diamond.FacetCut[](1);
+        facetCuts[0] = _facetCut(Diamond.Action.Replace, selectors);
+        Diamond.DiamondCutData memory cut = Diamond.DiamondCutData({
+            facetCuts: facetCuts,
+            initAddress: address(0),
+            initCalldata: ""
+        });
+        assertTrue(_hasSetterAfterCut(cut));
     }
 
     /// @dev Only an `Add` installs a selector: one listed under `Remove` or `Replace` does not count.

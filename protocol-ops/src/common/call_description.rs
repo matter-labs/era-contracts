@@ -486,14 +486,8 @@ fn tag_display(tag: &str) -> String {
     if tag.starts_with("test_") {
         return "Test".to_string();
     }
-    if tag.starts_with("ctm_admin_calls") {
-        return "CTM admin calls".to_string();
-    }
     if tag == "governance" {
         return "Governance".to_string();
-    }
-    if tag == "ctm_proxy_admin_split" {
-        return "CTM ProxyAdmin split".to_string();
     }
     tag.to_string()
 }

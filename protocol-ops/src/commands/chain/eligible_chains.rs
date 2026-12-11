@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::path::Path;
 
 use alloy::primitives::{Address, U256};
 use alloy::providers::Provider;
@@ -10,6 +10,7 @@ use crate::common::calldata::protocol_version;
 use crate::common::ecosystem::EcosystemArgs;
 use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
+use crate::common::files::read_toml_file;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
 
@@ -32,7 +33,7 @@ pub struct ChainEligibleChainsArgs {
     #[clap(long)]
     pub l1_rpc_url: String,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.36.0-v36`. Needs `--env`.
+    /// Upgrade directory under `l1-contracts/upgrade-envs/`. Needs `--env`.
     #[clap(long)]
     pub upgrade: Option<String>,
 }
@@ -64,8 +65,8 @@ fn requirement(upgrade: Option<&str>, env: Option<&str>) -> anyhow::Result<Requi
 /// `old_protocol_version`. `env_ctms` stand in for an input without a `ctm` (or no input at all):
 /// an ecosystem upgrade covers every CTM of the env.
 fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requirement> {
-    let table = if input.is_file() {
-        read_toml(input)?
+    let table: toml::Table = if input.is_file() {
+        read_toml_file(input).with_context(|| format!("load upgrade input {}", input.display()))?
     } else {
         Default::default()
     };
@@ -86,11 +87,6 @@ fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requ
         old: uint(&table, "old_protocol_version")?,
         ctms,
     })
-}
-
-fn read_toml(path: &Path) -> anyhow::Result<toml::Table> {
-    let raw = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))
 }
 
 fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {

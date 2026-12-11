@@ -59,7 +59,7 @@ AI-generated code tends to over-explain: huge doc comments that restate the prot
 
 - The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `docs/`.
 - Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{docs/<path>.md}` instead of restating it.
-- `{docs/<path>.md}` is the same pointer under the folder's old name and resolves to `docs/` too. Leave it as is in contract sources: rewriting a comment changes the contract's metadata hash, and so its bytecode.
+- The linter also resolves the legacy `{protocol-docs/<path>.md}` spelling to `docs/` for pointers from older branches.
 - When adding a feature whose design/motivation is not yet in `docs/`, add it there — do not write it into contract comments instead.
 
 ### Doc comments (natspec)
@@ -249,7 +249,7 @@ the **Update All Generated Artifacts** workflow refreshes the CI-checked artifac
 
 ## Generated Artifacts and Draft-PR CI Policy
 
-The repo commits several build-derived artifacts: `AllContractsHashes.json`, `l1-contracts/selectors`, `l1-contracts/zkstack-out/`, and the anvil-interop chain-state snapshots (`l1-contracts/test/anvil-interop/chain-states/`). A contract change can invalidate any of them (the hashes and chain states follow bytecode, the selectors and zkstack-out follow ABIs), and the only fix is a regeneration + commit. The checks that validate them (`check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check`) are the pre-merge tier in `.github/workflows/pre-merge-checks.yaml`: they skip while a PR is a draft, and `pre-merge-verified` reports their verdict. The full flow is "CI tiers" in `docs/ai-review/docs/ci-green.md`.
+The repo commits several build-derived artifacts: `AllContractsHashes.json`, `l1-contracts/selectors`, `l1-contracts/zkstack-out/`, and the anvil-interop chain-state snapshots (`l1-contracts/test/anvil-interop/chain-states/`). A contract change can invalidate any of them (the hashes and chain states follow bytecode, the selectors and zkstack-out follow ABIs), and the only fix is a regeneration + commit. The checks that validate them (`check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check`) are the pre-merge tier in `.github/workflows/pre-merge-checks.yaml`: they skip while a PR is a draft, and `pre-merge-verified` reports their verdict. See [CI tiers](.github/workflows/README.md#ci-tiers) for the full flow.
 
 **Regenerate once per PR, right before merge — never per commit** (one exception below: zkstack-out).
 
