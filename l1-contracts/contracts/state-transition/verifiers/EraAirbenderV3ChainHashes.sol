@@ -7,15 +7,15 @@ pragma solidity 0.8.28;
 //
 // The recursion chain hashes `EraAirbenderV3Verifier` accepts. A zero hash accepts no proof. Computed with
 // zksync-airbender's `cli l1-chain-hashes` on:
-// - eravm-airbender-verifier release: eravm-airbender-verifier-v31.7.0-alpha.2
-// - program sha256: 4c58c27cc956ed5a4b341ccacd836a55a8ebaeae019c4c93f92902fecee81440
+// - eravm-airbender-verifier release: eravm-airbender-verifier-v31.7.0-alpha.3
+// - program sha256: 2e74fc6692a4fa3c375f7596c32f97e50f2cf7bf914f476a1025d2a2b51e1bcc
 // - zksync-airbender commit: b18faac88d4e50c3badb10bd98eab1dc9d50f3a7
 // - soundness mode: ethproofs-soundcalc
 // - --zk-compression-exit: true
 
 /// @dev `EraAirbenderV3Verifier.CHAIN_HASH_0`.
-bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_0 = 0x6dbde47c19cb65b6e819fcb79085780e8a8b32c1a4e2348800c652dc3ab9d6ac;
+bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_0 = 0x378fe8c6bd2f1e90ff0ff042274cb750a68e92cb143fae9669c96268e82b81a3;
 /// @dev `EraAirbenderV3Verifier.CHAIN_HASH_1`.
-bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_1 = 0xd6b55219cc1217eb26647448a4b08071fa7e61fb71aa41bf56d78a788c165d85;
+bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_1 = 0x0a8bb0dafe77d5b93404119bd0e84304237bf74c27ac14a049d6a88741cdb1b2;
 /// @dev `EraAirbenderV3Verifier.CHAIN_HASH_2`.
-bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_2 = 0xcafb03fe9fdf9cd1a8a8b8b689cf4c67760bc7b8d303cb5cf28a406a5e44b3bc;
+bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_2 = 0xbb92347f5020604a19f69265a7c3ff8e9bef415dfb9b12962c1c8e88d7ab605f;

@@ -287,10 +287,10 @@ contract EraAirbenderV3VerifierTest is Test {
     /// The production adapter accepts the EraVM program's chains only, not upstream's test program.
     function test_ProductionAdapterRejectsAnotherProgram() public {
         EraAirbenderV3Verifier production = _production();
-        // eravm-airbender-verifier-v31.7.0-alpha.2, `l1-chain-hashes --zk-compression-exit`.
-        assertEq(production.CHAIN_HASH_0(), 0x6dbde47c19cb65b6e819fcb79085780e8a8b32c1a4e2348800c652dc3ab9d6ac);
-        assertEq(production.CHAIN_HASH_1(), 0xd6b55219cc1217eb26647448a4b08071fa7e61fb71aa41bf56d78a788c165d85);
-        assertEq(production.CHAIN_HASH_2(), 0xcafb03fe9fdf9cd1a8a8b8b689cf4c67760bc7b8d303cb5cf28a406a5e44b3bc);
+        // eravm-airbender-verifier-v31.7.0-alpha.3, `l1-chain-hashes --zk-compression-exit`.
+        assertEq(production.CHAIN_HASH_0(), 0x378fe8c6bd2f1e90ff0ff042274cb750a68e92cb143fae9669c96268e82b81a3);
+        assertEq(production.CHAIN_HASH_1(), 0x0a8bb0dafe77d5b93404119bd0e84304237bf74c27ac14a049d6a88741cdb1b2);
+        assertEq(production.CHAIN_HASH_2(), 0xbb92347f5020604a19f69265a7c3ff8e9bef415dfb9b12962c1c8e88d7ab605f);
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
         production.submitProof(chain, proofBytes);
         assertFalse(production.isVerified(chain, FIXTURE_PUBLIC_INPUT));
