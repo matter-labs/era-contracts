@@ -4,10 +4,10 @@
     "minor": 34,
     "patch": 2
   },
-  "genesis_root": "0x37ebe6559e799b20628d5e4530517526edb6d3c980d333f1f681ba16371bdb51",
+  "genesis_root": "0x4e6318893c441e3626c979f34036a43fb14158bc2b06820e88fa96e9e2fc74ef",
   "genesis_rollup_leaf_index": 102,
-  "genesis_batch_commitment": "0xad9667e4d8bf0143079bf3cf5ece0911e2c0ab02c2155a96869a224fe8b6b1a9",
-  "genesis_airbender_batch_commitment": "0xad9667e4d8bf0143079bf3cf5ece0911e2c0ab02c2155a96869a224fe8b6b1a9",
+  "genesis_batch_commitment": "0xb2979393320844bedf69e9b1f2b61bd21bc4334b8d9e54167f71d01660591f77",
+  "genesis_airbender_batch_commitment": "0xb2979393320844bedf69e9b1f2b61bd21bc4334b8d9e54167f71d01660591f77",
   "bootloader_hash": "0x010009873ba868c774ea7ec5261e5e885a6c2d8e2b9acd8dc75c77323958c1f2",
   "default_aa_hash": "0x010005d9ae0fb8ab4bc73a1b9934c344139a2ea02894394fe79633cdd0463f29",
   "evm_emulator_hash": "0x01000c21fdf0cd6c3ef0469a9f5f6e1ef9dbebbbeefef82551536da52dc83252",
