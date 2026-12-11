@@ -560,9 +560,14 @@ struct BundlePaths {
 
 /// Replay the whole manifest under impersonation (fork only).
 async fn broadcast_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
+    pin_base_fee(rpc_url).await?;
+    broadcast_manifest_impersonated(rpc_url, paths).await
+}
+
+/// [`broadcast_impersonated`] without the base fee pin, for a fork whose fees are its owner's.
+async fn broadcast_manifest_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
     logger::step("upgrade-broadcast (impersonated)");
     fs::create_dir_all(&paths.work_dir)?;
-    pin_base_fee(rpc_url).await?;
     let args = [
         "upgrade-broadcast".to_string(),
         "--manifest".into(),
@@ -1484,9 +1489,83 @@ pub async fn fork_with_upgrade(
         logger::warn(&warning);
     }
     fund_signers(&descriptor, &rpc_url, &env_cfg, deployer, &paths).await?;
-    broadcast_impersonated(&rpc_url, &paths).await?;
-    execute_governance_stages(&rpc_url, env_cfg.bridgehub(), &paths.ecosystem_toml).await?;
+    pin_base_fee(&rpc_url).await?;
+    apply_upgrade_on_fork(&rpc_url, env_cfg.bridgehub(), &paths).await?;
     Ok(UpgradedFork { anvil })
+}
+
+/// Run a prepared ecosystem upgrade on the anvil fork at `rpc_url`: every bundle of the manifest
+/// under impersonation, in order, then governance stages 0, 1 and 2 of the `ecosystem.toml`.
+/// The one implementation behind [`fork_with_upgrade`] and `ecosystem apply-upgrade-on-fork`.
+async fn apply_upgrade_on_fork(
+    rpc_url: &str,
+    bridgehub: Address,
+    paths: &BundlePaths,
+) -> anyhow::Result<()> {
+    let targets: BTreeSet<Address> = read_manifest(&paths.manifest)?
+        .bundles
+        .iter()
+        .map(|bundle| bundle.target)
+        .collect();
+    for target in targets {
+        set_balance(rpc_url, target).await?;
+    }
+    broadcast_manifest_impersonated(rpc_url, paths).await?;
+    execute_governance_stages(rpc_url, bridgehub, &paths.ecosystem_toml).await
+}
+
+/// `ecosystem apply-upgrade-on-fork`: the arguments name the fork and the prepared upgrade.
+#[derive(Debug, Clone, Parser)]
+pub struct ApplyUpgradeOnForkArgs {
+    /// The anvil fork to run the upgrade on (started with `--auto-impersonate`). Its fees and
+    /// clock are the caller's: only the timer's deadline moves the clock.
+    #[clap(long)]
+    pub l1_rpc_url: String,
+    /// The ecosystem's Bridgehub: its owner sends the governance stages.
+    #[clap(long)]
+    pub bridgehub: Address,
+    /// `manifest.json` of the prepared upgrade (`upgrade-prepare-all --out <dir>` writes it).
+    #[clap(long)]
+    pub manifest: PathBuf,
+    /// The TOML holding `[governance_calls]`: the prepared upgrade's `ecosystem.toml`.
+    #[clap(long)]
+    pub governance_toml: PathBuf,
+    /// Directory for the replay's `executed.json`. Defaults to `fork-replay/` next to the manifest.
+    #[clap(long)]
+    pub out: Option<PathBuf>,
+}
+
+/// Run a prepared ecosystem upgrade on a fork the caller started, as [`fork_with_upgrade`] does
+/// on its own: for a test that prepares the upgrade itself and goes on to upgrade chains.
+pub async fn run_apply_upgrade_on_fork(args: ApplyUpgradeOnForkArgs) -> anyhow::Result<()> {
+    let client: String = get_provider(&args.l1_rpc_url)?
+        .raw_request("web3_clientVersion".into(), ())
+        .await
+        .context("web3_clientVersion on --l1-rpc-url")?;
+    anyhow::ensure!(
+        client.to_ascii_lowercase().starts_with("anvil"),
+        "--l1-rpc-url is {client}, not anvil: this command impersonates the upgrade's signers"
+    );
+    let manifest = fs::canonicalize(&args.manifest)
+        .with_context(|| format!("manifest not found: {}", args.manifest.display()))?;
+    let work_dir = match args.out {
+        Some(out) => out,
+        None => manifest
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("{} has no directory", manifest.display()))?
+            .join("fork-replay"),
+    };
+    // The fork has none of the upgrade yet: an earlier run's journal would skip its transactions.
+    let journal = work_dir.join("executed.json");
+    if journal.exists() {
+        fs::remove_file(&journal).with_context(|| format!("removing {}", journal.display()))?;
+    }
+    let paths = BundlePaths {
+        manifest,
+        ecosystem_toml: args.governance_toml,
+        work_dir,
+    };
+    apply_upgrade_on_fork(&args.l1_rpc_url, args.bridgehub, &paths).await
 }
 
 /// Decode a stage's `abi.encode(Call[])`, as `[governance_calls]` holds it.

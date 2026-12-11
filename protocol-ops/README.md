@@ -142,6 +142,9 @@ It passes its required `--l1-tx-filtering` to each chain's `chain upgrade`
 With `--ecosystem-bundle <dir>` it prepares the bundles before the ecosystem upgrade has run on L1: the deploy
 bundle of that upgrade's generation run and its governance stages are replayed on a fork of `--l1-rpc-url`
 first, and every chain's bundle is prepared against that fork (the workflow's `ecosystem_generate_run_id`).
+`ecosystem apply-upgrade-on-fork` is that replay for an anvil fork that is already running, given a prepared
+upgrade's `manifest.json` and `ecosystem.toml`: the fork upgrade test
+(`l1-contracts/test/anvil-interop/run-fork-upgrade-test.ts`) runs its ecosystem upgrade with it.
 `chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
 that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
 `ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact.

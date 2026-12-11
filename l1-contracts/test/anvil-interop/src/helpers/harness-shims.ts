@@ -30,6 +30,7 @@ const EIP1967_ADMIN_SLOT = "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6
 // `ZKChainStorage` field offsets are absolute. Used by
 // `forceBatchExecutedEqualsCommitted`.
 const ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT = 11;
+const ZK_CHAIN_TOTAL_BATCHES_VERIFIED_SLOT = 12;
 const ZK_CHAIN_TOTAL_BATCHES_COMMITTED_SLOT = 13;
 
 const systemContextAbi = getAbi("SystemContext") as ContractInterface;
@@ -81,25 +82,11 @@ export async function forceBatchExecutedEqualsCommitted(
     ethers.utils.hexValue(ZK_CHAIN_TOTAL_BATCHES_COMMITTED_SLOT),
     "latest",
   ]);
-  await provider.send("anvil_setStorageAt", [
-    diamondProxyAddr,
-    ethers.utils.hexValue(ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT),
-    committedHex,
-  ]);
-}
-
-/**
- * Harness-only shim: fast-forward the L1 anvil clock past the
- * `GovernanceUpgradeTimer.INITIAL_DELAY` window so stage 1's `checkDeadline()`
- * call passes. The deploy-time delay is at most a few minutes on stage/testnet,
- * so 1 day of warp covers every configured `INITIAL_DELAY` with margin.
- */
-export async function advanceL1TimePastUpgradeDeadline(
-  provider: providers.JsonRpcProvider,
-  seconds = 24 * 60 * 60
-): Promise<void> {
-  await provider.send("evm_increaseTime", [seconds]);
-  await provider.send("evm_mine", []);
+  // Verified too: a ZKsync OS chain-config update reverts with unverified batches
+  // (`ZKsyncOSChainConfigUpdateWithUnverifiedBatches`). As protocol_ops' `emulate_all_batches_executed`.
+  for (const slot of [ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT, ZK_CHAIN_TOTAL_BATCHES_VERIFIED_SLOT]) {
+    await provider.send("anvil_setStorageAt", [diamondProxyAddr, ethers.utils.hexValue(slot), committedHex]);
+  }
 }
 
 /**
