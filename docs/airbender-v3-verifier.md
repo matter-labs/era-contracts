@@ -89,8 +89,8 @@ The six values are constants of `ZKsyncOSAirbenderV3Verifier` and change with ev
 aggregator program. They are the chains of proofs made with the ZK compression exit
 (zksync-airbender's `--zk-compression-exit`, whose repeatable compression guest ends with a
 zero-knowledge masking sequence), so the adapter accepts only such proofs: a proof made with the
-plain exit carries another chain hash and is rejected. They are zero until a release fills them,
-and a zero value accepts nothing.
+plain exit carries another chain hash and is rejected. Each release fills them, with the provenance
+in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`; a zero value accepts nothing.
 `markVerified` checks the chain hash when the verifier reports a statement, so a new set of values
 needs a new adapter, whose records start empty.
 
