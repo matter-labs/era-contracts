@@ -3,12 +3,16 @@
 Era's Airbender proofs move from the PLONK SNARK wrapper to Airbender v3: zksync-airbender v0.7.0-rc.1's L1
 GKR/WHIR verifier behind `EraAirbenderV3Verifier` (`docs/era-airbender-v3-verifier.md`). This patch gives the Era CTM a
 multi-proof verifier for the v3 proof layout as v0.34.2, upgrades the `ValidatorTimelock`, which submits v3 proofs,
-and moves each chain to the new verifier. The Boojum side is unchanged, and so are the facets, the base-system hashes
-and the chain-creation params; there is no L2 upgrade transaction.
+and the listed `EraMultisigValidator`s in front of it, and moves each chain to the new verifier. The Boojum side is
+unchanged, and so are the facets, the base-system hashes and the chain-creation params; there is no L2 upgrade
+transaction.
 
-| Environment                | Status                                                              |
-| -------------------------- | ------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+
+- stage: `output/stage/` is generate run [48755186113](https://github.com/matter-labs/era-contracts/actions/runs/48755186113)
+  (Sepolia block 12314895).
 
 Built from the unmerged #2760 (the verifier, with #2764 and the chain hashes of
 `eravm-airbender-verifier-v31.7.0-alpha.3`) and #2750's genesis (the Airbender key). Until those land, the generated
@@ -129,8 +133,9 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   `GkrWhirVerifier` and rejected by the adapter for its chain hash, which isn't Era's, and only the timelock's
   submission records anything.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
-  dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract, the adapter and the
-  timelock implementation need about 26.4M, 35.9M and 16.9M gas (estimated on 2026-12-10). `protocol_ops` sizes each
+  dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract, the adapter, the timelock
+  implementation and the multisig validator implementation need about 26.4M, 35.9M, 16.9M and 23.7M gas (estimated on
+  2026-12-11). `protocol_ops` sizes each
   transaction from a live estimate, below the 200M block limit. The rehearsal's per-transaction cap check holds only
   where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
