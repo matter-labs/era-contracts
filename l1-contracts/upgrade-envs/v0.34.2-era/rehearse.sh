@@ -615,11 +615,13 @@ EXPECTED_UNACCEPTED=$(cast sig 'UnacceptedChainHash(bytes32)')${FIXTURE_CHAIN_HA
 got=$(fixture_revert "$ANYONE" "$GKR") || got="no revert data: $got"
 chk "the fixture sent to GkrWhirVerifier from anyone: verified, then UnacceptedChainHash(its chain hash) from markVerified" \
   "${got#revert }" "$EXPECTED_UNACCEPTED"
-# GkrWhirVerifier may refuse a bad proof by a revert or by another EVM error: either passes, a success or the
-# adapter's error doesn't.
+# GkrWhirVerifier may refuse a bad proof by a revert or by another EVM error (out of gas, an invalid opcode): either
+# passes. A success, the adapter's error, or a provider error (rate limit, timeout, a fork's failed fetch) doesn't.
 got=$(fixture_revert "$ANYONE" "$GKR" 1) || got="no revert data: $got"
+got_lc=$(lc "$got")
 if { [[ $got == revert* ]] && [ "$(lc "${got#revert }")" != "$(lc "$EXPECTED_UNACCEPTED")" ]; } \
-  || [[ $got == "no revert data: failed without a revert: "* ]]; then
+  || { [[ $got == "no revert data: failed without a revert: "* ]] \
+    && [[ $got_lc == *"evm error"* || $got_lc == *"out of gas"* ]] && [[ $got_lc != *database* ]]; }; then
   echo "  OK   the fixture with one bit flipped is refused by GkrWhirVerifier itself (${got:0:120})"
 else
   fail "the fixture with one bit flipped: expected a failure other than UnacceptedChainHash, got ${got:0:120}"
@@ -1097,16 +1099,19 @@ while read -r id diamond admin owner upgrader <&3; do
   for ((i = 0; i < n; i++)); do
     m=$(call "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" "$i") || m=
     if [ -z "$m" ]; then fail "chain $id: UPGRADER_ROLE member $i unreadable"; continue; fi
-    code=$(code_of "$m")
+    # A failed read must not pass for an EOA or an empty role: either would skip the node's path silently.
+    if ! code=$(cast code "$m" --rpc-url "$RPC" 2> /dev/null); then fail "chain $id: code of UPGRADER_ROLE member $m unreadable"; continue; fi
     [ "${#code}" -gt 2 ] || continue
     contracts=$((contracts + 1))
     echo "== Chain $id: upgrade through $m, a contract holding UPGRADER_ROLE on the timelock, from its UPGRADER_ROLE holder"
     chk "chain $id: $m.validatorTimelock() = the CTM's ValidatorTimelock" "$(call "$m" 'validatorTimelock()(address)' 2> /dev/null)" "$VT"
-    m_upgrader=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" 0 2> /dev/null) || m_upgrader=
-    if [ -z "$m_upgrader" ]; then
-      skip "chain $id: no UPGRADER_ROLE holder on $m; the node can't upgrade through it"
-      continue
-    fi
+    k=$(call "$m" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$UPGRADER_ROLE" | first) || k=
+    case "$k" in
+      '' | *[!0-9]*) fail "chain $id: UPGRADER_ROLE member count on $m unreadable"; continue ;;
+      0) skip "chain $id: no UPGRADER_ROLE holder on $m; the node can't upgrade through it"; continue ;;
+    esac
+    m_upgrader=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" 0) || m_upgrader=
+    if [ -z "$m_upgrader" ]; then fail "chain $id: UPGRADER_ROLE member 0 on $m unreadable"; continue; fi
     cast rpc anvil_setBalance "$m_upgrader" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
     SNAPSHOT=$(cast rpc evm_snapshot --rpc-url "$RPC" | python3 "$S/unwrap.py")
     send "$m_upgrader" "$m" "$VT_CALLDATA" "chain $id: $m.upgradeChainFromVersion from $m_upgrader"

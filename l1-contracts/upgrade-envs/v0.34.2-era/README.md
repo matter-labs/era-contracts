@@ -62,9 +62,10 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
      v0.34.1, then set the timestamp and upgrade; or record v3 proofs for every committed, unproven batch before the
      upgrade, for the node to prove after it.
-   - **Fallback:** if v3 proving fails after the upgrade, the ChainAdmin's owner can disable Airbender
-     (`setProofSystemStatus(Airbender, false)`), after which only the Boojum part of a type-10 proof is checked. Check
-     that the server can send such proofs.
+   - **Fallback:** if v3 proving fails after the upgrade, the ChainAdmin's owner announces it with
+     `ServerNotifier.notifyProofSystemStatus(chain, (false, true))`, then disables Airbender
+     (`setProofSystemStatus(Airbender, false)`), both through the ChainAdmin; after that only the Boojum part of a
+     type-10 proof is checked. Check that the server handles the announcement and can send such proofs.
 2. **Deploy** the bundle with `deploy-ecosystem-upgrade.yaml`. `verify_chain` must pass. Etherscan:
    - the adapter, the verifier and `DefaultUpgrade` from the bundle's verification commands;
    - `GkrWhirVerifier` by hand: standard JSON input from zksync-airbender `b18faac88` (`src/GkrWhirVerifier.sol`),
@@ -110,6 +111,8 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 - **testnet3** (still on v0.34.0) can go straight to v0.34.2: a `testnet3.toml` with `old_protocol_version` v0.34.0 and
   `boojum_verifier` = the FFLONK verifier v0.34.1 deployed there. It takes the PUH's normal path (no `EXECUTE.md`), and
   its bare pause and unpause stages repeat v0.34.1's proposal ids, so check that they are unused first.
-- **mainnet**: after v0.34.1's L1 part, this patch through the Emergency Upgrade Board, then chain 324 takes both hops
-  in one ChainAdmin multicall. It needs `testnet_verifier = false` and the creation params from v0.34.1's mainnet
-  output.
+- **mainnet** (planned: v0.34.1's L1 part, then this patch through the Emergency Upgrade Board, then chain 324) needs
+  more than a toml. The script requires at least one chain, every one on the old version, but 324 would still be on
+  v0.33.0; `protocol_ops chain upgrade` builds one hop per call, so 324 takes v0.34.1 first; and the Board runbook
+  (`[execution]`) covers stage's 1-of-1 Safes only. It also needs `testnet_verifier = false` and the creation params
+  from `v0.34.0-era/output/mainnet/ecosystem.toml` (v0.34.1's mainnet cut).
