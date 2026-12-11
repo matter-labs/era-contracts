@@ -2,8 +2,9 @@
 
 Interop is opt-in at two levels:
 
-- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way,
-  normally only after the chain has permanently required its second proof system.
+- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way, only
+  after the chain has permanently required a [publishing DA pair](#publishing-da-requirement), and normally only
+  after it has permanently required its second proof system.
 - A chain's admin chooses its interop peers on L1. Both chains of a pair must be enabled.
 
 |                   | Disabled chain (default)                                                                       | Enabled chain                                                                                              |
@@ -49,6 +50,23 @@ one-way (`SecondProofSystemAlreadyRequired`) and is read with `isSecondProofSyst
 The requirement doesn't change which proofs the chain accepts. It only takes the way back to a single proof system
 out of the chain admin's hands.
 
+## Publishing DA requirement
+
+A refund needs the leaf set of the source chain's interop commitment tree. Batches commit to the leaves
+as L2->L1 logs. The logs reach L1 only with a DA validator pair that publishes them. A validium pair
+(`ValidiumL1DAValidator` with `EMPTY_NO_DA`) publishes nothing.
+See [Data availability](./atomicity/security.md#data-availability).
+
+`AdminFacet.permanentlyRequirePublishingDA()` is called by the chain admin on the chain's settlement layer. It requires
+the chain's current DA validator pair to be one the `RollupDAManager` allows (`PublishingDANotAllowed`). The
+requirement is one-way, and `setDAValidatorPair` accepts only pairs the `RollupDAManager` allows. Permanent
+rollups, including those configured before v36, already enforce this restriction alongside `FULL_PUBDATA`.
+`isPublishingDARequired()` reports either restriction. Calling the setter when either applies reverts with
+`PublishingDAAlreadyRequired`.
+
+Requiring publishing DA on its own leaves the pubdata content configurable. With `PubdataContent.LOGS_ONLY`
+only the L2->L1 log region, IMT leaves included, has to be published, and state diffs stay off L1.
+
 ## Enabling interop
 
 The Bridgehub owner enables interop for a chain with
@@ -57,6 +75,10 @@ The sender requires the chain to be registered. Enabling is one-way: there is no
 (`InteropCannotBeDisabled`, and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and
 `isChainFeatureEnabled(chainId, INTEROP_FEATURE)` reads it
 ([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
+
+The chain must permanently require a [publishing DA pair](#publishing-da-requirement) (`PublishingDANotRequired`).
+The waiver below doesn't cover this, so a chain still on facets from before v0.36.0 must upgrade before it can be
+enabled.
 
 The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
 multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
@@ -233,6 +255,7 @@ unbacked.
 Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
+- confirm `isPublishingDARequired()` returns true;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
@@ -245,7 +268,8 @@ Before enabling interop for X:
 2. Governance deregisters the chain's legacy pairs.
 3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
    can still be set later ([backfill](#backfill)).
-4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
+4. If `isPublishingDARequired()` returns false, the admin sets a DA validator pair the `RollupDAManager` allows and
+   calls `permanentlyRequirePublishingDA`. The admin then turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
 5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
@@ -275,6 +299,9 @@ affected users can't withdraw it.
 ### Other limitations
 
 - Enabled chains stay in the pool, even after an emergency ZiSK-off.
+- Chains enabled before v0.36.0 kept their flag without the [publishing DA](#publishing-da-requirement) check.
+  If `isPublishingDARequired()` returns false after the upgrade, the admin should configure an approved pair
+  and call `permanentlyRequirePublishingDA`.
 - Assets native to an enabled chain are not tracked by the pool ([interop pool](#interop-pool)).
 - Pre-upgrade history is trusted.
 - The CTM, the upgrade contracts and the verifier code are trusted.

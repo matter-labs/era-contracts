@@ -26,9 +26,9 @@ release. The proof-level soundness/completeness arguments live in
   late cannot be made to look in-time; the deadline check is monotone.
 - **Timeout-proof liveness.** If a flow genuinely times out, a valid timeout proof can always be
   produced from any post-deadline aggregated root — including for a chain that halts
-  ({protocol-docs/atomicity/proofs.md#completeness}), provided the preconditions below hold. Note this is
-  liveness of the _proof_, hence of `authorizeRefund`: it guarantees the legs become `Revertable`, not
-  that `claimRefund` then succeeds in returning the assets (see the recovery non-guarantees below).
+  ({protocol-docs/atomicity/proofs.md#completeness}), provided the preconditions below hold and the
+  claimant has the [leaf data](#data-availability). The proof lets `authorizeRefund` make the legs
+  `Revertable`. Asset recovery depends on `claimRefund` (see the recovery non-guarantees below).
 - **No trusted coordinator.** There is no L1 atomic contract and no global-root registry; finality and
   timeout are both proven against the ordinary interop-root channel. Nothing the tree emits is on the
   critical path either: the per-leaf L2->L1 logs exist purely for data availability (see
@@ -167,20 +167,30 @@ The timeout proof relies on three preconditions, each enforced on chain:
 ## Data availability
 
 Only the IMT **root** travels through the chain batch root, but a refund claimant needs the tree's
-**contents**: an inclusion or non-inclusion proof is built from the leaf set. If a source chain halts or
-its operator withholds state, that leaf set must still be recoverable from L1 alone — otherwise a
-halted chain could strand flows precisely in the case the timeout protocol exists to cover.
+**contents**: an inclusion or non-inclusion proof is built from the leaf set. To authorize a refund
+if a source chain halts or its operator withholds state, the claimant needs an independent source of
+the leaf data.
 
-The IMT leaves are therefore published unconditionally: every `L2InteropCommitmentTree.insert` records
-the inserted value as an L2->L1 log through `INTEROP_COMMITMENT_LEAF_HOOK`
-({protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}). The mandatory L2->L1
-log region is part of every batch's committed pubdata, so this does not depend on the chain's DA
-configuration — neither on the commitment _mechanism_ (`L2DACommitmentScheme`: calldata-keccak vs blobs)
-nor on the committed _scope_ (`PubdataContent`). Even a chain running `PubdataContent.LOGS_ONLY`, which
-commits only the log region and leaves state diffs and message preimages to the operator's discretion,
-keeps its full leaf set on L1. Both enums live in `l1-contracts/contracts/common/Config.sol`; `pubdataContent` is held in the chain's diamond storage
-and committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer
-enforces the configured mode rather than trusting the operator.
+Every `L2InteropCommitmentTree.insert` therefore records the inserted value as an L2->L1 log through
+`INTEROP_COMMITMENT_LEAF_HOOK` ({protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}).
+The L2->L1 log region is part of every batch's committed pubdata, whatever the committed _scope_
+(`PubdataContent`): a chain running `PubdataContent.LOGS_ONLY` commits only the log region and leaves state diffs
+and message preimages to the operator's discretion. `pubdataContent` is held in the chain's diamond storage and
+committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer enforces the
+configured mode rather than trusting the operator.
+
+Committed data reaches L1 only through a DA validator pair that publishes it; a validium pair publishes nothing.
+New interop enablements require a permanent restriction to [DA pairs allowed by the
+`RollupDAManager`](../interop-gating.md#publishing-da-requirement). Chains enabled before v36 inherited
+their interop flag and may still use a non-publishing pair. Leaf data for batches settled without
+publishing DA must come from outside L1.
+
+For batches that publish calldata, the leaf logs are in L1 transaction history. For batches that
+publish blobs, Ethereum makes the blob data available for a limited retention period. Refund
+authorization has no upper time bound, so a claimant building a proof after that period needs a
+retained copy of the relevant leaf data, such as one they recorded themselves or can fetch from
+a blob archive. Availability of that copy is a liveness assumption for late refunds. The proof
+still authenticates against the settled IMT roots.
 
 The tree structure itself adds nothing to publish: the values are logged in insertion order, and the
 `nextIndex`/`nextValue` links of an indexed tree are a function of the sorted value set, so replaying the
@@ -188,12 +198,11 @@ logs reproduces the tree — and hence every root snapshot the proofs authentica
 
 ## Edge cases
 
-- **Halted source chain.** A chain that stops settling after the deadline cannot block the _refund
-  authorization_: the end-branch timeout proof anchors on the chain's last batch inside a post-deadline
-  aggregated root, which precondition 1 guarantees exists, so `authorizeRefund` stays available and the
-  legs on live chains become `Revertable`. Note this does not by itself return the assets — `claimRefund`
-  is a separate conditional step, and legs committed on the halted chain itself cannot be claimed while
-  it is down (its `AtomicFlowManager` is unreachable).
+- **Halted source chain.** If a chain stops settling, the end-branch timeout proof can anchor on its
+  last batch in a post-deadline aggregated root. Precondition 1 guarantees a batch to anchor on. With
+  the [leaf data](#data-availability), `authorizeRefund` can make the legs on live chains
+  `Revertable`. Returning assets requires a separate `claimRefund` call. Legs committed on the halted
+  chain itself remain unclaimable while its `AtomicFlowManager` is unreachable.
 - **Reserved address `0x10013`.** Intentionally empty — it formerly held a global-root importer removed
   when atomic interop moved to the interop-root channel. It must stay reserved.
 - **Stale bundle-hash prediction.** If an off-chain `bundleHash` preview goes stale (e.g. an upgrade

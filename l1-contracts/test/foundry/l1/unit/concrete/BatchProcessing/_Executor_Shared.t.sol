@@ -97,7 +97,7 @@ contract ExecutorTest is UtilsCallMockerTest {
     uint256[] internal proofInput;
 
     function getAdminSelectors() private view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](18);
+        bytes4[] memory selectors = new bytes4[](19);
         uint256 i = 0;
         selectors[i++] = admin.setPendingAdmin.selector;
         selectors[i++] = admin.acceptAdmin.selector;
@@ -115,6 +115,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         selectors[i++] = admin.unfreezeDiamond.selector;
         selectors[i++] = admin.setDAValidatorPair.selector;
         selectors[i++] = admin.makePermanentRollup.selector;
+        selectors[i++] = admin.permanentlyRequirePublishingDA.selector;
         selectors[i++] = admin.permanentlyAllowPriorityMode.selector;
         selectors[i++] = admin.activatePriorityMode.selector;
         return selectors;

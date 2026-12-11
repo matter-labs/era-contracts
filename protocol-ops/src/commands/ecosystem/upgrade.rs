@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use alloy::hex;
 use alloy::primitives::{Address, Bytes, B256};
+use alloy::providers::Provider;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 use clap::Parser;
@@ -394,8 +395,12 @@ pub async fn replay_governance_calls(
     if governance_tomls.is_empty() {
         anyhow::bail!("at least one --governance-toml must be provided");
     }
+    let provider = crate::common::ethereum::get_provider(&runner.rpc_url)?;
     let mut governance_addr = Address::ZERO;
     for toml_path in governance_tomls {
+        let replay = registry_replay_context(&provider, toml_path)
+            .await
+            .with_context(|| format!("governance bundle ({})", toml_path.display()))?;
         governance_addr = governance_execute(
             runner,
             sender,
@@ -406,34 +411,56 @@ pub async fn replay_governance_calls(
         )
         .await
         .with_context(|| format!("governance bundle ({})", toml_path.display()))?;
-        expect_applied(&runner.rpc_url, toml_path, governance_addr, bridgehub)
+        if let Some((package, first_replay_block)) = replay {
+            expect_applied(
+                &provider,
+                &package,
+                governance_addr,
+                bridgehub,
+                first_replay_block,
+            )
             .await
             .with_context(|| format!("governance bundle ({})", toml_path.display()))?;
+        }
     }
     Ok(governance_addr)
 }
 
-/// When `governance_toml` is a registry package, holds the fork state after its bundle against
-/// everything the package must have left ([`applied::verify_applied`]), its core rows' slots
-/// discovered through `bridgehub`; any unmet expectation fails. A TOML that is not a registry
-/// package is left alone.
-async fn expect_applied(
-    rpc_url: &str,
-    governance_toml: &Path,
-    governance: Address,
-    bridgehub: Address,
-) -> anyhow::Result<()> {
-    let Some(package) = RegistryPackage::load_if_registry(governance_toml)? else {
+/// Only registry packages have a post-state to check. Record where their replay's new logs begin.
+async fn registry_replay_context<P: Provider>(
+    provider: &P,
+    toml_path: &Path,
+) -> anyhow::Result<Option<(RegistryPackage, u64)>> {
+    let Some(package) = RegistryPackage::load_if_registry(toml_path)? else {
         logger::info(format!(
             "{} is not a registry package: no post-state to check",
-            governance_toml.display()
+            toml_path.display()
         ));
-        return Ok(());
+        return Ok(None);
     };
+    let first_replay_block = provider.get_block_number().await? + 1;
+    Ok(Some((package, first_replay_block)))
+}
+
+/// Holds the fork state after the bundle against its registry package.
+async fn expect_applied<P: Provider>(
+    provider: &P,
+    package: &RegistryPackage,
+    governance: Address,
+    bridgehub: Address,
+    first_replay_block: u64,
+) -> anyhow::Result<()> {
     logger::step("Checking the state the bundle left");
-    let provider = crate::common::ethereum::get_provider(rpc_url)?;
     let mut result = VerificationResult::default();
-    applied::verify_applied(&provider, &package, governance, bridgehub, &mut result).await;
+    applied::verify_applied(
+        provider,
+        package,
+        governance,
+        bridgehub,
+        first_replay_block,
+        &mut result,
+    )
+    .await;
     result
         .ensure_success()
         .context("the replayed bundle executed but did not leave the state its package describes")
@@ -2039,9 +2066,11 @@ mod tests {
             ),
         )
         .unwrap();
-        expect_applied(UNREACHABLE, &plain, Address::ZERO, Address::ZERO)
+        let provider = crate::common::ethereum::get_provider(UNREACHABLE).unwrap();
+        assert!(registry_replay_context(&provider, &plain)
             .await
-            .expect("a TOML that is no registry package is not read back");
+            .expect("a plain governance TOML does not read the fork")
+            .is_none());
 
         let doc = merge_prepare_outputs(
             prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
@@ -2051,7 +2080,8 @@ mod tests {
         .unwrap();
         let package = dir.path().join("ecosystem.toml");
         fs::write(&package, toml::to_string(&doc).unwrap()).unwrap();
-        let err = expect_applied(UNREACHABLE, &package, Address::ZERO, Address::ZERO)
+        let package = RegistryPackage::load(&package).unwrap();
+        let err = expect_applied(&provider, &package, Address::ZERO, Address::ZERO, 42)
             .await
             .expect_err("an unreadable post-state is not a landed one");
         assert!(

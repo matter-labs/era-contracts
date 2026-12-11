@@ -19,7 +19,11 @@ import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainCo
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {MultisigCommitter} from "contracts/state-transition/validators/MultisigCommitter.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
     ChainConfigUpdateAlreadyScheduled,
@@ -353,6 +357,19 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         _schedule(update, block.timestamp + DELAY);
         _assertPending(update, block.timestamp + DELAY);
+    }
+
+    function test_RevertWhen_scheduleNonPublishingDAPairAfterRequiringPublishingDA() public {
+        vm.prank(getters.getAdmin());
+        admin.permanentlyRequirePublishingDA();
+        bytes[] memory update = _list(
+            _daPairChange(makeAddr("validiumL1DAValidator"), L2DACommitmentScheme.EMPTY_NO_DA)
+        );
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        _assertNoPending();
     }
 
     /// @dev Only the fields an update lists are checked: a permanent rollup whose DA pair the RollupDAManager

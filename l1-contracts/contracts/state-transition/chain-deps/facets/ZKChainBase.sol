@@ -6,7 +6,11 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
@@ -330,7 +334,7 @@ contract ZKChainBase is ReentrancyGuard {
     }
 
     /// @notice Reverts unless `_l1DAValidator` and `_l2DACommitmentScheme` can be set as the chain's DA validator pair.
-    /// @param _rollupDAManager The RollupDAManager that lists the pairs a permanent rollup may use.
+    /// @param _rollupDAManager The RollupDAManager that lists approved publishing DA validator pairs.
     /// @param _l1DAValidator The address of the L1 DA validator.
     /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment.
     function _validateDAValidatorPair(
@@ -346,9 +350,19 @@ contract ZKChainBase is ReentrancyGuard {
             revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
         }
 
-        if (s.isPermanentRollup && !_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
+        if (_isPublishingDARequired()) {
+            if (!_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+                if (s.isPermanentRollup) {
+                    revert InvalidDAForPermanentRollup();
+                }
+                revert PublishingDANotAllowed();
+            }
         }
+    }
+
+    /// @notice Permanent rollups already require publishing DA, including those configured before v36.
+    function _isPublishingDARequired() internal view returns (bool) {
+        return s.isPermanentRollup || s.publishingDARequired;
     }
 
     /// @notice Reverts if the chain's pubdata content can no longer be changed.

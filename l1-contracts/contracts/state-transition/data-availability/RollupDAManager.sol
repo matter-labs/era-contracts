@@ -8,8 +8,7 @@ import {L2DACommitmentScheme} from "../../common/Config.sol";
 /// @title The RollupManager contract
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Responsible for determining which DA configurations (DAPairs) are allowed to be used
-/// for permanent rollups.
+/// @notice Lists the DA validator pairs that chains with a publishing DA requirement can use.
 /// @dev IMPORTANT: Rollup DA Manager must contain only compatible versions for a single protocol version.
 /// I.e. a separate `RollupDAManager` needs to be deployed per protocol version, as otherwise a malicious
 /// chain admin could switch the DA configuration to an incompatible one, causing the rollup to be unable

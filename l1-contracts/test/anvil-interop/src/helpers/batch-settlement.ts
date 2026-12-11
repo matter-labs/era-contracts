@@ -19,6 +19,7 @@ import {
   EMPTY_STRING_KECCAK,
   EXECUTE_ENCODING_VERSION,
   GENESIS_BATCH_COMMITMENT,
+  L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS,
   L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA,
   PROOF_ENCODING_VERSION,
   PUBLIC_INPUT_SHIFT,
@@ -54,6 +55,9 @@ type ChainSettlement = {
   // The chain batch root of a batch without L2->L1 logs or interop: the genesis batch's
   // (`ChainBatchRootTree.genesisChainBatchRoot`). MessageRoot rejects a zero one.
   emptyBatchRoot: string;
+  // Whether the chain keeps its ZKsync OS blobs DA pair, which an interop chain can't leave
+  // ({protocol-docs/interop-gating.md#publishing-da-requirement}); the others get a Validium pair.
+  blobsDA: boolean;
 };
 
 function hashStoredBatch(batch: StoredBatchInfo): string {
@@ -73,8 +77,9 @@ export class BatchSettler {
 
   /**
    * Prepares `chains` for settlement: checks that none has committed a batch, so batch zero (built
-   * from `genesis` and checked against the stored hash) is the one to build on, and gives each a
-   * Validium DA validator pair, which commit requires and the fixture chains lack.
+   * from `genesis` and checked against the stored hash) is the one to build on, and gives each chain
+   * without the ZKsync OS blobs DA pair a Validium DA validator pair, which commit requires and the
+   * fixture chains lack.
    * @param operator The chains' admin, holding the committer, prover and executor roles on the CTM's ValidatorTimelock.
    * @param chains The chains to settle.
    * @param genesis The genesis parameters of the CTM release the chains were created from.
@@ -115,13 +120,21 @@ export class BatchSettler {
         );
       }
 
-      const admin = new ethers.Contract(chain.diamondProxy, getAbi("AdminFacet"), operator);
-      await sendAndCheck(
-        provider,
-        admin.setDAValidatorPair(daValidator.address, L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA),
-        `chain ${chain.chainId} setDAValidatorPair`
-      );
-      settlements.set(chain.diamondProxy, { lastBatch: batchZero, emptyBatchRoot: await getters.l2LogsRootHash(0) });
+      const [, scheme] = await getters.getDAValidatorPair();
+      const blobsDA = scheme === L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS;
+      if (!blobsDA) {
+        const admin = new ethers.Contract(chain.diamondProxy, getAbi("AdminFacet"), operator);
+        await sendAndCheck(
+          provider,
+          admin.setDAValidatorPair(daValidator.address, L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA),
+          `chain ${chain.chainId} setDAValidatorPair`
+        );
+      }
+      settlements.set(chain.diamondProxy, {
+        lastBatch: batchZero,
+        emptyBatchRoot: await getters.l2LogsRootHash(0),
+        blobsDA,
+      });
     }
     return new BatchSettler(operator, provider, settlements);
   }
@@ -165,15 +178,21 @@ export class BatchSettler {
       priorityOperationsHash: EMPTY_STRING_KECCAK,
       dependencyRootsRollingHash: ethers.constants.HashZero,
       l2LogsTreeRoot: settlement.emptyBatchRoot,
-      daCommitmentScheme: L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA,
-      daCommitment: ethers.constants.HashZero,
+      // An empty batch publishes no blob: `BlobsL1DAValidatorZKsyncOS` takes no versioned hashes, whose hash is the
+      // empty-string keccak.
+      daCommitmentScheme: settlement.blobsDA
+        ? L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS
+        : L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA,
+      daCommitment: settlement.blobsDA ? EMPTY_STRING_KECCAK : ethers.constants.HashZero,
       firstBlockTimestamp: timestamp,
       firstBlockNumber: batchNumber,
       lastBlockTimestamp: timestamp,
       lastBlockNumber: batchNumber,
       chainId: chain.chainId,
       // ValidiumL1DAValidator takes the batch's state diff hash, which it does not check.
-      operatorDAInput: ethers.utils.defaultAbiCoder.encode(["bytes32"], [ethers.constants.HashZero]),
+      operatorDAInput: settlement.blobsDA
+        ? "0x"
+        : ethers.utils.defaultAbiCoder.encode(["bytes32"], [ethers.constants.HashZero]),
       slChainId: (await this.provider.getNetwork()).chainId,
       chainConfigHash: await getters.getZKsyncOSChainConfigHash(),
       ...(hasInteropFeeUnits ? { interopFeeUnits: 0 } : {}),

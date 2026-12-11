@@ -149,6 +149,11 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @dev DANGEROUS: once activated, there is no way back!
     function permanentlyRequireSecondProofSystem() external;
 
+    /// @notice Permanently restricts the chain to DA validator pairs that the `RollupDAManager` allows, a precondition
+    /// for enabling interop. See {protocol-docs/interop-gating.md#publishing-da-requirement}.
+    /// @dev DANGEROUS: once activated, there is no way back!
+    function permanentlyRequirePublishingDA() external;
+
     /// @notice Validator's status changed
     event ValidatorStatusUpdate(address indexed validatorAddress, bool isActive);
 
@@ -225,4 +230,7 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
 
     /// @notice The chain permanently required its second proof system.
     event SecondProofSystemRequired();
+
+    /// @notice The chain permanently restricted itself to DA validator pairs that the `RollupDAManager` allows.
+    event PublishingDARequired();
 }

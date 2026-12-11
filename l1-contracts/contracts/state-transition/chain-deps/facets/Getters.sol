@@ -116,6 +116,11 @@ contract GettersFacet is ZKChainBase, IGetters, ILegacyGetters, ISelfDescribingF
     }
 
     /// @inheritdoc IGetters
+    function isPublishingDARequired() external view returns (bool) {
+        return _isPublishingDARequired();
+    }
+
+    /// @inheritdoc IGetters
     function disabledProofSystems() external view returns (DisabledProofSystems memory) {
         uint8 mask = s.disabledProofSystems;
         return
@@ -358,7 +363,7 @@ contract GettersFacet is ZKChainBase, IGetters, ILegacyGetters, ISelfDescribingF
     ///      (see `Utils.getAllSelectors`), in ascending selector order. Guarded against drift by
     ///      FacetSelfDescription.t.sol and `yarn l1 facet-selectors --check`.
     function selectors() public pure returns (bytes4[] memory result) {
-        uint32[55] memory list = [
+        uint32[56] memory list = [
             // getPubdataPricingMode()
             uint32(0x06d49e5b),
             // getPriorityTxMaxGasLimit()
@@ -387,6 +392,8 @@ contract GettersFacet is ZKChainBase, IGetters, ILegacyGetters, ISelfDescribingF
             uint32(0x44518012),
             // getVerifier()
             uint32(0x46657fe9),
+            // isPublishingDARequired()
+            uint32(0x4cba7f0b),
             // facetAddresses()
             uint32(0x52ef6b2c),
             // getDAValidatorPair()

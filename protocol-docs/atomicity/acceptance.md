@@ -94,9 +94,8 @@ each party can check its incoming leg before committing its own.
 
 ## Liveness
 
-- **Halted destination.** The timeout's end branch proves absence against a chain's last batch
-  ([timeout completeness](./proofs.md#completeness)), so a destination that stops settling before accepting
-  cannot block the refund.
+- **Halted destination.** If a destination stops settling before accepting, the timeout's end branch
+  can prove absence against its last batch, given the leaf data ([timeout completeness](./proofs.md#completeness)).
 - **Deadline.** It must now cover relaying the bundle to the destination and the destination's settlement, as well
   as the source's. If nobody accepts a leg in time, the sender can use proof of its absence to claim a timeout refund.
 - **No extra round.** Destinations can accept as soon as the bundle is sequenced on the source, in parallel with

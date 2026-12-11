@@ -65,6 +65,10 @@ interface IGetters is IZKChainBase {
     /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
     function isSecondProofSystemRequired() external view returns (bool);
 
+    /// @return Whether the chain is permanently restricted to DA validator pairs that the `RollupDAManager` allows.
+    /// See {protocol-docs/interop-gating.md#publishing-da-requirement}.
+    function isPublishingDARequired() external view returns (bool);
+
     /// @return Named disable flags for each proof system; these do not indicate verifier support.
     function disabledProofSystems() external view returns (DisabledProofSystems memory);
 

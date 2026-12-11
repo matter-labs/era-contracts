@@ -436,11 +436,16 @@ contract ChainRegistrationSenderUnitTest is Test {
         );
     }
 
-    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions tested in
-    /// `ChainRegistrationSenderFeatures.t.sol`.
+    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions, and the mocked
+    /// publishing DA requirement stands in for the chain's; both are tested in `ChainRegistrationSenderFeatures.t.sol`.
     function _enableInterop(uint256 _chainId) internal {
         address governance = makeAddr("governance");
         vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
+        vm.mockCall(
+            IBridgehubBase(bridgehub).getZKChain(_chainId),
+            abi.encodeCall(IGetters.isPublishingDARequired, ()),
+            abi.encode(true)
+        );
         vm.startPrank(governance);
         sender.setChainFeatureEnabled(_chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         sender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);

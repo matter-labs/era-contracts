@@ -78,6 +78,8 @@ error OnlyChainAssetHandler(address sender, address chainAssetHandler);
 error OnlyGateway();
 // 0x8d14ca84
 error OnlyL1();
+// 0xdc8fa8d6
+error PublishingDANotRequired(uint256 chainId);
 // 0xb78dbaa7
 error SecondBridgeAddressTooLow(address secondBridgeAddress, address minSecondBridgeAddress);
 // 0x6ad2fba2

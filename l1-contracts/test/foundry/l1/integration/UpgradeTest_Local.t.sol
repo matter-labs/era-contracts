@@ -473,12 +473,16 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_WITHOUT_INTEROP_ID));
         vault.moveChainBalanceToInteropPool(CHAIN_WITHOUT_INTEROP_ID, unusedAssetId);
 
+        // The chain still runs the previous release's facets, which have no publishing DA requirement to read
+        // (the diamond reverts with "F"), so it can't be enabled before it upgrades, even with the waiver
+        // ({protocol-docs/interop-gating.md#publishing-da-requirement}).
         vm.startPrank(bridgehubOwner);
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        vm.expectRevert(bytes("F"));
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
         vm.stopPrank();
 
-        assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
     }
 
     function test_releaseEdge_Local() public view {

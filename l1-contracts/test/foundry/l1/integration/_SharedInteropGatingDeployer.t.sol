@@ -54,9 +54,20 @@ abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, 
         IAdmin(chain).permanentlyRequireSecondProofSystem();
     }
 
-    /// @notice Runs the full enabling procedure: the chain admin permanently requires the second proof system, then the
-    /// Bridgehub owner enables interop through the `ChainRegistrationSender`.
+    /// @dev Skips a chain that already has the requirement, so a test can set it up before `_enableInterop`.
+    function _permanentlyRequirePublishingDA(uint256 _chainId) internal {
+        address chain = getZKChainAddress(_chainId);
+        if (IGetters(chain).isPublishingDARequired()) {
+            return;
+        }
+        vm.prank(IGetters(chain).getAdmin());
+        IAdmin(chain).permanentlyRequirePublishingDA();
+    }
+
+    /// @notice Runs the full enabling procedure: the chain admin permanently requires a publishing DA pair and the
+    /// second proof system, then the Bridgehub owner enables interop through the `ChainRegistrationSender`.
     function _enableInterop(uint256 _chainId) internal {
+        _permanentlyRequirePublishingDA(_chainId);
         _permanentlyRequireSecondProofSystem(_chainId);
         vm.prank(addresses.bridgehubOwnerAddress);
         addresses.chainRegistrationSender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);

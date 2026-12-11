@@ -173,6 +173,13 @@
   },
   {
     "type": "function",
+    "name": "permanentlyRequirePublishingDA",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "permanentlyRequireSecondProofSystem",
     "inputs": [],
     "outputs": [],
@@ -840,6 +847,12 @@
         "internalType": "enum PubdataPricingMode"
       }
     ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PublishingDARequired",
+    "inputs": [],
     "anonymous": false
   },
   {
