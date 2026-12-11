@@ -81,11 +81,7 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     function activatePriorityMode() external;
 
     /// @inheritdoc IChainUpgrader
-    function upgradeChainFromVersion(
-        address _chainAddress,
-        uint256 _protocolVersion,
-        Diamond.DiamondCutData calldata _cutData
-    ) external override;
+    function upgradeChainFromVersion(address _chainAddress, uint256 _protocolVersion) external override;
 
     /// @notice Executes a proposed governor upgrade
     /// @dev Only the ChainTypeManager contract can execute the upgrade
@@ -100,12 +96,10 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @dev Only the CTM can unfreeze Diamond Proxy
     function unfreezeDiamond() external;
 
-    function genesisUpgrade(
-        address _l1GenesisUpgrade,
-        address _ctmDeployer,
-        bytes calldata _forceDeploymentData,
-        bytes[] calldata _factoryDeps
-    ) external;
+    /// @notice Runs the genesis upgrade of a freshly created chain.
+    /// @dev Takes no arguments: the genesis engine comes from the CTM's pinned release and
+    /// everything the engine needs from this chain's own storage and the Bridgehub.
+    function genesisUpgrade() external;
 
     /// @notice Returns address of the RollupDAManager of the ZK Chain.
     function getRollupDAManager() external view returns (address);
@@ -126,6 +120,9 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     function setPubdataContent(PubdataContent _pubdataContent) external;
 
     /// @notice Enables or disables one proof system for a ZKsync OS chain.
+    /// @dev Callable by the chain admin, except that disabling on a chain that permanently requires its second proof
+    /// system is reserved for the Bridgehub owner.
+    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
     /// @param _proofSystem Proof system to configure; only ProofSystem.Zisk is supported on ZKsync OS.
     /// @param _enabled Whether the selected proof system is enabled.
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external;
@@ -136,6 +133,11 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// and tries to set the DA validator pair to something which does not publish DA to Ethereum.
     /// @dev DANGEROUS: once activated, there is no way back!
     function makePermanentRollup() external;
+
+    /// @notice Permanently requires the chain's second proof system, a precondition for enabling interop.
+    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// @dev DANGEROUS: once activated, there is no way back!
+    function permanentlyRequireSecondProofSystem() external;
 
     /// @notice Validator's status changed
     event ValidatorStatusUpdate(address indexed validatorAddress, bool isActive);
@@ -210,4 +212,7 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
 
     /// @notice Emitted when Priority Mode is activated for the chain.
     event PriorityModeActivated();
+
+    /// @notice The chain permanently required its second proof system.
+    event SecondProofSystemRequired();
 }

@@ -7,10 +7,10 @@
 - `.github/workflows/pre-merge-checks.yaml` — `check-hashes`, `check-selectors`, `check-zkstack-out`, `check-zksync-os-genesis`, `state-generation-check`, and the `pre-merge-verified` gate. Skipped while a PR is a draft (see "CI tiers" below).
 - `.github/workflows/build-contract-artifacts.yaml` — the `build` job (`workflow_call`) `pre-merge-checks` uses; `l1-contracts-ci` keeps its own inline copy because its build is a coverage matrix. `.github/actions/restore-ci-artifacts` is how their other jobs read what either built.
 - `.github/workflows/l1-contracts-foundry-ci.yaml` — foundry test build + contract-size check.
-- `.github/workflows/anvil-interop-ci.yaml` — interop integration test, v31→v33 upgrade test.
+- `.github/workflows/anvil-interop-ci.yaml` — interop integration test, v34→v35 (bootstrap) and v35→v36 (registry-driven) upgrade tests.
 - `.github/workflows/update-generated-artifacts.yaml` — the one-dispatch regen (hashes + selectors + zkstack-out, then chain states) that clears every pre-merge check.
 - `recompute_hashes.sh` — one-shot rebuild + recompute + write hashes.
-- `package.json`, `l1-contracts/package.json`, `da-contracts/package.json` — top-level scripts referenced below.
+- `package.json`, `l1-contracts/package.json` — top-level scripts referenced below.
 
 ## CI tiers: per-commit vs pre-merge
 
@@ -65,7 +65,7 @@ Coverage compares combined Foundry and Anvil line coverage against the exact bas
 CI checks form a dependency chain. Fix in this order:
 
 ```
-1. Tests       ← foundry, anvil-interop, v31→v33 upgrade. Biggest signal; bytecode-shaping bugs surface here.
+1. Tests       ← foundry, anvil-interop, upgrade pipelines. Biggest signal; bytecode-shaping bugs surface here.
 2. Linting     ← solhint, eslint, prettier, errors-lint, cargo fmt, cargo clippy, codespell, typos.
 3. Selectors   ← yarn l1 selectors --fix. Depends on final ABIs.
 4. zkstack-out ← regenerated JSON ABIs. Depends on final compile output.
@@ -80,7 +80,7 @@ Doing steps 3 and 5 before step 1 is the most common time-sink.
 
 ## 1. Tests
 
-This is where the bulk of regressions surface — get this green first. Three test suites in CI: **foundry** (per-project), **anvil-interop** (full L1↔L2 flow), and **v31 → v33 upgrade** (real-state replay).
+This is where the bulk of regressions surface — get this green first. Three test suites in CI: **foundry** (per-project), **anvil-interop** (full L1↔L2 flow), and the **upgrade pipelines** (v34 → v35 and v35 → v36, real-state replay).
 
 ### Install the pinned Foundry release
 
@@ -96,17 +96,16 @@ foundryup --install "$FOUNDRY_VERSION"
 From the repo root:
 
 ```bash
-yarn da build:foundry   # da-contracts → da-contracts/out
 yarn l1 build:foundry   # l1-contracts → l1-contracts/out, zkstack-out
 ```
 
-Order matters: l1 needs da artifacts, anvil-interop needs both, and `l1 build:foundry` regenerates `zkstack-out` (see step 4). If `yarn l1 build:foundry` fails, **stop and fix the Solidity** — every later step will fail too.
+anvil-interop needs these artifacts, and `l1 build:foundry` regenerates `zkstack-out` (see step 4). If `yarn l1 build:foundry` fails, **stop and fix the Solidity** — every later step will fail too.
 
 ### 1a. Foundry tests
 
 ```bash
 cd l1-contracts
-yarn test:foundry      # forge test --threads 1 --ffi --match-path 'test/foundry/{l1,zksync-os}/*'
+yarn test:foundry      # forge test --threads 1 --ffi --match-path 'test/foundry/*'
 ```
 
 Common foundry test failures and their root causes:
@@ -140,14 +139,29 @@ CI runs this in the `if: always()` cleanup step; do the same locally.
 
 **Regenerating chain states.** Needed after any change to deployed contract bytecode — mock system contracts (`MockL2ToL1Messenger`, `MockMintBaseTokenHook`, etc.) included, but also e.g. a verifier change. Don't generate and commit them locally — local generation depends on the pinned foundry version, and CI is the only oracle. While iterating, run the suite against your code with `ANVIL_INTEROP_FRESH_DEPLOY=1`; before merge, the **Update All Generated Artifacts** dispatch (see "CI tiers" above) commits fresh snapshots to the PR branch. CI never regenerates them on a PR by itself: the pre-merge `state-generation-check` only _verifies_ that a from-scratch regeneration matches what is committed.
 
-### 1c. Upgrade test (previous release → current release)
+### 1c. Upgrade pipelines
 
-This exercises the current release's upgrade against the previous release's captured chain states (`upgradeSourceStateVersion` in `config/anvil-config.json`). It uses protocol-ops's split flow: `ecosystem upgrade-prepare-all` to deploy core + per-CTM contracts and emit merged governance calls, `ecosystem upgrade-governance` to replay stages 0/1/2, then `chain upgrade` per chain.
+Two runners cover the two shapes of upgrade, and CI runs each as its own job in
+`anvil-interop-ci.yaml`.
+
+`run-upgrade-test.ts` is the **bootstrap** edge: it drives protocol-ops's split
+flow (`ecosystem upgrade-prepare-all` to deploy core + per-CTM contracts and emit merged
+governance calls, `ecosystem upgrade-governance` to replay stages 0/1/2, then `chain upgrade`
+per chain), which installs the registry objects and hands ecosystem authority to the
+executors. It then chains follow-up hops through the same tooling to prove the installed
+model keeps working: a same-minor verifier patch, then a subsequent minor upgrade.
+
+`run-recurring-upgrade-test.ts` is the **steady-state** edge, driven at the object level
+rather than through the governance-calldata scripts. `REGEN_REGISTRIES=1` regenerates its
+manifest fixture.
 
 ```bash
 cd l1-contracts/test/anvil-interop
-npx ts-node run-upgrade-test.ts
+yarn ts-node run-upgrade-test.ts
+yarn ts-node run-recurring-upgrade-test.ts
 ```
+
+Pass `ANVIL_INTEROP_PORT_OFFSET=<n>` to either when another anvil set is already up.
 
 Prerequisites: same as anvil-interop tests (both foundry builds done). Plus:
 
@@ -156,7 +170,7 @@ Prerequisites: same as anvil-interop tests (both foundry builds done). Plus:
 
 Common failures:
 
-- **"Script not found: deploy-scripts/upgrade/..."** (the default core script or the release's CTM script) — `yarn l1 build:foundry` not run, or the test override path is wrong.
+- **"Script not found: deploy-scripts/upgrade/v35/CoreUpgrade_v35.s.sol"** or **`CTMUpgrade_v35.s.sol`** — `yarn l1 build:foundry` not run, or the test override path is wrong.
 - **"call to non-contract address 0x0…"** — usually the upgrade script reading an address before the contract is deployed/registered. Use `cast run <txhash>` against the still-running anvil to get the trace; see `AGENTS.md` "Debugging Failed Transactions with cast run" for the recipe.
 - **"vm.writeToml: path not allowed"** — script-out path concatenation issue. Check that `vm.projectRoot()` is concatenated once, not twice.
 
@@ -189,18 +203,17 @@ done
 
 CI also runs `codespell` and `crate-ci/typos` as separate jobs (see `.github/workflows/lint.yaml`). They are easy to forget locally because neither is wired into `yarn lint:check`. Both must pass independently.
 
-**Important: filter out submodule paths locally.** CI's `actions/checkout@v6` runs without `submodules: true`, so it never sees the contents of `lib/`, `l1-contracts/lib/`, `da-contracts/lib/`, etc. Locally those directories are populated and produce hundreds of false-positive errors that CI doesn't see. Use `typos`'s native `--exclude` (do **not** pipe `git ls-files | xargs typos` — file paths with spaces in submodule audits will silently break the pipeline before scanning starts):
+**Important: filter out submodule paths locally.** CI's `actions/checkout@v6` runs without `submodules: true`, so it never sees the contents of `lib/`, `l1-contracts/lib/`, etc. Locally those directories are populated and produce hundreds of false-positive errors that CI doesn't see. Use `typos`'s native `--exclude` (do **not** pipe `git ls-files | xargs typos` — file paths with spaces in submodule audits will silently break the pipeline before scanning starts):
 
 ```bash
 # typos — exclude submodule paths to match CI's view
 typos . \
   --exclude 'lib/**' \
-  --exclude 'l1-contracts/lib/**' \
-  --exclude 'da-contracts/lib/**'
+  --exclude 'l1-contracts/lib/**'
 
 # codespell — `skip` already supports comma-separated paths
 codespell . \
-  --skip='_typos.toml,*.json,*.lock,*.html,*.map,target,node_modules,venv,dist,report,yarn-error.log,lib,l1-contracts/lib,da-contracts/lib'
+  --skip='_typos.toml,*.json,*.lock,*.html,*.map,target,node_modules,venv,dist,report,yarn-error.log,lib,l1-contracts/lib'
 
 # Quick "did *I* introduce a typo" check: only run on what your branch changed
 git diff --name-only -z main -- ':!lib' ':!*/lib/*' | xargs -0 typos
@@ -274,7 +287,6 @@ Before pushing, run from repo root:
 
 ```bash
 # 1. Build everything (catches Solidity break first)
-yarn da build:foundry
 yarn l1 build:foundry
 
 # 2. Tests

@@ -23,6 +23,7 @@ import {CTMDeployedAddresses, StateTransitionDeployedAddresses} from "../utils/T
 import {AddressIntrospector} from "../utils/AddressIntrospector.sol";
 
 import {GatewayCTMDeployerHelper, DirectCreate2Calldata, DeployerCreate2Calldata} from "./GatewayCTMDeployerHelper.sol";
+import {SystemContractsProcessing} from "../upgrade/SystemContractsProcessing.s.sol";
 import {
     DeployedContracts,
     GatewayCTMDeployerConfig
@@ -51,17 +52,6 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
     GatewayCTMOutput internal output;
 
     uint256 internal constant EXPECTED_MAX_L1_GAS_PRICE = 50 gwei;
-
-    /// Packed protocol version of v31.0.0 — anything `>=` this exposes the
-    /// `serverNotifierAddress()` getter directly. Pre-v31 CTMs predate the
-    /// getter, so we fall back to a raw storage load. Temporary shim: once
-    /// every active CTM is upgraded past v31 this branch can be deleted.
-    uint256 internal constant MIN_V31_PROTOCOL_VERSION = 0x1F00000000;
-    /// Storage slot of `ChainTypeManager.serverNotifierAddress`. Confirmed
-    /// via `forge inspect ChainTypeManager storage-layout`. Stays at the
-    /// same slot across v30 → v31 (verified by reading the slot on both Atlas
-    /// (v30.1) and Era (older) CTM on Sepolia). Drop with the version branch.
-    bytes32 internal constant SERVER_NOTIFIER_ADDRESS_SLOT = bytes32(uint256(164));
 
     uint256 internal gatewayChainId;
     bytes internal forceDeploymentsData;
@@ -93,12 +83,9 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
             salt: toml.readBytes32("$.contracts.create2_factory_salt"),
             l1ChainId: config.l1ChainId,
             testnetVerifier: config.testnetVerifier,
-            adminSelectors: Utils.getAllSelectorsForFacet("Admin"),
-            executorSelectors: Utils.getAllSelectorsForFacet("Executor"),
-            mailboxSelectors: Utils.getAllSelectorsForFacet("Mailbox"),
-            gettersSelectors: Utils.getAllSelectorsForFacet("Getters"),
-            migratorSelectors: Utils.getAllSelectorsForFacet("Migrator"),
-            committerSelectors: Utils.getAllSelectorsForFacet("Committer"),
+            // No facet selectors: the Gateway genesis cut installs no facets directly; the genesis
+            // release the CTM points at drives installation, and DiamondInit reads each facet's own
+            // `selectors()` at chain creation. ZKsync OS has no base-system bytecode hashes.
             genesisRoot: config.contracts.chainCreationParams.genesisRoot,
             genesisRollupLeafIndex: uint64(config.contracts.chainCreationParams.genesisRollupLeafIndex),
             genesisBatchCommitment: config.contracts.chainCreationParams.genesisBatchCommitment,
@@ -161,7 +148,12 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
             ,
             DirectCreate2Calldata memory directCalldata,
             address create2FactoryAddress
-        ) = GatewayCTMDeployerHelper.calculateAddresses(gatewayCTMDeployerConfig.salt, gatewayCTMDeployerConfig);
+        ) = GatewayCTMDeployerHelper.calculateAddresses(
+                gatewayCTMDeployerConfig.salt,
+                gatewayCTMDeployerConfig,
+                getL2BytecodeInfoTable(),
+                getL2SystemProxyBytecodeInfo()
+            );
 
         // Deploy all factory dependencies
         bytes[] memory deps = GatewayCTMDeployerHelper.getListOfFactoryDeps();
@@ -220,6 +212,8 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
 
         // Deploy Multicall3
         runGatewayL1L2Transaction(targetAddr, directCalldata.multicall3Calldata);
+
+        runGatewayL1L2Transaction(targetAddr, directCalldata.currentReleaseCalldata);
     }
 
     function runGatewayL1L2TransactionWithFactoryDeps(
@@ -266,19 +260,6 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
         (implementation, proxy) = deployTuppWithContractAndProxyAdmin("ServerNotifier", ecosystemProxyAdmin);
     }
 
-    /// Read the CTM's existing ServerNotifier proxy from chain. v31+ CTMs
-    /// expose a `serverNotifierAddress()` getter; pre-v31 CTMs hold the same
-    /// field at slot 164 but lack the getter, so we read storage directly.
-    /// Returns `address(0)` when the CTM never had one — caller takes the
-    /// deploy-new path in that case.
-    function _resolveExistingServerNotifier(address _ctm) internal view returns (address existing) {
-        if (IChainTypeManager(_ctm).protocolVersion() >= MIN_V31_PROTOCOL_VERSION) {
-            existing = IChainTypeManager(_ctm).serverNotifierAddress();
-        } else {
-            existing = address(uint160(uint256(vm.load(_ctm, SERVER_NOTIFIER_ADDRESS_SLOT))));
-        }
-    }
-
     function prepareForGWVoting(address bridgehubProxy, uint256 ctmRepresentativeChainId) public {
         console.log("Setting up the Gateway script");
 
@@ -300,7 +281,7 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
         // place so the proxy address stays stable for off-chain services (the
         // server polls a hardcoded address). Only deploy a fresh proxy when
         // the CTM has never had one — initial gateway-setup case.
-        serverNotifier = _resolveExistingServerNotifier(ctm);
+        serverNotifier = IChainTypeManager(ctm).serverNotifierAddress();
 
         Call[] memory ecosystemAdminCalls;
         if (serverNotifier == address(0)) {
@@ -323,9 +304,8 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
                 data: abi.encodeCall(Ownable2Step.acceptOwnership, ())
             });
         }
-        // else: existing ServerNotifier proxy stays in place. The per-CTM
-        // upgrade flow (`DefaultCTMUpgrade.prepareUpgradeServerNotifierCall`)
-        // already emits a `ProxyAdmin.upgrade(existing, newImpl)` for it, so
+        // else: existing ServerNotifier proxy stays in place; its implementation
+        // swaps ride the per-CTM upgrade's CTM-domain rows, so
         // GatewayVotePreparation has no extra work to do — `ecosystemAdminCalls`
         // is left empty (length 0).
 
@@ -403,11 +383,9 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
             "genesis_upgrade_addr",
             output.gatewayStateTransition.genesisUpgrade
         );
-        vm.serializeAddress(
-            "gateway_state_transition",
-            "default_upgrade_addr",
-            output.gatewayStateTransition.defaultUpgrade
-        );
+        // The Gateway CTM deployer builds no upgrade engine, so this has always been zero on this
+        // path. Written anyway: the key belongs to the output schema protocol-ops reads.
+        vm.serializeAddress("gateway_state_transition", "default_upgrade_addr", address(0));
         vm.serializeAddress(
             "gateway_state_transition",
             "validator_timelock_addr",
@@ -439,5 +417,16 @@ contract GatewayVotePreparation is DeployCTMUtils, GatewayGovernanceUtils {
         string memory toml = vm.serializeBytes("root", "diamond_cut_data", output.diamondCutData);
         string memory path = string.concat(vm.projectRoot(), vm.envString("GATEWAY_VOTE_PREPARATION_OUTPUT"));
         vm.writeToml(toml, path);
+    }
+
+    /// @dev Virtual so bytecode-light test harnesses can substitute the release's L2 bytecode
+    ///      table: the real builder reads every L2 contract's bytecode from artifacts.
+    function getL2BytecodeInfoTable() internal virtual override returns (bytes[] memory) {
+        return SystemContractsProcessing.buildL2BytecodeInfoTable();
+    }
+
+    /// @dev Same as {getL2BytecodeInfoTable}, for the table's shared proxy shell.
+    function getL2SystemProxyBytecodeInfo() internal virtual override returns (bytes memory) {
+        return SystemContractsProcessing.systemProxyBytecodeInfo();
     }
 }

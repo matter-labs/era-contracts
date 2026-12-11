@@ -36,6 +36,15 @@ pub mod i_chain_type_manager {
 }
 pub use i_chain_type_manager::IChainTypeManagerAbi;
 
+pub mod i_ctm_release {
+    alloy::sol!(
+        #[sol(rpc)]
+        ICTMReleaseAbi,
+        "../l1-contracts/zkstack-out/ICTMRelease.sol/ICTMRelease.json"
+    );
+}
+pub use i_ctm_release::ICTMReleaseAbi;
+
 pub mod zk_chain {
     alloy::sol!(
         #[sol(rpc)]
@@ -154,24 +163,6 @@ pub mod i_deploy_l1_core_contracts {
 }
 pub use i_deploy_l1_core_contracts::IDeployL1CoreContractsAbi;
 
-pub mod i_register_on_all_chains {
-    alloy::sol!(
-        #[sol(rpc)]
-        IRegisterOnAllChainsAbi,
-        "../l1-contracts/zkstack-out/IRegisterOnAllChains.sol/IRegisterOnAllChains.json"
-    );
-}
-pub use i_register_on_all_chains::IRegisterOnAllChainsAbi;
-
-pub mod i_finalize_upgrade {
-    alloy::sol!(
-        #[sol(rpc)]
-        IFinalizeUpgradeAbi,
-        "../l1-contracts/zkstack-out/IFinalizeUpgrade.sol/IFinalizeUpgrade.json"
-    );
-}
-pub use i_finalize_upgrade::IFinalizeUpgradeAbi;
-
 pub mod il1_native_token_vault {
     alloy::sol!(
         #[sol(rpc)]
@@ -240,23 +231,34 @@ pub mod access_control_default_admin_rules {
 }
 pub use access_control_default_admin_rules::AccessControlDefaultAdminRulesAbi;
 
-pub mod i_core_upgrade {
+// `zkstack-out` does not export `RollupDAManager`, so only the getter protocol-ops reads is mirrored.
+pub mod rollup_da_manager {
     alloy::sol!(
         #[sol(rpc)]
-        ICoreUpgradeAbi,
-        "../l1-contracts/zkstack-out/ICoreUpgrade.sol/ICoreUpgrade.json"
+        interface RollupDAManagerAbi {
+            function isPairAllowed(address _l1DAValidator, uint8 _l2DACommitmentScheme) external view returns (bool);
+        }
     );
 }
-pub use i_core_upgrade::ICoreUpgradeAbi;
+pub use rollup_da_manager::RollupDAManagerAbi;
 
-pub mod i_ctm_upgrade {
+pub mod i_core_upgrade_prepare {
     alloy::sol!(
         #[sol(rpc)]
-        ICTMUpgradeAbi,
-        "../l1-contracts/zkstack-out/ICTMUpgrade.sol/ICTMUpgrade.json"
+        ICoreUpgradePrepareAbi,
+        "../l1-contracts/zkstack-out/IUpgradePrepare.sol/ICoreUpgradePrepare.json"
     );
 }
-pub use i_ctm_upgrade::ICTMUpgradeAbi;
+pub use i_core_upgrade_prepare::ICoreUpgradePrepareAbi;
+
+pub mod i_ctm_upgrade_prepare {
+    alloy::sol!(
+        #[sol(rpc)]
+        ICTMUpgradePrepareAbi,
+        "../l1-contracts/zkstack-out/IUpgradePrepare.sol/ICTMUpgradePrepare.json"
+    );
+}
+pub use i_ctm_upgrade_prepare::ICTMUpgradePrepareAbi;
 
 pub mod i_finalize_chain_init {
     // Hand-declared: the artifact JSON's `enum L2DACommitmentScheme`

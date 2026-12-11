@@ -96,10 +96,10 @@ Untrusted input:
   72M gas limit, and sent from `SERVICE_TRANSACTION_SENDER`, which `L2Bridgehub` and `L2ChainAssetHandler`
   trust on L2. Only the senders that `onlyServiceTransaction` lists may send one: the chain's own diamond
   (only from `Admin.allowEvmEmulation`, which a ZKsync OS chain cannot call), `L1ChainAssetHandler` (Gateway
-  only) and the bridgehub's `chainRegistrationSender`. Anyone may call its `registerChain`, once per pair of
-  chains. It always calls `L2Bridgehub.registerChainForInterop`, and the caller picks only the two chain IDs,
-  which it checks: both chains settle on the same layer, and the chain being registered has a leaf in that
-  layer's message root (`chainTreeLeafCount`).
+  only) and the bridgehub's `chainRegistrationSender`. A chain admin grants a peer through `allowInteropPeer`.
+  The chain admin or the registration sender's owner can revoke pairs through `deregisterInteropPairs`.
+  Both actions send service transactions to the L2 Bridgehub. Anyone can resubmit a registration for an
+  allowed pair through a caller-funded deposit. See [Interop peer whitelist](../docs/interop-gating.md#interop-peer-whitelist).
 - `ZKsyncOSTestnetVerifier` is never used on mainnet. Findings that need it are out of scope.
 
 ## Gateway
@@ -253,8 +253,8 @@ under Gateway and the Era-only code listed under EraVM chains.
   delivering and also refunding the same atomic interop leg; forging an L2->L1 message, or one attributed to
   another chain; an L1 contract acting on L2 from its own, unaliased address; sending a service transaction
   from anyone other than the senders `onlyServiceTransaction` lists, or anyone choosing its target or calldata
-  beyond the checked inputs its sender takes (the chain IDs of `registerChain`); L1 executing a batch that was
-  not proven, or whose proven public input differs from what was committed; one chain spending or minting
+  beyond the checked inputs its sender takes (such as the peer chain IDs); L1 executing a batch that was not
+  proven, or whose proven public input differs from what was committed; one chain spending or minting
   against another chain's balance; an ordinary L2 account reaching a function that an L2 system contract
   restricts to the system; migrating a chain while migrations are disabled; taking over governance, an upgrade
   path or another chain's admin.

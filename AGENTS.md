@@ -14,13 +14,24 @@ Instead, use the `cleanup.sh` script in the anvil-interop directory, which targe
 
 ## Gateway is softly deprecated
 
-v33 onwards deploys no Gateway, and its ceremony tooling is gone. The Gateway contracts, the scripts that stand one up in tests, the foundry Gateway suites and the anvil-interop Gateway specs (04–06) remain only so the Gateway could be brought back in a working state; removing them is tracked in EVM-1729. Beyond keeping those tests passing, nothing depends on the Gateway.
+v33 onwards deploys no Gateway, and its ceremony tooling is gone. The settlement-layer machinery in the contracts, the scripts that stand a Gateway up in tests, the foundry Gateway suites and the anvil-interop Gateway specs (04 and 05) remain so that a future settlement layer can use chain migration; removing them is tracked in EVM-1729. Support for the legacy Era Gateway is gone. Beyond keeping those tests passing, nothing depends on the Gateway.
 
 Unless the user explicitly asks about the Gateway:
 
 - Don't reason about the Gateway, Gateway-settled chains or chain migration while designing, implementing or reviewing a change, and don't add Gateway cases to new tests or docs.
-- Don't extend, refactor or rename Gateway code. Gateway-named identifiers in the core contracts (`ERA_GATEWAY_CHAIN_ID`, `migrateToGateway`, …) are ABI and stay as they are.
+- Don't extend, refactor or rename Gateway code. Gateway-named identifiers in the core contracts (`migrateToGateway`, `InteropCenter.forwardTransactionOnGateway`, …) are ABI and stay as they are.
 - If a change breaks an existing Gateway test, the smallest fix that keeps it passing is enough.
+
+## Era (EraVM) does not get v34 or later
+
+Era chains and the Era CTM receive nothing from v34 onward; they stay on their own line. Everything on
+`draft/v0.34.0` and later, including the v35 registry-driven upgrade system, is for ZKsync OS only.
+
+Unless the user explicitly asks about Era:
+
+- Don't design, review or test a v34+ change for Era chains, the Era CTM, EraVM-only contracts or Era server
+  consumers (the zksync-era server, EraVM bootloader paths).
+- An Era-only consequence of a v34+ change is not a finding.
 
 ## Code style requirements
 
@@ -30,7 +41,7 @@ Unless the user explicitly asks about the Gateway:
 4. Always use `{ }` for `if` blocks — never inline the body (`if (cond) revert X();` is forbidden; write `if (cond) { revert X(); }`). The same applies to `for`/`while` bodies.
 5. Declare custom errors in the dedicated error file for the component, never inside contracts or interfaces.
 6. Never write doc comments (`///` natspec) for custom errors — error files contain only the `// 0x<selector>` lines maintained by the errors lint. Put any rationale at the revert site instead. When a new file with errors is added, it MUST be registered in the errors lint (`CONTRACTS_DIRECTORIES` in `l1-contracts/scripts/errors-lint.ts`) and `yarn errors-lint --fix` must be run.
-7. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
+7. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
 
 ## ⚠️ CRITICAL SOLIDITY CODE RULES ⚠️
 
@@ -72,6 +83,16 @@ address result = _tryAddress(target, "someFunction()");
 - They mask initialization issues and timing problems
 - The codebase should fail fast and clearly, not silently return defaults
 
+**SCOPE:**
+
+- The rule stops our own code from hiding failures of our own contracts and scripts.
+- It does not forbid protocol code that probes arbitrary third-party contracts where "unsupported"
+  is a valid, specified answer (for example a base token without `name()`/`symbol()` or one
+  returning `bytes32`, where a typed call would make the chain impossible to create or upgrade).
+- Never remove or rewrite an existing try/catch or `staticcall` in protocol contracts to satisfy
+  this rule, because that changes protocol behaviour; raise it with the PR owner.
+- A new use needs the owner's approval and a comment naming the "unsupported" answer it handles.
+
 ### NEVER Override Storage Slots in Tests
 
 **THIS IS AN ABSOLUTE RULE - NO EXCEPTIONS**
@@ -84,7 +105,7 @@ address result = _tryAddress(target, "someFunction()");
 ✅ **CORRECT APPROACH:**
 
 - Use real contract calls and flows to achieve the desired state
-- If a flow requires multiple steps (e.g., Token Balance Migration), implement all steps properly
+- If a flow requires multiple steps (e.g., a chain migration), implement all steps properly
 - If a relay transaction fails, fix the root cause instead of setting storage directly
 
 **WHY THIS RULE EXISTS:**
@@ -339,8 +360,8 @@ When debugging Solidity compilation or script failures:
 The repository builds and tests with upstream Foundry (ordinary EVM, no `--zksync`). One pinned
 version covers forge, cast and anvil alike, and it lives in
 [`.github/foundry-versions.env`](.github/foundry-versions.env) — CI installs it through
-`.github/actions/install-foundry`, `recompute_hashes.sh` reads the same file, and the Docker base
-image takes it as a build arg. Install it with:
+`.github/actions/install-foundry`, `recompute_hashes.sh` reads the same file, and so does the
+Docker image's toolchain stage. Install it with:
 
 ```bash
 curl -L https://foundry.paradigm.xyz | bash
@@ -352,20 +373,20 @@ version, and building or generating `selectors` with the fork mismatches CI in b
 without saying so.
 
 Never bump the pin in a workflow directly — change it in `.github/foundry-versions.env` and
-regenerate whatever it invalidates. A bump changes solc metadata in every artifact, so
-`AllContractsHashes.json` always needs regenerating (`zkstack-out` and `selectors` are ABI-derived
-and unaffected — measured, not assumed). Anvil's trace schema must stay compatible with the
+regenerate whatever it invalidates. The build carries no CBOR metadata, so a bump changes bytecode
+only if it changes the solc version or the settings Foundry passes to it; run the hash check and
+regenerate `AllContractsHashes.json` if it fails (`zkstack-out` and `selectors` are ABI-derived and
+unaffected — measured, not assumed). Anvil's trace schema must stay compatible with the
 committed anvil-interop chain states; regenerate those too if a bump changes it.
+
+One anvil is pinned separately: [`.github/amsterdam-anvil.env`](.github/amsterdam-anvil.env), for
+the L1 of the Glamsterdam gas check only. Its header says what it covers and when to bump it.
 
 ### Building Artifacts
 
-Before running tests, build all required artifacts from the repository root:
+Before running tests, build the artifacts from the repository root:
 
 ```bash
-# Build da-contracts
-yarn da build:foundry
-
-# Build l1-contracts
 yarn l1 build:foundry
 ```
 
@@ -426,6 +447,85 @@ After modifying mock system contracts (e.g., `MockL1MessengerHook`, `MockMintBas
 
    Then commit the updated `selectors` file.
 
+6. **Facet self-descriptions out of date**: every diamond facet's `selectors()` is generated from its
+   ABI. If `FacetSelfDescription.t.sol` or the `Check facet self-descriptions` CI step fails after a
+   facet gained, lost or changed a function, regenerate them:
+
+   ```bash
+   cd l1-contracts
+   forge build
+   yarn facet-selectors --fix
+   ```
+
+   Then commit the rewritten facets. Never edit a `selectors()` list by hand.
+
+## Order of Work
+
+Two rules decide when to run what. The whole-repo gates run **once**, after the source is final.
+Generated artifacts are regenerated **last of all**.
+
+### While you are working
+
+Your loop is compile plus the tests covering what you touched, and nothing else:
+
+```bash
+cd l1-contracts && forge build
+```
+
+```bash
+cd l1-contracts && forge test --match-path 'test/foundry/l1/unit/concrete/Upgrades/**' --threads 1 --ffi --gas-limit 20000000000
+```
+
+Do **not** run `yarn lint:sol`, `yarn lint:ts`, `yarn prettier:fix`, `yarn errors-lint` or the full
+`yarn test:foundry` after each edit. They walk the whole repository, cost far more than the edit that
+triggered them, and rewrite files you never touched — which turns into merge conflicts on lines
+nobody changed when several branches or worktrees land on one base. To check your own formatting
+mid-flight, scope it to the files you changed:
+
+```bash
+npx prettier --write path/to/Changed.sol
+```
+
+```bash
+cd l1-contracts && npx solhint path/to/Changed.sol
+```
+
+### Once, when the source is final
+
+Each step once, in this order:
+
+1. Make the tree compile — contracts, deploy scripts, tests, TypeScript.
+2. `cd l1-contracts && yarn test:foundry` — the whole suite, green.
+3. `cd l1-contracts && yarn errors-lint --fix` — **only if** an error declaration was added or removed.
+4. `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` from the repository root.
+5. Commit.
+6. Only then, regenerate artifacts.
+
+Tests come before formatting, never after. Formatting cannot break a test, so a green suite stays
+green; the reverse order makes you re-run the suite after every fix-up. `yarn lint:sol --fix` is
+not only formatting: solhint's fixer rewrites code. It must be a no-op on `.sol` files at step 4;
+if it changes one, review the change, then run `forge build` and the tests covering that file again
+before committing.
+
+### Subagents and parallel branches
+
+When work is split across subagents or worktrees, the agent making the edits runs steps 1 and 2 and
+scopes any formatting to its own changed files. Whoever merges runs steps 3 and 4 once, over the
+merged tree. Three agents each formatting the whole repository produces three formatting diffs to
+reconcile and no extra safety.
+
+### Regenerate artifacts LAST — after every source change is final
+
+Every generated artifact (`AllContractsHashes.json`, `zkstack-out/`, `selectors`,
+`test/anvil-interop/chain-states/`, `scripts/registry-manifests/`, `configs/genesis/`) is a function
+of the contract sources. A one-line contract edit invalidates all of them, and a full regeneration
+takes tens of minutes. Regenerating early therefore guarantees doing it again.
+
+They also depend on each other, so the order within regeneration matters: hashes
+(`update-hashes-on-demand`, CI is its only oracle), then the ZKsync OS genesis image, then the
+anvil-interop chain states (chain creation reads the genesis root), then the registry manifests
+(they are generated against those states).
+
 ## Generated Artifacts and Draft-PR CI Policy
 
 The repo commits several build-derived artifacts: `AllContractsHashes.json`, `l1-contracts/selectors`, `l1-contracts/zkstack-out/`, and the anvil-interop chain-state snapshots (`l1-contracts/test/anvil-interop/chain-states/`). A contract change can invalidate any of them (the hashes and chain states follow bytecode, the selectors and zkstack-out follow ABIs), and the only fix is a regeneration + commit. The checks that validate them (`check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check`) are the pre-merge tier in `.github/workflows/pre-merge-checks.yaml`: they skip while a PR is a draft, and `pre-merge-verified` reports their verdict. The full flow is "CI tiers" in `docs/ai-review/docs/ci-green.md`.
@@ -445,7 +545,9 @@ When the PR is done and ready to merge:
 
 ## Before Pushing Changes
 
-**ALWAYS run linting and formatting before pushing to ensure CI passes:**
+Push only from a state that has been through **Order of Work** above: the full suite green, then one
+lint and format pass, then the commit. Re-running those gates per edit does not make CI more likely
+to pass; it only makes the work slower.
 
 ### Running Linting and Formatting
 
@@ -461,8 +563,8 @@ yarn lint:ts --fix
 # Fix formatting issues
 yarn prettier:fix
 
-# Check solc warnings (needs forge; ~5s each)
-yarn l1 solc-warnings && yarn da solc-warnings
+# Check solc warnings (needs forge; ~5s)
+yarn l1 solc-warnings
 ```
 
 ### solc warnings
@@ -481,12 +583,13 @@ name (`uint256,`), and a contract with a payable `fallback` gets a `receive` run
 
 ### Pre-Push Checklist
 
-1. **Run linting fixes**: `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix`
-2. **Check solc warnings**: `yarn l1 solc-warnings && yarn da solc-warnings`
-3. **Run foundry tests**: `cd l1-contracts && yarn test:foundry`
-4. **Review what you're about to push** when it addresses review comments or changes behavior: run `/ai-review` (Codex: `$ai-review`). Fix what it confirms. After two rounds, leave anything still open to a human.
-5. **Verify no uncommitted changes**: `git status`
-6. **Commit and push**: Only after all checks pass
+1. **Run foundry tests**: `cd l1-contracts && yarn test:foundry`
+2. **Run the errors lint**, only if an error declaration changed: `cd l1-contracts && yarn errors-lint --fix`
+3. **Run linting fixes**, one pass: `yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix` (a `.sol` change by `lint:sol --fix` means re-testing, see Order of Work)
+4. **Check solc warnings**: `yarn l1 solc-warnings`
+5. **Review what you're about to push** when it addresses review comments or changes behavior: run `/ai-review` (Codex: `$ai-review`). Fix what it confirms. After two rounds, leave anything still open to a human.
+6. **Verify no uncommitted changes**: `git status`
+7. **Commit and push**: only after all checks pass
 
 ### Common Linting Issues
 

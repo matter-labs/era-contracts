@@ -98,13 +98,15 @@ Every user of interop can choose between two fee options per bundle (via `useFix
 
 Fees are **accumulated per `block.coinbase`** (`accumulatedProtocolFees` / `accumulatedZKFees`) rather than pushed, and later claimed by the coinbase via `claimProtocolFees` / `claimZKFees`. Accumulation (instead of direct transfer) prevents a malicious operator from failing sends by supplying a faulty coinbase, and avoids calls to untrusted contracts during a send.
 
+Separately from these user fees, every call of an L2→L2 bundle counts as one interop fee unit, which governance can charge the chain operator for on L1 when the batch executes. See {docs/interop-fee.md}.
+
 ## Send flow
 
 Both entry points (`sendMessage` and `sendBundle`, both `nonReentrant`) funnel through the internal `_sendBundle`, which:
 
 1. **Validates destination** (see [Restrictions](#restrictions)) and, for atomic bundles, rejects L1 destinations before any burn.
 2. **Enforces salt uniqueness** and marks the (sender, salt) pair used.
-3. **Resolves `destinationBaseTokenAssetId`**: for an L2 destination, from the L2 `Bridgehub` registry (unregistered chains revert with `DestinationChainNotRegistered`); for an L1 destination, the L1-native ETH asset ID — the L1 chain is not registered as an interop destination in the L2 Bridgehub, and L1's base token is ETH (which is not necessarily this L2's base token; they only coincide on ETH-based chains).
+3. **Resolves `destinationBaseTokenAssetId`**: for an L2 destination, from the L2 `Bridgehub` registry (unregistered chains revert with `DestinationChainNotRegistered`, chains this chain's admin hasn't whitelisted with `DestinationChainNotAllowed`, see {docs/interop-gating.md#interop-peer-whitelist}); for an L1 destination, the L1-native ETH asset ID — the L1 chain is not registered as an interop destination in the L2 Bridgehub, and L1's base token is ETH (which is not necessarily this L2's base token; they only coincide on ETH-based chains).
 4. **Processes each call starter** (direct or indirect, applying the L1-destination restrictions) and accumulates two totals: `totalBurnedCallsValue` (sum of destination-side `interopCallValue`s) and `totalIndirectCallsValue` (sum of source-side `indirectCallMessageValue`s).
 5. **Collects fixed ZK fees**, if `useFixedFee` and the destination is not L1.
 6. **Collects and burns value** (`_ensureCorrectTotalValue`): `msg.value` must exactly match the expected total (`MsgValueMismatch`), where the expected total is:

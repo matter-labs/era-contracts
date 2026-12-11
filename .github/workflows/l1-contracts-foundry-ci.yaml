@@ -31,11 +31,12 @@ jobs:
       - name: Warm solc build cache
         uses: ./.github/actions/warm-solc-cache
 
-      - name: Build da-contracts artifacts
-        run: yarn da build:foundry
-
       - name: Build artifacts
         run: yarn l1 build:foundry
+
+      - name: Check facet self-descriptions
+        # Each facet's `selectors()` is generated from its ABI; a stale one names the fix.
+        run: yarn l1 facet-selectors --check
 
       # `deploy-scripts/` is outside the default forge build set (`src`/`test`),
       # so scripts that are only invoked at runtime via `forge script` would
@@ -45,15 +46,13 @@ jobs:
         run: forge build deploy-scripts
 
       - name: Check solc warnings
-        run: yarn l1 solc-warnings && yarn da solc-warnings
+        run: yarn l1 solc-warnings
 
       - name: Create cache
         uses: actions/cache/save@v4
         with:
           key: artifacts-l1-contracts-foudry-${{ github.sha }}
           path: |
-            da-contracts/cache-forge
-            da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
 
@@ -135,8 +134,6 @@ jobs:
           fail-on-cache-miss: true
           key: artifacts-l1-contracts-foudry-${{ github.sha }}
           path: |
-            da-contracts/cache-forge
-            da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
 
@@ -219,9 +216,6 @@ jobs:
   #        run: |
   #          cat ./script-out/output-deploy-l1.toml >> ./script-config/register-zk-chain.toml
   #          forge script ./deploy-scripts/ctm/RegisterZKChain.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
-  #      - name: Run InitializeL2WethToken script
-  #        working-directory: ./l1-contracts-foundry
-  #        run: forge script ./deploy-scripts/chain/InitializeL2WethToken.s.sol --ffi --rpc-url $ANVIL_RPC_URL --broadcast --private-key $ANVIL_PRIVATE_KEY
 
   # The job to require on the base branch, like `pre-merge-verified` in pre-merge-checks.yaml. It always
   # runs, and it passes only if every job of this workflow passed. Requiring the jobs one by one would

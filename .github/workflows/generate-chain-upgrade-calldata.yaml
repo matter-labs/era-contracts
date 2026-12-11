@@ -4,12 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: "Target environment = basename of upgrade-envs/permanent-values/<env>.toml (read by protocol_ops --env)"
+        description: "A preset the image holds, upgrade-envs/permanent-values/<env>.toml: stage, testnet, mainnet or a partner's (protocol_ops --env)"
         required: true
-        type: choice
-        options: [stage, stage3, testnet, mainnet, zksync-os-mainnet, adi, testnet3]
+        type: string
       protocol_ops_tag:
-        description: "protocol-ops Docker image tag. Every step runs in it, so it needs `chain upgrade-bundles`."
+        description: "protocol-ops image released by build-docker.yaml: sha256:<digest>, or a tag. Every step runs in it, so it needs `chain upgrade-bundles`."
         required: true
         type: string
       l1_rpc_url:
@@ -18,7 +17,7 @@ on:
         type: string
         default: ""
       chains:
-        description: "Chain ids, comma-separated, or `eligible`. With `upgrade` set: only chains whose CTM is the `ctm` of upgrade-envs/<upgrade>/<env>.toml, else one of the env's CTMs; of those, the chains on the input's `old_protocol_version`, or, when it sets none, the chains behind their CTM whose CTM holds a cut for their version. With `upgrade` blank: every chain behind its CTM with such a cut, whatever its CTM. No eligible chain = nothing to do."
+        description: "Comma-separated chain IDs or `eligible`. A named `upgrade` limits eligibility to its configured CTM, or the environment's CTMs if it names none. If it specifies `old_protocol_version`, eligibility uses that exact version. Otherwise, eligible chains must be behind their CTM with a committed upgrade from their version (a cut hash before v35, a registry transition from v35). Listed IDs must be eligible when `upgrade` is set. With `chains: eligible`, an empty result produces no bundles."
         required: true
         type: string
         default: "eligible"
@@ -43,6 +42,11 @@ on:
         type: choice
         options: [choose, enable, unchanged]
 
+      enable_zisk:
+        description: "Keep ZiSK enabled if this upgrade first installs proof-system controls"
+        required: false
+        type: boolean
+        default: false
       upgrade_timestamp:
         description: "Also prepare each chain's ServerNotifier.setUpgradeTimestamp bundle first, with this timestamp (1 = no waiting; 0 is rejected). Its bundle comes first in the same manifest, so the simulator scenario replays both in order. BLANK = the upgrade bundle only."
         required: false
@@ -63,10 +67,9 @@ jobs:
     timeout-minutes: 120
     env:
       WORK_DIR: ${{ github.workspace }}/protocol-ops-workdir
-      # protocol-ops.sh mounts the checkout's upgrade-envs/ by default (that is
-      # where `--env` reads its config); the work dir is mounted so `--out`
-      # inside the container lands where upload-artifact reads it.
+      # `--out` inside the container lands where upload-artifact reads it.
       EXTRA_MOUNTS: ${{ github.workspace }}/protocol-ops-workdir:/contracts/work
+      PROTOCOL_OPS_REQUIRE_RELEASE: "1"
       ENVIRONMENT: ${{ inputs.environment }}
       TAG: ${{ inputs.protocol_ops_tag }}
     steps:
@@ -108,9 +111,12 @@ jobs:
           ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
           # No default: the dropdown starts on `choose`, which protocol_ops rejects.
           L1_TX_FILTERING: ${{ inputs.l1_tx_filtering }}
+          ENABLE_ZISK: ${{ inputs.enable_zisk }}
         run: |
           set -euo pipefail
           mkdir -p "$WORK_DIR"
+          zisk=()
+          [ "$ENABLE_ZISK" != true ] || zisk=(--enable-zisk)
           bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
             --env                            "$ENVIRONMENT" \
             --l1-rpc-url                     "$L1_RPC_URL" \
@@ -121,7 +127,8 @@ jobs:
             --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
             --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
             --l1-tx-filtering                "$L1_TX_FILTERING" \
-            --out /contracts/work
+            --out /contracts/work \
+            "${zisk[@]}"
           [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
 
       - uses: actions/upload-artifact@v4

@@ -18,7 +18,12 @@ import {TokenDeployer} from "./_SharedTokenDeployer.t.sol";
 import {ZKChainDeployer} from "./_SharedZKChainDeployer.t.sol";
 import {GatewayDeployer} from "./_SharedGatewayDeployer.t.sol";
 import {L2TxMocker} from "./_SharedL2TxMocker.t.sol";
-import {ETH_TOKEN_ADDRESS, PRIORITY_TX_MAX_GAS_LIMIT} from "contracts/common/Config.sol";
+import {
+    ETH_TOKEN_ADDRESS,
+    MIGRATION_NUMBER_L1_TO_SETTLEMENT_LAYER,
+    MIGRATION_NUMBER_SETTLEMENT_LAYER_TO_L1,
+    PRIORITY_TX_MAX_GAS_LIMIT
+} from "contracts/common/Config.sol";
 import {L2_NATIVE_TOKEN_VAULT_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {TxStatus, ConfirmTransferResultData, TokenBridgingData} from "contracts/common/Messaging.sol";
 
@@ -39,11 +44,10 @@ import {GatewayUtils} from "deploy-scripts/gateway/GatewayUtils.s.sol";
 import {Utils} from "../unit/concrete/Utils/Utils.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {DefaultUpgrade} from "contracts/upgrades/DefaultUpgrade.sol";
-import {ProposedUpgrade} from "contracts/upgrades/BaseZkSyncUpgrade.sol";
-import {VerifierParams} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IDefaultUpgrade} from "contracts/upgrades/IDefaultUpgrade.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
 import {ProofData} from "contracts/common/libraries/MessageHashing.sol";
-import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
+import {IChainAssetHandlerBase, MigrationInterval} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
 import {IL1ChainAssetHandler} from "contracts/core/chain-asset-handler/IL1ChainAssetHandler.sol";
 import {IMessageRootBase, IMessageVerification} from "contracts/core/message-root/IMessageRoot.sol";
 import {OnlyFailureStatusAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
@@ -377,12 +381,24 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         _setUpGatewayWithFilterer();
         gatewayScript.migrateChainToGateway(migratingChainId);
         // Note: forward migration is not confirmed via _confirmMigration — migrateBackChain()
-        // simulates the L2 gateway side directly by switching vm.chainId and mocking proofs.
-        // As a result, some L1-side state (isMigrationInProgress, settlementLayer == block.chainid)
-        // is not fully resolved — those transitions only happen via bridgeConfirmTransferResult,
-        // which this test path skips.
+        // simulates the L2 gateway side directly by mocking proofs. As a result, isMigrationInProgress
+        // stays set — that transition only happens via bridgeConfirmTransferResult, which this test path skips.
 
         migrateBackChain();
+
+        // The return to L1 closes the migration interval that the forward migration opened.
+        address chainAssetHandler = address(ecosystemAddresses.bridgehub.proxies.chainAssetHandler);
+        assertEq(
+            IChainAssetHandlerBase(chainAssetHandler).migrationNumber(migratingChainId),
+            MIGRATION_NUMBER_SETTLEMENT_LAYER_TO_L1,
+            "Migration number should be MIGRATION_NUMBER_SETTLEMENT_LAYER_TO_L1 after migration back"
+        );
+        MigrationInterval memory interval = IL1ChainAssetHandler(chainAssetHandler).migrationInterval(
+            migratingChainId,
+            MIGRATION_NUMBER_L1_TO_SETTLEMENT_LAYER
+        );
+        assertEq(interval.settlementLayerChainId, gatewayChainId, "Migration interval should record the gateway");
+        assertFalse(interval.isActive, "Migration interval should be closed after migration back");
 
         // Verify the chain exists on L1 and is accessible
         IZKChain migratingChainContract = IZKChain(addresses.bridgehub.getZKChain(migratingChainId));
@@ -391,12 +407,11 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         // Verify the chain contract is properly deployed at a non-zero address
         assertTrue(address(migratingChainContract).code.length > 0, "Chain contract should have deployed code");
 
-        // Verify settlement layer is no longer the gateway.
-        // Note: cannot assert == block.chainid because the simulated migration-back executes
-        // under vm.chainId(migratingChainId), so the recorded settlement layer is migratingChainId,
-        // not L1's block.chainid.
-        uint256 settlementLayer = addresses.bridgehub.settlementLayer(migratingChainId);
-        assertTrue(settlementLayer != gatewayChainId, "Settlement layer should not be gateway after migration back");
+        assertEq(
+            addresses.bridgehub.settlementLayer(migratingChainId),
+            block.chainid,
+            "Settlement layer should be L1 after migration back"
+        );
 
         // Verify base token asset ID is correctly set in bridgehub
         bytes32 expectedBaseTokenAssetId = eraConfig.baseTokenAssetId;
@@ -432,10 +447,6 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
 
         bytes32 baseTokenAssetId = eraConfig.baseTokenAssetId;
 
-        uint256 currentChainId = block.chainid;
-        // we are already on L1, so we have to set another chain id, it cannot be GW or mintChainId.
-        vm.chainId(migratingChainId);
-
         vm.mockCall(
             address(ecosystemAddresses.bridgehub.proxies.messageRoot),
             abi.encodeWithSelector(IMessageVerification.proveL2MessageInclusionShared.selector),
@@ -455,7 +466,7 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         TokenBridgingData memory baseTokenBridgingData = TokenBridgingData({
             assetId: baseTokenAssetId,
             originToken: makeAddr("baseTokenOrigin"),
-            originChainId: currentChainId
+            originChainId: block.chainid
         });
 
         uint256 protocolVersion = addresses.chainTypeManager.getProtocolVersion(migratingChainId);
@@ -494,8 +505,6 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
             merkleProof: new bytes32[](0)
         });
 
-        vm.chainId(currentChainId);
-
         assertEq(
             addresses.bridgehub.baseTokenAssetId(migratingChainId),
             baseTokenAssetId,
@@ -525,38 +534,31 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         (uint32 major, uint32 minor, uint32 patch) = SemVer.unpackSemVer(uint96(currentProtocolVersion));
         uint256 newProtocolVersion = SemVer.packSemVer(major, minor + 1, patch);
 
-        ProposedUpgrade memory upgrade = ProposedUpgrade({
-            l2ProtocolUpgradeTx: Utils.makeEmptyL2CanonicalTransaction(),
-            bootloaderHash: bytes32(0),
-            defaultAccountHash: bytes32(0),
-            evmEmulatorHash: bytes32(0),
-            verifier: address(0),
-            verifierParams: VerifierParams({
-                recursionNodeLevelVkHash: bytes32(0),
-                recursionLeafLevelVkHash: bytes32(0),
-                recursionCircuitsSetVksHash: bytes32(0)
-            }),
-            l1ContractsUpgradeCalldata: hex"",
-            postUpgradeCalldata: hex"",
-            upgradeTimestamp: 0,
-            newProtocolVersion: newProtocolVersion
+        // The engine reads the edge from the committed transition; the subject here is the migrated
+        // chain executing an upgrade, so the transition and its releases are stand-ins (see
+        // `Utils.mockL1OnlyTransition`).
+        address transition = makeAddr("transition");
+        Utils.mockL1OnlyTransition({
+            _transition: transition,
+            _fromRelease: makeAddr("fromRelease"),
+            _departingRouting: _liveRouting(migratingChain),
+            _newRelease: makeAddr("newRelease"),
+            _oldProtocolVersion: currentProtocolVersion,
+            _newProtocolVersion: newProtocolVersion,
+            _verifier: makeAddr("newVerifier")
         });
         Diamond.DiamondCutData memory diamondCut = Diamond.DiamondCutData({
             facetCuts: new Diamond.FacetCut[](0),
             initAddress: address(upgradeImpl),
-            initCalldata: abi.encodeCall(DefaultUpgrade.upgrade, (upgrade))
+            initCalldata: abi.encodeCall(IDefaultUpgrade.upgradeFromTransition, (transition))
         });
 
         address ctm = migratingChain.getChainTypeManager();
+        // The chain reads the committed cut from its CTM rather than being handed one.
         vm.mockCall(
             ctm,
-            abi.encodeCall(IChainTypeManager.upgradeCutHash, (currentProtocolVersion)),
-            abi.encode(keccak256(abi.encode(diamondCut)))
-        );
-        vm.mockCall(
-            ctm,
-            abi.encodeCall(IChainTypeManager.protocolVersionVerifier, (newProtocolVersion)),
-            abi.encode(address(0x1))
+            abi.encodeCall(IChainTypeManager.upgradeCutForVersion, (currentProtocolVersion)),
+            abi.encode(diamondCut)
         );
         vm.mockCall(
             address(gatewayChain),
@@ -565,7 +567,7 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         );
 
         vm.startBroadcast(migratingChain.getAdmin());
-        migratingChain.upgradeChainFromVersion(address(migratingChain), currentProtocolVersion, diamondCut);
+        migratingChain.upgradeChainFromVersion(address(migratingChain), currentProtocolVersion);
         vm.stopBroadcast();
 
         // Verify protocol version was updated
@@ -582,6 +584,21 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
         assertEq(newMajor, major, "Major version should be unchanged");
         assertEq(newMinor, minor + 1, "Minor version should be incremented");
         assertEq(newPatch, patch, "Patch version should be unchanged");
+    }
+
+    /// @notice `_diamond`'s live routing, one cut per facet, read through its loupe.
+    function _liveRouting(IGetters _diamond) internal view returns (Diamond.FacetCut[] memory routing) {
+        IGetters.Facet[] memory facets = _diamond.facets();
+        uint256 facetsLength = facets.length;
+        routing = new Diamond.FacetCut[](facetsLength);
+        for (uint256 i = 0; i < facetsLength; ++i) {
+            routing[i] = Diamond.FacetCut({
+                facet: facets[i].addr,
+                action: Diamond.Action.Add,
+                isFreezable: _diamond.isFunctionFreezable(facets[i].selectors[0]),
+                selectors: facets[i].selectors
+            });
+        }
     }
 
     function test_revertWhen_finalizeDepositWithInvalidProof() public {

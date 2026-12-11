@@ -6,27 +6,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::abi::{
     AdminFunctionsAbi, IDeployCTMAbi, IDeployL1CoreContractsAbi, IFinalizeChainInitAbi,
-    IRegisterOnAllChainsAbi,
 };
 
 pub mod deploy_ctm;
 pub mod deploy_ecosystem;
+pub mod member_deployments;
 pub mod register_chain;
+pub mod upgrade_executors;
 
 pub const ADMIN_FUNCTIONS_SCRIPT_PATH: &str = "deploy-scripts/AdminFunctions.s.sol";
 pub const FINALIZE_CHAIN_INIT_SCRIPT_PATH: &str = "deploy-scripts/chain/FinalizeChainInit.s.sol";
 
-/// The default core upgrade script, used by releases without release-specific ecosystem preparation.
-pub const DEFAULT_CORE_UPGRADE_SCRIPT_PATH: &str =
-    "deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
-/// The v34 CTM upgrade: the default upgrade with `V34UpgradeZKsyncOS` as the cut's per-chain initializer.
-pub const CTM_UPGRADE_V34_SCRIPT_PATH: &str = "deploy-scripts/upgrade/v34/CTMUpgrade_v34.s.sol";
-/// The current release's upgrade-env directory, relative to `l1-contracts/`. It is the only place the
-/// current release is named: the prepare defaults below and `--env` resolution (`EnvConfig`) derive from
-/// it. `scripts/new-release.ts` moves it on a release bump.
+/// The current release's core and CTM upgrade scripts, the prepare defaults. This line's current release is the
+/// registry bootstrap edge (`v35/`); the recurring edge (`v36/`) is selected with `--core-script-path` /
+/// `--ctm-script-path`. `scripts/new-release.ts` moves these paths on a release bump.
+pub const CURRENT_CORE_UPGRADE_SCRIPT_PATH: &str =
+    "deploy-scripts/upgrade/v35/CoreUpgrade_v35.s.sol";
+pub const CURRENT_CTM_UPGRADE_SCRIPT_PATH: &str = "deploy-scripts/upgrade/v35/CTMUpgrade_v35.s.sol";
+/// The current release's upgrade-env directory, relative to `l1-contracts/`. The prepare input default and
+/// `--env` resolution (`EnvConfig`) derive from it. `scripts/new-release.ts` moves it on a release bump.
 macro_rules! current_upgrade_env_dir {
     () => {
-        "upgrade-envs/v0.34.0-chain-config"
+        "upgrade-envs/v0.35.0-upgrade-system"
     };
 }
 pub const CURRENT_UPGRADE_ENV_DIR: &str = concat!("/", current_upgrade_env_dir!());
@@ -151,14 +152,6 @@ pub static REGISTER_CHAIN_INVOCATION: ForgeScriptParams = ForgeScriptParams::new
 .with_ffi()
 .with_rpc_url();
 
-pub static REGISTER_ON_ALL_CHAINS_INVOCATION: ForgeScriptParams = ForgeScriptParams::new(
-    "script-config/register-on-all-chains.toml",
-    "script-out/output-register-on-all-chains.toml",
-    "deploy-scripts/ecosystem/RegisterOnAllChains.s.sol",
-)
-.with_ffi()
-.with_rpc_url();
-
 /// Links a typed [`SolCall`] to its [`ForgeScriptParams`] invocation.
 /// Implemented via the [`script_calls!`] table — do not implement by hand.
 pub trait ScriptCall: SolCall {
@@ -191,7 +184,6 @@ script_calls! {
     AdminFunctionsAbi::executeChainAdminMulticallCall                   => ADMIN_FUNCTIONS_INVOCATION,
     // Other scripts
     IFinalizeChainInitAbi::finalizeChainInitCall                        => FINALIZE_CHAIN_INIT_INVOCATION,
-    IRegisterOnAllChainsAbi::registerOnOtherChainsCall                  => REGISTER_ON_ALL_CHAINS_INVOCATION,
     IDeployL1CoreContractsAbi::runInnerCall                             => DEPLOY_ECOSYSTEM_CORE_CONTRACTS_INVOCATION,
     // DeployCTM
     IDeployCTMAbi::runInnerCall                                         => DEPLOY_CTM_INVOCATION,

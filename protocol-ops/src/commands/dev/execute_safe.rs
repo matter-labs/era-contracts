@@ -15,12 +15,15 @@ use serde_json::Value;
 use crate::common::ethereum::get_provider;
 use crate::common::{logger, PrivateKey};
 
-/// One replayed Safe tx as it lands on L1, persisted to `--out` so the
-/// PUVT (`ecosystem verify-upgrade`) can later reconstruct CREATE2 / TUPP
-/// deployments from the prepare bundles. The fields mirror the legacy
-/// `UpgradeOutput.transactions` shape but with the raw input data alongside
-/// each hash, so verifier-side parsing doesn't need an extra
-/// `eth_getTransactionByHash` round trip.
+/// One replayed Safe tx as it lands on L1, persisted to `--out` as the
+/// deployment record of a prepare run. The fields mirror the legacy
+/// `UpgradeOutput.transactions` shape but carry the raw input data alongside
+/// each hash, so a reader does not need an extra `eth_getTransactionByHash`
+/// round trip.
+///
+/// The registry verifier does NOT consume this: an object's provenance is
+/// re-derived from the reviewed creation code and its own manifest, not
+/// reconstructed from a deployment history. It remains an operational record.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutedTx {
     pub tx_hash: String,
@@ -163,16 +166,10 @@ impl ResumeJournal {
 
 /// Per-tx gas estimate buffer in basis points (12500 = 125% = 25% headroom).
 const GAS_ESTIMATE_BUFFER_BPS: u64 = 12_500;
-/// Maximum per-tx gas limit: EIP-7825's transaction gas cap (2^24), which
-/// mainnet and Sepolia enforce since Fusaka. A tx declaring more is refused at
-/// send even when its execution would fit. A tx within the cap also stays below
-/// reth's elastic block gas limit (~30M on a quiet chain), which rejects a tx
-/// that equals or exceeds it (`gas limit too high`).
-///
-/// Since Glamsterdam (EIP-8037) the cap bounds a tx's regular gas only: state
-/// gas (e.g. code deposit) comes on top, so a tx may declare more. Sepolia mined
-/// the ZKsync OS PLONK verifier deployment with 26.85M gas used. See
-/// `buffered_gas_limit`.
+/// EIP-7825's transaction gas cap (2^24), enforced on mainnet and Sepolia since
+/// Fusaka. Before Glamsterdam a tx declaring more is refused at send even when
+/// its execution would fit; from Glamsterdam (EIP-8037) it bounds only
+/// execution gas, and state gas lets `tx.gas` exceed it (see `buffered_gas_limit`).
 const PER_TX_GAS_LIMIT_CAP: u64 = 1 << 24;
 /// Floor gas price (1 gwei). Used when the node returns `eth_gasPrice` below
 /// it (anvil/reth on a quiet local chain reports near-zero).
@@ -235,20 +232,31 @@ fn format_gwei(gas_price: u128) -> String {
 }
 
 /// Gas limit for a call whose `eth_estimateGas` returned `estimate`: the
-/// estimate plus `GAS_ESTIMATE_BUFFER_BPS` headroom, clamped to
-/// `PER_TX_GAS_LIMIT_CAP` while the estimate itself fits under it.
-///
-/// An estimate above the cap only comes from a chain where the cap does not
-/// bound the tx's total gas (Glamsterdam's state gas, see
-/// `PER_TX_GAS_LIMIT_CAP`); clamping it would only make the tx run out of gas,
-/// so it keeps its full headroom. On a chain where the cap is total, such a tx
-/// cannot be sent at any limit.
-fn buffered_gas_limit(estimate: u64) -> u64 {
+/// estimate plus `GAS_ESTIMATE_BUFFER_BPS` headroom. An estimate within
+/// `PER_TX_GAS_LIMIT_CAP` keeps the buffered limit within it, because a
+/// pre-Glamsterdam node refuses a tx declaring more. Such a node never
+/// estimates above the cap, so a larger estimate comes from Glamsterdam rules,
+/// where the limit is bounded by `block_gas_limit` instead (a tx declaring more
+/// than the block holds is refused too).
+fn buffered_gas_limit(estimate: u64, block_gas_limit: u64) -> u64 {
     let buffered = estimate.saturating_mul(GAS_ESTIMATE_BUFFER_BPS) / 10_000;
-    if estimate > PER_TX_GAS_LIMIT_CAP {
-        return buffered;
-    }
-    std::cmp::min(buffered, PER_TX_GAS_LIMIT_CAP)
+    let ceiling = if estimate <= PER_TX_GAS_LIMIT_CAP {
+        PER_TX_GAS_LIMIT_CAP
+    } else {
+        block_gas_limit
+    };
+    std::cmp::max(estimate, std::cmp::min(buffered, ceiling))
+}
+
+/// Gas limit of the latest L1 block, the ceiling `buffered_gas_limit` uses for
+/// estimates above `PER_TX_GAS_LIMIT_CAP`.
+async fn latest_block_gas_limit<P: Provider>(provider: &P) -> anyhow::Result<u64> {
+    let block = provider
+        .get_block_by_number(alloy::eips::BlockNumberOrTag::Latest)
+        .await
+        .context("eth_getBlockByNumber(latest)")?
+        .ok_or_else(|| anyhow::anyhow!("eth_getBlockByNumber(latest) returned no block"))?;
+    Ok(block.header.gas_limit)
 }
 
 /// Next gas price for a stuck-tx retry, or `None` once at/above the ceiling.
@@ -530,10 +538,9 @@ pub struct DevExecuteSafeArgs {
 
     /// Optional path to append the replayed transactions to as JSON. Use the
     /// same path across multiple bundles or retries. Each confirmed receipt is
-    /// journaled immediately, so a later failure cannot erase the provenance
-    /// of transactions that already mined. Consumed later by
-    /// `ecosystem verify-upgrade --executed-bundles <path>` so the verifier
-    /// can reconstruct CREATE2 / TUPP deployments from the prepare output.
+    /// journaled immediately, so a later failure cannot erase the record of
+    /// transactions that already mined, and a resumed run skips them. An
+    /// operational record of what a replay broadcast; no verifier reads it.
     #[clap(long)]
     pub out: Option<PathBuf>,
 
@@ -558,6 +565,7 @@ pub async fn run(args: DevExecuteSafeArgs) -> anyhow::Result<()> {
         args.private_key.expose(),
         &mut journal,
         args.max_gas_price_wei,
+        None,
     )
     .await
 }
@@ -603,6 +611,22 @@ pub fn parse_gwei(value: &str) -> Result<u128, String> {
     }
 }
 
+/// A Safe file records the chain it was generated on (`chainId`); signing it for another chain
+/// would send valid calls there, since the same key works on every chain.
+fn ensure_safe_file_chain(root: &Value, rpc_chain_id: u64) -> anyhow::Result<()> {
+    let file_chain_id = match root.get("chainId") {
+        None => return Ok(()),
+        Some(Value::String(id)) => id.parse::<u64>().ok(),
+        Some(id) => id.as_u64(),
+    }
+    .ok_or_else(|| anyhow::anyhow!("Safe file has an invalid `chainId`"))?;
+    anyhow::ensure!(
+        file_chain_id == rpc_chain_id,
+        "Safe file is for chain {file_chain_id}, but the RPC is chain {rpc_chain_id}"
+    );
+    Ok(())
+}
+
 /// Replay a single Safe bundle file under one signer. Despite the file
 /// extension, this is **not** a Safe-UI flow: the file is a plain
 /// `transactions[]` JSON (Safe Transaction Builder–compatible for the multisig
@@ -615,6 +639,7 @@ pub async fn execute_one_bundle(
     private_key: &str,
     journal: &mut ResumeJournal,
     max_gas_price_wei: u128,
+    halt_when: Option<&Path>,
 ) -> anyhow::Result<()> {
     logger::step(format!("Execute Safe file: {}", safe_file.display()));
 
@@ -644,6 +669,7 @@ pub async fn execute_one_bundle(
     provider
         .client()
         .set_poll_interval(std::time::Duration::from_millis(RECEIPT_POLL_INTERVAL_MS));
+    ensure_safe_file_chain(&root, provider.get_chain_id().await.context("eth_chainId")?)?;
 
     logger::info(format!(
         "Replaying {} tx(s) under broadcaster {:#x}",
@@ -655,6 +681,7 @@ pub async fn execute_one_bundle(
         "Gas-price ceiling {} gwei (bumps stuck txs up to this)",
         format_gwei(max_gas_price_wei)
     ));
+    let block_gas_limit = latest_block_gas_limit(&provider).await?;
 
     // Parse + sign + submit each tx sequentially, awaiting its receipt
     // before the next. Some bundle txs depend on contracts deployed by
@@ -665,6 +692,7 @@ pub async fn execute_one_bundle(
     // side-effects of earlier ones, and a revert in tx N stops the loop
     // before any tx N+1 hits the wire.
     for (idx, tx) in safe_txs.iter().enumerate() {
+        halt_before(halt_when, idx)?;
         let to: Address = tx
             .get("to")
             .and_then(|v| v.as_str())
@@ -701,15 +729,14 @@ pub async fn execute_one_bundle(
         }
 
         // Estimate gas per tx so we don't trip node-side `gas limit too
-        // high` rejections, then add headroom within the per-tx cap (see
-        // `buffered_gas_limit`).
+        // high` rejections, then add headroom (see `buffered_gas_limit`).
         let estimate_req = TransactionRequest::default()
             .with_from(from)
             .with_to(to)
             .with_input(data.clone())
             .with_value(value);
         let gas_limit: u64 = match provider.estimate_gas(estimate_req).await {
-            Ok(est) => buffered_gas_limit(est),
+            Ok(est) => buffered_gas_limit(est, block_gas_limit),
             Err(e) => {
                 // Idempotent skip: if estimation fails and the tx targets the
                 // CREATE2 factory, check whether the output address already has
@@ -1091,13 +1118,13 @@ async fn already_deployed_create2<P: Provider>(
 
 /// The skip leaves no journal entry: the tx that deployed the contract is not
 /// known here (a cancelled run, or a receipt that never reached the journal).
-/// PUVT attributes CREATE2 deployments through `transactions.txt`, so say which
-/// address needs its deployment hash appended if PUVT reports it missing.
+/// Say which address it was, so the operator can complete the record in
+/// `transactions.txt` by hand.
 fn log_create2_skip(idx: usize, to: Address, deployed: Address) {
     logger::warn(format!(
         "Skipping Safe tx #{idx} (to {to:#x}) — already deployed at {deployed:#x}. Its deployment \
-         tx is not in this run's journal: if PUVT reports {deployed:#x} missing from the CREATE2 \
-         deployments, append that tx's hash to transactions.txt."
+         tx is not in this run's journal: to keep the record complete, append that tx's hash to \
+         transactions.txt."
     ));
 }
 
@@ -1130,8 +1157,8 @@ fn load_executed_bundle(out_path: Option<&Path>) -> anyhow::Result<ExecutedBundl
     }
 }
 
-/// Journal one confirmed receipt immediately. `transactions.txt` is written
-/// first because it is the PUVT's source of deployment provenance; the JSON is
+/// Journal one confirmed receipt immediately. `transactions.txt` (the plain
+/// list of broadcast hashes) is written first; the JSON is
 /// then atomically replaced for the human/machine execution record. If a later
 /// transaction in the same Safe bundle fails, this receipt survives the retry.
 fn record_executed_tx(
@@ -1200,6 +1227,17 @@ fn append_transaction_hash(out_path: &Path, tx_hash: B256) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Refuses to send Safe tx #`idx` once the `halt_when` file exists
+/// (`ecosystem upgrade-broadcast --halt-when`).
+fn halt_before(halt_when: Option<&Path>, idx: usize) -> anyhow::Result<()> {
+    match halt_when {
+        Some(file) if file.exists() => {
+            anyhow::bail!("{} exists: stopped before Safe tx #{idx}", file.display())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Replay a Safe bundle file under an **anvil-impersonated** EOA. Matches
 /// `execute_one_bundle` on the wire shape but skips local signing — txs are
 /// dispatched via `eth_sendTransaction` with `from` set to `sender`. Anvil
@@ -1211,6 +1249,7 @@ pub async fn execute_one_bundle_unlocked(
     l1_rpc_url: &str,
     sender: Address,
     journal: &mut ResumeJournal,
+    halt_when: Option<&Path>,
 ) -> anyhow::Result<()> {
     logger::step(format!(
         "Execute Safe file (unlocked): {}",
@@ -1251,9 +1290,11 @@ pub async fn execute_one_bundle_unlocked(
     // in during prepare with a much lower gas price.
     let gas_price = GAS_PRICE_FLOOR_WEI;
     logger::info(format!("Using gas price {} gwei", format_gwei(gas_price)));
+    let block_gas_limit = latest_block_gas_limit(&provider).await?;
 
     let mut skipped: usize = 0;
     for (idx, tx) in safe_txs.iter().enumerate() {
+        halt_before(halt_when, idx)?;
         let to: Address = tx
             .get("to")
             .and_then(|v| v.as_str())
@@ -1296,7 +1337,7 @@ pub async fn execute_one_bundle_unlocked(
             .with_input(data.clone())
             .with_value(value);
         let gas_limit: u64 = match provider.estimate_gas(estimate_req).await {
-            Ok(estimated) => buffered_gas_limit(estimated),
+            Ok(estimated) => buffered_gas_limit(estimated, block_gas_limit),
             Err(e) => {
                 // Keep unlocked replay idempotent like the signed path:
                 // skip already-deployed CREATE2 txs / known already-done ops.
@@ -1390,6 +1431,17 @@ fn parse_decimal_or_hex_u256(raw: &str) -> anyhow::Result<U256> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn safe_file_must_be_for_the_rpc_chain() {
+        use super::ensure_safe_file_chain;
+        use serde_json::json;
+        assert!(ensure_safe_file_chain(&json!({"chainId": "11155111"}), 11155111).is_ok());
+        assert!(ensure_safe_file_chain(&json!({"chainId": 1}), 1).is_ok());
+        assert!(ensure_safe_file_chain(&json!({}), 1).is_ok());
+        assert!(ensure_safe_file_chain(&json!({"chainId": "11155111"}), 1).is_err());
+        assert!(ensure_safe_file_chain(&json!({"chainId": "x"}), 1).is_err());
+    }
+
     /// Reverts whose selector proves the effect already happened skip outright;
     /// `OperationMustBePending` (either spelling) is deferred to a Governance
     /// state check; everything else — including the `b926a6b0` value the old
@@ -1595,7 +1647,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        bump_gas, gwei_to_wei, load_executed_bundle, parse_gwei, record_executed_tx,
+        bump_gas, gwei_to_wei, halt_before, load_executed_bundle, parse_gwei, record_executed_tx,
         ExecutedBundle, ExecutedTx, GAS_BUMP_BPS,
     };
 
@@ -1647,6 +1699,20 @@ mod tests {
         );
         assert_eq!(parse(&[]).unwrap().max_gas_price_wei, gwei_to_wei(500));
         assert!(parse(&["--max-gas-price-gwei", "0"]).is_err());
+    }
+
+    #[test]
+    fn a_halt_file_stops_the_next_transaction() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("failed");
+        assert!(halt_before(None, 0).is_ok());
+        assert!(halt_before(Some(&file), 3).is_ok());
+        std::fs::write(&file, "").unwrap();
+        let error = halt_before(Some(&file), 3).unwrap_err().to_string();
+        assert!(
+            error.ends_with("failed exists: stopped before Safe tx #3"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1725,21 +1791,24 @@ mod tests {
     /// smaller estimates keep their full buffer.
     #[test]
     fn buffered_gas_limit_stays_within_the_eip7825_cap() {
+        const BLOCK: u64 = 60_000_000;
         assert_eq!(super::PER_TX_GAS_LIMIT_CAP, 16_777_216);
-        assert_eq!(super::buffered_gas_limit(1_000_000), 1_250_000);
-        assert_eq!(super::buffered_gas_limit(13_421_772), 16_777_215);
-        assert_eq!(super::buffered_gas_limit(14_000_000), 16_777_216);
-        assert_eq!(super::buffered_gas_limit(16_777_216), 16_777_216);
+        assert_eq!(super::buffered_gas_limit(1_000_000, BLOCK), 1_250_000);
+        assert_eq!(super::buffered_gas_limit(13_421_772, BLOCK), 16_777_215);
+        assert_eq!(super::buffered_gas_limit(14_000_000, BLOCK), 16_777_216);
+        assert_eq!(super::buffered_gas_limit(16_777_216, BLOCK), 16_777_216);
     }
 
-    /// An estimate above 2^24 only comes from a chain whose cap leaves state gas
-    /// out (Glamsterdam): it keeps its buffer instead of being clamped into an
-    /// out-of-gas. 26_850_548 is the PLONK verifier deployment Sepolia mined.
+    /// Under Glamsterdam (EIP-8037) a deploy's state gas lets its estimate
+    /// exceed 2^24; the buffer then stops at the block gas limit, and never
+    /// goes below the estimate itself.
     #[test]
-    fn buffered_gas_limit_keeps_estimates_above_the_cap() {
-        assert_eq!(super::buffered_gas_limit(26_850_548), 33_563_185);
-        assert_eq!(super::buffered_gas_limit(16_777_217), 20_971_521);
-        assert_eq!(super::buffered_gas_limit(u64::MAX), u64::MAX / 10_000);
+    fn buffered_gas_limit_above_the_cap_is_bounded_by_the_block() {
+        const BLOCK: u64 = 60_000_000;
+        assert_eq!(super::buffered_gas_limit(16_777_217, BLOCK), 20_971_521);
+        assert_eq!(super::buffered_gas_limit(29_109_458, BLOCK), 36_386_822);
+        assert_eq!(super::buffered_gas_limit(55_000_000, BLOCK), BLOCK);
+        assert_eq!(super::buffered_gas_limit(BLOCK, BLOCK), BLOCK);
     }
 
     /// A spent nonce we never sent at (a stale pending nonce) is resent at the

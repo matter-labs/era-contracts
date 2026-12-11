@@ -6,8 +6,9 @@
 > `chain set-upgrade-timestamp` takes no `--new-protocol-version` (`ServerNotifier.setUpgradeTimestamp`
 > resolves the pending upgrade itself), and the version table below lives in the `draft-v31`
 > line's `versions/v31/mod.rs`. `dev manifest-to-simulator` works the same on every line. The v34
-> line has no pre-v31 total-supply backfill (`protocol-docs/bridging.md`), so the calculation script
+> line has no pre-v31 total-supply backfill (`docs/bridging.md`), so the calculation script
 > and `chain set-zkos-pre-v31-total-supply` below exist only on the `draft-v31` and v33 lines.
+> The v35 line has no PUVT: its verifier is `ecosystem verify-bootstrap` (see `protocol-ops/README.md`).
 
 In the examples below I use `--upgrade-timestamp 1` for both Era and Zksync OS. This can be used to start an immediate upgrade.
 
@@ -80,6 +81,7 @@ The finalization calldata:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \
@@ -173,6 +175,7 @@ The finalization calldata:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \
@@ -188,6 +191,7 @@ E.g. for rollups, the params should be:
 
 ```
 cargo run --release -- chain upgrade \
+  --l1-tx-filtering unchanged \
   --env <env> \
   --chain-id <chain-id> \
   --l1-rpc-url <l1-rpc-url> \

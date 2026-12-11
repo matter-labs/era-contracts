@@ -12,7 +12,6 @@ import {DiamondInit} from "contracts/state-transition/chain-deps/DiamondInit.sol
 import {DiamondProxy} from "contracts/state-transition/chain-deps/DiamondProxy.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
-import {InitializeData} from "contracts/state-transition/chain-interfaces/IDiamondInit.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {ICommitter, CommitBatchInfoZKsyncOS} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
@@ -36,6 +35,7 @@ import {
 } from "contracts/common/Config.sol";
 import {
     InvalidProofSystem,
+    NotMultiProofMode,
     Unauthorized,
     UnknownProofType,
     AirbenderVerificationFailed,
@@ -195,6 +195,16 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         _prove(singleChain, genesis, batch);
     }
 
+    /// @notice A chain whose verifier has no second proof system can't require it.
+    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    function test_permanentlyRequireSecondProofSystem_revertWhen_singleProofVerifier() public {
+        address singleChain = _deployChain(11, address(new ZKsyncOSVerifier(IVerifier(airbenderPlonk))));
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(NotMultiProofMode.selector, ZKSYNC_OS_PLONK_VERIFICATION_TYPE));
+        IAdmin(singleChain).permanentlyRequireSecondProofSystem();
+        assertFalse(IGetters(singleChain).isSecondProofSystemRequired());
+    }
+
     function test_testnet_realProofs_followDiamondModeAndRemainChainLocal() public {
         MultiProofTestnetVerifier wrapper = new MultiProofTestnetVerifier(verifier);
         address firstChain = _deployChain(11, address(wrapper));
@@ -251,23 +261,34 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
 
     function _deployChain(uint256 _chainId, address _verifier) internal returns (address result) {
         address bridgehub = makeAddr("bridgehub");
-        InitializeData memory init = Utils.makeInitializeData(bridgehub);
-        init.chainId = _chainId;
-        init.admin = owner;
-        init.validatorTimelock = validator;
-        init.storedBatchZero = keccak256(abi.encode(genesis));
-        mockDiamondInitInteropCenterCallsWithAddress(bridgehub, address(0), init.baseTokenAssetId);
+        address chainTypeManager = Utils.TEST_CHAIN_TYPE_MANAGER;
+        bytes32 baseTokenAssetId = bytes32(uint256(0x923645439232223445));
+        // Everything but (chainId, admin) is read from the CTM that creates the chain and the
+        // release it pins — all mocked here. This fixture's validator timelock and genesis batch
+        // hash differ from the mocker defaults, so they are overridden explicitly.
+        mockDiamondInitInteropCenterCallsWithAddress(bridgehub, address(0), baseTokenAssetId);
         mockChainTypeManagerVerifier(_verifier);
         vm.mockCall(
-            init.chainTypeManager,
-            abi.encodeCall(IChainTypeManager.protocolVersionIsActive, (init.protocolVersion)),
+            chainTypeManager,
+            abi.encodeWithSelector(IChainTypeManager.validatorTimelockPostV29.selector),
+            abi.encode(validator)
+        );
+        vm.mockCall(
+            chainTypeManager,
+            abi.encodeWithSelector(IChainTypeManager.storedBatchZero.selector),
+            abi.encode(keccak256(abi.encode(genesis)))
+        );
+        vm.mockCall(
+            chainTypeManager,
+            abi.encodeWithSelector(IChainTypeManager.protocolVersionIsActive.selector),
             abi.encode(true)
         );
 
         Diamond.FacetCut[] memory cuts = new Diamond.FacetCut[](4);
-        bytes4[] memory selectors = new bytes4[](2);
+        bytes4[] memory selectors = new bytes4[](3);
         selectors[0] = IAdmin.setProofSystemStatus.selector;
         selectors[1] = IAdmin.setDAValidatorPair.selector;
+        selectors[2] = IAdmin.permanentlyRequireSecondProofSystem.selector;
         cuts[0] = _cut(address(new AdminFacet(block.chainid, RollupDAManager(address(0)))), selectors);
         selectors = new bytes4[](1);
         selectors[0] = ICommitter.commitBatchesSharedBridge.selector;
@@ -275,24 +296,24 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         selectors = new bytes4[](1);
         selectors[0] = IExecutor.proveBatchesSharedBridge.selector;
         cuts[2] = _cut(address(new ExecutorFacet()), selectors);
-        selectors = new bytes4[](6);
+        selectors = new bytes4[](7);
         selectors[0] = IGetters.disabledProofSystems.selector;
         selectors[1] = IGetters.getTotalBatchesCommitted.selector;
         selectors[2] = IGetters.getTotalBatchesVerified.selector;
         selectors[3] = IGetters.getVerifier.selector;
         selectors[4] = IGetters.getChainId.selector;
         selectors[5] = IGetters.getProofMode.selector;
+        selectors[6] = IGetters.isSecondProofSystemRequired.selector;
         cuts[3] = _cut(address(new GettersFacet()), selectors);
-        result = address(
-            new DiamondProxy(
-                block.chainid,
-                Diamond.DiamondCutData({
-                    facetCuts: cuts,
-                    initAddress: address(new DiamondInit()),
-                    initCalldata: abi.encodeCall(DiamondInit.initialize, (init))
-                })
-            )
-        );
+        // Build the cut before the prank: `new DiamondInit()` is its own creation, and the prank
+        // must land on the DiamondProxy construction, where DiamondInit reads the CTM as sender.
+        Diamond.DiamondCutData memory cutData = Diamond.DiamondCutData({
+            facetCuts: cuts,
+            initAddress: address(new DiamondInit()),
+            initCalldata: abi.encodeCall(DiamondInit.initialize, (_chainId, owner))
+        });
+        vm.prank(chainTypeManager);
+        result = address(new DiamondProxy(block.chainid, cutData));
         address daValidator = address(new ValidiumL1DAValidator());
         vm.prank(owner);
         IAdmin(result).setDAValidatorPair(daValidator, L2DACommitmentScheme.EMPTY_NO_DA);

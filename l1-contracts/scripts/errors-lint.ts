@@ -10,13 +10,14 @@ const CONTRACTS_DIRECTORIES: Record<string, string[]> = {
     "common/L1ContractErrors.sol",
     "bridge/L1BridgeContractErrors.sol",
     "core/bridgehub/L1BridgehubErrors.sol",
+    "core/interop-fee/InteropFeeErrors.sol",
     "interop/InteropErrors.sol",
     "atomic-interop/AtomicInteropErrors.sol",
     "state-transition/L1StateTransitionErrors.sol",
+    "state-transition/data-availability/DAErrors.sol",
     "upgrades/ZkSyncUpgradeErrors.sol",
   ],
   "./deploy-scripts": ["utils/ZkSyncScriptErrors.sol", "ecosystem/DeployScriptErrors.sol"],
-  "../da-contracts/contracts": ["DAContractsErrors.sol"],
   "./contracts/l2-system": ["zksync-os/errors/SystemContractErrors.sol"],
 };
 

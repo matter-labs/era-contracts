@@ -2,7 +2,7 @@
 
 `MultiProofVerifier` selects between Airbender-only (type 2) and combined
 Airbender + ZiSK (type 5) proofs according to the chain's switch. See
-[proof-mode discovery and switch semantics](../../../../protocol-docs/multi-proof-verification.md). `ZiskVerifier`
+[proof-mode discovery and switch semantics](../../../../docs/multi-proof-verification.md). `ZiskVerifier`
 is its range verifier: it pins three values, RECONSTRUCTS the 576-byte ZiSK
 public values on-chain from those pins and the batch public inputs (the
 self-contained seed-0 chain), and delegates the SNARK check to ZiSK's own
@@ -38,20 +38,15 @@ and regenerate the contract.
 `verificationKeyHash()` is `keccak256` over the three pins in that order, so
 a rotation of any pin rotates the hash.
 
-The pins come from the move of the ZiSK lane to ZiSK
-[v1.4.0-alpha](https://github.com/0xPolygonHermez/zisk/releases/tag/v1.4.0-alpha)
-in [zksync-os-zisk#66](https://github.com/matter-labs/zksync-os-zisk/pull/66),
-the ZKsync OS 0.6.0 guest on zksync-os-revm v0.4.0. That PR records both
-reproducible ELF hashes, both program VKs and the vadcop-final root. The
-combined verification-key hash is
-`0x38afdbde9dffe0a1ef942e7214d59700b47319d225d4558bb6f166ef09a31dd7`.
-
-The real-proof fixtures come from
-[fixture-session run 41671348755](https://github.com/matter-labs/zksync-os-zisk/actions/runs/41671348755),
-which reproduced both guest ELFs, proved four deterministic batches on the
-pins, compared their commitments with native execution, and produced the
-aggregated binding digest
-`0x5afe2e89a27ddd841b343cff7fb3a9f3c0dc18b0d6bc7d685fbfa55af59c9bd0`.
+The current pins and real-proof fixtures use the `zksync-os-zisk` 0.0.11
+release pins with ZiSK
+[v1.4.0-alpha](https://github.com/0xPolygonHermez/zisk/releases/tag/v1.4.0-alpha).
+[Fixture-session run 45818119218](https://github.com/matter-labs/zksync-os-zisk/actions/runs/45818119218)
+reproduced the guest ELFs, proved four deterministic batches, and checked their
+commitments against native execution. The combined verification-key hash is
+`0xdb14dd4e90244a5924f1cb2c59149dfcf945939f10440c85880b73dcf0473c36`.
+The aggregated binding digest is
+`0xb1449f75ebc58ce20243dd3774c8f1a617b4e06df533c7e74c2e8cedc7bfb0b0`.
 
 ## The SNARK verifier
 
@@ -78,6 +73,9 @@ changes rotate the three pins of `ZiskVerifier` and leave the SNARK verifier as
 it is, so one deployed `PilfflonkVerifier` serves every `ZiskVerifier` of the
 same ZiSK release.
 
+The package verifier follows `ZiskVerifier.SNARK_VERIFIER()` to the vendored
+`PilfflonkVerifier` and checks its code against the reviewed build.
+
 ## Generating the range verifier
 
 From `tools/verifier-gen/`, regenerate our wrapper after updating the guest VKs:
@@ -92,10 +90,12 @@ This command only generates `ZiskVerifier`.
 
 ## Deploying and wiring
 
-`DeployCTM`, and every CTM upgrade through it, deploys `PilfflonkVerifier`,
-then `ZiskVerifier` over it, and wires `ZiskVerifier` into
-`MultiProofVerifier`. The output records both, as `zisk_snark_verifier_addr`
-and `zisk_verifier_addr`.
+Fresh CTM deployments and CTM upgrades that deploy a new verifier tree use
+`PilfflonkVerifier` as the default backend for `ZiskVerifier` and wire
+`ZiskVerifier` into `MultiProofVerifier`. The output records the ZiSK
+addresses as `zisk_snark_verifier_addr` and `zisk_verifier_addr`. When an
+upgrade reuses the existing tree, introspection supplies its top-level address
+as `verifier_addr`.
 
 An operator may instead supply a range verifier of their own through
 `zisk_range_verifier_addr`. Deployment rejects an address without code, and it

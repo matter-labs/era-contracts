@@ -187,6 +187,9 @@ pub struct Describer {
     names: Names,
     governance_kind: Option<GovernanceKind>,
     seen: HashSet<String>,
+    /// Describe a call to a function outside `KNOWN_FUNCTIONS` as `[unlabelled] ...` instead of
+    /// refusing it.
+    labels_unknown: bool,
 }
 
 impl Describer {
@@ -196,7 +199,16 @@ impl Describer {
             names,
             governance_kind,
             seen: HashSet::new(),
+            labels_unknown: false,
         }
+    }
+
+    /// Describe a call to a function outside `KNOWN_FUNCTIONS` as `[unlabelled] <target> <selector>`
+    /// instead of refusing it. For a registry package: its governance bundle carries whatever calls
+    /// the release's prepare declares (`external_actions`), which no table here lists.
+    pub fn labelling_unknown_functions(mut self) -> Self {
+        self.labels_unknown = true;
+        self
     }
 
     pub fn names(&self) -> &Names {
@@ -208,7 +220,15 @@ impl Describer {
         if data.is_empty() {
             return Ok(format!("plain transfer to {}", self.names.display(target)));
         }
-        let (known, args) = calldata::decode(data).ok_or_else(|| {
+        let decoded = calldata::decode(data);
+        if decoded.is_none() && self.labels_unknown {
+            return Ok(format!(
+                "[unlabelled] call to {} with selector 0x{}",
+                self.names.display(target),
+                alloy::hex::encode(data.get(..4).unwrap_or(data))
+            ));
+        }
+        let (known, args) = decoded.ok_or_else(|| {
             anyhow::anyhow!(
                 "call to {} with selector 0x{} is not a function protocol-ops can describe: add it \
                  to KNOWN_FUNCTIONS in protocol-ops/src/common/calldata.rs",
@@ -297,10 +317,10 @@ impl Describer {
             "setChainCreationParams" => "set the chain creation params".to_string(),
             "setDefaultUpgrade" => format!("set the default upgrade to {}", address(0)?),
             "upgradeChainFromVersion" => {
-                let (chain, old) = if args.len() == 3 {
-                    (address(0)?, version(1)?)
-                } else {
-                    (self.names.display(target), version(0)?)
+                // The pre-v31 form leads with the version, the later ones with the chain address.
+                let (chain, old) = match args.first()? {
+                    DynSolValue::Address(_) => (address(0)?, version(1)?),
+                    _ => (self.names.display(target), version(0)?),
                 };
                 format!("upgrade {chain} from {old} with the CTM's stored cut")
             }
@@ -468,6 +488,12 @@ fn tag_display(tag: &str) -> String {
     }
     if tag.starts_with("ctm_admin_calls") {
         return "CTM admin calls".to_string();
+    }
+    if tag == "governance" {
+        return "Governance".to_string();
+    }
+    if tag == "ctm_proxy_admin_split" {
+        return "CTM ProxyAdmin split".to_string();
     }
     tag.to_string()
 }

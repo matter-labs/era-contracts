@@ -6,15 +6,15 @@ narrative. For the atomic interop flow itself, see {docs/atomicity/README.md}.
 
 ## Contract map
 
-| Contract                                                             | Chain                      | Role                                                                                                                                                         |
-| -------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `AssetRouterBase` / `L1AssetRouter` / `L2AssetRouter`                | L1 + every ZK chain        | Routes asset transfers (L1 <-> ZK chain bridging and L2 <-> L2 interop) to per-asset handlers.                                                               |
-| `NativeTokenVaultBase` / `L1NativeTokenVault` / `L2NativeTokenVault` | L1 + every ZK chain        | The default asset handler for ETH and ERC20 tokens: escrows native tokens, mints/burns bridged representations.                                              |
-| `L2AssetTracker`                                                     | every ZK chain             | Chain-local token bookkeeping: outbound/inbound amounts, pre-v31 total-supply snapshots, L1-deposit/withdrawal counters used by the L1 -> Gateway migration. |
-| `L1Nullifier`                                                        | L1                         | Tracks initiated L1 -> L2 deposits (`depositHappened`) and verifies/clears them when a failed deposit is claimed back on L1.                                 |
-| `BaseTokenHolder` (`l2-system/`)                                     | every ZK chain             | Escrow of the chain's base-token reserves; replaces mint/burn with transfers for EVM compatibility.                                                          |
-| `BridgedStandardERC20`                                               | ZK chains (beacon-proxied) | The standard bridged-token implementation, deployed per token behind the NTV's beacon.                                                                       |
-| `L2WrappedBaseToken`                                                 | ZK chains                  | The canonical wrapped-base-token (WETH-style) implementation. An `ERC20PermitUpgradeable`, deployed behind its own proxy — **not** the bridged-token beacon. |
+| Contract                                                             | Chain                      | Role                                                                                                                                                                  |
+| -------------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AssetRouterBase` / `L1AssetRouter` / `L2AssetRouter`                | L1 + every ZK chain        | Routes asset transfers (L1 <-> ZK chain bridging and L2 <-> L2 interop) to per-asset handlers.                                                                        |
+| `NativeTokenVaultBase` / `L1NativeTokenVault` / `L2NativeTokenVault` | L1 + every ZK chain        | The default asset handler for ETH and ERC20 tokens: escrows native tokens, mints/burns bridged representations.                                                       |
+| `L2AssetTracker`                                                     | every ZK chain             | Chain-local token bookkeeping: outbound/inbound amounts, pre-v31 total-supply snapshots, L1-deposit/withdrawal counters kept for a future settlement-layer migration. |
+| `L1Nullifier`                                                        | L1                         | Tracks initiated L1 -> L2 deposits (`depositHappened`) and verifies/clears them when a failed deposit is claimed back on L1.                                          |
+| `BaseTokenHolder` (`l2-system/`)                                     | every ZK chain             | Escrow of the chain's base-token reserves; replaces mint/burn with transfers for EVM compatibility.                                                                   |
+| `BridgedStandardERC20`                                               | ZK chains (beacon-proxied) | The standard bridged-token implementation, deployed per token behind the NTV's beacon.                                                                                |
+| `L2WrappedBaseToken`                                                 | ZK chains                  | The canonical wrapped-base-token (WETH-style) implementation. An `ERC20PermitUpgradeable`, deployed behind its own proxy — **not** the bridged-token beacon.          |
 
 The `L2AssetRouter`, `L2NativeTokenVault`, `L2AssetTracker`, `BaseTokenHolder`, interop center/handler and
 atomic-flow manager are genesis-deployed built-ins at fixed, identical addresses on every ZK chain
@@ -169,7 +169,8 @@ tokens) and rejects fee-on-transfer tokens (`TokensWithFeesNotSupported`).
   with `safeTransfer`). Chain-balance bookkeeping is decreased **before** funds are handed out so that a
   malicious token or ETH recipient cannot overwrite the transient values from `L1Nullifier`.
   The mint amount's correctness is guaranteed by the ZK proofs of the sending chain (plus 2FA on ZKsync OS
-  chains); there is no on-chain per-chain balance enforcement. Token _metadata_ in the mint data is not
+  chains). On L1, chains without interop are additionally capped at what was deposited into them, chains
+  registered before the cap once they are backfilled ({docs/interop-gating.md#per-chain-balance-cap}). Token _metadata_ in the mint data is not
   verified — a known issue affecting UX only, never loss of funds, acceptable while chain type managers are
   decently trusted.
 - Bridged tokens are `BridgedStandardERC20` beacon proxies deployed via CREATE2 at a deterministic address
@@ -198,7 +199,8 @@ the pre-upgrade accounting into `bridgedOut`, once per asset. The v33 upgrade's 
 L1-native assets in the vault's `bridgedTokens` enumeration that have a non-zero pre-upgrade amount, batched
 across transactions. That tooling (`BridgedOutPopulationLib`, `PopulateBridgedOut.s.sol`, which can resume a
 population) lives on `release/v0.33.0-atomic-interop`, where the v33 operation runs; assets whose amount is zero are left out of the batches entirely, so their `bridgedOutPopulated` flag stays unset — there
-is nothing to fold in for them, now or later).
+is nothing to fold in for them, now or later. The entry point itself is permissionless and stays callable
+for any asset that still has a legacy amount.
 
 - For an asset the removed v31 `L1AssetTracker` registered, the amount is the complement of **L1's own
   bulkhead** there: L1 is the origin chain of these assets, so its bulkhead starts at `MAX_TOKEN_BALANCE`
@@ -249,6 +251,11 @@ is nothing to fold in for them, now or later).
   `depositTo`/`withdrawTo`. Its `bridgeMint` always reverts (use `deposit`); `bridgeBurn` burns and returns
   ether to the bridge. It carries the _base token's_ asset ID — the wrapper has no asset ID of its own.
   Still upgradeable for now; upgradeability will be removed later to make it trustless.
+  Each chain's wrapper is a `TransparentUpgradeableProxy` over the implementation at
+  `L2_WRAPPED_BASE_TOKEN_IMPL_ADDR`, which protocol upgrades never touch (since v31): a release's L2
+  table leaves its row empty, and `CTMRelease` refuses a filled one. New chains get the implementation
+  their genesis image builds, so chains created at different releases can run different wrapper code at
+  that address. Changing an existing chain's wrapper is a per-chain action by that proxy's admin.
 
 ## L2 Asset Tracker
 
@@ -278,9 +285,9 @@ to preserve the deployed storage layout.
     re-credit `handleFinalizeBridgingOnL2` performs there is nothing to reverse: the destination was not L1,
     and the base token is never native to the chain (so it has no `chainBalance` at all). Both invariants
     are asserted, for every asset — the vault asks before disbursing a failed transfer.
-- `interopInfo` (`totalWithdrawalsToL1`, `totalSuccessfulDepositsFromL1`) retains the L2-side counters
-  used by the protocol's disabled settlement-layer migration machinery. `totalWithdrawalsToL1` must
-  remain append-only.
+- `interopInfo` (`totalWithdrawalsToL1`, `totalSuccessfulDepositsFromL1`) is the L2-side accounting a
+  settlement-layer migration would need to compute the amount to keep on L1. Nothing consumes it in this
+  release, but `totalWithdrawalsToL1` must stay append-only for that use.
 - **v31 migration accounting**: `totalPreV31TotalSupply[assetId]` snapshots the token's total supply before
   its first post-v31 bridge operation (for pre-v31 tokens this should equal
   `totalSuccessfulDeposits - totalWithdrawalsToL1`). Bridged tokens snapshot `totalSupply()`; native tokens snapshot
@@ -351,8 +358,8 @@ mintData)` on the asset handler registered for the asset (`assetHandlerAddress[a
 - **L2 -> L1 withdrawals are never revertable.** The `InteropCenter` rejects L1-destined atomic bundles at
   send time, and both `L2AssetRouter.recoverAtomicCall` and
   `L2AssetTracker.assertRecoveryIsAccountingNeutral` assert `destChainId != L1_CHAIN_ID`. The reason is
-  accounting: `totalWithdrawalsToL1` is append-only and is consumed by the disabled settlement-layer
-  migration machinery; a revertable withdrawal would corrupt that accounting.
+  accounting: `totalWithdrawalsToL1` must stay append-only for a future settlement-layer migration, where a
+  revertable withdrawal would corrupt the migrated balance.
 - **Message forgery**: finalization is only reachable through the interop handler with a proven message,
   the sender must be the counterpart asset router, the payload selector is pinned to `finalizeDeposit`, and
   the sender chain ID must equal the payload's source chain ID.

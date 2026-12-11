@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { BigNumber, ethers } from "ethers";
 import { DeploymentRunner } from "../../src/deployment-runner";
-import { getChainIdsByRole, getL2Chain, createProvider } from "../../src/core/utils";
+import { getInteropChainIds, getL2Chain, createProvider } from "../../src/core/utils";
 import { encodeNtvAssetId } from "../../src/core/data-encoding";
 import {
   getInteropRecipientAddress,
@@ -10,7 +10,7 @@ import {
   isLiveInteropMode,
 } from "../../src/core/accounts";
 import { ANVIL_INTEROP_PROTOCOL_FEE_WEI, INTEROP_CENTER_ADDR, L2_ASSET_ROUTER_ADDR } from "../../src/core/const";
-import { encodeEvmAddress } from "../../src/helpers/erc7930";
+import { encodeEvmAddress, encodeEvmChainAddress } from "../../src/helpers/erc7930";
 import {
   sendInteropBundle,
   executeBundle,
@@ -63,19 +63,19 @@ const ANVIL_INTEROP_PROTOCOL_FEE = BigNumber.from(ANVIL_INTEROP_PROTOCOL_FEE_WEI
 /**
  * 07 - Interop Bundles (sendBundle / executeBundle)
  *
- * Tests atomic bundle execution across GW-settled chains for direct base-token
+ * Tests atomic bundle execution across interop chains for direct base-token
  * calls, indirect ERC20 transfers, and mixed bundles. Also covers bundle-level
  * guardrails such as replay protection, executionAddress enforcement, zero-call
  * bundles, and msg.value validation.
  *
- * Topology: gwSettledChainIds[0] = source, gwSettledChainIds[1] = destination
+ * Topology: interopChainIds[0] = source, interopChainIds[1] = destination
  */
-describe("07 - Interop Bundles (GW-settled chains)", function () {
+describe("07 - Interop Bundles (interop chains)", function () {
   this.timeout(0);
 
   const runner = new DeploymentRunner();
   let state: ReturnType<typeof runner.loadState>;
-  let gwSettledChainIds: number[];
+  let interopChainIds: number[];
 
   // Chain providers
   let sourceChainId: number;
@@ -108,23 +108,18 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
       throw new Error("Deployment state incomplete. Run setup first.");
     }
 
-    gwSettledChainIds = getChainIdsByRole(state.chains.config, "gwSettled");
-    if (gwSettledChainIds.length < 2) {
-      throw new Error("Need at least 2 GW-settled chains for interop bundle tests");
+    interopChainIds = getInteropChainIds(state.chains.config);
+    if (interopChainIds.length < 2) {
+      throw new Error("Need at least 2 interop chains for interop bundle tests");
     }
 
-    sourceChainId = gwSettledChainIds[0];
-    destChainId = gwSettledChainIds[1];
+    sourceChainId = interopChainIds[0];
+    destChainId = interopChainIds[1];
 
     const sourceChain = getL2Chain(state.chains!, sourceChainId);
     const destChain = getL2Chain(state.chains!, destChainId);
     sourceProvider = createProvider(sourceChain.rpcUrl);
     destProvider = createProvider(destChain.rpcUrl);
-
-    const gatewayChainIds = getChainIdsByRole(state.chains.config, "gateway");
-    if (gatewayChainIds.length !== 1) {
-      throw new Error(`Expected exactly one gateway chain in interop state, got ${gatewayChainIds.length}`);
-    }
 
     if (isLiveInteropMode()) {
       if (!process.env.LIVE_L1_RPC?.trim()) {
@@ -213,9 +208,6 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
 
     const balAfter = await captureBalance(sourceProvider);
 
-    expect(sendResult.txHash, "single direct call: tx hash should exist").to.not.be.null;
-    expect(sendResult.interopBundle, "single direct call: interopBundle should exist").to.not.be.null;
-
     expectNativeSpend(balBefore, balAfter, msgValue, sendResult.receipt, "single direct call");
     if (protocolFeesBefore) {
       await expectAccumulatedProtocolFeeDelta(
@@ -232,9 +224,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     // ── Execute on destination ──
     const recipientBefore = await getNativeBalance(destProvider, dummyRecipient1);
 
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-
-    expect(receipt.status, "single direct call: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     const recipientAfter = await getNativeBalance(destProvider, dummyRecipient1);
     expectBalanceDelta(recipientBefore, recipientAfter, amount, "single direct call: recipient native");
@@ -291,8 +281,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     );
 
     const recipientBefore = await getNativeBalance(destProvider, dummyRecipient1);
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-    expect(receipt.status, "single direct call fixed fee: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     const recipientAfter = await getNativeBalance(destProvider, dummyRecipient1);
     expectBalanceDelta(recipientBefore, recipientAfter, amount, "single direct call fixed fee: recipient native");
@@ -324,9 +313,6 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
 
     const balAfter = await captureBalance(sourceProvider, sourceTokenAddress);
 
-    expect(sendResult.txHash, "single indirect call: tx hash should exist").to.not.be.null;
-    expect(sendResult.interopBundle, "single indirect call: interopBundle should exist").to.not.be.null;
-
     expectNativeSpend(balBefore, balAfter, msgValue, sendResult.receipt, "single indirect call");
 
     // Token balance should decrease by exactly tokenAmount
@@ -342,9 +328,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     let destTokenAddress = await getTokenAddressForAsset(destProvider, sourceAssetId);
     const recipientTokenBefore = await getTokenBalance(destProvider, destTokenAddress, getInteropRecipientAddress());
 
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-
-    expect(receipt.status, "single indirect call: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     // Re-resolve token address (NTV may have deployed the bridged token during executeBundle)
     destTokenAddress = await getTokenAddressForAsset(destProvider, sourceAssetId);
@@ -387,9 +371,6 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
 
     const balAfter = await captureBalance(sourceProvider);
 
-    expect(sendResult.txHash, "two direct calls: tx hash should exist").to.not.be.null;
-    expect(sendResult.interopBundle, "two direct calls: interopBundle should exist").to.not.be.null;
-
     expectNativeSpend(balBefore, balAfter, msgValue, sendResult.receipt, "two direct calls");
 
     console.log("   [send] Two direct calls bundle sent");
@@ -398,9 +379,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     const recipient1Before = await getNativeBalance(destProvider, dummyRecipient1);
     const recipient2Before = await getNativeBalance(destProvider, dummyRecipient2);
 
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-
-    expect(receipt.status, "two direct calls: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     const recipient1After = await getNativeBalance(destProvider, dummyRecipient1);
     const recipient2After = await getNativeBalance(destProvider, dummyRecipient2);
@@ -443,9 +422,6 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
 
     const balAfter = await captureBalance(sourceProvider, sourceTokenAddress);
 
-    expect(sendResult.txHash, "two indirect calls: tx hash should exist").to.not.be.null;
-    expect(sendResult.interopBundle, "two indirect calls: interopBundle should exist").to.not.be.null;
-
     expectNativeSpend(balBefore, balAfter, msgValue, sendResult.receipt, "two indirect calls");
 
     expect(
@@ -464,9 +440,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
       getInteropSecondaryRecipientAddress()
     );
 
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-
-    expect(receipt.status, "two indirect calls: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     destTokenAddress = await getTokenAddressForAsset(destProvider, sourceAssetId);
     const recipient1TokenAfter = await getTokenBalance(destProvider, destTokenAddress, getInteropRecipientAddress());
@@ -527,9 +501,6 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
 
     const balAfter = await captureBalance(sourceProvider, sourceTokenAddress);
 
-    expect(sendResult.txHash, "mixed bundle: tx hash should exist").to.not.be.null;
-    expect(sendResult.interopBundle, "mixed bundle: interopBundle should exist").to.not.be.null;
-
     expectNativeSpend(balBefore, balAfter, msgValue, sendResult.receipt, "mixed bundle");
 
     expect(
@@ -544,9 +515,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     const recipientTokenBefore = await getTokenBalance(destProvider, destTokenAddress, getInteropRecipientAddress());
     const recipient2NativeBefore = await getNativeBalance(destProvider, dummyRecipient2);
 
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-
-    expect(receipt.status, "mixed bundle: executeBundle tx should succeed").to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     destTokenAddress = await getTokenAddressForAsset(destProvider, sourceAssetId);
     const recipientTokenAfter = await getTokenBalance(destProvider, destTokenAddress, getInteropRecipientAddress());
@@ -584,14 +553,13 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     });
 
     // First execution should succeed
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-    expect(receipt.status).to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     // Second execution with same data should revert
     await expectRevert(
       () => simulateExecuteBundle(destProvider, sendResult.bundleData, sourceChainId),
       "replay executeBundle",
-      customError("L2InteropHandler", "BundleAlreadyProcessed(bytes32)"),
+      customError("L2InteropHandler", "BundleAlreadyProcessed(bytes32)", [sendResult.bundleHash]),
       destProvider
     );
 
@@ -626,7 +594,11 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
     await expectRevert(
       () => simulateExecuteBundle(destProvider, sendResult.bundleData, sourceChainId),
       "execute from wrong executionAddress",
-      customError("L2InteropHandler", "ExecutingNotAllowed(bytes32,bytes,bytes)"),
+      customError("L2InteropHandler", "ExecutingNotAllowed(bytes32,bytes,bytes)", [
+        sendResult.bundleHash,
+        encodeEvmChainAddress(getInteropSourceAddress(), destChainId),
+        encodeEvmAddress(getInteropSecondaryRecipientAddress()),
+      ]),
       destProvider
     );
 
@@ -645,10 +617,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
       value: ethers.BigNumber.from(0),
     });
 
-    expect(sendResult.txHash).to.not.be.null;
-
-    const receipt = await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
-    expect(receipt.status).to.equal(1);
+    await executeBundle(destProvider, sendResult.bundleData, sourceChainId);
 
     console.log("   [edge] Zero-call bundle accepted and executed");
   });
@@ -679,7 +648,7 @@ describe("07 - Interop Bundles (GW-settled chains)", function () {
           value: excessValue,
         }),
       "excess msg.value",
-      customError("InteropCenter", "MsgValueMismatch(uint256,uint256)"),
+      customError("InteropCenter", "MsgValueMismatch(uint256,uint256)", [correctValue, excessValue]),
       sourceProvider
     );
 

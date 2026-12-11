@@ -1,6 +1,7 @@
 {
-  "stateVersion": "v0.34.0",
-  "upgradeSourceStateVersion": "v0.33.0",
+  "stateVersion": "v0.35.0",
+  "upgradeSourceStateVersion": "v0.34.0",
+  "upgradeSourceGenesisRoot": "0xc293dc5fcd114a341b4f2a1f94b94c50e1212bcb90902a1905417043bd99ffc6",
   "chains": [
     {
       "chainId": 31337,
@@ -11,7 +12,8 @@
       "chainId": 10,
       "port": 4050,
       "role": "directSettled",
-      "settlement": "l1"
+      "settlement": "l1",
+      "interop": true
     },
     {
       "chainId": 11,
@@ -22,8 +24,9 @@
     {
       "chainId": 12,
       "port": 4052,
-      "role": "gwSettled",
-      "settlement": "gateway"
+      "role": "directSettled",
+      "settlement": "l1",
+      "interop": true
     },
     {
       "chainId": 13,
@@ -34,8 +37,9 @@
     {
       "chainId": 14,
       "port": 4054,
-      "role": "gwSettled",
-      "settlement": "gateway",
+      "role": "directSettled",
+      "settlement": "l1",
+      "interop": true,
       "baseToken": "custom"
     }
   ]

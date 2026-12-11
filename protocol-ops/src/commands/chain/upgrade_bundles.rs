@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -38,7 +39,8 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long)]
     pub l1_rpc_url: String,
 
-    /// Comma-separated chain ids, or `eligible`: the chains `chain eligible-chains` prints.
+    /// Comma-separated chain ids, or `eligible`: the chains `chain eligible-chains` prints. With
+    /// `--upgrade`, every id listed must be one of those.
     #[clap(long)]
     pub chains: Chains,
 
@@ -66,11 +68,16 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long, action = ArgAction::Set, default_value_t = true)]
     pub assert_tx_origin: bool,
 
+    /// `chain upgrade --enable-zisk`, for every chain of the run. A flag, as on `chain upgrade`:
+    /// the workflow passes it only when its checkbox is ticked.
+    #[clap(long, default_value_t = false)]
+    pub enable_zisk: bool,
+
     /// `chain upgrade --l1-tx-filtering`, for every chain of the run; there is no default.
     #[clap(long, value_enum)]
     pub l1_tx_filtering: L1TxFiltering,
 
-    /// Directory for `chain-upgrades/` and `simulator/`.
+    /// Directory for `chain-upgrades/` and `simulator/`, neither of which may hold anything yet.
     #[clap(long)]
     pub out: PathBuf,
 }
@@ -113,12 +120,12 @@ enum ChainStep {
 pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
     let upgrade = non_blank(&args.upgrade);
     check_upgrade(upgrade)?;
-    let chain_ids = match &args.chains {
-        Chains::Eligible => {
-            eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, upgrade).await?
-        }
-        Chains::Ids(ids) => ids.clone(),
-    };
+    check_fresh_out(&args.out)?;
+    let ecosystem = ecosystem(&args);
+    let chain_ids = selected_chains(&args.chains, upgrade, || {
+        eligible_chain_ids(&ecosystem, &args.l1_rpc_url, upgrade)
+    })
+    .await?;
     if chain_ids.is_empty() {
         logger::info(format!("No chain to upgrade on {}", args.env));
         return Ok(());
@@ -177,6 +184,64 @@ fn check_upgrade(upgrade: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Refuse an `--out` whose `chain-upgrades/` or `simulator/` holds anything: a chain's manifest
+/// would gain this run's bundles next to the old ones, and the scenarios cover every chain
+/// directory there.
+fn check_fresh_out(out: &Path) -> anyhow::Result<()> {
+    for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+        let dir = out.join(dir);
+        let empty = match std::fs::read_dir(&dir) {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", dir.display())),
+        };
+        anyhow::ensure!(
+            empty,
+            "{} is not empty: pass an --out no earlier run wrote to",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// The chains a run prepares: those `chains` lists, or the eligible ones. `eligible` reads the
+/// chains `upgrade` applies to, or every eligible chain when it is `None`; a list without a named
+/// upgrade is taken as it is.
+async fn selected_chains<Eligible, Read>(
+    chains: &Chains,
+    upgrade: Option<&str>,
+    eligible: Eligible,
+) -> anyhow::Result<Vec<u64>>
+where
+    Eligible: FnOnce() -> Read,
+    Read: Future<Output = anyhow::Result<Vec<u64>>>,
+{
+    match (chains, upgrade) {
+        (Chains::Eligible, _) => eligible().await,
+        (Chains::Ids(ids), Some(upgrade)) => {
+            check_listed_are_eligible(ids, &eligible().await?, upgrade)?;
+            Ok(ids.clone())
+        }
+        (Chains::Ids(ids), None) => Ok(ids.clone()),
+    }
+}
+
+/// Refuse listed chains the named upgrade does not apply to: their scenarios would carry its name.
+fn check_listed_are_eligible(ids: &[u64], eligible: &[u64], upgrade: &str) -> anyhow::Result<()> {
+    let outside: Vec<String> = ids
+        .iter()
+        .filter(|id| !eligible.contains(id))
+        .map(u64::to_string)
+        .collect();
+    anyhow::ensure!(
+        outside.is_empty(),
+        "upgrade {upgrade} does not apply to chain(s) {} (`chain eligible-chains --upgrade \
+         {upgrade}` lists those it does); leave --upgrade blank to prepare them unnamed",
+        outside.join(", ")
+    );
+    Ok(())
+}
+
 fn ecosystem(args: &ChainUpgradeBundlesArgs) -> EcosystemArgs {
     EcosystemArgs {
         bridgehub: None,
@@ -221,7 +286,7 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
         l1_da_validator: None,
         l2_da_commitment_scheme: None,
         acknowledge_unrecommended_noda: args.acknowledge_unrecommended_noda,
-        enable_zisk: false,
+        enable_zisk: args.enable_zisk,
         l1_tx_filtering: args.l1_tx_filtering,
         skip_tx_origin_assertion,
         shared,
@@ -343,6 +408,39 @@ mod tests {
         }
     }
 
+    /// The workflow appends a bare `--enable-zisk` when its checkbox is ticked, and nothing
+    /// otherwise.
+    #[test]
+    fn the_zisk_opt_in_reaches_every_chain() {
+        let argv = |zisk: &[&'static str]| {
+            let mut argv = vec![
+                "upgrade-bundles",
+                "--env",
+                "testnet",
+                "--l1-rpc-url",
+                "http://l1",
+                "--chains",
+                "5790,61703",
+                "--l1-tx-filtering",
+                "unchanged",
+                "--out",
+                "/contracts/work",
+            ];
+            argv.extend(zisk);
+            argv
+        };
+        for (zisk, enabled) in [(&[][..], false), (&["--enable-zisk"][..], true)] {
+            let args = ChainUpgradeBundlesArgs::try_parse_from(argv(zisk)).unwrap();
+            for chain_id in [5790, 61703] {
+                let steps = chain_steps(&args, chain_id);
+                let [ChainStep::Upgrade(upgrade)] = steps.as_slice() else {
+                    panic!("expected the upgrade step alone");
+                };
+                assert_eq!(upgrade.enable_zisk, enabled);
+            }
+        }
+    }
+
     #[test]
     fn a_chain_gets_its_timestamp_then_its_upgrade_in_its_own_directory() {
         let args = workflow_args(&[
@@ -433,6 +531,88 @@ mod tests {
             );
         }
         assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    }
+
+    /// A listed chain is checked against the chains the named upgrade applies to, read from L1
+    /// before anything is prepared: the URL does not answer.
+    #[tokio::test]
+    async fn a_run_reads_which_listed_chains_a_named_upgrade_applies_to() {
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let out = tempfile::tempdir().unwrap();
+        let args = workflow_args(&[
+            ("--chains", "5790"),
+            ("--upgrade", "v0.33.2-verifier"),
+            ("--l1-rpc-url", "http://127.0.0.1:1"),
+            ("--out", out.path().to_str().unwrap()),
+        ]);
+        let err = format!("{:#}", run(args).await.unwrap_err());
+        assert!(err.contains("bridgehub.getAllZKChainChainIDs()"), "{err}");
+        assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    }
+
+    /// `eligible` stands in for the L1 read, which `eligible_chains` tests against a mocked L1.
+    #[tokio::test]
+    async fn a_named_upgrade_takes_only_listed_chains_it_applies_to() {
+        const UPGRADE: Option<&str> = Some("v0.35.0-upgrade-system");
+        let eligible = || async { Ok(vec![61703, 5790]) };
+        let listed = |ids: &[u64]| Chains::Ids(ids.to_vec());
+        assert_eq!(
+            selected_chains(&Chains::Eligible, UPGRADE, eligible)
+                .await
+                .unwrap(),
+            [61703, 5790]
+        );
+        assert_eq!(
+            selected_chains(&listed(&[5790]), UPGRADE, eligible)
+                .await
+                .unwrap(),
+            [5790]
+        );
+        let err = format!(
+            "{:#}",
+            selected_chains(&listed(&[5790, 270, 300]), UPGRADE, eligible)
+                .await
+                .unwrap_err()
+        );
+        assert!(
+            err.contains("does not apply to chain(s) 270, 300 "),
+            "{err}"
+        );
+        // Without a named upgrade, the list is taken as it is, and L1 is not read.
+        let unread = || async { anyhow::bail!("L1 read") };
+        assert_eq!(
+            selected_chains(&listed(&[5790, 270]), None, unread)
+                .await
+                .unwrap(),
+            [5790, 270]
+        );
+    }
+
+    /// A rerun into the same `--out` would append to each chain's manifest and replay the earlier
+    /// run's chains in the scenarios.
+    #[tokio::test]
+    async fn a_run_refuses_an_out_an_earlier_run_wrote_to() {
+        let out = tempfile::tempdir().unwrap();
+        check_fresh_out(out.path()).unwrap();
+        for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+            std::fs::create_dir(out.path().join(dir)).unwrap();
+        }
+        check_fresh_out(out.path()).unwrap();
+        for leftover in ["chain-upgrades/5790", "simulator/5790.yaml"] {
+            let leftover = out.path().join(leftover);
+            std::fs::write(&leftover, "").unwrap();
+            // Before any RPC: the URL does not answer.
+            let args = workflow_args(&[
+                ("--chains", "5790"),
+                ("--l1-rpc-url", "http://127.0.0.1:1"),
+                ("--out", out.path().to_str().unwrap()),
+            ]);
+            let err = format!("{:#}", run(args).await.unwrap_err());
+            assert!(err.contains("is not empty"), "{err}");
+            std::fs::remove_file(leftover).unwrap();
+        }
     }
 
     #[tokio::test]

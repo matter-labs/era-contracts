@@ -2,7 +2,7 @@
 // probes the upstream chain). Read it via `runtimeConfig.l1ChainId` from
 // `./runtime-config` instead of importing a constant from here.
 
-import { utils } from "ethers";
+import { BigNumber, utils } from "ethers";
 
 export const ETH_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000001";
 export const LEGACY_SHARED_BRIDGE_PLACEHOLDER = "0x0000000000000000000000000000000000000002";
@@ -39,7 +39,6 @@ export const L2_BASE_TOKEN_HOLDER_ADDR = "0x000000000000000000000000000000000001
 export const L2_REMOVED_GW_ASSET_TRACKER_ADDR = "0x0000000000000000000000000000000000010010";
 export const L2_INTEROP_COMMITMENT_TREE_ADDR = "0x0000000000000000000000000000000000010012";
 export const L2_ATOMIC_FLOW_MANAGER_ADDR = "0x0000000000000000000000000000000000010014";
-
 // ZK-VM system hook addresses: SYSTEM_HOOKS_OFFSET (0x7000) + offset
 export const L1_MESSENGER_HOOK_ADDR = "0x0000000000000000000000000000000000007001";
 export const MINT_BASE_TOKEN_HOOK_ADDR = "0x0000000000000000000000000000000000007100";
@@ -59,12 +58,60 @@ export const ANVIL_FUND_BALANCE = "0x56BC75E2D63100000";
 
 export const SERVICE_TX_SENDER_ADDR = "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF";
 
+// Chain ID under which `L1NativeTokenVault` records the interop pool's totals:
+// uint256(keccak256("interop.pool")) - 1, as `INTEROP_POOL_CHAIN_ID` in Config.sol.
+export const INTEROP_POOL_CHAIN_ID = BigNumber.from(utils.id("interop.pool")).sub(1);
+
 // Default gas limits for test transactions.
 // Every interop send is atomic: it appends the leg's commit value to the chain's {L2InteropCommitmentTree}
 // via {AtomicFlowManager.append}. The dynamic-height IndexedMerkleTree (#2235, FullMerkle-backed) insert
 // grows the tree and rehashes the populated path, so `sendBundle` needs a generous gas cap.
 export const ATOMIC_SEND_BUNDLE_GAS_LIMIT = 3_000_000;
 export const DEFAULT_TX_GAS_LIMIT = 5_000_000;
+// Current Ethereum L1 transaction cap, independent of the block gas limit (EIP-7825).
+export const ETHEREUM_L1_TX_GAS_LIMIT = 2 ** 24;
+
+// ── Glamsterdam L1 gas rules (L1_GAS_RULES=amsterdam) ──
+// Mainnet's block gas limit: under EIP-8037 a transaction's state gas may take its tx.gas up to it.
+export const AMSTERDAM_L1_BLOCK_GAS_LIMIT = 60_000_000;
+// EIP-8037 state gas: the cost per state byte times the bytes a transaction adds, a new account counting
+// as 120 bytes and a new storage slot as 64.
+export const GLAMSTERDAM_COST_PER_STATE_BYTE = 1530;
+export const GLAMSTERDAM_NEW_ACCOUNT_BYTES = 120;
+export const GLAMSTERDAM_STORAGE_SLOT_BYTES = 64;
+// EIP-2780 intrinsic gas: a base, plus a cold recipient other than the sender or a contract creation,
+// plus a value transfer to another account.
+export const GLAMSTERDAM_TX_BASE_GAS = 12_000;
+export const GLAMSTERDAM_TX_COLD_RECIPIENT_GAS = 3_000;
+export const GLAMSTERDAM_TX_CREATE_GAS = 12_000;
+export const GLAMSTERDAM_TX_VALUE_GAS = 6_000;
+// Calldata: 4 / 16 gas per zero / non-zero byte, 2 per 32-byte initcode word (EIP-3860), and
+// EIP-7976's floor of 64 per byte.
+export const CALLDATA_ZERO_BYTE_GAS = 4;
+export const CALLDATA_NONZERO_BYTE_GAS = 16;
+export const INITCODE_WORD_GAS = 2;
+export const EVM_WORD_BYTES = 32;
+export const GLAMSTERDAM_CALLDATA_FLOOR_GAS_PER_BYTE = 64;
+// EIP-3529: the refund applied is at most a fifth of the gas used before it.
+export const MAX_REFUND_QUOTIENT = 5;
+// EIP-150: a call or create forwards at most all but one 64th of the caller's remaining gas.
+export const CALL_GAS_RETAINED_DIVISOR = 64;
+// Execution gas of the opcodes the Amsterdam L1 canary runs: PUSH1 (Gverylow), and an SSTORE to a cold slot
+// whose value changes, EIP-8038's COLD_STORAGE_ACCESS plus STORAGE_WRITE.
+export const EVM_PUSH_GAS = 3;
+export const GLAMSTERDAM_COLD_STORAGE_ACCESS_GAS = 2_100;
+export const GLAMSTERDAM_STORAGE_WRITE_GAS = 10_000;
+// JS tracer returning a transaction's final refund counter: receipts only report gas after the refund.
+export const REFUND_COUNTER_TRACER =
+  "{r:0, step: function(l){ this.r = l.getRefund(); }, fault: function(){}, result: function(){ return this.r; }}";
+// Runtime size of the contract the Amsterdam L1 canary deploys: its code-deposit state gas dwarfs the
+// rest of the estimate.
+export const GLAMSTERDAM_CANARY_RUNTIME_BYTES = 1000;
+// Zero calldata bytes the Amsterdam L1 canary sends to an account: enough for EIP-7976's floor to bind.
+export const GLAMSTERDAM_CANARY_CALLDATA_BYTES = 1000;
+// The CTM deployment builds the release's complete L2 bytecode inventory in script memory.
+// Foundry's default execution-memory cap is too small for that deterministic artifact pass.
+export const CTM_DEPLOYMENT_FORGE_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024;
 // 7 gwei, used by Anvil interop specs to exercise the non-zero dynamic fee path.
 export const ANVIL_INTEROP_PROTOCOL_FEE_WEI = "7000000000";
 
@@ -100,21 +147,12 @@ export const INTEROP_BUNDLE_SENT_TOPIC = utils.id(INTEROP_BUNDLE_SENT_SIGNATURE)
 // AddressAliasHelper offset: uint160(0x1111000000000000000000000000000000001111)
 export const L1_TO_L2_ALIAS_OFFSET = "0x1111000000000000000000000000000000001111";
 
-// Merkle tree constants for processLogsAndMessages
-export const L2_TO_L1_LOGS_MERKLE_TREE_DEPTH = 15;
-
-// keccak256(new bytes(88)) — from contracts/common/Config.sol.
-export const L2_L1_LOGS_TREE_DEFAULT_LEAF_HASH = "0x72abee45b59e344af8a6e520241c4744aff26ed411f4c4b00f8af09adada43ba";
-
-// From IMessageRoot.sol — keccak256(abi.encodePacked(new bytes(96)))
-export const CHAIN_TREE_EMPTY_ENTRY_HASH = "0x46700b4d40ac5c35af2c22dda2787a91eb567b06c924a8fb8ae9a05b20c08c21";
-export const SHARED_ROOT_TREE_EMPTY_HASH = "0x46700b4d40ac5c35af2c22dda2787a91eb567b06c924a8fb8ae9a05b20c08c21";
-
-// From MessageHashing.sol:16 — keccak256("zkSync:ChainIdLeaf")
-export const CHAIN_ID_LEAF_PADDING = "0x39bc69363bb9e26cf14240de4e22569e95cf175cfbcf1ade1a47a253b4bf7f61";
-
 // L2 bootloader address (used for failed deposit logs)
 export const L2_BOOTLOADER_ADDR = "0x0000000000000000000000000000000000008001";
+
+// EIP-1967 proxy slots: keccak256("eip1967.proxy.admin") - 1 and keccak256("eip1967.proxy.implementation") - 1.
+export const EIP1967_ADMIN_SLOT = "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103";
+export const EIP1967_IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
 // NTV (L2NativeTokenVault) storage slot numbers.
 // Obtained via: forge inspect L2NativeTokenVault storageLayout
@@ -159,7 +197,49 @@ export enum CallStatus {
 
 // Selector for a non-existent function: someVeryUnfortunateCall()
 export const FAILING_CALL_CALLDATA = "0x00056d83";
+export const FAILING_INTEROP_CALL_REASON = "Intentional interop receiver failure";
 
 // From SemVer.sol: bit offsets of the minor and major components in a packed protocol version.
 export const SEMVER_MINOR_OFFSET = 32;
 export const SEMVER_MAJOR_OFFSET = 64;
+
+// Deposit encoding version of the consent-free registration that `ChainRegistrationSender.bridgehubDeposit`
+// accepted before the interop peer whitelist, see {docs/interop-gating.md#legacy-registrations}.
+export const LEGACY_CHAIN_REGISTRATION_ENCODING_VERSION = "0x01";
+
+// Bounds, in ether, of the random deposit the upgrade test makes to each gated chain before the upgrade, which
+// governance then backfills, see {docs/interop-gating.md#backfill-amounts}.
+export const PRE_UPGRADE_DEPOSIT_MIN_ETH = "1";
+export const PRE_UPGRADE_DEPOSIT_MAX_ETH = "10";
+
+// ── Batch settlement (src/helpers/batch-settlement.ts) ──────────
+
+// Mirrors IExecutor.StoredBatchInfo.
+export const STORED_BATCH_INFO_TUPLE_TYPE =
+  "tuple(uint64 batchNumber, bytes32 batchHash, uint64 indexRepeatedStorageChanges, uint256 numberOfLayer1Txs, bytes32 priorityOperationsHash, bytes32 dependencyRootsRollingHash, bytes32 l2LogsTreeRoot, uint256 timestamp, bytes32 commitment)";
+// Mirrors CommitBatchInfoZKsyncOS in contracts/state-transition/chain-interfaces/ICommitter.sol, which
+// gained the trailing `interopFeeUnits` with commit encoding version 6.
+const COMMIT_BATCH_INFO_ZKSYNC_OS_FIELDS =
+  "uint64 batchNumber, bytes32 newStateCommitment, uint256 numberOfLayer1Txs, uint256 numberOfLayer2Txs, bytes32 priorityOperationsHash, bytes32 dependencyRootsRollingHash, bytes32 l2LogsTreeRoot, uint8 daCommitmentScheme, bytes32 daCommitment, uint64 firstBlockTimestamp, uint64 firstBlockNumber, uint64 lastBlockTimestamp, uint64 lastBlockNumber, uint256 chainId, bytes operatorDAInput, uint256 slChainId, bytes32 chainConfigHash";
+export const COMMIT_BATCH_INFO_ZKSYNC_OS_TUPLE_TYPE = `tuple(${COMMIT_BATCH_INFO_ZKSYNC_OS_FIELDS}, uint256 interopFeeUnits)`;
+export const COMMIT_BATCH_INFO_ZKSYNC_OS_V5_TUPLE_TYPE = `tuple(${COMMIT_BATCH_INFO_ZKSYNC_OS_FIELDS})`;
+// Mirrors BatchDecoder.DecodedExecuteData (with PriorityOpsBatchInfo and InteropRoot).
+export const DECODED_EXECUTE_DATA_TUPLE_TYPE = `tuple(${STORED_BATCH_INFO_TUPLE_TYPE}[] batchesData, tuple(bytes32[] leftPath, bytes32[] rightPath, bytes32[] itemHashes)[] priorityOpsData, tuple(uint256 chainId, uint256 blockOrBatchNumber, uint256 timestamp, bytes32[] sides)[][] dependencyRoots)`;
+
+// From BatchDecoder.sol. The commit encoding was 5 up to v0.34 and is 6 from v0.35 on.
+export const COMMIT_ENCODING_VERSION = 6;
+export const COMMIT_ENCODING_VERSION_V5 = 5;
+export const COMMIT_ENCODING_VERSION_6_FIRST_MINOR = 35;
+export const PROOF_ENCODING_VERSION = 1;
+export const EXECUTE_ENCODING_VERSION = 2;
+
+// From Config.sol.
+export const EMPTY_STRING_KECCAK = utils.keccak256("0x");
+export const GENESIS_BATCH_COMMITMENT = utils.hexZeroPad("0x01", 32);
+export const TESTNET_COMMIT_TIMESTAMP_NOT_OLDER = 30 * 24 * 60 * 60;
+export const ZKSYNC_OS_MOCK_VERIFICATION_TYPE = 3;
+export const ZKSYNC_OS_MOCK_PROOF_MAGIC = 13;
+export const PUBLIC_INPUT_SHIFT = 32;
+
+// L2DACommitmentScheme.EMPTY_NO_DA, from Config.sol.
+export const L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA = 1;

@@ -41,7 +41,8 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
     // ChainAdmin's `setUpgradeTimestamp(protocolVersion, ts)` and ServerNotifier's
     // `setUpgradeTimestamp(chainId, ts)` share a selector; see [`upgrade_timestamp_subject`].
     ("ServerNotifier", "setUpgradeTimestamp(uint256,uint256)"),
-    // ZK chain Admin facet: the current and the pre-v31 signature
+    // ZK chain Admin facet (and the ValidatorTimelock forwarding it): v35+, v31 to v34, pre-v31
+    ("ZK chain", "upgradeChainFromVersion(address,uint256)"),
     (
         "ZK chain",
         "upgradeChainFromVersion(address,uint256,((address,uint8,bool,bytes4[])[],address,bytes))",
@@ -66,6 +67,15 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
         "createNewVerifierOnlyUpgrade(uint256,uint256,uint256,address)",
     ),
     ("ChainTypeManager", "setDefaultUpgrade(address)"),
+    // Registry upgrade executors: an upgrade's legs (CoreUpgradeExecutor, CTMUpgradeExecutor) and
+    // the owner-gated `forward` (a replacement, the bootstrap's ServerNotifier acceptance)
+    ("CoreUpgradeExecutor", "applyL1Upgrade(address)"),
+    ("CTMUpgradeExecutor", "applyInfrastructureUpgrade(address)"),
+    ("CTMUpgradeExecutor", "applyCTMUpgrade(address)"),
+    (ANY_CONTRACT, "forward((address,uint256,bytes)[])"),
+    // RegistryBootstrapMigration (the v35 bootstrap edge and its completion check)
+    ("RegistryBootstrapMigration", "migrate()"),
+    ("RegistryBootstrapMigration", "validateApplied()"),
     // Bridgehub
     (
         "Bridgehub",
@@ -117,6 +127,7 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
     // (Transparent) ProxyAdmin
     ("ProxyAdmin", "upgrade(address,address)"),
     ("ProxyAdmin", "upgradeAndCall(address,address,bytes)"),
+    ("ProxyAdmin", "changeProxyAdmin(address,address)"),
 ];
 
 /// A function of [`KNOWN_FUNCTIONS`].
@@ -244,8 +255,12 @@ pub(crate) fn annotation(data: &[u8]) -> Option<String> {
             protocol_version(uint(1)?),
             protocol_version(uint(3)?)
         )),
+        // The pre-v31 form leads with the version, the later ones with the chain address.
         "upgradeChainFromVersion" => {
-            let old = if args.len() == 3 { uint(1)? } else { uint(0)? };
+            let old = match args.first()? {
+                DynSolValue::Address(_) => uint(1)?,
+                _ => uint(0)?,
+            };
             Some(format!("from {}", protocol_version(old)))
         }
         "setUpgradeTimestamp" => {
@@ -276,6 +291,10 @@ pub(crate) fn annotation(data: &[u8]) -> Option<String> {
         "scheduleTransparent" => Some(format!("delay {} s", uint(1)?)),
         "transferOwnership" | "setPendingAdmin" => Some(format!(
             "to `{}`",
+            args.first().and_then(as_address)?.to_checksum(None)
+        )),
+        "applyL1Upgrade" | "applyInfrastructureUpgrade" | "applyCTMUpgrade" => Some(format!(
+            "object `{}`",
             args.first().and_then(as_address)?.to_checksum(None)
         )),
         _ => None,

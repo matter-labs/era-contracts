@@ -2,19 +2,23 @@
 //! pipeline produces and checks one protocol upgrade.
 //!
 //! Three kinds exist:
-//! - `prepare = "prepare-all"`: the release's flow, `upgrade-prepare-all` plus PUVT. Only the
-//!   release's own upgrade directory (`env_config::DEFAULT_UPGRADE`) can use it, since that is
-//!   where those commands read their inputs.
+//! - `prepare = "prepare-all"`: the release's flow, `upgrade-prepare-all` and then
+//!   `verify-bootstrap` (the registry verifier) on its output. Only the release's own upgrade
+//!   directory (`env_config::DEFAULT_UPGRADE`) can use it, since that is where those commands
+//!   read their inputs.
 //! - `prepare = "prepare-all"` with `verifier_only = true`: `upgrade-prepare-all --verifier-only`,
 //!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
 //!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
-//!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks and its execution transactions are
-//!   built in (`commands::ecosystem::verifier_only_check`, [`verifier_only_execution`]).
+//!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks are built in
+//!   (`commands::ecosystem::verifier_only_check`). This branch only records such upgrades: it has
+//!   neither their prepare script nor the per-stage emergency proposal script, so every command
+//!   that would run one refuses ([`UpgradeDescriptor::load_runnable`]).
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
-//!   The upgrade supplies its own checks, since PUVT only knows the release's upgrade. An optional
-//!   `[execution]` script writes the transactions whoever executes sends by hand on a
-//!   ProtocolUpgradeHandler env; on a legacy-`Governance` env the pipeline takes them from the
+//!   The upgrade supplies its own checks, since `verify-bootstrap` only knows the release's
+//!   registry packages. An optional `[execution]` script writes the transactions whoever
+//!   executes sends by hand on a ProtocolUpgradeHandler env; on a legacy-`Governance` env the
+//!   pipeline takes them from the
 //!   `[governance_operations]` of the prepare's `ecosystem.toml` instead. Either way it replays
 //!   them on the fork and renders `EXECUTE.md` from them.
 
@@ -37,7 +41,7 @@ pub const EXECUTION_OUTPUT: &str = "execution.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeDescriptor {
-    /// `upgrade-prepare-all` and PUVT.
+    /// `upgrade-prepare-all`, then `verify-bootstrap`.
     PrepareAll,
     /// `upgrade-prepare-all --verifier-only` and the built-in verifier-only checks.
     VerifierOnly,
@@ -104,25 +108,6 @@ pub fn verifier_only_prepare(upgrade: &str) -> anyhow::Result<ForgeScriptUpgrade
         verify_fork: Vec::new(),
         verify_chain: Vec::new(),
         execution: None,
-    })
-}
-
-/// How a verifier-only upgrade is executed on a ProtocolUpgradeHandler env: one emergency proposal
-/// of its Emergency Upgrade Board per stage, written to `output/<env>/execution.json`, so each
-/// stage can be executed on its own. (A legacy-`Governance` env takes its transactions from the
-/// prepare's `[governance_operations]` instead.)
-pub fn verifier_only_execution(upgrade: &str) -> anyhow::Result<ExecutionScript> {
-    validate_upgrade_name(upgrade)?;
-    Ok(ExecutionScript {
-        script: "deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol:EmergencyUpgradeCalldata"
-            .to_string(),
-        signature: "emergencyUpgradeEachStage(string,string,string)".to_string(),
-        args: vec![
-            format!("/upgrade-envs/permanent-values/{ENV_PLACEHOLDER}.toml"),
-            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/ecosystem.toml"),
-            format!("/upgrade-envs/{upgrade}/output/{ENV_PLACEHOLDER}/{EXECUTION_OUTPUT}"),
-        ],
-        output: EXECUTION_OUTPUT.to_string(),
     })
 }
 
@@ -317,6 +302,7 @@ impl ForgeScriptUpgrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::env_config::DEFAULT_UPGRADE;
 
     const FORGE_SCRIPT: &str = r#"
 prepare = "forge-script"
@@ -352,7 +338,7 @@ verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-on
     }
 
     #[test]
-    fn parses_verifier_only_and_builds_its_scripts() {
+    fn parses_verifier_only_and_builds_its_prepare() {
         assert_eq!(
             UpgradeDescriptor::parse("prepare = \"prepare-all\"\nverifier_only = true\n").unwrap(),
             UpgradeDescriptor::VerifierOnly
@@ -367,22 +353,6 @@ verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-on
             ]
         );
         prepare.calldata("testnet").unwrap();
-        let execution = verifier_only_execution("v0.33.2-verifier").unwrap();
-        assert_eq!(
-            execution.args_for("testnet")[2],
-            "/upgrade-envs/v0.33.2-verifier/output/testnet/execution.json"
-        );
-        execution.calldata("testnet").unwrap();
-        // The emergency proposal script still declares the function the pipeline calls.
-        let (script, _) = execution.script.split_once(':').unwrap();
-        let (function, _) = execution.signature.split_once('(').unwrap();
-        let source =
-            std::fs::read_to_string(crate::common::paths::path_to_foundry_scripts().join(script))
-                .unwrap();
-        assert!(
-            source.contains(&format!("function {function}(")),
-            "{script}: no {function}"
-        );
         assert!(verifier_only_prepare("../x").is_err());
         // `verifier_only` belongs to prepare-all only.
         assert!(
@@ -540,6 +510,18 @@ output = "execution.json"
             }
         }
         assert!(loaded > 0, "no upgrade.toml found");
+    }
+
+    /// The release's own upgrade, `--upgrade`'s default, has a descriptor, and it is the
+    /// `prepare-all` flow reserved for it.
+    #[test]
+    fn the_default_upgrade_is_prepare_all() {
+        if paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        let descriptor = UpgradeDescriptor::load(DEFAULT_UPGRADE)
+            .unwrap_or_else(|error| panic!("{DEFAULT_UPGRADE}: {error:#}"));
+        assert_eq!(descriptor, UpgradeDescriptor::PrepareAll);
     }
 
     #[test]

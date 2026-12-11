@@ -32,6 +32,13 @@ uint256 constant SUPPORTED_PROOF_METADATA_VERSION = 1;
 /// @dev Chain ID reserved on Ethereum Mainnet and Sepolia.
 uint256 constant HARD_CODED_CHAIN_ID = 270;
 
+/// @dev Chain ID under which `L1NativeTokenVault` records the interop pool's totals. No chain can have it, since the
+/// Bridgehub caps chain IDs at `type(uint48).max`. See {protocol-docs/interop-gating.md#interop-pool}.
+uint256 constant INTEROP_POOL_CHAIN_ID = uint256(keccak256("interop.pool")) - 1;
+
+/// @dev ERC-1967 storage slot of a proxy's admin.
+bytes32 constant ERC1967_ADMIN_SLOT = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
+
 /// @dev Pubdata capacity of a blob: 4096 field elements with 31 bytes of data each.
 uint256 constant BLOB_SIZE_BYTES = 126_976;
 
@@ -132,6 +139,12 @@ struct DisabledProofSystems {
 /// `hashLeaf(IMTLeaf)` output, so an unused padded index can't be presented as a `{0,0,0}` low leaf to forge
 /// a non-inclusion proof. The off-chain imt-engine must use the same value.
 bytes32 constant IMT_EMPTY_LEAF_HASH = keccak256("zkSync:IndexedMerkleTree:emptyLeaf");
+
+/// @dev Storage slot of the L2 `InteropCenter`'s interop fee unit counter,
+/// `bytes32(uint256(keccak256("zksync.interop-center.interop-fee-units")) - 1)` (checked by
+/// `test_interopFeeUnits_slotConstantMatchesDerivation`).
+/// Consensus-critical: the ZKsync OS bootloader reads it at batch boundaries. See {protocol-docs/interop-fee.md}.
+bytes32 constant INTEROP_FEE_UNITS_SLOT = 0xcb06feb7f26e08c2ab18254891cfbe115998e9ed512f0732aa6fc7f097a78265;
 
 /// @dev Even though the price for 1 byte of pubdata is 16 L1 gas, we have a slightly increased
 /// value.

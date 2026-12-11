@@ -21,6 +21,8 @@ hash from the previous five-word encoding, so the contracts and ZKsync OS runtim
 must be upgraded together with this field order. The Solidity public-input tests
 pin the shared default and flag-combination vectors from ZKsync OS's
 [`public_input.rs`](https://github.com/matter-labs/zksync-os-private/blob/ca730149b70ceb296dd2c4158823e152c90ae92b/basic_bootloader/src/bootloader/block_flow/zk/post_tx_op/public_input.rs).
+The batch output now ends with the interop fee units word ([interop-fee.md](./interop-fee.md)),
+so the pinned values differ from that revision; they match the paired ZKsync OS change.
 The vectors with exactly one flag enabled detect swaps of the boolean words.
 Batch-proving tests explicitly cover all four combinations.
 
@@ -52,19 +54,11 @@ must still be decoded using their original formats.
 Before upgrading across the v34 boundary, all committed batches must be executed or reverted. This
 keeps the new executor from treating legacy batch-output hashes as full public-input hashes.
 
-v34 is prepared by `CTMUpgrade_v34`, the default CTM upgrade with one change: the cut runs
-`V34UpgradeZKsyncOS`, which adds the priority gas-limit clamp described in
-{protocol-docs/l1-transaction-gas-limit.md} to `DefaultUpgradeZKsyncOS`. The CTM default stays
-`DefaultUpgradeZKsyncOS`. Its all-executed check enforces the boundary above. The L2 transaction
-force-deploys `L2DefaultUpgrade` and delegates to it, with the chain's
-`ZKChainSpecificForceDeploymentsData` substituted on L1 by `DefaultUpgradeZKsyncOS.getL2UpgradeTxData`.
+The v34 per-chain upgrade also applied the priority gas-limit clamp described in
+{docs/l1-transaction-gas-limit.md}, and its all-executed check enforces the boundary above.
 
-Protocol-ops defaults to `DefaultCoreUpgrade` and `CTMUpgrade_v34`, with a v33-to-v34 local input under
-`upgrade-envs/v0.34.0-chain-config/local.toml`. The visible `--ctm-script-path`,
-`--core-script-path`, and `--upgrade-input-path` flags select historical or environment-specific
-preparations. A named environment must supply its v34 input; missing inputs fail rather than falling
-back to v33 or local parameters. The anvil upgrade test runs exactly these defaults against the v33 chain
-states, so it covers v33 to v34.
+v34 is prepared from its release branch, with its inputs under `upgrade-envs/v0.34.0-chain-config/`. Later
+releases' branches no longer carry its scripts.
 
 Config setters retain their existing guard against updates with unproved committed batches to keep
 this commitment-format upgrade from also changing the existing administrative update policy. This
@@ -78,19 +72,6 @@ helps cross-check the encoding; external nodes still derive the hash from their 
 The runtime public-input formula and the ZKsync OS runtime's
 [`ChainStateCommitment`](https://github.com/matter-labs/zksync-os-private/blob/draft-0.6.0/basic_bootloader/src/bootloader/block_flow/zk/post_tx_op/public_input.rs)
 are unchanged.
-
-## Transition regression
-
-The v34 diamond-transition test deploys frozen pre-v34 Committer and Executor bytecode from
-`7b398269a03e531fefa013d14a16f15c5fdfd16c`. It commits version-4 data, proves the legacy batch,
-executes it, applies the script-generated v34 cut, and commits/proves/executes version-5 data. Two
-more paths check that an unverified or a proved-but-unexecuted legacy batch prevents the cut and
-leaves both facets and stored batch data intact.
-
-The fixture records its source revision and compiler/toolchain settings. Regenerate it only when
-intentionally changing the historical baseline: export that revision, build the two facets with the
-pinned upstream Foundry toolchain, and copy their `bytecode.object` fields into the fixture. These
-historical bytes are not part of the current-contract artifact regeneration.
 
 ## L1 transaction filtering
 

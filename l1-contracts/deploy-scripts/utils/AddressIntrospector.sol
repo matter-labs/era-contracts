@@ -21,6 +21,8 @@ import {
     L2_CHAIN_ASSET_HANDLER_ADDR
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
+import {ICTMRelease} from "contracts/upgrades/registry/objects/ICTMRelease.sol";
+import {GenesisFacet} from "contracts/upgrades/registry/RegistryTypes.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {NativeTokenVaultBase} from "contracts/bridge/ntv/NativeTokenVaultBase.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
@@ -33,9 +35,9 @@ import {
     BridgesDeployedAddresses,
     BridgeContracts,
     CTMDeployedAddresses,
-    CTMAdminAddresses,
-    L1SpecificStateTransitionAddresses
+    CTMAdminAddresses
 } from "./Types.sol";
+import {ProtocolVersionFeatures} from "./ProtocolVersionFeatures.sol";
 import {StateTransitionContracts, Verifiers, Facets} from "contracts/common/StateTransitionTypes.sol";
 import {DeployCTML1OrGateway} from "../ctm/DeployCTML1OrGateway.sol";
 
@@ -179,8 +181,25 @@ library AddressIntrospector {
 
         address validatorTimelock = ctm.validatorTimelockPostV29();
 
-        Facets memory facets = _getFacetsFromUptoDateZkChain(ctm);
-        address verifier = _getVerifierFromUptoDateZkChain(ctm);
+        // The release registry only exists on the CTM from v35 on — every earlier
+        // implementation has no `currentRelease` getter at all — so it is read only off a
+        // registry-era CTM and reported as zero otherwise.
+        address currentRelease = ProtocolVersionFeatures.has(
+            ctm.protocolVersion(),
+            ProtocolVersionFeatures.CTM_RELEASE_REGISTRY
+        )
+            ? ctm.currentRelease()
+            : address(0);
+        Facets memory facets;
+        address verifier;
+        address genesisUpgrade;
+        if (currentRelease != address(0)) {
+            (facets, verifier, genesisUpgrade) = _getReleaseMembers(ICTMRelease(currentRelease));
+        } else {
+            facets = _getFacetsFromUptoDateZkChain(ctm);
+            verifier = _getVerifierFromUptoDateZkChain(ctm);
+            genesisUpgrade = ctm.l1GenesisUpgrade();
+        }
         (address verifierFflonk, address verifierPlonk) = _getSubVerifiers(verifier);
         address bytecodesSupplier = ctm.L1_BYTECODES_SUPPLIER();
 
@@ -191,22 +210,23 @@ library AddressIntrospector {
                 serverNotifier: ctm.serverNotifierAddress(),
                 validatorTimelock: validatorTimelock,
                 bytecodesSupplier: bytecodesSupplier,
-                permissionlessValidator: ctm.PERMISSIONLESS_VALIDATOR()
+                permissionlessValidator: ctm.PERMISSIONLESS_VALIDATOR(),
+                interopFeeManager: _getInteropFeeManager(ctm)
             }),
             implementations: StateTransitionContracts({
                 chainTypeManager: Utils.getImplementation(ctmAddr),
                 serverNotifier: address(0),
                 validatorTimelock: address(0),
                 bytecodesSupplier: address(0),
-                permissionlessValidator: address(0)
+                permissionlessValidator: address(0),
+                interopFeeManager: address(0)
             }),
             verifiers: Verifiers({verifier: verifier, verifierFflonk: verifierFflonk, verifierPlonk: verifierPlonk}),
             facets: facets,
-            genesisUpgrade: ctm.l1GenesisUpgrade(),
-            defaultUpgrade: ctm.defaultUpgrade(),
-            chainTypeManagerProxyAdmin: Utils.getProxyAdminAddress(ctmAddr)
+            genesisUpgrade: genesisUpgrade,
+            chainTypeManagerProxyAdmin: Utils.getProxyAdminAddress(ctmAddr),
+            currentRelease: currentRelease
         });
-        info.l1Specific = L1SpecificStateTransitionAddresses({legacyValidatorTimelock: ctm.validatorTimelock()});
         info.admin = CTMAdminAddresses({
             transparentProxyAdmin: Utils.getProxyAdminAddress(ctmAddr),
             governance: IOwnable(ctmAddr).owner(),
@@ -228,24 +248,7 @@ library AddressIntrospector {
         IL1Bridgehub _bridgehub
     ) public view returns (ZkChainAddresses memory info) {
         uint256 chainId = _zkChain.getChainId();
-        address l1DAValidator = address(0);
-        L2DACommitmentScheme l2DAValidatorScheme = L2DACommitmentScheme.NONE;
-
-        (, uint256 minor, ) = _zkChain.getSemverProtocolVersion();
-        if (minor >= ZKSYNC_OS_L2_DA_SCHEME_MINOR) {
-            // `l1DAValidator` is the first return value in both layouts; only the second
-            // one moved, so read it raw and interpret it.
-            uint256 l2Value;
-            (l1DAValidator, l2Value) = IZKChainDAValidatorPairRaw(address(_zkChain)).getDAValidatorPair();
-            l2DAValidatorScheme = l2DACommitmentSchemeFromRaw(minor, l2Value);
-        } else {
-            (bool ok, bytes memory data) = address(_zkChain).staticcall(
-                abi.encodeWithSignature("getDAValidatorPair()")
-            );
-            if (ok && data.length >= 32) {
-                (l1DAValidator, ) = abi.decode(data, (address, address));
-            }
-        }
+        (address l1DAValidator, L2DACommitmentScheme l2DAValidatorScheme) = readDAValidatorPair(_zkChain);
 
         IL1Bridgehub bridgehub = address(_bridgehub) == address(0) ? IL1Bridgehub(_zkChain.getBridgehub()) : _bridgehub;
 
@@ -275,9 +278,20 @@ library AddressIntrospector {
     }
 
     function getUptoDateZkChainAddresses(IChainTypeManager _ctm) public view returns (ZkChainAddresses memory info) {
-        IBridgehubBase _bridgehub = IBridgehubBase(_ctm.BRIDGE_HUB());
+        address zkChain = getUptoDateZkChainAddress(_ctm);
+        if (zkChain == address(0)) {
+            revert NoUptoDateZkChainFound();
+        }
+        return getZkChainAddresses(IZKChain(zkChain));
+    }
+
+    /// @notice The first chain of `_ctm` at the CTM's protocol version.
+    /// @param _ctm The CTM whose chains are searched.
+    /// @return The chain's diamond, or `address(0)` when no chain of `_ctm` is at its version.
+    function getUptoDateZkChainAddress(IChainTypeManager _ctm) public view returns (address) {
+        IBridgehubBase bridgehub = IBridgehubBase(_ctm.BRIDGE_HUB());
         uint256 protocolVersion = _ctm.protocolVersion();
-        address[] memory zkChains = _bridgehub.getAllZKChains();
+        address[] memory zkChains = bridgehub.getAllZKChains();
 
         for (uint256 i = 0; i < zkChains.length; i++) {
             IZKChain zkChain = IZKChain(zkChains[i]);
@@ -288,10 +302,10 @@ library AddressIntrospector {
                 continue;
             }
             if (chainCTM == address(_ctm) && zkChain.getProtocolVersion() == protocolVersion) {
-                return getZkChainAddresses(zkChain);
+                return address(zkChain);
             }
         }
-        revert NoUptoDateZkChainFound();
+        return address(0);
     }
 
     /// @notice A registered chain to read ecosystem-wide values off (its rollup L1 DA validator and
@@ -306,16 +320,32 @@ library AddressIntrospector {
         return zkChains[0];
     }
 
+    /// @notice `_zkChain.getDAValidatorPair()`, read so that it decodes on any release.
+    /// @dev `getZkChainAddresses` is called on the bridgehub's first chain, whichever release it is on.
+    /// @param _zkChain The chain to read.
+    /// @return l1DAValidator The chain's L1 DA validator.
+    /// @return l2DAValidatorScheme The chain's L2 DA commitment scheme, `NONE` before it has one.
+    function readDAValidatorPair(
+        IZKChain _zkChain
+    ) internal view returns (address l1DAValidator, L2DACommitmentScheme l2DAValidatorScheme) {
+        (, uint256 minor, ) = _zkChain.getSemverProtocolVersion();
+        uint256 l2Value;
+        (l1DAValidator, l2Value) = IZKChainDAValidatorPairRaw(address(_zkChain)).getDAValidatorPair();
+        l2DAValidatorScheme = l2DACommitmentSchemeFromRaw(minor, l2Value);
+    }
+
     /// @notice Interpret the second value of `getDAValidatorPair()` for a chain at protocol
     /// version minor `_minor`.
     /// @dev From `ERA_L2_DA_SCHEME_MINOR` on, every flavour has migrated, so the value is the
     /// scheme; an out-of-range value there means corrupt storage and the conversion reverts,
-    /// which is what we want. At `ZKSYNC_OS_L2_DA_SCHEME_MINOR` the flavours disagree: a
-    /// ZKsync-OS chain reports a scheme, an Era chain still reports its `l2DAValidator`
-    /// address. Those are separated by magnitude — a scheme is at most
-    /// `type(L2DACommitmentScheme).max`, an address that low would have to be a precompile.
-    /// An un-migrated chain has no scheme, so it is reported as `NONE`, which is also the
-    /// value its v31 upgrade will write before the chain admin sets the pair again.
+    /// which is what we want. Below it a chain may not have migrated yet (none has below
+    /// `ZKSYNC_OS_L2_DA_SCHEME_MINOR`; at it, ZKsync-OS chains have and Era chains have not), and an
+    /// un-migrated chain reports its `l2DAValidator` address. Those are separated by magnitude — a
+    /// scheme is at most `type(L2DACommitmentScheme).max`, an address that low would have to be a
+    /// precompile. An un-migrated chain has no scheme, so it is reported as `NONE`, which is also
+    /// the value its v31 upgrade will write before the chain admin sets the pair again.
+    /// @param _minor The chain's protocol version minor.
+    /// @param _l2Value The second word `getDAValidatorPair()` returned.
     function l2DACommitmentSchemeFromRaw(
         uint256 _minor,
         uint256 _l2Value
@@ -326,71 +356,44 @@ library AddressIntrospector {
         return L2DACommitmentScheme.NONE;
     }
 
-    function getZkChainFacetAddresses(IZKChain _zkChain) public view returns (address[] memory) {
-        return _zkChain.facetAddresses();
-    }
-
-    /// @notice Convenience method to fetch everything for a specific chainId
-    function getAllForChain(
-        IL1Bridgehub _bridgehub,
-        uint256 _chainId
-    )
-        external
-        view
-        returns (
-            BridgehubAddresses memory bh,
-            StateTransitionDeployedAddresses memory ctm,
-            ZkChainAddresses memory zk,
-            address[] memory zkFacets,
-            BridgesDeployedAddresses memory bridges
-        )
-    {
-        bh = getBridgehubAddresses(_bridgehub);
-
-        address ctmAddr = _bridgehub.chainTypeManager(_chainId);
-        ctm = getCTMAddresses(ChainTypeManager(ctmAddr)).stateTransition;
-
-        address zkAddr = _bridgehub.getZKChain(_chainId);
-        zk = getZkChainAddresses(IZKChain(zkAddr), _bridgehub);
-        zkFacets = getZkChainFacetAddresses(IZKChain(zkAddr));
-
-        address assetRouter = address(_bridgehub.assetRouter());
-        bridges = getBridgesDeployedAddresses(assetRouter);
-    }
-
     // ============ Private Helpers ============
 
-    function _getUptoDateZkChainAddress(ChainTypeManager _ctm) internal view returns (address) {
-        IBridgehubBase bridgehub = IBridgehubBase(_ctm.BRIDGE_HUB());
-        uint256 protocolVersion = _ctm.protocolVersion();
-        address[] memory zkChains = bridgehub.getAllZKChains();
-        address ctmAddr = address(_ctm);
-
-        for (uint256 i = 0; i < zkChains.length; i++) {
-            IZKChain zkChain = IZKChain(zkChains[i]);
-            address chainCTM;
-            try zkChain.getChainTypeManager() returns (address result) {
-                chainCTM = result;
-            } catch {
-                continue;
-            }
-            if (chainCTM == ctmAddr && zkChain.getProtocolVersion() == protocolVersion) {
-                return address(zkChain);
-            }
+    /// @notice Returns the CTM's interop fee manager, so that a later release keeps the manager holding the chains'
+    /// prepaid balances; zero before the release that introduced it.
+    /// @param _ctm The CTM being introspected.
+    function _getInteropFeeManager(ChainTypeManager _ctm) internal view returns (address) {
+        if (!ProtocolVersionFeatures.has(_ctm.protocolVersion(), ProtocolVersionFeatures.CTM_INTEROP_FEE_MANAGER)) {
+            return address(0);
         }
-        return address(0);
+        return _ctm.L1_INTEROP_FEE_MANAGER();
     }
 
     function _getVerifierFromUptoDateZkChain(ChainTypeManager _ctm) private view returns (address) {
-        address zkChainAddr = _getUptoDateZkChainAddress(_ctm);
+        address zkChainAddr = getUptoDateZkChainAddress(_ctm);
         if (zkChainAddr == address(0)) {
             return address(0);
         }
         return address(IZKChain(zkChainAddr).getVerifier());
     }
 
+    /// @notice The members of a registry-era CTM's live release: its facets (by name), DiamondInit,
+    ///         verifier and genesis engine. Read off the release rather than a chain, because the
+    ///         release IS the CTM's state and a chain may lag behind it.
+    function _getReleaseMembers(
+        ICTMRelease _release
+    ) private view returns (Facets memory facets, address verifier, address genesisUpgrade) {
+        GenesisFacet[] memory rows = _release.genesisFacets();
+        for (uint256 i = 0; i < rows.length; i++) {
+            _setFacetByName(facets, rows[i].facet);
+        }
+        facets.diamondInit = _release.diamondInit();
+        verifier = _release.verifier();
+        // slither-disable-next-line unused-return
+        (genesisUpgrade, , ) = _release.genesisParams();
+    }
+
     function _getFacetsFromUptoDateZkChain(ChainTypeManager _ctm) private view returns (Facets memory facets) {
-        address zkChainAddr = _getUptoDateZkChainAddress(_ctm);
+        address zkChainAddr = getUptoDateZkChainAddress(_ctm);
         if (zkChainAddr == address(0)) {
             return facets;
         }
@@ -398,23 +401,27 @@ library AddressIntrospector {
         IGetters.Facet[] memory facetList = IZKChain(zkChainAddr).facets();
 
         for (uint256 j = 0; j < facetList.length; j++) {
-            address facetAddr = facetList[j].addr;
-            string memory name = IZKChainBase(facetAddr).getName();
-            bytes32 nameHash = keccak256(bytes(name));
+            _setFacetByName(facets, facetList[j].addr);
+        }
+    }
 
-            if (nameHash == keccak256(bytes("AdminFacet"))) {
-                facets.adminFacet = facetAddr;
-            } else if (nameHash == keccak256(bytes("MailboxFacet"))) {
-                facets.mailboxFacet = facetAddr;
-            } else if (nameHash == keccak256(bytes("ExecutorFacet"))) {
-                facets.executorFacet = facetAddr;
-            } else if (nameHash == keccak256(bytes("GettersFacet"))) {
-                facets.gettersFacet = facetAddr;
-            } else if (nameHash == keccak256(bytes("MigratorFacet"))) {
-                facets.migratorFacet = facetAddr;
-            } else if (nameHash == keccak256(bytes("CommitterFacet"))) {
-                facets.committerFacet = facetAddr;
-            }
+    /// @notice Files `_facet` under the `Facets` field its self-reported name selects; a facet
+    ///         with no field of its own is left out.
+    function _setFacetByName(Facets memory _facets, address _facet) private view {
+        bytes32 nameHash = keccak256(bytes(IZKChainBase(_facet).getName()));
+
+        if (nameHash == keccak256(bytes("AdminFacet"))) {
+            _facets.adminFacet = _facet;
+        } else if (nameHash == keccak256(bytes("MailboxFacet"))) {
+            _facets.mailboxFacet = _facet;
+        } else if (nameHash == keccak256(bytes("ExecutorFacet"))) {
+            _facets.executorFacet = _facet;
+        } else if (nameHash == keccak256(bytes("GettersFacet"))) {
+            _facets.gettersFacet = _facet;
+        } else if (nameHash == keccak256(bytes("MigratorFacet"))) {
+            _facets.migratorFacet = _facet;
+        } else if (nameHash == keccak256(bytes("CommitterFacet"))) {
+            _facets.committerFacet = _facet;
         }
     }
 

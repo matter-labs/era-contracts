@@ -17,6 +17,8 @@ import {
     ManagerFlowIdMismatch,
     ManagerProofCountMismatch,
     ManagerExecutingBundleNotInFlow,
+    ManagerLegSourceChainNotAllowed,
+    ManagerNotInteropHandler,
     ProofSourceChainMismatch,
     ProofDeadlineExceeded
 } from "contracts/atomic-interop/AtomicInteropErrors.sol";
@@ -71,6 +73,9 @@ contract AtomicFlowManagerFinalizeTest is AtomicInteropProofBuilder {
 
         legFirstIndex = _insertCommit(AtomicFlowFixtures.commitValue(flowId, legFirst));
         legSecondIndex = _insertCommit(AtomicFlowFixtures.commitValue(flowId, legSecond));
+
+        _setLegSourceAllowed(CHAIN_A, true);
+        _setLegSourceAllowed(CHAIN_B, true);
     }
 
     /// @dev A finality proof with a genuine in-time inclusion proof per leg; `_tsFirst`/`_tsSecond` are
@@ -114,6 +119,14 @@ contract AtomicFlowManagerFinalizeTest is AtomicInteropProofBuilder {
     }
 
     // ============ reverts ============
+
+    /// @notice Only the InteropHandler may consult the gate, even with a valid finality proof.
+    function test_RevertWhen_NotInteropHandler() public {
+        AtomicFinalityProof memory finality = _validFinality();
+
+        vm.expectRevert(abi.encodeWithSelector(ManagerNotInteropHandler.selector, address(this)));
+        manager.requireFlowFinalized(legFirst, finality);
+    }
 
     /// @notice A `flowId` that does not match the canonicalized preimage hash is rejected: proofs are
     /// for commit values derived from the CLAIMED id, so accepting a mismatch would unbind the legs.
@@ -160,6 +173,17 @@ contract AtomicFlowManagerFinalizeTest is AtomicInteropProofBuilder {
         (finality.proofs[0], finality.proofs[1]) = (finality.proofs[1], finality.proofs[0]);
 
         vm.expectRevert(abi.encodeWithSelector(ProofSourceChainMismatch.selector, CHAIN_A, CHAIN_B));
+        _requireFinalizedAsHandler(legFirst, finality);
+    }
+
+    /// @notice The receive filter: a flow finalizes only if this chain accepts every leg's source
+    /// ({protocol-docs/interop-gating.md#receive-filter}). A leg from a source the chain doesn't allow
+    /// fails the gate even with a genuine in-time inclusion proof.
+    function test_RevertWhen_LegSourceNotAllowed() public {
+        AtomicFinalityProof memory finality = _validFinality();
+        _setLegSourceAllowed(CHAIN_B, false);
+
+        vm.expectRevert(abi.encodeWithSelector(ManagerLegSourceChainNotAllowed.selector, CHAIN_B));
         _requireFinalizedAsHandler(legFirst, finality);
     }
 

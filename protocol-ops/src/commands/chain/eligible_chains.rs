@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use alloy::primitives::{Address, B256, U256};
+use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 
@@ -13,11 +14,16 @@ use crate::common::ethereum::get_provider;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
 
+/// From this version on a chain reads its upgrade cut from the transition its CTM committed
+/// (`upgradeTransition`); a chain before it is handed a cut checked against `upgradeCutHash`.
+/// `UpgradeChainCall.V35_THRESHOLD` in the deploy scripts.
+const V35: u64 = 35 << 32;
+
 /// Print the ids of the chains a chain upgrade applies to, space-separated. With `--upgrade`, only
 /// chains whose CTM is the upgrade's `ctm` (`upgrade-envs/<upgrade>/<env>.toml`), or one of the
 /// env's `[[ctm_contracts.ctms]]` without it: those on the upgrade's `old_protocol_version`, or,
-/// when it sets no version, those behind their CTM whose CTM holds an upgrade cut for the chain's
-/// version. Without `--upgrade`, every chain behind its CTM with such a cut.
+/// when it sets no version, those behind their CTM whose CTM committed an upgrade from the chain's
+/// version. Without `--upgrade`, every chain behind its CTM with such a commitment.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainEligibleChainsArgs {
     #[clap(flatten)]
@@ -37,8 +43,8 @@ pub struct ChainEligibleChainsArgs {
 enum Requirement {
     /// Exactly the upgrade's `old_protocol_version`, on one of `ctms`.
     Version { old: U256, ctms: Vec<Address> },
-    /// Behind its CTM, with a cut for it. With `ctms`, on one of them only: a named upgrade stays
-    /// within its CTMs on a bridgehub that has others.
+    /// Behind its CTM, with an upgrade committed for it. With `ctms`, on one of them only: a named
+    /// upgrade stays within its CTMs on a bridgehub that has others.
     BehindItsCtm { ctms: Option<Vec<Address>> },
 }
 
@@ -94,10 +100,27 @@ fn covers(ctms: Option<&[Address]>, chain_ctm: Address) -> bool {
     ctms.is_none_or(|ctms| ctms.contains(&chain_ctm))
 }
 
+/// What a CTM commits for chains departing a version.
+#[derive(Debug, PartialEq, Eq)]
+enum Commitment {
+    /// `upgradeCutHash(version)`, nonzero.
+    CutHash,
+    /// `upgradeTransition(version)`, nonzero. A registry-driven edge leaves the cut hash zero.
+    Transition,
+}
+
+fn commitment(version: U256) -> Commitment {
+    if version < U256::from(V35) {
+        Commitment::CutHash
+    } else {
+        Commitment::Transition
+    }
+}
+
 /// Whether a chain on `version` can take its CTM's upgrade: it is behind the CTM's version and the
-/// CTM holds a cut for it.
-fn can_upgrade(version: U256, ctm_version: U256, cut_hash: B256) -> bool {
-    version < ctm_version && cut_hash != B256::ZERO
+/// CTM committed an upgrade from it.
+fn can_upgrade(version: U256, ctm_version: U256, committed: bool) -> bool {
+    version < ctm_version && committed
 }
 
 pub async fn run(args: ChainEligibleChainsArgs) -> anyhow::Result<()> {
@@ -117,7 +140,16 @@ pub async fn eligible_chain_ids(
 ) -> anyhow::Result<Vec<u64>> {
     let requirement = requirement(upgrade, topology.env.as_deref())?;
     let provider = get_provider(l1_rpc_url)?;
-    let bridgehub = BridgehubAbi::new(topology.resolve()?, provider.clone());
+    chains_meeting(&provider, topology.resolve()?, &requirement).await
+}
+
+/// The ids of the chains on `bridgehub` that meet `requirement`, in the bridgehub's order.
+async fn chains_meeting<P: Provider>(
+    provider: &P,
+    bridgehub: Address,
+    requirement: &Requirement,
+) -> anyhow::Result<Vec<u64>> {
+    let bridgehub = BridgehubAbi::new(bridgehub, provider);
     let chain_ids = bridgehub
         .getAllZKChainChainIDs()
         .call()
@@ -131,7 +163,7 @@ pub async fn eligible_chain_ids(
             .call()
             .await
             .with_context(|| format!("bridgehub.getZKChain({chain_id})"))?;
-        let version = ZkChainAbi::new(diamond, provider.clone())
+        let version = ZkChainAbi::new(diamond, provider)
             .getProtocolVersion()
             .call()
             .await
@@ -142,23 +174,33 @@ pub async fn eligible_chain_ids(
             .await
             .with_context(|| format!("bridgehub.chainTypeManager({chain_id})"))?;
         let applies = match requirement {
-            Requirement::Version { old, ref ctms } => is_on(version, ctm_address, old, ctms),
-            // Another CTM's chain is out, whatever cut that CTM holds.
-            Requirement::BehindItsCtm { ref ctms } if !covers(ctms.as_deref(), ctm_address) => {
-                false
-            }
+            Requirement::Version { old, ctms } => is_on(version, ctm_address, *old, ctms),
+            // Another CTM's chain is out, whatever upgrade that CTM committed.
+            Requirement::BehindItsCtm { ctms } if !covers(ctms.as_deref(), ctm_address) => false,
             Requirement::BehindItsCtm { .. } => {
-                let ctm = IChainTypeManagerAbi::new(ctm_address, provider.clone());
+                let ctm = IChainTypeManagerAbi::new(ctm_address, provider);
                 let ctm_version = ctm
                     .protocolVersion()
                     .call()
                     .await
                     .with_context(|| format!("CTM {ctm_address:#x} protocolVersion()"))?;
-                let cut_hash =
-                    ctm.upgradeCutHash(version).call().await.with_context(|| {
-                        format!("CTM {ctm_address:#x} upgradeCutHash({version})")
-                    })?;
-                can_upgrade(version, ctm_version, cut_hash)
+                let committed = match commitment(version) {
+                    Commitment::CutHash => {
+                        ctm.upgradeCutHash(version).call().await.with_context(|| {
+                            format!("CTM {ctm_address:#x} upgradeCutHash({version})")
+                        })? != B256::ZERO
+                    }
+                    Commitment::Transition => {
+                        ctm.upgradeTransition(version)
+                            .call()
+                            .await
+                            .with_context(|| {
+                                format!("CTM {ctm_address:#x} upgradeTransition({version})")
+                            })?
+                            != Address::ZERO
+                    }
+                };
+                can_upgrade(version, ctm_version, committed)
             }
         };
         logger::info(format!(
@@ -176,18 +218,121 @@ pub async fn eligible_chain_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upgrade_verification::registry::keyed_l1::KeyedL1;
 
     const V33_0: u64 = 33 << 32;
     const V33_2: u64 = (33 << 32) | 2;
+    const V34_2: u64 = (34 << 32) | 2;
+    const V36: u64 = 36 << 32;
 
     #[test]
-    fn a_chain_needs_to_be_behind_its_ctm_with_a_cut() {
-        let cut = B256::repeat_byte(1);
+    fn a_chain_needs_to_be_behind_its_ctm_with_an_upgrade_committed() {
         let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
-        assert!(can_upgrade(v33_0, v33_2, cut));
-        assert!(!can_upgrade(v33_0, v33_2, B256::ZERO));
-        assert!(!can_upgrade(v33_2, v33_2, cut));
-        assert!(!can_upgrade(v33_2, v33_0, cut));
+        assert!(can_upgrade(v33_0, v33_2, true));
+        assert!(!can_upgrade(v33_0, v33_2, false));
+        assert!(!can_upgrade(v33_2, v33_2, true));
+        assert!(!can_upgrade(v33_2, v33_0, true));
+    }
+
+    /// A registry-driven edge (v35 on) commits a transition and leaves the cut hash zero.
+    #[test]
+    fn a_chain_from_v35_on_departs_through_a_transition() {
+        for version in [V33_0, V34_2, V35 - 1] {
+            assert_eq!(commitment(U256::from(version)), Commitment::CutHash);
+        }
+        for version in [V35, V35 | 1, V36] {
+            assert_eq!(commitment(U256::from(version)), Commitment::Transition);
+        }
+    }
+
+    /// Over a mocked L1, so the getter each chain's read goes to is what is checked. Both CTMs are
+    /// on v36 and commit for each departure what its edge commits: a transition from v35 on, a cut
+    /// hash before it; the other getter reads zero.
+    #[tokio::test]
+    async fn a_chains_version_picks_the_commitment_read() {
+        const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
+        const CTM: Address = Address::repeat_byte(0xC0);
+        const OTHER_CTM: Address = Address::repeat_byte(0xC1);
+        let (cut_hash, transition) = (B256::repeat_byte(0xC7), Address::repeat_byte(0x7A));
+        // (chain id, its CTM, version, the CTM's upgradeCutHash, upgradeTransition)
+        let chains = [
+            (1, CTM, V35, B256::ZERO, transition),
+            (2, CTM, V35 | 1, cut_hash, Address::ZERO),
+            (3, CTM, V34_2, cut_hash, Address::ZERO),
+            (4, CTM, V33_2, B256::ZERO, transition),
+            // On its CTM's version: not behind, whatever is committed.
+            (5, CTM, V36, B256::ZERO, transition),
+            (6, OTHER_CTM, V35, B256::ZERO, transition),
+        ];
+        let l1 = KeyedL1::default();
+        l1.answer(
+            BRIDGEHUB,
+            BridgehubAbi::getAllZKChainChainIDsCall {},
+            chains.map(|(id, ..)| U256::from(id)).to_vec(),
+        );
+        for ctm in [CTM, OTHER_CTM] {
+            l1.answer(
+                ctm,
+                IChainTypeManagerAbi::protocolVersionCall {},
+                U256::from(V36),
+            );
+        }
+        for (id, ctm, version, cut_hash, transition) in chains {
+            let (chain_id, version) = (U256::from(id), U256::from(version));
+            let diamond = Address::with_last_byte(id);
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubAbi::getZKChainCall { _chainId: chain_id },
+                diamond,
+            );
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubAbi::chainTypeManagerCall { chainId: chain_id },
+                ctm,
+            );
+            l1.answer(diamond, ZkChainAbi::getProtocolVersionCall {}, version);
+            l1.answer(
+                ctm,
+                IChainTypeManagerAbi::upgradeCutHashCall {
+                    _protocolVersion: version,
+                },
+                cut_hash,
+            );
+            l1.answer(
+                ctm,
+                IChainTypeManagerAbi::upgradeTransitionCall {
+                    _oldProtocolVersion: version,
+                },
+                transition,
+            );
+        }
+        let eligible = |requirement| {
+            let provider = l1.provider();
+            async move {
+                chains_meeting(&provider, BRIDGEHUB, &requirement)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(
+            eligible(Requirement::BehindItsCtm { ctms: None }).await,
+            [1, 3, 6]
+        );
+        assert_eq!(
+            eligible(Requirement::BehindItsCtm {
+                ctms: Some(vec![CTM])
+            })
+            .await,
+            [1, 3]
+        );
+        assert_eq!(
+            eligible(Requirement::Version {
+                old: U256::from(V35),
+                ctms: vec![CTM]
+            })
+            .await,
+            [1]
+        );
     }
 
     #[test]
@@ -201,13 +346,12 @@ mod tests {
     }
 
     #[test]
-    fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_a_cut() {
+    fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_an_upgrade_committed() {
         let (ctm, other_ctm) = (Address::repeat_byte(1), Address::repeat_byte(2));
         let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
-        let cut = B256::repeat_byte(1);
-        // Both chains are behind their CTM, and both CTMs hold a cut.
+        // Both chains are behind their CTM, and both CTMs committed an upgrade.
         let applies = |ctms: Option<&[Address]>, chain_ctm| {
-            covers(ctms, chain_ctm) && can_upgrade(v33_0, v33_2, cut)
+            covers(ctms, chain_ctm) && can_upgrade(v33_0, v33_2, true)
         };
         assert!(applies(Some(&[ctm]), ctm));
         assert!(!applies(Some(&[ctm]), other_ctm));

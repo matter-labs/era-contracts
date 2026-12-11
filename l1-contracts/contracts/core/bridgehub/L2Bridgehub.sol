@@ -5,15 +5,13 @@ pragma solidity 0.8.28;
 import {DataEncoding} from "../../common/libraries/DataEncoding.sol";
 import {EnumerableMap} from "@openzeppelin/contracts-v4/utils/structs/EnumerableMap.sol";
 
-import {ETH_TOKEN_ADDRESS, SERVICE_TRANSACTION_SENDER, SETTLEMENT_LAYER_RELAY_SENDER} from "../../common/Config.sol";
-import {Unauthorized} from "../../common/L1ContractErrors.sol";
+import {ETH_TOKEN_ADDRESS, SERVICE_TRANSACTION_SENDER} from "../../common/Config.sol";
+import {EmptyAssetId, Unauthorized} from "../../common/L1ContractErrors.sol";
 import {BridgehubBase} from "./BridgehubBase.sol";
 import {IL2Bridgehub} from "./IL2Bridgehub.sol";
-import {IZKChain} from "../../state-transition/chain-interfaces/IZKChain.sol";
 import {ICTMDeploymentTracker} from "../ctm-deployment/ICTMDeploymentTracker.sol";
 import {IMessageRootBase} from "../message-root/IMessageRoot.sol";
 import {IAssetRouterBase} from "../../bridge/asset-router/IAssetRouterBase.sol";
-import {NotInGatewayMode, NotRelayedSender} from "./L1BridgehubErrors.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
@@ -40,6 +38,9 @@ contract L2Bridgehub is BridgehubBase, IL2Bridgehub {
     /// @dev Note, that while it is a simple storage variable, the name is in capslock for the backward compatibility with
     /// the old version where it was an immutable.
     uint256 public MAX_NUMBER_OF_ZK_CHAINS;
+
+    /// @inheritdoc IL2Bridgehub
+    mapping(uint256 chainId => bool) public isPeerAllowed;
 
     modifier onlyChainRegistrationSender() {
         if (
@@ -90,11 +91,17 @@ contract L2Bridgehub is BridgehubBase, IL2Bridgehub {
         ETH_TOKEN_ASSET_ID = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
     }
 
-    /// @notice used to register chains on L2 for the purpose of interop.
-    /// @param _chainId the chainId of the chain to be registered.
-    /// @param _baseTokenAssetId the base token asset id of the chain.
-    function registerChainForInterop(uint256 _chainId, bytes32 _baseTokenAssetId) external onlyChainRegistrationSender {
+    /// @inheritdoc IL2Bridgehub
+    function allowInteropPeer(uint256 _chainId, bytes32 _baseTokenAssetId) external onlyChainRegistrationSender {
+        require(_baseTokenAssetId != bytes32(0), EmptyAssetId());
         baseTokenAssetId[_chainId] = _baseTokenAssetId;
+        isPeerAllowed[_chainId] = true;
+    }
+
+    /// @inheritdoc IL2Bridgehub
+    function deregisterChainForInterop(uint256 _chainId) external onlyChainRegistrationSender {
+        delete baseTokenAssetId[_chainId];
+        delete isPeerAllowed[_chainId];
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -114,30 +121,6 @@ contract L2Bridgehub is BridgehubBase, IL2Bridgehub {
     /// @dev Returns the L1 chain ID for internal use.
     function _getL1ChainId() internal view override returns (uint256) {
         return L1_CHAIN_ID;
-    }
-
-    modifier onlySettlementLayerRelayedSender() {
-        /// There is no sender for the wrapping, we use a virtual address.
-        if (msg.sender != SETTLEMENT_LAYER_RELAY_SENDER) {
-            revert NotRelayedSender(msg.sender, SETTLEMENT_LAYER_RELAY_SENDER);
-        }
-        _;
-    }
-
-    /// @notice Used to forward a transaction on the gateway to the chains mailbox.
-    /// @param _chainId the chainId of the chain
-    /// @param _canonicalTxHash the canonical transaction hash
-    /// @param _expirationTimestamp Deprecated, always 0.
-    function forwardTransactionOnGateway(
-        uint256 _chainId,
-        bytes32 _canonicalTxHash,
-        uint64 _expirationTimestamp
-    ) external onlySettlementLayerRelayedSender {
-        if (L1_CHAIN_ID == block.chainid) {
-            revert NotInGatewayMode();
-        }
-        address zkChain = zkChainMap.get(_chainId);
-        IZKChain(zkChain).bridgehubRequestL2TransactionOnGateway(_canonicalTxHash, _expirationTimestamp);
     }
 
     /// @notice Set addresses

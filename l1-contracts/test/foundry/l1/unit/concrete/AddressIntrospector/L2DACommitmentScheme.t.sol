@@ -4,6 +4,8 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {L2DACommitmentScheme} from "contracts/common/Config.sol";
+import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
+import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
 import {
     AddressIntrospector,
     ERA_L2_DA_SCHEME_MINOR,
@@ -23,6 +25,17 @@ contract L2DACommitmentSchemeTest is Test {
         uint256 l2DAValidator = uint256(uint160(0xfa96A3Da88f201433911bEFf3Ecc434CB1222731));
         assertEq(
             uint256(AddressIntrospector.l2DACommitmentSchemeFromRaw(30, l2DAValidator)),
+            uint256(L2DACommitmentScheme.NONE)
+        );
+    }
+
+    /// Sepolia chain 8022832 at v0.29.1, the first chain on the testnet bridgehub and so the one
+    /// `getRepresentativeZkChain` returns there: below both boundaries, it answers with its
+    /// `l2DAValidator` too.
+    function test_preV30ChainReportsNoScheme() public pure {
+        uint256 l2DAValidator = uint256(uint160(0x2aA0c036D73199A4270A408a83B573B4a53C9b64));
+        assertEq(
+            uint256(AddressIntrospector.l2DACommitmentSchemeFromRaw(29, l2DAValidator)),
             uint256(L2DACommitmentScheme.NONE)
         );
     }
@@ -70,5 +83,42 @@ contract L2DACommitmentSchemeTest is Test {
             uint256(AddressIntrospector.l2DACommitmentSchemeFromRaw(ZKSYNC_OS_L2_DA_SCHEME_MINOR, maxScheme + 1)),
             uint256(L2DACommitmentScheme.NONE)
         );
+    }
+
+    /// `getZkChainAddresses` reads the pair through `readDAValidatorPair`. The chain is mocked to
+    /// isolate that read: a diamond below v31, whose getter still returns an address, cannot be
+    /// built in a unit test. Mainnet chain 324 at v0.30.1 is the bridgehub's first chain, and a
+    /// typed decode of its answer reverted the mainnet prepare.
+    function test_readDAValidatorPair_unmigratedChainDecodes() public {
+        address l1DAValidator = makeAddr("l1DAValidator");
+        IZKChain chain = _mockChain(30, abi.encode(l1DAValidator, 0xfa96A3Da88f201433911bEFf3Ecc434CB1222731));
+
+        (address l1, L2DACommitmentScheme scheme) = AddressIntrospector.readDAValidatorPair(chain);
+        assertEq(l1, l1DAValidator);
+        assertEq(uint256(scheme), uint256(L2DACommitmentScheme.NONE));
+    }
+
+    /// Mocked like the test above. A migrated chain returns its real scheme.
+    function test_readDAValidatorPair_migratedChainReportsItsScheme() public {
+        address l1DAValidator = makeAddr("l1DAValidator");
+        IZKChain chain = _mockChain(
+            ERA_L2_DA_SCHEME_MINOR,
+            abi.encode(l1DAValidator, L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256)
+        );
+
+        (address l1, L2DACommitmentScheme scheme) = AddressIntrospector.readDAValidatorPair(chain);
+        assertEq(l1, l1DAValidator);
+        assertEq(uint256(scheme), uint256(L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256));
+    }
+
+    function _mockChain(uint256 _minor, bytes memory _daValidatorPair) internal returns (IZKChain chain) {
+        chain = IZKChain(makeAddr("zkChain"));
+        vm.etch(address(chain), hex"00");
+        vm.mockCall(
+            address(chain),
+            abi.encodeCall(IGetters.getSemverProtocolVersion, ()),
+            abi.encode(uint32(0), uint32(_minor), uint32(1))
+        );
+        vm.mockCall(address(chain), abi.encodeCall(IGetters.getDAValidatorPair, ()), _daValidatorPair);
     }
 }

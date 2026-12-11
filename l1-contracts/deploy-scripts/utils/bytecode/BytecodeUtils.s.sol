@@ -10,17 +10,6 @@ library BytecodeUtils {
     Vm internal constant vm = Vm(VM_ADDRESS);
 
     /**
-     * @dev Returns the bytecode of a given DA contract.
-     */
-    function readDAContractBytecode(string memory contractIdentifier) internal view returns (bytes memory) {
-        return
-            readFoundryBytecode(
-                // solhint-disable-next-line func-named-parameters
-                string.concat("/../da-contracts/out/", contractIdentifier, ".sol/", contractIdentifier, ".json")
-            );
-    }
-
-    /**
      * @dev Read foundry bytecodes
      */
     function readFoundryBytecode(string memory artifactPath) internal view returns (bytes memory) {
@@ -72,6 +61,10 @@ library BytecodeUtils {
     }
 
     /// @notice Read and hash deployed bytecode (keccak256) in one call.
+    /// @dev Deploy registry objects from {readBytecodeL1} on the SAME artifact this reads. A hash
+    ///      taken here while the object is deployed from a script's own compiled copy diverges
+    ///      whenever the two compilations do, and a review that cannot reproduce an object's
+    ///      creation code cannot re-derive its address.
     function getDeployedBytecodeHash(
         string memory _fileName,
         string memory _contractName

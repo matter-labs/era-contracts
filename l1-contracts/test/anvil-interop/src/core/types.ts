@@ -42,6 +42,7 @@ export interface CTMDeployedAddresses {
   verifier: string;
   validiumL1DAValidator: string;
   rollupL1DAValidator: string;
+  interopFeeManager: string;
 }
 
 export interface ChainConfig {
@@ -49,6 +50,7 @@ export interface ChainConfig {
   rpcUrl: string;
   baseToken: string;
   validiumMode: boolean;
+  enableZisk: boolean;
 }
 
 export interface ChainAddresses {
@@ -67,6 +69,8 @@ export interface AnvilChainConfig {
   port: number;
   role: ChainRole;
   settlement?: SettlementType;
+  /** Whether setup enables interop for this chain and allows it as a peer of every other such chain. */
+  interop?: boolean;
   /** L1 base token address, or "custom" to deploy a fresh ERC20. Defaults to ETH_TOKEN_ADDRESS if omitted. */
   baseToken?: string;
 }
@@ -135,13 +139,8 @@ export interface MultiChainTokenTransferResult {
   sourceToken: string;
   destinationToken: string;
   assetId: string;
-  amountWei: string;
-  sourceBalanceBefore: string;
-  sourceBalanceAfter: string;
-  destinationBalanceBefore: string;
-  destinationBalanceAfter: string;
   sourceTxHash: string;
-  targetTxHash: string | null;
+  targetTxHash: string;
 }
 
 export interface PriorityRequestData {

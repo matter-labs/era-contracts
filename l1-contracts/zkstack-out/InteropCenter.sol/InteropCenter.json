@@ -170,6 +170,19 @@
   },
   {
     "type": "function",
+    "name": "interopFeeUnits",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "interopProtocolFee",
     "inputs": [],
     "outputs": [
@@ -892,6 +905,17 @@
     "type": "error",
     "name": "CannotInitiateInteropOnL1",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "DestinationChainNotAllowed",
+    "inputs": [
+      {
+        "name": "destinationChainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",

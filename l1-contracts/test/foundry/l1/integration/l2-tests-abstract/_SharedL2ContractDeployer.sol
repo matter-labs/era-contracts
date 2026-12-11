@@ -12,7 +12,6 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {IL2NativeTokenVault} from "../../../../../contracts/bridge/ntv/IL2NativeTokenVault.sol";
 import {
     L2_ASSET_ROUTER_ADDR,
-    L2_ASSET_ROUTER,
     L2_ASSET_TRACKER_ADDR,
     L2_BRIDGEHUB_ADDR,
     L2_CHAIN_ASSET_HANDLER_ADDR,
@@ -159,7 +158,6 @@ abstract contract SharedL2ContractDeployer is UtilsCallMockerTest, DeployIntegra
                 broadcast: _skip,
                 l1ChainId: L1_CHAIN_ID,
                 eraChainId: ERA_CHAIN_ID,
-                gatewayChainId: GATEWAY_CHAIN_ID,
                 l1AssetRouter: l1AssetRouter,
                 l2TokenBeacon: address(beacon),
                 aliasedOwner: ownerWallet,
@@ -190,12 +188,10 @@ abstract contract SharedL2ContractDeployer is UtilsCallMockerTest, DeployIntegra
             abi.encodeWithSelector(L2_TO_L1_MESSENGER_SYSTEM_CONTRACT.sendToL1.selector),
             abi.encode(bytes32(uint256(1)))
         );
-        // Register this chain and the harness destination in the L2 Bridgehub's interop registry
-        // through the production entry point; every other chain id reads as unregistered (bytes32(0)).
-        vm.startPrank(SERVICE_TRANSACTION_SENDER);
-        l2Bridgehub.registerChainForInterop(block.chainid, L2_ASSET_ROUTER.BASE_TOKEN_ASSET_ID());
-        l2Bridgehub.registerChainForInterop(INTEROP_DESTINATION_CHAIN_ID, baseTokenAssetId);
-        vm.stopPrank();
+        // Allow the harness destination in the L2 Bridgehub's interop registry through the production entry point;
+        // every other chain id reads as unregistered (bytes32(0)).
+        vm.prank(SERVICE_TRANSACTION_SENDER);
+        l2Bridgehub.allowInteropPeer(INTEROP_DESTINATION_CHAIN_ID, baseTokenAssetId);
 
         // Fund L2InteropHandler with ETH so it can send value with receiveMessage calls
         vm.deal(L2_INTEROP_HANDLER_ADDR, 1000 ether);
@@ -250,16 +246,17 @@ abstract contract SharedL2ContractDeployer is UtilsCallMockerTest, DeployIntegra
             abi.encode(block.chainid)
         );
         vm.prank(L2_BRIDGEHUB_ADDR);
-        mockDiamondInitInteropCenterCallsWithAddress(L2_BRIDGEHUB_ADDR, L2_ASSET_ROUTER_ADDR, baseTokenAssetId);
+        // The bridgehub here is REAL, so scope the `baseTokenAssetId` mock to the chain about to
+        // be created — a selector-only mock would make every chain id read as registered.
+        mockDiamondInitInteropCenterCallsForChain(
+            L2_BRIDGEHUB_ADDR,
+            L2_ASSET_ROUTER_ADDR,
+            baseTokenAssetId,
+            ERA_CHAIN_ID + 1
+        );
         uint256 currentChainId = block.chainid;
         vm.chainId(L1_CHAIN_ID);
-        address chainAddress = chainTypeManager.createNewChain(
-            ERA_CHAIN_ID + 1,
-            baseTokenAssetId,
-            chainAdmin,
-            abi.encode(config.contracts.diamondCutData, generatedData.forceDeploymentsData),
-            new bytes[](0)
-        );
+        address chainAddress = chainTypeManager.createNewChain(ERA_CHAIN_ID + 1, chainAdmin);
         vm.chainId(currentChainId);
 
         // This function is available only on L1 (and it is correct),
@@ -327,12 +324,10 @@ abstract contract SharedL2ContractDeployer is UtilsCallMockerTest, DeployIntegra
 
     function finalizeDepositWithCustomCommitmentAndChainId(uint256 _chainId, bytes memory chainCommitment) public {
         bytes memory chainData = chainCommitment;
-        bytes memory ctmData = abi.encode(
-            baseTokenAssetId,
-            ownerWallet,
-            chainTypeManager.protocolVersion(),
-            config.contracts.diamondCutData
-        );
+        // The shape `forwardedBridgeBurn` produces and `forwardedBridgeMint` decodes: the new
+        // admin + protocol version only. The destination CTM rebuilds the genesis cut from its
+        // own release, and the base token asset id travels in `baseTokenBridgingData`.
+        bytes memory ctmData = abi.encode(ownerWallet, chainTypeManager.protocolVersion());
         BridgehubMintCTMAssetData memory data = BridgehubMintCTMAssetData({
             chainId: _chainId,
             baseTokenBridgingData: TokenBridgingData({

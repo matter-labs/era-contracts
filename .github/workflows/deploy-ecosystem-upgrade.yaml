@@ -3,16 +3,25 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 # Step 2 of the two-step ecosystem-upgrade flow. Step 1
 # (`generate-ecosystem-upgrade-calldata.yaml`) produces the calldata + the
 # deployer prepare bundles on a fork; THIS workflow takes those deployer
-# bundles and actually BROADCASTS them to a real L1, producing the
-# `transactions.txt` the PUVT (`ecosystem verify-upgrade`) consumes, then
-# verifies the freshly deployed contracts on Etherscan.
+# bundles and actually BROADCASTS them to a real L1, producing
+# `transactions.txt` (the record of what was broadcast). Each deployed contract
+# is verified on Etherscan as soon as the broadcast lands it, and the run then
+# checks that Etherscan shows this checkout's sources for every one of them.
 # To verify an existing deployment without loading its signing key or sending
 # any transactions, dispatch with verify_only=true and run_verify=true using
 # the SAME generate_run_id that supplied the deployed bundle.
 #
-# It runs the SAME `protocol_ops` commands you'd run locally (see
-# `docs/ecosystem-upgrade-deploy.md`), so a local deploy and a CI deploy are
-# byte-for-byte the same tool — CI is just a convenience wrapper.
+# It runs the SAME commands you'd run locally (see
+# `docs/ecosystem-upgrade-deploy.md`), in the protocol-ops image the bundle names,
+# so a local deploy and a CI deploy are the same tool — CI is just a convenience
+# wrapper.
+#
+# Before any key is loaded, `protocol_ops ecosystem check-deployer-plan` holds
+# every call the deployer would sign to the build in the bundle's image (built
+# from the bundle's commit), the env's reviewed inputs and what L1 says (the
+# CTMs' ProxyAdmin, BytecodesSupplier and ValidatorTimelock, the Bridgehub's
+# ProxyAdmin). What it admits, and the protected-environment
+# proposal for this job: `docs/upgrade-operations.md` ("Deployer signing").
 #
 # What gets broadcast: ONLY the deployer's (Camp-A) bundles — the ones whose
 # `manifest.bundles[].target` is the deployer EOA. The legacy-Governance /
@@ -31,10 +40,10 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 # (`l1.chain_id`), NOT inferred from the `environment` name. This prevents a
 # mismatched name from selecting the wrong chain and key. So:
 #
-#   l1.chain_id = 1         → L1_RPC_URL_MAINNET + DEPLOYER_PRIVATE_KEY_MAINNET,
-#                             Etherscan `--chain mainnet`
-#   l1.chain_id = 11155111  → L1_RPC_URL_SEPOLIA + DEPLOYER_PRIVATE_KEY_SEPOLIA,
-#                             Etherscan `--chain sepolia`
+#   l1.chain_id = 1         → L1_RPC_URL_MAINNET + DEPLOYER_PRIVATE_KEY_MAINNET
+#   l1.chain_id = 11155111  → L1_RPC_URL_SEPOLIA + DEPLOYER_PRIVATE_KEY_SEPOLIA
+#
+# Etherscan verification passes `--chain <l1.chain_id>`.
 #
 # Unlike step 1 (a fork rehearsal that impersonates the deployer and signs
 # nothing), this step signs REAL transactions, so it needs the deployer key. The
@@ -42,10 +51,13 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 # prepared for — otherwise `--skip-unkeyed` would drop every bundle and "succeed"
 # having deployed nothing.
 #
-# Optional:
-#   ETHERSCAN_API_KEY                         — for the Etherscan verify step
+# With run_verify (the default):
+#   ETHERSCAN_API_KEY                         — for Etherscan verification and the source check
 # The L1 RPC URL comes from the secret (never a plaintext input) so its API key
 # is never shown in the run-summary UI.
+#
+# The step names and `if:` guards below are pinned by
+# `.github/tests/deploy-verify-only.test.cjs` (run by lint.yaml).
 
 on:
   workflow_dispatch:
@@ -83,6 +95,11 @@ on:
         required: false
         default: false
         type: boolean
+      etherscan_earlier_commits:
+        description: "Space-separated full contracts_commit hashes of earlier cuts of this release on the same L1, each an ancestor of this run's commit. A re-cut keeps a contract whose code and salt did not change, and Etherscan then shows the sources of the cut that deployed it: the source check accepts those."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -159,7 +176,6 @@ jobs:
               return;
             }
 
-            core.exportVariable("GENERATE_HEAD_SHA", run.head_sha);
             core.exportVariable("GENERATE_RUN_URL", run.html_url);
             core.info(`Handoff proof passed: ${handoffJobs[0].html_url}`);
 
@@ -187,51 +203,14 @@ jobs:
               core.exportVariable("RESUME_RUN_URL", resumeRun.html_url);
             }
 
-      - name: Checkout the repository
-        uses: actions/checkout@v4
-        with:
-          submodules: true
-
-      - name: Install Foundry (cast + forge for verify)
-        uses: ./.github/actions/install-foundry
-
-      - name: Use Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: yarn
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.91.1
-
-      - name: Install dependencies
-        run: yarn
-
-      - name: Test verification-only workflow guards
-        run: node --test .github/tests/deploy-verify-only.test.cjs
-
-      - name: Build protocol_ops
-        working-directory: protocol-ops
-        run: cargo build --release
-
-      # forge verify-contract compiles the source to compare against the
-      # on-chain bytecode, so it needs the EVM (out/) artifacts. Skipped when
-      # not verifying — the broadcast itself needs no contract build.
-      - name: Build contracts (for Etherscan verify)
-        if: ${{ inputs.run_verify }}
-        run: |
-          yarn da build:foundry
-          yarn l1 build:foundry
-
       # The deploy bundle produced by step 1: the deployer calls, ecosystem.toml,
-      # the Etherscan verify log and `bundle-metadata.json`.
+      # the Etherscan verify log and `bundle-metadata.json`. Outside the
+      # workspace: the checkout below would clean it.
       - name: Download the deploy bundle from the calldata (step 1) run
         uses: actions/download-artifact@v4
         with:
           name: ecosystem-upgrade-deploy-inputs-${{ inputs.environment }}
-          path: ${{ github.workspace }}/deploy-inputs
+          path: ${{ runner.temp }}/deploy/inputs
           run-id: ${{ inputs.generate_run_id }}
           github-token: ${{ github.token }}
 
@@ -240,21 +219,45 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ecosystem-upgrade-deploy-result-${{ inputs.environment }}
-          path: ${{ github.workspace }}/previous-deploy-result
+          path: ${{ runner.temp }}/deploy/previous-result
           run-id: ${{ inputs.resume_deploy_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Validate deploy bundle integrity
+      # The bundle names the image it was generated with, pulled by digest, and the
+      # commit that image was built from; the checkout below takes protocol-ops.sh
+      # and the upgrade's configs from that commit.
+      - name: Pull the bundle's protocol-ops image
         run: |
           set -euo pipefail
-          META="$(find "$GITHUB_WORKSPACE/deploy-inputs" -name bundle-metadata.json -print -quit)"
-          if [ -z "$META" ]; then
-            echo "::error::bundle-metadata.json not found in the downloaded deploy inputs"
-            exit 1
+          bundle="$RUNNER_TEMP/deploy/inputs"
+          digest="$(jq -r '.protocol_ops_image.digest // empty' "$bundle/bundle-metadata.json")"
+          commit="$(jq -r '.contracts_commit' "$bundle/bundle-metadata.json")"
+          if [[ ! "$digest" =~ ^ghcr\.io/matter-labs/protocol-ops@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the bundle names no protocol-ops image: generate it with a released one"; exit 1
           fi
-          DEPLOY_BUNDLE_DIR="$(dirname "$META")"
-          ./protocol-ops/target/release/protocol_ops ecosystem verify-bundle "$DEPLOY_BUNDLE_DIR"
-          echo "DEPLOY_BUNDLE_DIR=$DEPLOY_BUNDLE_DIR" >> "$GITHUB_ENV"
+          docker pull --quiet --platform=linux/amd64 "$digest"
+          revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$digest")"
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ || "$revision" != "$commit" ]]; then
+            echo "::error::$digest was built from '$revision', the bundle from '$commit'"; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/deploy/result"
+          {
+            echo "DEPLOY_BUNDLE_DIR=$bundle"
+            echo "BUNDLE_IMAGE=${digest#*@}"
+            echo "BUNDLE_COMMIT=$commit"
+            # Mounted at the same paths, so the commands below take host paths; the
+            # bundle read-only, since later host steps read it.
+            echo "EXTRA_MOUNTS=$bundle:$bundle:ro $RUNNER_TEMP/deploy/result:$RUNNER_TEMP/deploy/result"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout the bundle's commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUNDLE_COMMIT }}
+          persist-credentials: false
+
+      - name: Validate deploy bundle integrity
+        run: bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem verify-bundle "$DEPLOY_BUNDLE_DIR"
 
       # The bundle names the upgrade it was generated for; that upgrade's upgrade.toml in this
       # checkout says how its broadcast is checked (protocol-ops/src/common/upgrade_descriptor.rs).
@@ -262,7 +265,14 @@ jobs:
         run: |
           set -euo pipefail
           UPGRADE="$(jq -r '.upgrade // empty' "$DEPLOY_BUNDLE_DIR/bundle-metadata.json")"
-          KIND="$(./protocol-ops/target/release/protocol_ops dev upgrade-kind --upgrade "$UPGRADE")"
+          if ! printf '%s' "$UPGRADE" | grep -qE '^[A-Za-z0-9._-]+$' || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
+            echo "::error::bundle names an invalid upgrade '$UPGRADE'"; exit 1
+          fi
+          DESCRIPTOR="l1-contracts/upgrade-envs/$UPGRADE/upgrade.toml"
+          if [ ! -f "$DESCRIPTOR" ]; then
+            echo "::error::this checkout has no $DESCRIPTOR for the bundle's upgrade"; exit 1
+          fi
+          KIND="$(sed -nE 's/^[[:space:]]*prepare[[:space:]]*=[[:space:]]*"([a-z-]+)".*/\1/p' "$DESCRIPTOR" | head -1)"
           echo "Bundle upgrade: $UPGRADE (prepare = $KIND)"
           {
             echo "UPGRADE=$UPGRADE"
@@ -270,8 +280,6 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # Tie the downloaded bytes back to the exact successful generation run.
-      # Broadcasting is commit-agnostic, but Etherscan verification recompiles
-      # from this checkout, so a different checkout is still warned separately.
       - name: Check bundle provenance against the proven run
         env:
           ENVIRONMENT: ${{ inputs.environment }}
@@ -279,15 +287,12 @@ jobs:
           set -euo pipefail
           META="$DEPLOY_BUNDLE_DIR/bundle-metadata.json"
           cat "$META"
-          bundle_commit="$(jq -r '.contracts_commit // empty' "$META")"
           bundle_run="$(jq -r '.generated_by.workflow_run // empty' "$META")"
           bundle_env="$(jq -r '.env // empty' "$META")"
-          bundle_dirty="$(jq -r 'if has("contracts_worktree_dirty") then (.contracts_worktree_dirty | tostring) else empty end' "$META")"
+          # Absent for a bundle generated in the image (bundle.rs, `contracts_worktree_dirty`).
+          bundle_dirty="$(jq -r '.contracts_worktree_dirty // false' "$META")"
           if [ "$bundle_run" != "$GENERATE_RUN_URL" ]; then
             echo "::error::bundle provenance run '$bundle_run' does not match proven run '$GENERATE_RUN_URL'"; exit 1
-          fi
-          if [ "$bundle_commit" != "$GENERATE_HEAD_SHA" ]; then
-            echo "::error::bundle commit '$bundle_commit' does not match generation head '$GENERATE_HEAD_SHA'"; exit 1
           fi
           if [ "$bundle_env" != "$ENVIRONMENT" ]; then
             echo "::error::bundle env '$bundle_env' does not match requested env '$ENVIRONMENT'"; exit 1
@@ -295,13 +300,10 @@ jobs:
           if [ "$bundle_dirty" != "false" ]; then
             echo "::error::bundle was generated from a dirty or unknown worktree"; exit 1
           fi
-          if [ "$bundle_commit" != "$GITHUB_SHA" ]; then
-            echo "::warning::bundle was generated from $bundle_commit but this run checked out $GITHUB_SHA — re-dispatch on that commit for a source-matching Etherscan verify."
-          fi
 
       # A failed broadcast can already have mined some CREATE2 transactions.
       # Restore its journal before retrying so idempotently skipped calls do not
-      # disappear from the PUVT's provenance input.
+      # disappear from the deployment record.
       - name: Initialize or restore the deployment receipt journal
         if: ${{ !inputs.verify_only }}
         env:
@@ -311,12 +313,12 @@ jobs:
           RESUME_FROM_OTHER_BUNDLE: ${{ inputs.resume_from_other_bundle }}
         run: |
           set -euo pipefail
-          OUTDIR="$GITHUB_WORKSPACE/deploy-result"
+          OUTDIR="$RUNNER_TEMP/deploy/result"
           mkdir -p "$OUTDIR"
           bundle_metadata_sha256="$(sha256sum "$DEPLOY_BUNDLE_DIR/bundle-metadata.json" | awk '{print $1}')"
 
           if [ -n "$RESUME_DEPLOY_RUN_ID" ]; then
-            previous_meta="$(find "$GITHUB_WORKSPACE/previous-deploy-result" -name resume-metadata.json -print -quit)"
+            previous_meta="$(find "$RUNNER_TEMP/deploy/previous-result" -name resume-metadata.json -print -quit)"
             if [ -z "$previous_meta" ]; then
               echo "::error::resume artifact has no resume-metadata.json"; exit 1
             fi
@@ -366,52 +368,88 @@ jobs:
             echo "TXLOG=$OUTDIR/transactions.txt"
           } >> "$GITHUB_ENV"
 
-      - name: Select Etherscan network for verification only
-        if: ${{ inputs.verify_only }}
-        run: |
-          set -euo pipefail
-          case "$(jq -r '.l1.chain_id' "$DEPLOY_BUNDLE_DIR/bundle-metadata.json")" in
-            1) echo "ETHERSCAN_CHAIN=mainnet" >> "$GITHUB_ENV" ;;
-            11155111) echo "ETHERSCAN_CHAIN=sepolia" >> "$GITHUB_ENV" ;;
-            *) echo "::error::Unsupported Etherscan chain"; exit 1 ;;
-          esac
-
       # Which L1 to broadcast to comes from the BUNDLE, not from the env's name:
       # `bundle-metadata.json` records the `l1.chain_id` the calldata was computed
       # against, avoiding a name-based selection of the wrong chain and key.
-      - name: Select + mask RPC and deployer key (L1 from the bundle)
+      - name: Select + mask the L1 RPC (L1 from the bundle)
         if: ${{ !inputs.verify_only }}
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           RPC_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           RPC_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
-          PK_SEPOLIA: ${{ secrets.DEPLOYER_PRIVATE_KEY_SEPOLIA }}
-          PK_MAINNET: ${{ secrets.DEPLOYER_PRIVATE_KEY_MAINNET }}
         run: |
           set -euo pipefail
+          case "$ENVIRONMENT" in
+            stage|testnet|mainnet|zksync-os-mainnet) ;;
+            *) echo "::error::'$ENVIRONMENT' is not our ecosystem: its own deployer broadcasts it (docs/protocol-ops-for-partners.md)"; exit 1 ;;
+          esac
           META="$DEPLOY_BUNDLE_DIR/bundle-metadata.json"
           L1_CHAIN_ID="$(jq -r '.l1.chain_id // empty' "$META")"
           case "$L1_CHAIN_ID" in
-            1)        rpc="$RPC_MAINNET"; pk="$PK_MAINNET"; net=mainnet ;;
-            11155111) rpc="$RPC_SEPOLIA"; pk="$PK_SEPOLIA"; net=sepolia ;;
+            1)        rpc="$RPC_MAINNET"; net=mainnet ;;
+            11155111) rpc="$RPC_SEPOLIA"; net=sepolia ;;
             *) echo "::error::Cannot map l1_chain_id='$L1_CHAIN_ID' to a secret (only 1 / 11155111 are wired)"; exit 1 ;;
           esac
           echo "Broadcasting '$ENVIRONMENT' to L1 $net (chain id $L1_CHAIN_ID)"
           if [ -z "$rpc" ]; then
             echo "::error::Missing L1 RPC secret for $net (L1_RPC_URL_$(echo "$net" | tr a-z A-Z))"; exit 1
           fi
-          if [ -z "$pk" ]; then
-            echo "::error::Missing deployer key secret for $net (DEPLOYER_PRIVATE_KEY_$(echo "$net" | tr a-z A-Z))"; exit 1
-          fi
           echo "::add-mask::$rpc"
-          echo "::add-mask::$pk"
-          actual_chain_id="$(cast chain-id --rpc-url "$rpc")"
+          actual_chain_id="$(bash protocol-ops.sh --tag "$BUNDLE_IMAGE" cast chain-id --rpc-url "$rpc")"
           if [ "$actual_chain_id" != "$L1_CHAIN_ID" ]; then
             echo "::error::RPC selected for $net reports chain id $actual_chain_id, bundle requires $L1_CHAIN_ID"
             exit 1
           fi
           echo "RPC chain id verified: $actual_chain_id"
-          deployer="$(cast wallet address --private-key "$pk")"
+          {
+            echo "L1_RPC_URL=$rpc"
+            echo "L1_NETWORK=$net"
+          } >> "$GITHUB_ENV"
+
+      # Every call the deployer key would sign, held to the bundle's image before
+      # the key is loaded: no value, CREATE2 deployments only of the image's
+      # reviewed build under the env's declared salts, any other call only from
+      # the reviewed allowlist (protocol-ops/src/commands/ecosystem/deployer_plan.rs).
+      # It reads the CTMs' ProxyAdmin, BytecodesSupplier and ValidatorTimelock and
+      # the Bridgehub's ProxyAdmin from L1, and refuses unless the image was built
+      # from the bundle's commit.
+      - name: Check the deployer plan in the bundle's image
+        if: ${{ !inputs.verify_only }}
+        run: |
+          set -euo pipefail
+          bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem check-deployer-plan \
+            --bundle "$DEPLOY_BUNDLE_DIR" \
+            --l1-rpc-url "$L1_RPC_URL"
+
+      # The build carries no CBOR metadata, so the bytecode does not bind its verified source:
+      # whoever verifies an address first sets the source Etherscan shows for it. This submits
+      # each contract as soon as the broadcast lands it, not after the whole broadcast. It runs
+      # in the background from here, before the deployer key is loaded; "Verify contracts on
+      # Etherscan" waits for it.
+      - name: Start Etherscan verification alongside the broadcast
+        if: ${{ inputs.run_verify && !inputs.verify_only }}
+        env:
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+        run: bash .github/scripts/deploy-ecosystem-upgrade/start-etherscan-follower.sh
+
+      - name: Check the deployer key against the bundle
+        if: ${{ !inputs.verify_only }}
+        env:
+          PK_SEPOLIA: ${{ secrets.DEPLOYER_PRIVATE_KEY_SEPOLIA }}
+          PK_MAINNET: ${{ secrets.DEPLOYER_PRIVATE_KEY_MAINNET }}
+        run: |
+          set -euo pipefail
+          META="$DEPLOY_BUNDLE_DIR/bundle-metadata.json"
+          case "$L1_NETWORK" in
+            mainnet) pk="$PK_MAINNET" ;;
+            sepolia) pk="$PK_SEPOLIA" ;;
+            *) echo "::error::No deployer key wired for L1 network '$L1_NETWORK'"; exit 1 ;;
+          esac
+          if [ -z "$pk" ]; then
+            echo "::error::Missing deployer key secret for $L1_NETWORK (DEPLOYER_PRIVATE_KEY_$(echo "$L1_NETWORK" | tr a-z A-Z))"; exit 1
+          fi
+          echo "::add-mask::$pk"
+          deployer="$(bash protocol-ops.sh --tag "$BUNDLE_IMAGE" cast wallet address --private-key "$pk")"
           echo "Deployer (real signer): $deployer"
           # The bundle names the EOA whose bundles are the deployer's. If the key in
           # CI is a different account, `--skip-unkeyed` would silently broadcast
@@ -425,17 +463,13 @@ jobs:
             exit 1
           fi
           # The key itself is not exported: $GITHUB_ENV reaches every later step,
-          # including the Etherscan step that evaluates commands from the
+          # including the Etherscan step that runs commands built from the
           # downloaded bundle. The broadcast step reads it from the secret again.
-          {
-            echo "L1_RPC_URL=$rpc"
-            echo "L1_NETWORK=$net"
-            echo "DEPLOYER_ADDR=$deployer"
-            echo "ETHERSCAN_CHAIN=$net"
-          } >> "$GITHUB_ENV"
+          echo "DEPLOYER_ADDR=$deployer" >> "$GITHUB_ENV"
 
       # Broadcast ONLY the deployer bundles (target == deployer), robustly, one
-      # at a time. Writes transactions.txt next to --out for the PUVT.
+      # at a time. Writes transactions.txt next to --out, the record of what was
+      # broadcast.
       - name: Broadcast deployer bundles to L1
         if: ${{ !inputs.verify_only }}
         env:
@@ -451,107 +485,107 @@ jobs:
           esac
           MANIFEST="$DEPLOY_BUNDLE_DIR/prepare/manifest.json"
           echo "Manifest: $MANIFEST"
-          ./protocol-ops/target/release/protocol_ops ecosystem upgrade-broadcast \
+          halt=()
+          if [ -n "${ETHERSCAN_VERIFY_DIR:-}" ]; then halt=(--halt-when "$ETHERSCAN_VERIFY_DIR/failed"); fi
+          if ! bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem upgrade-broadcast \
             --manifest "$MANIFEST" \
             --l1-rpc-url "$L1_RPC_URL" \
             --key "${DEPLOYER_ADDR}=${pk}" \
             --skip-unkeyed \
             --max-gas-price-gwei "$MAX_GAS_PRICE_GWEI" \
-            --out "$DEPLOY_OUTDIR/deploy-executed.json"
+            --out "$DEPLOY_OUTDIR/deploy-executed.json" \
+            "${halt[@]}"; then
+            if [ -n "${ETHERSCAN_VERIFY_DIR:-}" ] && [ -f "$ETHERSCAN_VERIFY_DIR/failed" ]; then
+              cat "$ETHERSCAN_VERIFY_DIR/log"
+              echo "::error::The Etherscan verifier exited during the broadcast (its log is above), so the broadcast stopped before its next transaction. Fix the cause, then resume the deploy (resume_deploy_run_id): its verifier first submits what already landed."
+            fi
+            exit 1
+          fi
           echo "=== transactions.txt ==="
           cat "$TXLOG" || true
 
-      # A verifier-only upgrade's built-in read-only check, or the `verify_chain` check a
-      # forge-script upgrade declares, run here against the real chain. A prepare-all upgrade's
-      # post-deploy check is PUVT, which stays a separate step.
-      - name: Check the broadcast on L1 (the upgrade's own check)
-        if: ${{ !inputs.verify_only && env.UPGRADE_KIND != 'prepare-all' }}
+      # A forge-script upgrade declares a read-only `verify_chain` check, run here against the
+      # real chain. A prepare-all upgrade's post-deploy check is `verify-bootstrap` (the registry
+      # verifier, run by `replay-bundle --verify-only`), which stays a separate step: see
+      # docs/ecosystem-upgrade-deploy.md.
+      - name: Check the broadcast on L1 (the upgrade's declared check)
+        if: ${{ !inputs.verify_only && env.UPGRADE_KIND == 'forge-script' }}
         run: |
           set -euo pipefail
-          ./protocol-ops/target/release/protocol_ops ecosystem replay-bundle \
+          bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem replay-bundle \
             --bundle "$DEPLOY_BUNDLE_DIR" \
             --rpc "$L1_RPC_URL" \
-            --verify-only \
-            --transactions-log "$TXLOG"
+            --verify-only
 
       - name: Upload transactions.txt + executed log
         if: ${{ always() && !inputs.verify_only }}
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-deploy-result-${{ inputs.environment }}
-          path: ${{ github.workspace }}/deploy-result
+          path: ${{ runner.temp }}/deploy/result
           if-no-files-found: warn
           retention-days: 90
 
-      # Etherscan verification. Replays the `forge verify-contract` commands step
-      # 1 logged — which already carry the exact `--constructor-args <hex>` taken
-      # from the CREATE2 init code, so nothing is guessed. Etherscan read APIs lag
-      # freshly deployed code, so `--retries/--delay` ride that out; any residual
-      # failure does not fail a deployment, but DOES fail verification-only runs.
+      # Etherscan verification of every contract step 1 logged
+      # (`forge verify-contract <address> <Contract> [--constructor-args <hex>]`, the
+      # arguments taken from the CREATE2 init code it deployed). A deploy run first waits for the
+      # verifier started before the broadcast, which does not wait for Etherscan's verdicts. This
+      # step then submits the whole bundle again and waits for each verdict; Etherscan answers an
+      # address it has verified as such. Failures are reported, never fatal: the source check
+      # below is what passes or fails the run.
       - name: Verify contracts on Etherscan
         if: ${{ inputs.run_verify }}
-        continue-on-error: ${{ !inputs.verify_only }}
+        continue-on-error: true
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
-        working-directory: l1-contracts
         run: |
-          set -uo pipefail
-          if [ -z "${ETHERSCAN_API_KEY:-}" ]; then
-            echo "::error::ETHERSCAN_API_KEY not set"; exit 1
-          fi
-          LOG="$DEPLOY_BUNDLE_DIR/extra-verification-logs.txt"
-          if [ ! -f "$LOG" ]; then
-            if [ "${UPGRADE_KIND:-}" = "forge-script" ]; then
-              echo "The bundle logged no contract deployments to verify (${UPGRADE:-})."; exit 0
+          set -euo pipefail
+          if [ -n "${ETHERSCAN_VERIFY_DIR:-}" ]; then
+            # The broadcast is over: the verifier makes a last pass and reports what never landed.
+            touch "$ETHERSCAN_VERIFY_DIR/broadcast-done"
+            while [ ! -f "$ETHERSCAN_VERIFY_DIR/status" ]; do sleep 10; done
+            cat "$ETHERSCAN_VERIFY_DIR/log"
+            if [ "$(cat "$ETHERSCAN_VERIFY_DIR/status")" != 0 ]; then
+              echo "::warning::The verifier that followed the broadcast did not submit every contract"
             fi
-            echo "::error::extra-verification-logs.txt not found"; exit 1
           fi
-          # $ETHERSCAN_CHAIN was resolved from the bundle's l1.chain_id, not from
-          # the env's name (see the RPC step).
-          CHAIN="${ETHERSCAN_CHAIN:?}"
-          # Replay each logged `forge verify-contract …` command VERBATIM. Step 1
-          # already emits the exact `--constructor-args <hex>` for every contract
-          # that has them (derived from the CREATE2 init code it deployed — see
-          # Create2FactoryUtils.notifyAboutDeployment), so there is nothing to
-          # guess. We only append the chain + `--watch`; the key comes from
-          # $ETHERSCAN_API_KEY in the env. `--retries/--delay` ride out Etherscan
-          # indexing freshly-deployed code. Report partial failures explicitly;
-          # normal deployments tolerate them, verification-only runs do not.
-          verified=0
-          failed=0
-          readonly verification_attempts=3
-          readonly verification_retry_delay=10
-          while IFS= read -r cmd; do
-            echo "--- $cmd"
-            # These contracts are built by da-contracts, not l1-contracts.
-            # Keep the recorded address and constructor arguments unchanged.
-            read -r _forge _verify _address contract _rest <<< "$cmd"
-            verification_root="$PWD"
-            case "$contract" in
-              EIP7702Checker|RollupL1DAValidator) verification_root="../da-contracts" ;;
-            esac
-            success=false
-            for ((attempt=1; attempt<=verification_attempts; attempt++)); do
-              # --retries covers verification polling, but not an initial ABI
-              # request timeout. Retry the complete idempotent submission too.
-              if (cd "$verification_root" && eval "$cmd --chain $CHAIN --watch --retries 8 --delay 20"); then
-                success=true
-                break
-              fi
-              if [ "$attempt" -lt "$verification_attempts" ]; then
-                echo "Retrying verification ($attempt/$verification_attempts): $contract"
-                sleep "$verification_retry_delay"
-              fi
-            done
-            if [ "$success" = true ]; then
-              echo "  OK"
-              verified=$((verified + 1))
-            else
-              echo "::warning::verification failed after $verification_attempts attempts: $cmd"
-              failed=$((failed + 1))
+          forge_script=()
+          if [ "${UPGRADE_KIND:-}" = "forge-script" ]; then forge_script=(--forge-script); fi
+          bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem etherscan-verify \
+            --bundle "$DEPLOY_BUNDLE_DIR" \
+            "${forge_script[@]}"
+
+      # What Etherscan shows for every deployed address must be this checkout's sources, or an
+      # earlier cut's (etherscan_earlier_commits), byte for byte, comments included; so must a
+      # similar match. For each address that fails, protocol_ops prints what to do.
+      - name: Check Etherscan shows this checkout's sources
+        if: ${{ inputs.run_verify }}
+        env:
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+          ETHERSCAN_EARLIER_COMMITS: ${{ inputs.etherscan_earlier_commits }}
+        run: |
+          set -euo pipefail
+          forge_script=()
+          if [ "${UPGRADE_KIND:-}" = "forge-script" ]; then forge_script=(--forge-script); fi
+          earlier=()
+          read -ra commits <<< "$ETHERSCAN_EARLIER_COMMITS"
+          for commit in "${commits[@]}"; do
+            if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::etherscan_earlier_commits: '$commit' is not a full commit hash"; exit 1
             fi
-          done < <(grep 'forge verify-contract' "$LOG" | sed 's/^.*forge verify-contract/forge verify-contract/' | sort -u)
-          echo "Etherscan verification: $verified succeeded, $failed failed"
-          if [ "$failed" -ne 0 ] || [ "$verified" -eq 0 ]; then
-            echo "::error::Etherscan verification incomplete"; exit 1
+            earlier+=(--also-commit "$commit")
+          done
+          if [ "${#earlier[@]}" -gt 0 ]; then
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+              # An earlier cut must be in this checkout's history, which protocol_ops checks: fetch
+              # that history, never a commit by hash (GitHub serves forks' commits that way too).
+              git fetch --no-tags --unshallow origin "$(git rev-parse HEAD)"
+            fi
+            # The image holds this commit's sources but no repository: it reads the earlier cuts
+            # from this checkout's.
+            EXTRA_MOUNTS="$EXTRA_MOUNTS $GITHUB_WORKSPACE/.git:/contracts/.git:ro"
           fi
+          bash protocol-ops.sh --tag "$BUNDLE_IMAGE" ecosystem etherscan-check \
+            --bundle "$DEPLOY_BUNDLE_DIR" \
+            "${forge_script[@]}" \
+            "${earlier[@]}"

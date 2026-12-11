@@ -93,11 +93,6 @@ jobs:
       - name: Warm solc build cache
         uses: ./.github/actions/warm-solc-cache
 
-      - name: Build da contracts
-        working-directory: da-contracts
-        run: |
-          yarn build:foundry
-
       - name: Build l1 contracts
         working-directory: l1-contracts
         run: |
@@ -114,8 +109,6 @@ jobs:
         with:
           key: artifacts-l1-ci-${{ github.sha }}
           path: |
-            da-contracts/cache-forge
-            da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
 
@@ -125,8 +118,6 @@ jobs:
           overwrite: true
           name: build-artifacts-${{ matrix.kind }}
           path: |
-            da-contracts/cache-forge
-            da-contracts/out
             l1-contracts/cache-forge
             l1-contracts/out
 
@@ -161,10 +152,6 @@ jobs:
 
       - name: Run tests
         working-directory: ./l1-contracts
-        run: yarn test:foundry
-
-      - name: Run DA tests
-        working-directory: ./da-contracts
         run: yarn test:foundry
 
       # TODO: restore once we can get back to latest foundry
@@ -234,10 +221,21 @@ jobs:
       - name: Install dependencies
         run: yarn
 
+      # The artifact holds only l1-contracts paths, so its root is l1-contracts/.
       - name: Restore this revision's build artifacts
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts-${{ matrix.kind }}
+          path: l1-contracts
+
+      # A base revision from before da-contracts moved into l1-contracts (EVM-1760) still reads
+      # da-contracts/out, which the build job no longer produces. Drop this step once no
+      # coverage base can predate the move.
+      - &build-legacy-da-contracts
+        name: Build da-contracts (base revisions before EVM-1760)
+        if: hashFiles('da-contracts/foundry.toml') != ''
+        working-directory: da-contracts
+        run: yarn build:foundry
 
       # `forge coverage` runs the suite itself, and the `test-foundry` job already gates
       # on the full (unfiltered) `yarn test:foundry`, so there is no separate test run here.
@@ -271,7 +269,7 @@ jobs:
       # in the filtered report, since lcov defaults to removing branch info.
       - name: Filter Foundry coverage directories
         run: |
-          lcov --ignore-errors unused --remove lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' --output-file lcov.info --rc branch_coverage=1
+          lcov --ignore-errors unused --remove lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' 'dev/*' --output-file lcov.info --rc branch_coverage=1
 
       - name: Post Foundry coverage report
         run: |
@@ -327,8 +325,11 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts-${{ matrix.kind }}
+          path: l1-contracts
 
       - *coverage-foundry-setup
+
+      - *build-legacy-da-contracts
 
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
@@ -445,7 +446,7 @@ jobs:
 
       - name: Filter Anvil rebased coverage
         run: |
-          lcov --ignore-errors unused --remove coverage/anvil-rebased-lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' --output-file coverage/anvil-rebased-lcov.info --rc branch_coverage=1
+          lcov --ignore-errors unused --remove coverage/anvil-rebased-lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' 'dev/*' --output-file coverage/anvil-rebased-lcov.info --rc branch_coverage=1
 
       - name: Post Anvil interop coverage report
         run: |
@@ -464,7 +465,7 @@ jobs:
 
       - name: Filter merged coverage
         run: |
-          lcov --ignore-errors unused --remove coverage/merged-lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' --output-file coverage/merged-lcov.info --rc branch_coverage=1
+          lcov --ignore-errors unused --remove coverage/merged-lcov.info 'test/*' 'contracts/dev-contracts/*' 'lib/*' '../lib/*' 'lib/' 'deploy-scripts/*' 'dev/*' --output-file coverage/merged-lcov.info --rc branch_coverage=1
 
       - name: Post merged coverage report
         run: |
@@ -572,8 +573,6 @@ jobs:
   #         fail-on-cache-miss: true
   #         key: artifacts-l1-ci-${{ github.sha }}
   #         path: |
-  #           da-contracts/cache-forge
-  #           da-contracts/out
   #           l1-contracts/cache-forge
   #           l1-contracts/out
 

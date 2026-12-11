@@ -6,9 +6,11 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/security/PausableUpgradeable.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
+import {StorageSlot} from "@openzeppelin/contracts-v4/utils/StorageSlot.sol";
 
 import {ReentrancyGuard} from "../common/ReentrancyGuard.sol";
 import {IZKChain} from "../state-transition/chain-interfaces/IZKChain.sol";
+import {IL2Bridgehub} from "../core/bridgehub/IL2Bridgehub.sol";
 import {IInteropCenter} from "./IInteropCenter.sol";
 
 import {
@@ -20,7 +22,7 @@ import {
     L2_TO_L1_MESSENGER_SYSTEM_CONTRACT
 } from "../common/l2-helpers/L2ContractInterfaces.sol";
 
-import {SETTLEMENT_LAYER_RELAY_SENDER, ETH_TOKEN_ADDRESS} from "../common/Config.sol";
+import {SETTLEMENT_LAYER_RELAY_SENDER, ETH_TOKEN_ADDRESS, INTEROP_FEE_UNITS_SLOT} from "../common/Config.sol";
 import {DataEncoding} from "../common/libraries/DataEncoding.sol";
 import {
     L2_BOOTLOADER_ADDRESS,
@@ -45,6 +47,7 @@ import {
     AtomicBundleToL1NotSupported,
     InteropPreviewHash,
     CannotInitiateInteropOnL1,
+    DestinationChainNotAllowed,
     DestinationChainNotRegistered,
     DirectCallToL1NotSupported,
     IndirectCallCannotCarryValue,
@@ -540,8 +543,8 @@ contract InteropCenter is
         //  - Atomic  => an L2 destination. An atomic bundle can never target L1: it is not published as an
         //    L2->L1 message (its commit value goes to the IMT instead) and L1 has no atomic execution, so
         //    its only possible outcome would be a timeout refund — but L2->L1 withdrawals must never be
-        //    revertable (their `totalWithdrawalsToL1` accounting is consumed once during the L1->GW migration
-        //    and must stay append-only, see {L2AssetTracker}).
+        //    revertable (their `totalWithdrawalsToL1` accounting must stay append-only for a future
+        //    settlement-layer migration, see {L2AssetTracker}).
         //  - Non-atomic => L1 (an L2->L1 withdrawal). Public (L1-published) L2->L2 interop was removed, so a
         //    non-atomic L2->L2 send has no delivery path.
         // The empty call-starter address (`ZeroAddress`) is already rejected earlier in `_parseBundleInputs`;
@@ -688,10 +691,15 @@ contract InteropCenter is
         return InteropDataEncoding.encodeInteropBundleHash(abi.encode(_bundle));
     }
 
-    /// @notice Returns the base token asset ID for the destination chain. Override for pre-v31 chains.
+    /// @notice Returns the base token asset ID for the destination chain, which must be an allowed interop peer.
+    /// Override for pre-v31 chains.
     function _getDestinationBaseTokenAssetId(uint256 _destinationChainId) internal view virtual returns (bytes32) {
         bytes32 assetId = L2_BRIDGEHUB.baseTokenAssetId(_destinationChainId);
         require(assetId != bytes32(0), DestinationChainNotRegistered(_destinationChainId));
+        require(
+            IL2Bridgehub(address(L2_BRIDGEHUB)).isPeerAllowed(_destinationChainId),
+            DestinationChainNotAllowed(_destinationChainId)
+        );
         return assetId;
     }
 
@@ -736,6 +744,9 @@ contract InteropCenter is
             _lowNullifierIndex: _atomicSend.lowNullifierIndex,
             _flowPreimage: _atomicSend.flowPreimage
         });
+
+        // Counted together with the IMT append, so every leg that can execute on its destination is counted.
+        StorageSlot.getUint256Slot(INTEROP_FEE_UNITS_SLOT).value += _bundle.calls.length;
     }
 
     /// @notice Emits ERC-7786 MessageSent events for each call in a bundle.
@@ -868,6 +879,11 @@ contract InteropCenter is
     /*//////////////////////////////////////////////////////////////
                             Fee Management
     //////////////////////////////////////////////////////////////*/
+
+    /// @inheritdoc IInteropCenter
+    function interopFeeUnits() external view returns (uint256) {
+        return StorageSlot.getUint256Slot(INTEROP_FEE_UNITS_SLOT).value;
+    }
 
     /// @inheritdoc IInteropCenter
     function setInteropFee(uint256 _fee) external onlyCallFromBootloader {

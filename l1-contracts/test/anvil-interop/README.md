@@ -1,6 +1,6 @@
 # Multi-Chain Anvil Interop Tests
 
-End-to-end tests for ZKsync interoperability across 6 Anvil chains: L1 contract deployment, L1<->L2 bridging (ETH + ERC20), L2<->L2 interop transfers, and gateway setup with chain migration.
+End-to-end tests for ZKsync interoperability across 6 Anvil chains: L1 contract deployment, L1<->L2 bridging (ETH + ERC20), L2<->L2 interop between L1-settled chains, and gateway setup with chain migration.
 
 ## Chain Topology
 
@@ -10,16 +10,18 @@ End-to-end tests for ZKsync interoperability across 6 Anvil chains: L1 contract 
 │  settlement  │
 └──────┬───────┘
        │
-       ├──► L2  (10)  port 4050 — settled directly on L1
+       ├──► L2  (10)  port 4050 — settled on L1, interop
+       ├──► L2  (12)  port 4052 — settled on L1, interop
+       ├──► L2  (14)  port 4054 — custom-base-token chain settled on L1, interop
        │
-       ├──► GW  (11)  port 4051 — gateway chain (settled on L1, settlement layer for L2A/L2B/L2C)
-       │     │
-       │     ├──► L2A (12)  port 4052 — settled via GW
-       │     ├──► L2B (13)  port 4053 — settled via GW
-       │     └──► L2C (14)  port 4054 — custom-base-token chain settled via GW
-       │
-       └──► (L2A, L2B, and L2C also registered on L1 but migrated to GW)
+       └──► GW  (11)  port 4051 — gateway chain (settled on L1, settlement layer for chain 13)
+             │
+             └──► L2  (13)  port 4053 — registered on L1, migrated to GW
 ```
+
+Setup enables interop for the chains marked `interop` in `config/anvil-config.json` and allows each of them as an
+interop peer of the others, following {docs/interop-gating.md#order-per-chain}. Interop is tested between
+those chains only; the GW-settled chain covers deposits and withdrawals through the gateway.
 
 ## Quick Start
 
@@ -37,7 +39,7 @@ yarn test:hardhat:interop --keep-chains
 
 ## Pregenerated Chain States
 
-Tests load pregenerated Anvil snapshots from `chain-states/v0.34.0/` by default (the current snapshot version, configured as `stateVersion` in `config/anvil-config.json`). This skips the full deployment and cuts test time from ~5 min to ~85s.
+Tests load pregenerated Anvil snapshots from `chain-states/<stateVersion>/` by default (the current snapshot version, `v0.35.0`, configured as `stateVersion` in `config/anvil-config.json`; the frozen upgrade-test fixtures are described in `chain-states/README.md`). This skips the full deployment and cuts test time from ~5 min to ~85s.
 
 The runner auto-detects pregenerated state by checking for `chain-states/<state-version>/addresses.json`. If found, it gunzips each `<chainId>.json.gz` dump and starts each Anvil process with `--load-state`. If not found (or `ANVIL_INTEROP_FRESH_DEPLOY=1`), it runs the full deployment.
 
@@ -45,7 +47,7 @@ Only the current snapshot directory, selected by `stateVersion`, is regenerated.
 
 The per-chain state dumps are committed **gzip-compressed** (`<chainId>.json.gz`). These snapshots are multi-MB; storing them as raw JSON floods every regeneration with an enormous, unreviewable diff. GitHub renders `.gz` as binary ("Binary file not shown"), keeping them out of PR diffs, and gzip shrinks them ~10x. `addresses.json` stays plain text so contract-address changes remain reviewable. Compression/decompression is handled automatically by `dumpAllStates()` / `loadChainStates()` in `deployment-runner.ts` — no manual step.
 
-To regenerate pregenerated state after contract changes, first finalize `configs/genesis/zksync-os/latest.json` from the production build, then build the `anvil-interop` profile and generate the snapshots. The genesis root is part of CTM deployment data; changing it afterward invalidates the snapshot addresses.
+To regenerate pregenerated state after contract changes, first finalize `configs/genesis/zksync-os/latest.json` from the production build, then generate the snapshots (the setup builds `l1-contracts` first). The genesis root is part of CTM deployment data; changing it afterward invalidates the snapshot addresses.
 
 ```bash
 cd l1-contracts/test/anvil-interop
@@ -53,6 +55,83 @@ yarn setup-and-dump
 ```
 
 This runs the full deployment with pinned settings (`blockTime=1`, `timestamp=1`) and dumps each chain's state to the `chain-states/` directory. Interval mining makes the final block height and block-indexed state wall-clock-dependent, so the CI determinism check uses `compare-chain-states.ts` to normalize the documented drift and requires every non-normalized field to match.
+
+Spec `01` compares all predeploy runtimes byte-for-byte against their artifacts in `out/`, so a
+snapshot built from other sources fails.
+
+## Upgrade Tests
+
+```bash
+cd l1-contracts/test/anvil-interop
+yarn test:upgrade             # the v35 bootstrap via protocol-ops on the frozen v0.34.0 states, then two registry-driven hops
+yarn test:upgrade-recurring   # the recurring registry-driven hop on the current-genesis states
+yarn test:release-flow        # the release's protocol-ops commands on the frozen v0.34.0 L1, as a release runs them
+```
+
+`yarn test:release-flow` is step 3 of [the release flow](../../../.github/workflows/README.md#release-flow),
+from this checkout or, with `PROTOCOL_OPS_TAG` set, in that image (Linux, for the host network). The
+`anvil-interop` env it runs is written from the fixture into `l1-contracts/upgrade-envs/` for the run. It
+starts only the L1, which replaces whatever listens on its port: set `ANVIL_INTEROP_PORT_OFFSET` while other
+chains are up.
+
+`yarn test:upgrade` reviews each package the way governance would before replaying it:
+`protocol-ops ecosystem verify-package` against the live anvil L1, with `--env local`, the
+fixture's Bridgehub as `--expected-bridgehub` (`local` names another ecosystem's), the fixture's
+governance as `--expected-governance-owner` and, for the hops, the bootstrap package as
+`--executor-record`. It holds the deployments against the hashes of the build it deployed from
+(`scripts/calculate-hashes.ts --output`, passed as `--contract-hashes`), because the committed
+`AllContractsHashes.json` is regenerated last. Beyond a report without errors, the harness requires
+every construction record the package carries to be consulted (each deployment of these prepares is
+a member the package installs) and, for the bootstrap, the freeze-authority check. Every prepare
+deploys under a salt of its own, as production rotates its salt per release, so the recurring hop's
+`L1MessageRoot` row really applies.
+
+The pipeline caps each replayed L1 prepare/governance transaction at EIP-7825's 16,777,216 gas
+limit and logs its phase, bundle, index, target, hash and gas usage. Per-chain L1 upgrade calls
+are checked and logged too. These calls impersonate the bundle signer: the measurements exclude
+the outer Safe/governance envelope.
+
+`L1_GAS_RULES=amsterdam` runs the same test under Glamsterdam's gas schedule, as CI's
+`upgrade-test-glamsterdam` job does. It needs `ANVIL_AMSTERDAM_BIN`, the anvil pinned in
+`.github/amsterdam-anvil.env`:
+
+```bash
+ANVIL_AMSTERDAM_BIN="$(scripts/install-amsterdam-anvil.sh "$HOME/.cache/anvil-amsterdam")" \
+  ANVIL_BIN="$HOME/.foundry/versions/v1.5.1/anvil" L1_GAS_RULES=amsterdam yarn test:upgrade
+```
+
+The L1 then runs `--hardfork amsterdam` at mainnet's 60M block gas limit, loaded from a copy of the
+fixture without its block history, which that build cannot parse, and with its clock at the current
+time: that build resumes at the fixture's, minutes after 1970, too early to commit a batch. The L2s
+keep `ANVIL_BIN`; protocol-ops' forks use the `anvil` on `PATH` (v1.5.1 in CI). A canary first fails
+the run unless the binary's estimates for a few probe transactions match EIP-2780, EIP-7976, EIP-8037
+and EIP-8038. EIP-8037 state gas lets a deploy's `tx.gas` exceed 2^24, so each L1 transaction
+declares its estimate.
+
+Anvil runs one gas pool where Glamsterdam splits execution gas from a state gas reservoir, so every
+recorded transaction is read back from the node (prestate diff, refund counter, call tree) and
+logged with its state, execution, intrinsic and floor gas and its call depth. The run fails when the
+larger of intrinsic and floor gas exceeds 2^24, or when the execution gas does not fit what
+Glamsterdam guarantees the transaction's deepest frame: 2^24 less the intrinsic gas, less a 64th per
+call level, as if all of it ran there. When `floorBinding` is set, the receipt reports the calldata
+floor, so the logged execution gas is only an upper bound.
+
+A fresh deployment is born into the registry-driven model: `DeployL1CoreContracts` gives the
+ecosystem ProxyAdmin to the `CoreUpgradeExecutor`, and `DeployCTM` gives the CTM, its own ProxyAdmin and
+the ServerNotifier to the `CTMUpgradeExecutor`. Governance is only nominated on the two executors, and
+the deployment never accepts, so they stay owned by the deployer; anything needing the CTM,
+ServerNotifier or a ProxyAdmin owner must go through that executor's `forward`.
+`run-recurring-upgrade-test.ts` finds each executor through the custody it holds (the CTM's owner, the
+ecosystem ProxyAdmin's owner), has governance accept both nominations, and drives the hop, with no
+bootstrap, as one `Governance` bundle of the ordered legs `applyL1Upgrade` -> `applyCTMUpgrade`
+(`applyInfrastructureUpgrade` between them when a CTM-domain proxy changes); a bundle whose last leg
+fails must first roll back completely. (`yarn test:upgrade`'s hops hold the merged package to the same
+contiguous leg run and assert that one transaction emitted every leg's domain event, in order.)
+The recurring runner builds its objects from the committed manifest `scripts/registry-manifests/v35-local.json`
+and fails on any drift; `yarn regen:registry-manifest` (`REGEN_REGISTRIES=1`) rewrites it from the live deployment.
+`ANVIL_INTEROP_FRESH_DEPLOY=1` runs it against a fresh deployment instead of the chain states. The
+committed manifest describes the chain states: restore it after an emit-mode run against a fresh
+deployment.
 
 ## Running Tests Without Redeployment
 
@@ -122,18 +201,19 @@ Live environment variables:
 
 ## Test Specs
 
-| Spec                         | What it tests                                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `01-deployment-verification` | L1 contracts deployed, CTM registered, all 5 L2 chains have diamond proxies, L2 system contracts present, test tokens deployed, initial chainBalance is zero |
-| `02-direct-bridge`           | L1->L2 ETH deposit + L2->L1 ETH withdrawal on chain 10 (direct L1 settlement), net flow assertions                                                           |
-| `03-interop-transfer`        | Unsupported interop routes revert; only GW-settled L2<->GW-settled L2 interop is intentionally registered                                                    |
-| `04-gateway-setup`           | GW chain contracts deployed, interop chains registered on GW L2Bridgehub, GW designated as settlement layer on L1                                            |
-| `05-gateway-bridge`          | L1->L2A ETH deposit + L2A->L1 ETH withdrawal on chain 12 (via GW)                                                                                            |
-| `06-gateway-interop`         | L2A<->L2B interop transfers between GW-settled L2 chains                                                                                                     |
-| `07-interop-bundles`         | Direct, indirect, and mixed bundles; fees, replay protection, and execution-address checks                                                                   |
-| `08-interop-messages`        | Base-token and ERC20 messages across ETH and custom-base-token chains                                                                                        |
-| `09-interop-unbundle`        | Bundle verification and recovery of calls that cannot execute                                                                                                |
-| `13-imt-atomic-swap`         | IMT-backed atomic swaps, timeout refunds, and invalid-flow rejection                                                                                         |
+| Spec                         | What it tests                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `01-deployment-verification` | L1 core contracts wired together, CTM registered, all 5 L2 chains registered on L1 with chain ID + CTM, interop enabled and peers allowed for exactly the interop chains, exact predeploy runtimes, test token decimals/supply |
+| `02-direct-bridge`           | L1->L2 ETH deposit + L2->L1 ETH withdrawal, and an L1-native ERC20 round trip, on chain 10 (direct L1 settlement), net flow assertions                                                                                         |
+| `03-interop-transfer`        | Interop transfers between the interop chains; routes involving a chain without interop revert                                                                                                                                  |
+| `04-gateway-setup`           | GW chain contracts deployed, the GW-settled chain registered on GW L2Bridgehub, GW designated as settlement layer on L1                                                                                                        |
+| `05-gateway-bridge`          | L1->L2 ETH deposit + L2->L1 ETH withdrawal on chain 13 (via GW)                                                                                                                                                                |
+| `07-interop-bundles`         | Direct, indirect, and mixed bundles; fees, replay protection, and execution-address checks                                                                                                                                     |
+| `08-interop-messages`        | Base-token and ERC20 messages across ETH and custom-base-token chains                                                                                                                                                          |
+| `09-interop-unbundle`        | Bundle verification and recovery of calls that cannot execute                                                                                                                                                                  |
+| `13-imt-atomic-swap`         | IMT-backed atomic swaps, timeout refunds, and invalid-flow rejection                                                                                                                                                           |
+| `14-interop-fee-units`       | Interop fee units: L2->L2 calls counted on the source only, withdrawals never; L1 fee manager ships off, prepaid balance round trip                                                                                            |
+| `15-interop-peer-whitelist`  | Governance removes an allowed peer from one side: that chain can't send to the peer and its receive filter rejects the peer's bundle; once the admin allows the peer again, both directions work and the held bundle executes  |
 
 ## Coverage
 
@@ -178,9 +258,9 @@ Two coverage runs can coexist: pass `--port-offset N` or export `ANVIL_INTEROP_P
 output to `coverage/anvil/run-pN/`, and `--html` to `coverage/anvil/html-pN/`, so one run cannot
 delete the other's. Offset 0 keeps the unsuffixed paths that CI and `yarn l1 coverage:merge` expect.
 
-**Valid offsets are 0, 1000, 2000, …** — whole multiples of 1000. A run reserves 1000 ports (up to
-ten shards, 100 apart), so bases closer than that overlap: a run at 500 would allocate the same
-ports as shards 6 to 10 of a run at 0, and the later run's `startChain` kills the earlier run's
+**Valid offsets are 0, 2000, 4000, …** — whole multiples of 2000. A run reserves 2000 ports (up to
+twenty shards, 100 apart), so bases closer than that overlap: a run at 500 would allocate the same
+ports as shards 6 to 20 of a run at 0, and the later run's `startChain` kills the earlier run's
 Anvil processes. Anything else is rejected with a message naming the valid values.
 
 Tracing multiplies Anvil's memory and CPU cost, so cap the concurrency on small machines with
@@ -205,6 +285,7 @@ and CI unions use `lcov-merge.ts`.
 | `ANVIL_INTEROP_PORT_OFFSET=N`          | Offset all chain ports by N (useful for parallel runs)                  |
 | `ANVIL_INTEROP_RUN_SUFFIX=X`           | Suffix for output dirs (set automatically by parallel workers)          |
 | `ANVIL_INTEROP_MAX_PARALLEL_WORKERS=N` | Cap concurrent test/coverage workers (0 or unset = one per spec)        |
+| `ANVIL_INTEROP_PRIVATE_KEY=0x…`        | Spec sender; token specs also need `ANVIL_INTEROP_FRESH_DEPLOY=1`       |
 | `ANVIL_COVERAGE_MODE=1`                | Start Anvil with `--steps-tracing` so traces can be collected afterward |
 
 ### CLI Parameters
@@ -231,17 +312,19 @@ Copy-paste into a terminal (while chains are still running) to get the full exec
 ```
 test/anvil-interop/
 ├── run-hardhat-interop-test.ts    # Main entry: deployment + hardhat test runner
+├── run-upgrade-test.ts            # Default upgrade (the v35 bootstrap) + the patch and v36 hops, via protocol-ops
+├── run-recurring-upgrade-test.ts  # Registry-driven v35 -> v36 hop through the executors the deployment created
 ├── setup-and-dump-state.ts        # Generate pregenerated chain state snapshots
-├── run-upgrade-test.ts            # Latest default upgrade test
 ├── cleanup.sh                     # Kill Anvil processes, reset state
 ├── config/
-│   ├── anvil-config.json          # Chain IDs, ports, gateway designation
+│   ├── anvil-config.json          # Chain IDs, ports, settlement, interop chains
 │   ├── l1-deployment.toml         # L1 contract deployment params
 │   ├── ctm-deployment.toml        # ChainTypeManager params
 │   ├── permanent-values.toml      # Immutable protocol values
 │   └── chain-{10,11,12,13,14}.toml # Per-chain deployment params (generated)
 ├── chain-states/
-│   └── v0.34.0/                   # Pregenerated Anvil state snapshots (current, regenerated)
+│   ├── v0.34.0/                   # FROZEN previous-release snapshots (`upgradeSourceStateVersion`)
+│   └── v0.35.0/                   # Current-source Anvil state snapshots (`stateVersion`, regenerated)
 │       ├── 31337.json.gz          # L1 state dump (gzip; kept out of diffs)
 │       ├── {10,11,12,13,14}.json.gz # L2 chain state dumps (gzip)
 │       └── addresses.json         # All contract addresses + test tokens
@@ -259,6 +342,7 @@ test/anvil-interop/
 │   │   ├── deployer.ts            # L1 contract deployment via forge scripts
 │   │   ├── chain-registry.ts      # Register L2 chains on L1 CTM + capture genesis priority txs
 │   │   ├── l2-genesis-upgrade-deployer.ts  # Pre-deploy mocks + relay real genesis priority tx
+│   │   ├── interop-chain-registrar.ts      # Enable interop + allow interop peers
 │   │   ├── gateway-setup.ts       # Gateway designation + chain migration
 │   │   └── gateway-deployer.ts    # Verify GW system contracts
 │   ├── daemons/
@@ -275,11 +359,11 @@ test/anvil-interop/
 │   ├── 03-interop-transfer.spec.ts
 │   ├── 04-gateway-setup.spec.ts
 │   ├── 05-gateway-bridge.spec.ts
-│   ├── 06-gateway-interop.spec.ts
 │   ├── 07-interop-bundles.spec.ts
 │   ├── 08-interop-messages.spec.ts
 │   ├── 09-interop-unbundle.spec.ts
-│   └── 13-imt-atomic-swap.spec.ts
+│   ├── 13-imt-atomic-swap.spec.ts
+│   └── 14-interop-fee-units.spec.ts
 └── outputs/                       # Deployment outputs (gitignored)
 ```
 
@@ -291,7 +375,6 @@ test/anvil-interop/
 - **Batch settlement**: No real sequencer or prover; batches are never committed/proved/executed
 - **Custom pubdata pricing**: Gas and pubdata costs use Anvil defaults, not ZKsync fee models
 - **Validium mode**: All chains run as rollup (validium carries no meaning without batch settlement)
-- **Settlement fees**: `processLogsAndMessages` still uses a zero settlement fee payer; interop sends cover non-zero dynamic base-token fees and fixed ZK fees separately
 
 ### Mock Contracts
 
@@ -313,27 +396,27 @@ Contracts are first bootstrapped at hardcoded addresses via `anvil_setCode` and 
 
 ### Impersonation
 
-| What                          | Who                      | Production equivalent                 |
-| ----------------------------- | ------------------------ | ------------------------------------- |
-| Genesis upgrade relay         | `L2_FORCE_DEPLOYER_ADDR` | Bootloader executes upgrade tx        |
-| Interop chain registration    | Default Anvil EOA        | Real L1 service-tx flow relayed to L2 |
-| GW chain registration         | `ChainAssetHandler`      | Governance flow                       |
-| Settlement layer notification | `L2_BOOTLOADER_ADDR`     | Bootloader at batch start             |
-| Governance calls              | Governance contract      | Multi-sig / timelock                  |
-| GW L2Bridgehub ownership      | Aliased CTM governance   | Shared governance from deployment     |
+| What                          | Who                      | Production equivalent             |
+| ----------------------------- | ------------------------ | --------------------------------- |
+| Genesis upgrade relay         | `L2_FORCE_DEPLOYER_ADDR` | Bootloader executes upgrade tx    |
+| Interop enabling and peers    | Default Anvil EOA        | Governance and chain admins       |
+| GW chain registration         | `ChainAssetHandler`      | Governance flow                   |
+| Settlement layer notification | `L2_BOOTLOADER_ADDR`     | Bootloader at batch start         |
+| Governance calls              | Governance contract      | Multi-sig / timelock              |
+| GW L2Bridgehub ownership      | Aliased CTM governance   | Shared governance from deployment |
 
 ### Other Shortcuts
 
 - **GW L2Bridgehub ownership transfer**: CTM deploys a per-chain Governance, but `fullRegistration` sends from ecosystem Governance. The test transfers ownership before relay.
-- **Interop registration scope**: the harness only intentionally registers GW-settled L2 chains for interop. Routes involving the gateway chain or a direct-settled chain revert in the harness.
+- **Interop scope**: the harness only enables interop for the chains marked `interop`, all of which settle on L1. Routes involving the gateway chain or the GW-settled chain revert in the harness.
+- **ZiSK verifier stand-in**: the CTM uses the multi-proof verifier so that chains can lock their second proof system. Its ZiSK Plonk verifier is an `EmptyContract`, since the harness submits no proofs.
 - **L2 genesis deployment via anvil_setCode**: System contracts are bootstrapped at hardcoded addresses, not via real genesis state. Production chains get that state directly from genesis.
 - **Synthetic merkle proofs**: Encode settlement layer chain ID but contain no real cryptographic data
 - **Interop proofs**: Correct struct shape but empty proof arrays
-- **processLogsAndMessages impersonation**: The diamond proxy is impersonated instead of the operator (production uses the operator role)
 - **Settlement layer notification via impersonation**: `SystemContext.setSettlementLayerChainId` is called by impersonating the bootloader. On ZKsync OS, this is only emitted during actual migration between settlement layers (and during genesis/v31 upgrades), not at every batch
-- **Upgrade harness**: `run-upgrade-test.ts` still applies two direct `anvil_setStorageAt` patches. Before governance it clears the genesis-upgrade tx hash the fixture's chains still carry, which a real chain's server clears once it processes the batch and which otherwise blocks a new upgrade with `PreviousUpgradeNotFinalized`. Before each per-chain upgrade, `forceBatchExecutedEqualsCommitted` copies `totalBatchesCommitted` onto `totalBatchesExecuted` so the upgrade's outstanding-batches check passes without a sequencer and prover. Both are test-only compatibility bridges, not a production upgrade flow.
+- **Empty settled batches**: no server runs on the anvil chains, so the fixture chains never settled a batch and still carry their genesis upgrade tx, which blocks a new upgrade with `PreviousUpgradeNotFinalized`. Before upgrading, the upgrade runners commit, prove and execute one empty batch on each target chain through the CTM's `ValidatorTimelock` (`src/helpers/batch-settlement.ts`), proven with the testnet verifier's mock proof and committed against a `ValidiumL1DAValidator` pair the harness sets, as the fixture chains have none. The executed batch clears the upgrade tx hash, as a server's batch carrying it would. The bootstrap scenario settles one again before each follow-up hop that must not inherit the previous hop's pending L2 upgrade.
 - **L2 genesis bootstrap**: `l2-genesis-upgrade-deployer.ts` still bootstraps contract code and base-token balance via Anvil RPC before relaying the real genesis transaction. Production chains get that state directly from genesis.
-- **Default upgrade inputs**: the upgrade harness passes no script or input overrides to `upgrade-prepare-all`; it uses protocol-ops' default upgrade input and writes its outputs under `test/anvil-interop/outputs/upgrade-harness-inputs-<scenario label>/`.
+- **Temporary upgrade inputs**: the upgrade harness copies the scenario's config inputs into `test/anvil-interop/outputs/upgrade-harness-inputs-<scenario label>/` and passes them to Forge via env overrides. It no longer mutates checked-in `upgrade-envs/.../local.toml`.
 
 ## Adding New Tests
 

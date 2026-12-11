@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Test.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
+import {ICTMRelease} from "contracts/upgrades/registry/objects/ICTMRelease.sol";
 import {
     Utils,
     DEFAULT_L2_LOGS_TREE_ROOT_HASH,
@@ -26,6 +27,7 @@ import {DiamondProxy} from "contracts/state-transition/chain-deps/DiamondProxy.s
 import {FeeParams, PubdataPricingMode} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
 import {TestExecutor} from "contracts/dev-contracts/test/TestExecutor.sol";
 import {TestCommitter} from "contracts/dev-contracts/test/TestCommitter.sol";
+import {L1InteropFeeManager} from "contracts/core/interop-fee/L1InteropFeeManager.sol";
 import {UtilsFacet} from "../Utils/UtilsFacet.sol";
 
 import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters.sol";
@@ -33,7 +35,6 @@ import {AdminFacet} from "contracts/state-transition/chain-deps/facets/Admin.sol
 import {MailboxFacet} from "contracts/state-transition/chain-deps/facets/Mailbox.sol";
 import {MigratorFacet} from "contracts/state-transition/chain-deps/facets/Migrator.sol";
 import {IEIP7702Checker} from "contracts/state-transition/chain-interfaces/IEIP7702Checker.sol";
-import {InitializeData} from "contracts/state-transition/chain-interfaces/IDiamondInit.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {CommitBatchInfoZKsyncOS, ICommitter} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
 import {IL1DAValidator, L1DAValidatorOutput} from "contracts/state-transition/chain-interfaces/IL1DAValidator.sol";
@@ -67,6 +68,7 @@ contract ExecutorTest is UtilsCallMockerTest {
     AdminFacet internal admin;
     TestExecutor internal executor;
     TestCommitter internal committer;
+    L1InteropFeeManager internal interopFeeManager;
     GettersFacet internal getters;
     MailboxFacet internal mailbox;
     MigratorFacet internal migrator;
@@ -231,7 +233,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         messageRoot = L1MessageRoot(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new L1MessageRoot(address(dummyBridgehub), 1, address(chainAssetHandler))),
+                    address(new L1MessageRoot(address(dummyBridgehub), address(chainAssetHandler))),
                     address(uint160(1)),
                     abi.encodeCall(L1MessageRoot.initialize, ())
                 )
@@ -285,25 +287,36 @@ contract ExecutorTest is UtilsCallMockerTest {
 
         admin = new AdminFacet(block.chainid, rollupDAManager);
         getters = new GettersFacet();
+        interopFeeManager = L1InteropFeeManager(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new L1InteropFeeManager(IBridgehubBase(address(dummyBridgehub)))),
+                    makeAddr("interopFeeManagerProxyAdmin"),
+                    abi.encodeCall(L1InteropFeeManager.initialize, (owner, makeAddr("interopFeeRecipient")))
+                )
+            )
+        );
         executor = new TestExecutor();
         committer = new TestCommitter();
         mailbox = new MailboxFacet(block.chainid, address(chainAssetHandler), eip7702Checker, false);
         migrator = new MigratorFacet(block.chainid, false);
 
         DummyCTM chainTypeManager = new DummyCTM(owner, address(0));
+        // The CTM stub has no interop fee manager; it points at the real one above.
+        vm.mockCall(
+            address(chainTypeManager),
+            abi.encodeWithSelector(IChainTypeManager.L1_INTEROP_FEE_MANAGER.selector),
+            abi.encode(address(interopFeeManager))
+        );
         vm.mockCall(
             address(chainTypeManager),
             abi.encodeWithSelector(IChainTypeManager.protocolVersionIsActive.selector),
             abi.encode(bool(true))
         );
         DiamondInit diamondInit = new DiamondInit();
+        // Registry model: the verifier `DiamondInit` installs is served from the pinned release
+        // (mocked below), not from a CTM version-keyed map.
         AcceptingVerifier testnetVerifier = new AcceptingVerifier();
-        // Mock the CTM to return a verifier for protocol version 0
-        vm.mockCall(
-            address(chainTypeManager),
-            abi.encodeWithSelector(IChainTypeManager.protocolVersionVerifier.selector, uint256(0)),
-            abi.encode(address(testnetVerifier))
-        );
         validatorTimelock = ValidatorTimelock(deployValidatorTimelock(address(dummyBridgehub), owner, 0));
 
         genesisStoredBatchInfo = IExecutor.StoredBatchInfo({
@@ -318,17 +331,9 @@ contract ExecutorTest is UtilsCallMockerTest {
             commitment: bytes32("")
         });
 
-        InitializeData memory params = InitializeData({
-            // TODO REVIEW
-            chainId: l2ChainId,
-            bridgehub: address(dummyBridgehub),
-            chainTypeManager: address(chainTypeManager),
-            protocolVersion: 0,
-            admin: owner,
-            validatorTimelock: address(validatorTimelock),
-            baseTokenAssetId: baseTokenAssetId,
-            storedBatchZero: keccak256(abi.encode(genesisStoredBatchInfo))
-        });
+        // Everything but (chainId, admin) is fetched from the CTM / its genesis registry /
+        // the bridgehub — all mocked below; this fixture's validator timelock and genesis
+        // batch hash differ from the mocker defaults, so they are overridden explicitly.
         mockDiamondInitInteropCenterCallsWithAddress(
             address(dummyBridgehub),
             address(0),
@@ -336,8 +341,22 @@ contract ExecutorTest is UtilsCallMockerTest {
             address(chainTypeManager),
             address(permissionlessValidator)
         );
+        mockCtmDerivedInitValues(
+            address(chainTypeManager),
+            address(dummyBridgehub),
+            baseTokenAssetId,
+            address(validatorTimelock),
+            keccak256(abi.encode(genesisStoredBatchInfo))
+        );
+        // The verifier `DiamondInit` installs comes from the release the CTM pins. Must be mocked
+        // AFTER the shared mockers above, which re-install the release mock with its default.
+        vm.mockCall(
+            Utils.TEST_GENESIS_REGISTRY,
+            abi.encodeWithSelector(ICTMRelease.verifier.selector),
+            abi.encode(address(testnetVerifier))
+        );
 
-        bytes memory diamondInitData = abi.encodeWithSelector(diamondInit.initialize.selector, params);
+        bytes memory diamondInitData = abi.encodeCall(diamondInit.initialize, (l2ChainId, owner));
 
         Diamond.FacetCut[] memory facetCuts = new Diamond.FacetCut[](7);
         facetCuts[0] = Diamond.FacetCut({
@@ -390,6 +409,8 @@ contract ExecutorTest is UtilsCallMockerTest {
         });
 
         uint256 chainId = block.chainid;
+        // DiamondInit treats the proxy deployer as the CTM.
+        vm.prank(address(chainTypeManager));
         DiamondProxy diamondProxy = new DiamondProxy(chainId, diamondCutData);
 
         executor = TestExecutor(address(diamondProxy));
@@ -433,7 +454,8 @@ contract ExecutorTest is UtilsCallMockerTest {
             chainId: l2ChainId,
             operatorDAInput: "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
             slChainId: block.chainid,
-            chainConfigHash: Utils.defaultChainConfigHash(l2ChainId)
+            chainConfigHash: Utils.defaultChainConfigHash(l2ChainId),
+            interopFeeUnits: 0
         });
 
         dummyBridgehub.setZKChain(address(diamondProxy));
@@ -510,7 +532,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         });
     }
 
-    /// @dev Mirrors the `batchOutputHash` formula from Committer._commitOneBatch.
+    /// @dev Mirrors {CommitterFacet._getBatchOutputHash}.
     function _batchOutputHash(
         CommitBatchInfoZKsyncOS memory _batch,
         bytes32 _upgradeTxHash
@@ -528,7 +550,8 @@ contract ExecutorTest is UtilsCallMockerTest {
                     _batch.l2LogsTreeRoot,
                     _upgradeTxHash,
                     _batch.dependencyRootsRollingHash,
-                    _batch.slChainId
+                    _batch.slChainId,
+                    _batch.interopFeeUnits
                 )
             );
     }
