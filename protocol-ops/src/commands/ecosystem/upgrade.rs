@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::ecosystem::upgrade_full::UpgradeFull;
 use crate::commands::ecosystem::upgrade_inner::{CtmInputs, PrepareInputs, UpgradeInner};
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::env_config::EnvConfig;
+use crate::common::env_config::{EnvConfig, GovernanceKind};
 use crate::common::external_actions::{Accounted, DeclaredCalls, ExternalAction};
 use crate::common::forge::scripts::{
     ADMIN_FUNCTIONS_INVOCATION, CURRENT_CORE_UPGRADE_SCRIPT_PATH, CURRENT_CTM_UPGRADE_SCRIPT_PATH,
@@ -114,29 +114,11 @@ pub async fn run_upgrade_governance(mut args: UpgradeGovernanceArgs) -> anyhow::
     let bridgehub = args.topology.resolve()?;
     let mut runner = ForgeRunner::new(&args.shared)?;
 
-    // Pick the replay shape based on env config:
-    //   - legacy Governance: signer = Ownable owner EOA, helper =
-    //     `governanceExecuteCalls` (scheduleTransparent + execute path).
-    //   - PUH: signer = the handler itself (anvil impersonates), helper =
-    //     `governanceExecuteCallsDirect` (forwards each call).
     let governance_kind = env_cfg
         .as_ref()
         .map(|cfg| cfg.governance_kind())
         .unwrap_or_default();
-    let governance_addr =
-        crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub).await?;
-    let sender = match governance_kind {
-        crate::common::env_config::GovernanceKind::Legacy => {
-            runner.prepare_governance_owner(bridgehub).await?
-        }
-        crate::common::env_config::GovernanceKind::Puh => {
-            logger::info(format!(
-                "Governance kind = puh; impersonating handler {:#x} directly (fork-only path)",
-                governance_addr
-            ));
-            runner.prepare_sender(governance_addr).await?
-        }
-    };
+    let sender = governance_sender(&runner, bridgehub, governance_kind).await?;
 
     let toml_refs: Vec<&Path> = args.governance_toml.iter().map(|p| p.as_path()).collect();
 
@@ -170,6 +152,26 @@ pub async fn run_upgrade_governance(mut args: UpgradeGovernanceArgs) -> anyhow::
         logger::outro("Governance bundle replayed.");
     }
     Ok(())
+}
+
+/// Legacy Governance schedules and executes as its owner. A PUH fork forwards the calls
+/// directly as the handler.
+pub(super) async fn governance_sender(
+    runner: &ForgeRunner,
+    bridgehub: Address,
+    governance_kind: GovernanceKind,
+) -> anyhow::Result<Wallet> {
+    match governance_kind {
+        GovernanceKind::Legacy => runner.prepare_governance_owner(bridgehub).await,
+        GovernanceKind::Puh => {
+            let governance =
+                crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub).await?;
+            logger::info(format!(
+                "Governance kind = puh; impersonating handler {governance:#x} directly (fork-only path)"
+            ));
+            runner.prepare_sender(governance).await
+        }
+    }
 }
 
 // ── governance replay (used by `run_upgrade_governance`) ──────────────────
@@ -491,7 +493,7 @@ async fn expect_applied(
 
 /// One governance TOML's executions, in the order governance runs them.
 #[derive(Debug)]
-struct GovernanceExecutions {
+pub(super) struct GovernanceExecutions {
     /// Its `[ctms.*.ctm_proxy_admin_split] calls`, in CTM-key order.
     split: Vec<GovernanceCall>,
     /// Its `[governance_calls] calls`.
@@ -508,7 +510,7 @@ fn read_governance_executions(governance_toml: &Path) -> anyhow::Result<Governan
     governance_executions(&toml_content)
 }
 
-fn governance_executions(toml_content: &str) -> anyhow::Result<GovernanceExecutions> {
+pub(super) fn governance_executions(toml_content: &str) -> anyhow::Result<GovernanceExecutions> {
     let root: toml::Value =
         toml::from_str(toml_content).context("Failed to parse governance TOML")?;
     let upgrade_output: EcosystemUpgradeOutput = root
