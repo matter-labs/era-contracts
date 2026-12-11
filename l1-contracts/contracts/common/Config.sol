@@ -87,6 +87,9 @@ uint256 constant BOOJUM_FFLONK_PROOF_LENGTH = 24;
 /// @dev Number of words of the Airbender v3 sub-proof: the public input `GkrWhirVerifier` recorded.
 uint256 constant AIRBENDER_V3_PROOF_LENGTH = 1;
 
+/// @dev The fewest batch public inputs an aggregated Airbender v3 proof covers: the aggregator program's minimum.
+uint256 constant AIRBENDER_V3_MIN_AGGREGATED_BATCHES = 2;
+
 /// @dev The maximum number of L2 gas that a user can request for an L2 transaction
 uint256 constant MAX_GAS_PER_TRANSACTION = 80_000_000;
 

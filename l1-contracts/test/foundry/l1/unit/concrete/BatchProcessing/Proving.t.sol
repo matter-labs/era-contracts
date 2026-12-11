@@ -35,6 +35,7 @@ import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 import {
+    EraAirbenderV3AggregatingHarness,
     EraAirbenderV3VerifierHarness,
     StatementReporter
 } from "../state-transition/verifiers/EraAirbenderV3Verifier.t.sol";
@@ -465,7 +466,116 @@ contract ProvingTest is ExecutorTest {
         assertEq(getters.getTotalBlocksVerified(), 1);
     }
 
+    /// An aggregated proof of two batches, sent to `GkrWhirVerifier` directly and expanded for the chain, proves each of
+    /// them through an unchanged `proveBatches`, one batch per call. The adapter's `GkrWhirVerifier` is a
+    /// `StatementReporter` and this contract stands in for the timelock: `EraAirbenderV3VerifierAggregatedTest` covers
+    /// the aggregated flow itself.
+    function test_provesEachBatchOfAnExpandedAggregate() public {
+        IExecutor.StoredBatchInfo memory secondStoredBatchInfo = _commitBatchAfter(newStoredBatchInfo);
+
+        bytes32 aggregatedChainHash = keccak256("aggregator chain");
+        bytes32[3] memory accepted;
+        bytes32[3] memory acceptedAggregated;
+        acceptedAggregated[0] = aggregatedChainHash;
+        EraAirbenderV3Verifier adapter = new EraAirbenderV3AggregatingHarness(
+            type(StatementReporter).creationCode,
+            address(0),
+            bytes32(0),
+            0,
+            address(this),
+            accepted,
+            acceptedAggregated
+        );
+        _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
+
+        bytes32[] memory batchPublicInputs = new bytes32[](2);
+        batchPublicInputs[0] = keccak256(
+            abi.encodePacked(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
+        );
+        batchPublicInputs[1] = keccak256(
+            abi.encodePacked(newStoredBatchInfo.airbenderCommitment, secondStoredBatchInfo.airbenderCommitment)
+        );
+        (bool success, ) = adapter.GKR_WHIR_VERIFIER().call(
+            abi.encode(keccak256(abi.encodePacked(batchPublicInputs)), aggregatedChainHash)
+        );
+        assertTrue(success);
+
+        // Verified, but not recorded for the chain yet.
+        uint256[] memory firstProof = _multiProofWithAirbender(
+            genesisStoredBatchInfo.airbenderCommitment,
+            newStoredBatchInfo.airbenderCommitment
+        );
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        _proveWith(firstProof);
+
+        adapter.recordAggregatedBatches(address(executor), batchPublicInputs);
+        _proveWith(firstProof);
+        assertEq(getters.getTotalBlocksVerified(), 1);
+        _proveWithPrev(
+            newStoredBatchInfo,
+            _multiProofWithAirbender(newStoredBatchInfo.airbenderCommitment, secondStoredBatchInfo.airbenderCommitment),
+            secondStoredBatchInfo
+        );
+        assertEq(getters.getTotalBlocksVerified(), 2);
+    }
+
     // ============ Helpers ============
+
+    /// Commits the batch after `_prev`, one second later, and returns what the chain stored for it.
+    function _commitBatchAfter(
+        IExecutor.StoredBatchInfo memory _prev
+    ) internal returns (IExecutor.StoredBatchInfo memory stored) {
+        vm.warp(block.timestamp + 1);
+        currentTimestamp = block.timestamp;
+
+        bytes[] memory logs = Utils.createSystemLogs(l2DAValidatorOutputHash);
+        logs[uint256(SystemLogKey.PACKED_BATCH_AND_L2_BLOCK_TIMESTAMP_KEY)] = Utils.constructL2Log(
+            true,
+            L2_SYSTEM_CONTEXT_ADDRESS,
+            uint256(SystemLogKey.PACKED_BATCH_AND_L2_BLOCK_TIMESTAMP_KEY),
+            Utils.packBatchTimestampAndBlockTimestamp(currentTimestamp, currentTimestamp)
+        );
+        logs[uint256(SystemLogKey.PREV_BATCH_HASH_KEY)] = Utils.constructL2Log(
+            true,
+            L2_SYSTEM_CONTEXT_ADDRESS,
+            uint256(SystemLogKey.PREV_BATCH_HASH_KEY),
+            _prev.batchHash
+        );
+        newCommitBatchInfo.batchNumber = uint64(_prev.batchNumber + 1);
+        newCommitBatchInfo.timestamp = uint64(currentTimestamp);
+        newCommitBatchInfo.systemLogs = Utils.encodePacked(logs);
+        newCommitBatchInfo.operatorDAInput = operatorDAInput;
+        CommitBatchInfo[] memory commitBatchInfoArray = new CommitBatchInfo[](1);
+        commitBatchInfoArray[0] = newCommitBatchInfo;
+        (uint256 commitBatchFrom, uint256 commitBatchTo, bytes memory commitData) = Utils.encodeCommitBatchesData(
+            _prev,
+            commitBatchInfoArray
+        );
+
+        vm.prank(validator);
+        vm.blobhashes(blobVersionedHashes);
+        vm.recordLogs();
+        committer.commitBatchesSharedBridge(address(0), commitBatchFrom, commitBatchTo, commitData);
+        Vm.Log[] memory entries = vm.getRecordedLogs();
+
+        stored = IExecutor.StoredBatchInfo({
+            batchNumber: _prev.batchNumber + 1,
+            batchHash: entries[EVENT_INDEX].topics[2],
+            indexRepeatedStorageChanges: 0,
+            numberOfLayer1Txs: 0,
+            priorityOperationsHash: keccak256(""),
+            l2LogsTreeRoot: 0,
+            dependencyRootsRollingHash: bytes32(0),
+            timestamp: currentTimestamp,
+            commitment: entries[EVENT_INDEX].topics[3],
+            airbenderCommitment: Utils.airbenderCommitmentForSingleBlob(
+                newCommitBatchInfo,
+                uncompressedStateDiffHash,
+                blobLinearHash,
+                blobVersionedHashes[0]
+            )
+        });
+    }
 
     function _preAirbenderForm(
         IExecutor.StoredBatchInfo memory _batch

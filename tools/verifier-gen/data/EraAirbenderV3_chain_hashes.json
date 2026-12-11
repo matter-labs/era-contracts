@@ -10,5 +10,17 @@
     "CHAIN_HASH_0": "0x378fe8c6bd2f1e90ff0ff042274cb750a68e92cb143fae9669c96268e82b81a3",
     "CHAIN_HASH_1": "0x0a8bb0dafe77d5b93404119bd0e84304237bf74c27ac14a049d6a88741cdb1b2",
     "CHAIN_HASH_2": "0xbb92347f5020604a19f69265a7c3ff8e9bef415dfb9b12962c1c8e88d7ab605f"
+  },
+  "aggregated_provenance": {
+    "eravm_airbender_verifier_tag": null,
+    "program_sha256": null,
+    "zksync_airbender_commit": null,
+    "soundness_mode": null,
+    "zk_compression_exit": null
+  },
+  "aggregated_chain_hashes": {
+    "AGGREGATED_CHAIN_HASH_0": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "AGGREGATED_CHAIN_HASH_1": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "AGGREGATED_CHAIN_HASH_2": "0x0000000000000000000000000000000000000000000000000000000000000000"
   }
 }

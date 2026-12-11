@@ -15,6 +15,8 @@ error AddressHasNoCode(address);
 error AddressMismatch(address expected, address supplied);
 // 0x42573d7a
 error AddressNotZero();
+// 0x2dbbe36f
+error AggregateNotVerified(bytes32 aggregatePublicInput);
 // 0x615e82fc
 error AirbenderCommitmentRequired();
 // 0xc237efd5
@@ -446,6 +448,8 @@ error TokenNotLegacy();
 error TokenNotSupported(address token);
 // 0x23830e28
 error TokensWithFeesNotSupported();
+// 0x03affd15
+error TooFewAggregatedBatches(uint256 batchCount);
 // 0x8e3ce3cb
 error TooHighDeploymentNonce();
 // 0x76da24b9
