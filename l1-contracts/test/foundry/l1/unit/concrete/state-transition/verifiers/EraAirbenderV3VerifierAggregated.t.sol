@@ -120,6 +120,22 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
         assertFalse(adapter.isVerified(aggregate), "the aggregate is not a batch public input");
     }
 
+    /// A single batch may also go through the aggregator: its aggregate is `keccak256` of its one public input.
+    function test_RecordsASingleBatchAggregate() public {
+        bytes32[] memory batchPublicInputs = _batchPublicInputs(0, 1);
+        bytes32 aggregate = _aggregate(batchPublicInputs);
+        assertEq(aggregate, keccak256(abi.encodePacked(batchPublicInputs[0])));
+        _sendToVerifier(adapter, aggregate, AGGREGATED_CHAIN_HASH_0);
+        assertFalse(adapter.isVerified(batchPublicInputs[0]), "not recorded before the expansion");
+
+        vm.expectEmit(address(adapter));
+        emit EraAirbenderV3Verifier.MarkedVerifiedAggregatedBatches(aggregate, 1);
+        adapter.recordAggregatedBatches(batchPublicInputs);
+
+        assertTrue(adapter.isVerified(batchPublicInputs[0]));
+        assertFalse(adapter.isVerified(aggregate), "the aggregate is not a batch public input");
+    }
+
     /// It only expands what the verifier accepted, so anyone may call it.
     function testFuzz_AnyoneCanRecordAVerifiedAggregate(address _caller, uint256 _count) public {
         _count = bound(_count, AIRBENDER_V3_MIN_AGGREGATED_BATCHES, 64);
@@ -139,13 +155,17 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
         assertFalse(adapter.isVerified(batchPublicInputs[0]));
     }
 
-    /// A statement recorded by a single-batch proof is not an aggregate.
+    /// A statement recorded by a single-batch proof is not an aggregate, also when it equals the aggregate of one batch:
+    /// aggregates have their own record, written only under an aggregated chain hash.
     function test_RevertsForASingleBatchStatement() public {
-        bytes32[] memory batchPublicInputs = _batchPublicInputs(0, 2);
-        _sendToVerifier(adapter, _aggregate(batchPublicInputs), CHAIN_HASH);
-        vm.expectRevert(abi.encodeWithSelector(AggregateNotVerified.selector, _aggregate(batchPublicInputs)));
-        adapter.recordAggregatedBatches(batchPublicInputs);
-        assertFalse(adapter.isVerified(batchPublicInputs[0]));
+        for (uint256 count = 1; count <= 2; ++count) {
+            bytes32[] memory batchPublicInputs = _batchPublicInputs(0, count);
+            _sendToVerifier(adapter, _aggregate(batchPublicInputs), CHAIN_HASH);
+            assertFalse(adapter.isAggregateVerified(_aggregate(batchPublicInputs)));
+            vm.expectRevert(abi.encodeWithSelector(AggregateNotVerified.selector, _aggregate(batchPublicInputs)));
+            adapter.recordAggregatedBatches(batchPublicInputs);
+            assertFalse(adapter.isVerified(batchPublicInputs[0]));
+        }
     }
 
     /// Only the exact sequence the aggregator hashed expands its aggregate.
@@ -174,16 +194,13 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
         }
     }
 
-    /// The aggregator aggregates at least two proofs; a verified hash of fewer does not expand.
-    function test_RevertsOnFewerThanTwoBatchPublicInputs() public {
-        assertEq(AIRBENDER_V3_MIN_AGGREGATED_BATCHES, 2);
-        for (uint256 count = 0; count < AIRBENDER_V3_MIN_AGGREGATED_BATCHES; ++count) {
-            bytes32[] memory batchPublicInputs = _batchPublicInputs(0, count);
-            _sendToVerifier(adapter, _aggregate(batchPublicInputs), AGGREGATED_CHAIN_HASH_0);
-            vm.expectRevert(abi.encodeWithSelector(TooFewAggregatedBatches.selector, count));
-            adapter.recordAggregatedBatches(batchPublicInputs);
-        }
-        assertFalse(adapter.isVerified(_batchPublicInputs(0, 1)[0]));
+    /// The aggregator aggregates at least one proof; a verified hash of the empty list does not expand.
+    function test_RevertsOnAnEmptyBatchList() public {
+        assertEq(AIRBENDER_V3_MIN_AGGREGATED_BATCHES, 1);
+        bytes32[] memory batchPublicInputs = _batchPublicInputs(0, 0);
+        _sendToVerifier(adapter, _aggregate(batchPublicInputs), AGGREGATED_CHAIN_HASH_0);
+        vm.expectRevert(abi.encodeWithSelector(TooFewAggregatedBatches.selector, 0));
+        adapter.recordAggregatedBatches(batchPublicInputs);
     }
 
     /// Aggregates need not line up with each other or with single-batch proofs: records only accumulate.
@@ -320,7 +337,7 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
 
     // --- Gas ---
 
-    /// Transaction 1's report of an aggregate against a single-batch one, and transaction 2 for 2, 10 and 100 batches,
+    /// Transaction 1's report of an aggregate against a single-batch one, and transaction 2 for 1, 2, 10 and 100 batches,
     /// which does not call `GkrWhirVerifier`. Forge counts a call from the test like a transaction: 21,000, its calldata
     /// and its execution.
     function test_gas_AggregatedFlow() public {
@@ -340,8 +357,8 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
         assertLt(aggregated - single, 8_000);
 
         address anyone = makeAddr("anyone");
-        uint256[3] memory counts = [uint256(2), 10, 100];
-        uint256[3] memory used;
+        uint256[4] memory counts = [uint256(1), 2, 10, 100];
+        uint256[4] memory used;
         for (uint256 i = 0; i < counts.length; ++i) {
             bytes32[] memory batchPublicInputs = _batchPublicInputs(1000 * (i + 1), counts[i]);
             _sendToVerifier(adapter, _aggregate(batchPublicInputs), AGGREGATED_CHAIN_HASH_0);
@@ -350,12 +367,13 @@ contract EraAirbenderV3VerifierAggregatedTest is Test {
             adapter.recordAggregatedBatches(batchPublicInputs);
             used[i] = vm.lastCallGas().gasTotalUsed;
         }
-        emit log_named_uint("tx2: recordAggregatedBatches, 2 batches", used[0]);
-        emit log_named_uint("tx2: recordAggregatedBatches, 10 batches", used[1]);
-        emit log_named_uint("tx2: recordAggregatedBatches, 100 batches", used[2]);
-        emit log_named_uint("tx2: per additional batch", (used[2] - used[1]) / 90);
+        emit log_named_uint("tx2: recordAggregatedBatches, 1 batch", used[0]);
+        emit log_named_uint("tx2: recordAggregatedBatches, 2 batches", used[1]);
+        emit log_named_uint("tx2: recordAggregatedBatches, 10 batches", used[2]);
+        emit log_named_uint("tx2: recordAggregatedBatches, 100 batches", used[3]);
+        emit log_named_uint("tx2: per additional batch", (used[3] - used[2]) / 90);
         // One cold zero-to-nonzero SSTORE (22,100) and 32 bytes of calldata (512) per batch, and the loop.
-        assertLt((used[2] - used[1]) / 90, 23_000);
+        assertLt((used[3] - used[2]) / 90, 23_000);
     }
 
     // --- Helpers ---

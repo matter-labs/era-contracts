@@ -511,6 +511,44 @@ contract ProvingTest is ExecutorTest {
         assertEq(getters.getTotalBlocksVerified(), 2);
     }
 
+    /// A single batch may also go through the aggregator: the aggregate of its one public input, once expanded, proves it
+    /// the same way.
+    function test_provesTheBatchOfASingleBatchAggregate() public {
+        bytes32 aggregatedChainHash = keccak256("aggregator chain");
+        bytes32[3] memory accepted;
+        bytes32[3] memory acceptedAggregated;
+        acceptedAggregated[0] = aggregatedChainHash;
+        EraAirbenderV3Verifier adapter = new EraAirbenderV3AggregatingHarness(
+            type(StatementReporter).creationCode,
+            address(0),
+            bytes32(0),
+            0,
+            accepted,
+            acceptedAggregated
+        );
+        _installVerifier(IVerifier(address(new StubVerifier(true, bytes32(0)))), adapter);
+
+        bytes32[] memory batchPublicInputs = new bytes32[](1);
+        batchPublicInputs[0] = keccak256(
+            abi.encodePacked(genesisStoredBatchInfo.airbenderCommitment, newStoredBatchInfo.airbenderCommitment)
+        );
+        (bool success, ) = adapter.GKR_WHIR_VERIFIER().call(
+            abi.encode(keccak256(abi.encodePacked(batchPublicInputs)), aggregatedChainHash)
+        );
+        assertTrue(success);
+
+        uint256[] memory proof = _multiProofWithAirbender(
+            genesisStoredBatchInfo.airbenderCommitment,
+            newStoredBatchInfo.airbenderCommitment
+        );
+        vm.expectRevert(AirbenderVerificationFailed.selector);
+        _proveWith(proof);
+
+        adapter.recordAggregatedBatches(batchPublicInputs);
+        _proveWith(proof);
+        assertEq(getters.getTotalBlocksVerified(), 1);
+    }
+
     // ============ Helpers ============
 
     /// Commits the batch after `_prev`, one second later, and returns what the chain stored for it.

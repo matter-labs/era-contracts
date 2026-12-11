@@ -53,7 +53,7 @@ type does not overlap with ZKsync OS's 6–9.
 
 An aggregator program proves several batch proofs at once. It verifies each inner proof, requires its chain hash to be
 one of `CHAIN_HASH_0..2` and its recursion chain state to be one L1 settles, and proves
-`keccak256(pi_1 || … || pi_n)` over their public inputs, `n >= 2` (`AIRBENDER_V3_MIN_AGGREGATED_BATCHES`). Each `pi_i`
+`keccak256(pi_1 || … || pi_n)` over their public inputs, `n >= 1` (`AIRBENDER_V3_MIN_AGGREGATED_BATCHES`). Each `pi_i`
 is the 32-byte statement a single-batch proof of that batch would prove,
 `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`. `GkrWhirVerifier` verifies the aggregated
 proof like any other; its chain hash is one of `AGGREGATED_CHAIN_HASH_0..2`, the aggregator's chains with zero, one, or
@@ -63,7 +63,7 @@ two or more unrolled recursion layers.
    `markVerified` records `publicInput` as a verified aggregate and emits `MarkedVerifiedAggregate`;
    `isAggregateVerified(publicInput)` reads it. It records no batch yet.
 2. Anyone calls the adapter's `recordAggregatedBatches(batchPublicInputs)`. It reverts with `TooFewAggregatedBatches`
-   for fewer than two inputs and with `AggregateNotVerified` unless `keccak256(abi.encodePacked(batchPublicInputs))` is
+   for an empty list and with `AggregateNotVerified` unless `keccak256(abi.encodePacked(batchPublicInputs))` is
    a verified aggregate, then records each input as `markVerified` records a single-batch proof's, and emits
    `MarkedVerifiedAggregatedBatches(aggregatePublicInput, count)`. It needs no permission: it only records statements
    the aggregated proof proved.
@@ -76,6 +76,10 @@ accumulate, so Boojum's one batch per `proveBatches` and the Airbender aggregate
 overlap each other and single-batch proofs. The server must wait for each transaction to land before sending the next,
 and resend from the first dropped or reorged-out one.
 
+A single batch may also go through the aggregator (`n = 1`), for example to keep one settlement path. Its aggregate
+`keccak256(pi_1)` cannot pass for a single-batch statement or the reverse: verified aggregates are kept apart from
+batch public inputs, and only a proof under one of `AGGREGATED_CHAIN_HASH_0..2` records one.
+
 ### Gas
 
 Forge's count of each call as a transaction (21,000, calldata and execution), with cold accounts and slots
@@ -86,12 +90,12 @@ upstream's rc.1 single-batch proof (109,268 bytes) stands in for it.
 | ------------------------------------------------------- | ------------------------------------------ |
 | 1: the proof to `GkrWhirVerifier`, recorded for a batch | 5,334,692                                  |
 | 1: the same proof, recorded as an aggregate             | 5,341,778                                  |
-| 2: `recordAggregatedBatches`, 2 / 10 / 100 batches      | 71,404 / 254,132 / 2,310,017               |
-| 2: each further batch                                   | ~22,850 (a cold SSTORE, 32 calldata bytes) |
+| 2: `recordAggregatedBatches`, 1 / 2 / 10 / 100 batches  | 48,572 / 71,416 / 254,168 / 2,310,053      |
+| 2: each further batch                                   | ~22,840 (a cold SSTORE, 32 calldata bytes) |
 
 Recording an aggregate costs what recording a batch does: one slot and one event. The ~7k difference is the test
 adapter reading its aggregated chain hashes from storage; the production adapter's are constants. So `n` batches cost
-one aggregated proof plus ~25k and ~22.9k per batch, against `n` single-batch proofs.
+one aggregated proof plus ~25k and ~22.8k per batch, against `n` single-batch proofs.
 
 ## Accepted chain hashes
 

@@ -18,7 +18,7 @@ interface IEraAirbenderV3Verifier {
     /// statement `GKR_WHIR_VERIFIER` verified, see {isAggregateVerified}. Callable by anyone: it only expands what the
     /// verifier accepted.
     /// @param _batchPublicInputs The public inputs of the aggregated batch proofs, in the aggregator's order: the
-    /// unshifted 32-byte statements single-batch proofs of those batches would record. At least two.
+    /// unshifted 32-byte statements single-batch proofs of those batches would record. At least one.
     function recordAggregatedBatches(bytes32[] calldata _batchPublicInputs) external;
 
     /// @notice Whether `GKR_WHIR_VERIFIER` verified `_aggregatePublicInput` under an accepted aggregated chain hash.
