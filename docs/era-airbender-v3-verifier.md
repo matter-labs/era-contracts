@@ -20,8 +20,10 @@ builds. This repository imports its build instead of compiling it (see [Provenan
   `GKR_WHIR_VERIFIER()` returns it. `submitProof(chain, proof)` accepts calls from the CTM's `ValidatorTimelock` only
   (`VALIDATOR_TIMELOCK`, a constructor argument). It calls `GKR_WHIR_VERIFIER` with the raw proof, reverts with
   `UnacceptedChainHash` unless the returned chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
-  the returned `publicInput` for `chain`. `markVerified` does nothing: a proof sent to `GkrWhirVerifier` directly
-  verifies but records nothing.
+  the returned `publicInput` for `chain`. `markVerified` refuses any caller but `GKR_WHIR_VERIFIER` and records nothing
+  for a chain: it keeps a statement under an aggregated chain hash as a verified aggregate (see
+  [Aggregated proofs](#aggregated-proofs)) and ignores any other, so a single-batch proof sent to `GkrWhirVerifier`
+  directly verifies but records nothing.
 
 Records are per chain. `EraMultiProofVerifier` accepts the Airbender v3 word `publicInput` if
 `uint256(publicInput) >> PUBLIC_INPUT_SHIFT` equals the Airbender public input and
@@ -55,21 +57,89 @@ type does not overlap with ZKsync OS's 6–9.
 
 `verificationKeyHash(2)` returns the adapter's `verificationKeyHash()`.
 
+## Aggregated proofs
+
+An aggregator program proves several batch proofs at once. It verifies each inner proof, requires its chain hash to be
+one of `CHAIN_HASH_0..2` and its recursion chain state to be one L1 settles, and proves
+`keccak256(pi_1 || … || pi_n)` over their public inputs, `n >= 2` (`AIRBENDER_V3_MIN_AGGREGATED_BATCHES`). Each `pi_i`
+is the 32-byte statement a single-batch proof of that batch would prove,
+`keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`. `GkrWhirVerifier` verifies the aggregated
+proof like any other; its chain hash is one of `AGGREGATED_CHAIN_HASH_0..2`, the aggregator's chains with zero, one, or
+two or more unrolled recursion layers.
+
+1. The prover sends the aggregated proof to `GKR_WHIR_VERIFIER` directly, as raw calldata, from any address. Before
+   returning, `GkrWhirVerifier` reports `(publicInput, chainHash)` to the adapter's `markVerified`, which records
+   `publicInput` as a verified aggregate if `chainHash` is one of `AGGREGATED_CHAIN_HASH_0..2` (zero never is) and
+   emits `MarkedVerifiedAggregate(publicInput, chainHash)`; `isAggregateVerified(publicInput)` reads it. The record is
+   not per chain: the report names none.
+2. `recordAirbenderV3AggregatedBatches(chain, batchPublicInputs)` on the chain's `ValidatorTimelock` (or the
+   `EraMultisigValidator` in front of it), `PROVER_ROLE`, calls `recordAggregatedBatches(chain, batchPublicInputs)` on
+   the chain's adapter. It reverts with `TooFewAggregatedBatches` for fewer than two inputs and with
+   `AggregateNotVerified` unless `keccak256(abi.encodePacked(batchPublicInputs))` is a verified aggregate, then records
+   each input for `chain`, in the records `submitProof` writes, and emits
+   `MarkedVerifiedAggregatedBatches(chain, aggregatePublicInput, count)`.
+3. `proveBatchesSharedBridge` proves each of those batches as before, one per call, with its `pi_i` as the Airbender
+   word.
+
+Sending the aggregated proof to `GkrWhirVerifier` directly avoids copying it through the timelock and the adapter, and
+`proveBatches`, `EraMultiProofVerifier`, `Executor` and the proof layout stay as they are. Only the second transaction
+names a chain, so only a chain's own prover records for it. Any chain's prover can expand any verified aggregate for
+its own chain, as it can submit any valid single-batch proof: either way it records statements the Airbender proofs
+proved.
+
+Single-batch and aggregated proofs mix freely: records only accumulate, so Boojum's one batch per `proveBatches` and
+the Airbender aggregates need not line up, aggregates may overlap, and a batch may also be covered by a single-batch
+proof. The server must wait for the first transaction to land before sending the second, and for the second before
+`proveBatches`, and resend from the first dropped or reorged-out one.
+
+### Gas
+
+Forge's count of each call as a transaction (21,000, calldata and execution), with cold accounts and slots
+(`RecordAirbenderV3AggregatedBatchesTest`, `EraAirbenderV3VerifierTest`). The aggregator's proof does not exist yet;
+the rc.1 single-batch fixture (109,268 bytes) stands in for it. The test adapters read their accepted chain hashes from
+storage, a few thousand gas more than the production constants.
+
+| Transaction                                                    | Gas                                        |
+| -------------------------------------------------------------- | ------------------------------------------ |
+| 1: the proof sent to `GkrWhirVerifier` directly                | 5,334,671                                  |
+| the same proof through `submitAirbenderV3Proof`                | 5,582,876 (+248,205)                       |
+| 1: recording the aggregate, over a report that records nothing | +23,395 (a cold SSTORE and the event)      |
+| 2: through `ValidatorTimelock`, 2 / 10 / 100 batches           | 91,687 / 274,519 / 2,331,618               |
+| 2: through `EraMultisigValidator`, 2 / 10 / 100 batches        | 106,772 / 289,712 / 2,347,897              |
+| 2: each further batch                                          | ~22,850 (a cold SSTORE, 32 calldata bytes) |
+
+So `n` batches cost one aggregated proof sent directly, plus ~46k and ~22.9k per batch, against `n` single-batch proofs
+through the timelock.
+
 ## Accepted chain hashes
 
 The chain hash commits to the proven EraVM program and every recursion program above it. A batch takes zero, one, or
 two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
 constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.3` with the
-zero-knowledge compression exit; a zero hash accepts nothing. A new set of hashes needs a new adapter, whose records
-start empty.
+zero-knowledge compression exit; a zero hash accepts nothing. The aggregator program's three chains are
+`AGGREGATED_CHAIN_HASH_0..2`, zero until the aggregator is released. The two sets must be disjoint: `submitProof`
+accepts the first only and `markVerified` records under the second only. A new set of hashes needs a new adapter,
+whose records and verified aggregates start empty.
 
 `verificationKeyHash()` is computed once by the constructor from deployment-independent inputs:
 
 ```solidity
-keccak256(abi.encodePacked(keccak256(creationCode), setupRuntimeHash, finalPc, CHAIN_HASH_0, CHAIN_HASH_1, CHAIN_HASH_2))
+keccak256(
+  abi.encodePacked(
+    keccak256(creationCode),
+    setupRuntimeHash,
+    finalPc,
+    CHAIN_HASH_0,
+    CHAIN_HASH_1,
+    CHAIN_HASH_2,
+    AGGREGATED_CHAIN_HASH_0,
+    AGGREGATED_CHAIN_HASH_1,
+    AGGREGATED_CHAIN_HASH_2
+  )
+)
 ```
 
-`finalPc` is 4 big-endian bytes, so the preimage is 164 bytes. It does not commit to `GkrWhirVerifier`'s code hash,
+`finalPc` is 4 big-endian bytes, so the preimage is 260 bytes. It does not commit to `GkrWhirVerifier`'s code hash,
 whose immutables hold deployment-specific addresses.
 
 ### Updating the chain hashes
@@ -89,6 +159,13 @@ The adapter imports them from `EraAirbenderV3ChainHashes.sol`, generated from
    cargo run --bin zksync_verifier_contract_generator --release -- --variant era-airbender-v3 \
      --era_airbender_v3_output_path ../../l1-contracts/contracts/state-transition/verifiers/EraAirbenderV3ChainHashes.sol
    ```
+
+The aggregated chain hashes are filled the same way, in the data file's `aggregated_chain_hashes` and
+`aggregated_provenance`: `l1-chain-hashes` on the aggregator program's `app.bin`/`app.text` (recursion paths `0`, `1`,
+`2+` are `AGGREGATED_CHAIN_HASH_0`, `_1`, `_2`), with the aggregator's own provenance. The aggregator must be built for
+the `CHAIN_HASH_0..2` of the same file. Filling them is a data change: edit the data file and regenerate; the tests
+read the hashes from the adapter. The generator checks each set and its provenance separately and rejects a non-zero
+hash that is in both sets.
 
 CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the committed one.
 
