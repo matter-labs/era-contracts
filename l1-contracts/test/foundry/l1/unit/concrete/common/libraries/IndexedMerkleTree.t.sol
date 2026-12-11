@@ -168,7 +168,7 @@ contract IndexedMerkleTreeTest is Test {
     /// @notice Regression (audit): a stale-but-once-valid hint must never make `insert` revert with a
     /// hint-validity error, no matter how many later inserts land between the hinted low leaf and the
     /// new value — otherwise front-running inserts into that gap could grief the insert. See
-    /// {protocol-docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
+    /// {docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
     function test_regression_insertSucceedsWithArbitrarilyStaleLowLeafHint() public {
         // The hint (index 0, the sentinel) is computed against an empty tree; many inserts then land
         // between the hinted low leaf and the new value before it is used.
@@ -244,7 +244,7 @@ contract IndexedMerkleTreeTest is Test {
 
     /// @notice Regression: the empty-leaf padding (`IMT_EMPTY_LEAF_HASH`) must stay distinct from
     /// `hashLeaf({0,0,0})` — otherwise a padded slot would verify as a `{0,0,0}` tail low leaf and could
-    /// prove a *present* value absent. See {protocol-docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
+    /// prove a *present* value absent. See {docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
     function test_emptyLeafPaddingIsNotAValidLeafHash() public view {
         assertTrue(IMT_EMPTY_LEAF_HASH != tree.hashLeaf(IMTLeaf({value: 0, nextIndex: 0, nextValue: 0})));
     }

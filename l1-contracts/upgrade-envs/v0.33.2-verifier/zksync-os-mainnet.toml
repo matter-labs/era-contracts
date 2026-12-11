@@ -1,0 +1,28 @@
+# v0.33.2 verifier-only upgrade of the ZKsync OS mainnet ecosystem — input for
+# deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol (see that script's doc).
+#
+# The ZKsync OS ecosystem on Ethereum mainnet (`upgrade-envs/permanent-values/zksync-os-mainnet.toml`). The CTM
+# and the ChainAssetHandler are owned by a `Governance` contract (0x3d678383…, minDelay 0), itself owned by the
+# 6-of-8 Safe 0xDF19897e….
+#
+# The target version (0.33.2) and its VK hash come from configs/genesis/zksync-os/latest.json;
+# the script refuses to run if the deployed verifier's VK differs from it.
+
+bridgehub = "0xEe293Fd09348e22Cde4CFc7c1ddE82953fc33027"
+# ZKsync OS ChainTypeManager proxy (`isZKsyncOS() == true`).
+ctm = "0xF9Fc08eaA6dAD8DDE886F3B174a019c9ac56B2Ef"
+
+# v0.33.0. The CTM never took v0.33.1, and a verifier-only upgrade may skip patch versions.
+old_protocol_version = 0x2100000000
+
+# Mainnet runs the real verifier (proofs required), like the verifier it replaces.
+testnet_verifier = false
+
+# The GovernanceUpgradeTimer's INITIAL_DELAY. Nothing on L2 changes, so stage 1 may follow stage 0
+# immediately.
+governance_upgrade_timer_initial_delay = 0
+
+# Deterministic CREATE2 factory. The salt is fresh for this upgrade: a repeated (salt, initcode)
+# pair resolves to an already deployed contract. To deploy anew, commit a new salt here before
+# generating.
+create2_factory_salt = "0xff21a787a5744a33f9d809f97f4272aae124589dff93834bc970d08fa9bea9b3"

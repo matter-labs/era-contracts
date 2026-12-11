@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 /// @notice What a version's prepare SETS OUT to change. Declared by the version script
 ///         (`DefaultCTMUpgrade.upgradeKind`), never inferred from the version numbers the run
 ///         happens to see. See "Infrastructure-only upgrades" in
-///         {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         {docs/ecosystem-upgrade-coordination.md}.
 enum UpgradeKind {
     // A chain-version edge: the prepare deploys the upgrade engine and the `CTMTransition` chains
     // cross, and the protocol version moves.

@@ -102,7 +102,7 @@ contract ExecutorFacet is ZKChainBase, IExecutor, ISelfDescribingFacet {
         // Save root hash of L2 -> L1 logs tree
         s.l2LogsRootHashes[currentBatchNumber] = _storedBatch.l2LogsTreeRoot;
 
-        // See {protocol-docs/interop-fee.md#charging-and-enforcement}.
+        // See {docs/interop-fee.md#charging-and-enforcement}.
         uint256 interopFeeUnits = s.interopFeeUnits[currentBatchNumber];
         if (interopFeeUnits != 0 && !s.priorityModeInfo.activated) {
             IL1InteropFeeManager(IChainTypeManager(s.chainTypeManager).L1_INTEROP_FEE_MANAGER()).chargeInteropFee(
@@ -127,7 +127,7 @@ contract ExecutorFacet is ZKChainBase, IExecutor, ISelfDescribingFacet {
             if (interopRoot.chainId == block.chainid) {
                 // In this release interop roots are imported only from the chain's own settlement
                 // layer, so the local MessageRoot record is the only case to cover.
-                // See {protocol-docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}.
+                // See {docs/message-root.md#interop-root-import-and-the-batch-execution-double-check}.
                 StoredInteropRoot memory recordedRoot = messageRootContract.historicalRoot(
                     uint256(interopRoot.blockOrBatchNumber)
                 );
@@ -188,7 +188,7 @@ contract ExecutorFacet is ZKChainBase, IExecutor, ISelfDescribingFacet {
         }
 
         // Cross-chain asset correctness is enforced by the ZK proof, so no per-batch log
-        // reconstruction / balance accounting happens here. See {protocol-docs/message-root.md#v31-vs-v33-append-flows}.
+        // reconstruction / balance accounting happens here. See {docs/message-root.md#v31-vs-v33-append-flows}.
         for (uint256 i = 0; i < nBatches; ++i) {
             _appendMessageRoot(batchesData[i].batchNumber, batchesData[i].l2LogsTreeRoot);
         }

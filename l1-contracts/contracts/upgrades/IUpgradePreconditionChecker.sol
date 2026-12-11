@@ -6,7 +6,7 @@ pragma solidity ^0.8.21;
 /// @title Upgrade precondition checker interface
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Release-specific upgrade scheduling checks; see {protocol-docs/upgrade-scheduling.md}.
+/// @notice Release-specific upgrade scheduling checks; see {docs/upgrade-scheduling.md}.
 interface IUpgradePreconditionChecker {
     /// @notice Reverts if the chain cannot take the guarded upgrade.
     /// @param _chainId The id of the chain whose upgrade is being scheduled.

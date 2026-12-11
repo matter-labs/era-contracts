@@ -43,7 +43,7 @@ library AddressAliasHelper {
     }
 
     /// @notice Utility function used to resolve an unset refund recipient to the original caller's L2 identity.
-    /// The resolution rules are described in {protocol-docs/bridging.md}.
+    /// The resolution rules are described in {docs/bridging.md}.
     /// @param _refundRecipient the address that should receive the refund, or zero if unset
     /// @param _originalCaller the address that triggered the tx to L2
     /// @return _recipient the resolved refund recipient

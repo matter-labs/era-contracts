@@ -207,6 +207,16 @@ abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase
             });
     }
 
+    function _assertVerifierReuseOutput(string memory _outputPath, address _verifier) internal view {
+        string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), _outputPath));
+        assertEq(ctmOutput.readAddress("$.state_transition.verifier_addr"), _verifier);
+        assertFalse(ctmOutput.keyExists("$.state_transition.airbender_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_snark_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.zisk_testnet_verifier_addr"));
+        assertFalse(ctmOutput.keyExists("$.state_transition.multi_proof_verifier_addr"));
+    }
+
     function setUp() public virtual {
         _prepareEdge("local-release");
 
@@ -434,7 +444,7 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
     }
 
     /// @notice The edge copies every chain's interop flag from the `L1MessageRoot` to the `ChainRegistrationSender`
-    ///         ({protocol-docs/chain-features.md#upgrading-to-v0360}). From the edge on, interop is enabled through the
+    ///         ({docs/chain-features.md#upgrading-to-v0360}). From the edge on, interop is enabled through the
     ///         sender, which the upgraded vault and asset router read directly.
     function test_releaseEdge_movesInteropToTheChainRegistrationSender() public {
         IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);

@@ -29,7 +29,7 @@ contract CoreUpgrade_v36 is DefaultCoreUpgrade {
     }
 
     /// @notice Refuses the upgrade while the native token vault still marks a chain pending its v0.35.0 backfill
-    ///         ({protocol-docs/interop-gating.md#backfill}).
+    ///         ({docs/interop-gating.md#backfill}).
     /// @dev Reads the mapping's slot because v0.36.0 removed its getter: a v0.36.x patch reruns this prepare over a
     ///      v0.36.0 vault.
     function _requireNoChainPendingV35Backfill() internal view {
@@ -67,7 +67,7 @@ contract CoreUpgrade_v36 is DefaultCoreUpgrade {
     /// @inheritdoc DefaultCoreUpgrade
     /// @dev The vault's swap runs its `initializeUpgrade`, which stores the Bridgehub's sender. The sender's swap runs
     ///      its own, which copies the interop flags from the `L1MessageRoot`
-    ///      ({protocol-docs/chain-features.md#upgrading-to-v0360}). It reads them through the new message root, so it
+    ///      ({docs/chain-features.md#upgrading-to-v0360}). It reads them through the new message root, so it
     ///      relies on the rows running in `L1EcosystemContract` order, which puts the message root's first.
     ///      protocol-ops holds the flags to `Inventory::reinitializes`: change both together.
     function _coreProxyUpgradeRows() internal view virtual override returns (ProxyUpgradeRow[] memory rows) {

@@ -34,7 +34,7 @@ Finished, and described where it now lives:
   fixed entrypoints (`applyL1Upgrade`, `applyInfrastructureUpgrade`, `applyCTMUpgrade`) on
   write-once objects, in canonical order. Each call is a function of an (executor, object) pair the
   prepares report; the Rust merger derives those calls and composes nothing else. Spec:
-  `protocol-docs/ecosystem-upgrade-coordination.md`.
+  `docs/ecosystem-upgrade-coordination.md`.
 - **`UpgradeStageValidator` and `GovernanceUpgradeTimer` are deleted.** The executors and the
   write-once objects check an upgrade's preconditions and completion themselves.
 - **The pre-registry bootstrap edge is deleted (v36, EVM-1644).** `RegistryBootstrapMigration`,
@@ -108,7 +108,7 @@ Landed, each verified by naming the surviving owner of the responsibility:
   gateway flow runs through `_GatewayPreparationForTests.sol` → `GatewayGovernanceUtils`, and
   every function it declared has a live equivalent in `AdminFunctions.s.sol` or `GatewayUtils.s.sol`.
 - `ICoreUpgradePrepare.stage3` and `protocol-ops ecosystem stage3` are deleted: the script behind
-  them no longer existed, and {protocol-docs/bridging.md} records that every ecosystem the current
+  them no longer existed, and {docs/bridging.md} records that every ecosystem the current
   release can upgrade is already populated. The four `*-bridged-tokens.toml` fixtures go with it.
 - `deploy-scripts/provider/` (a Solidity JSON-RPC client plus eight FFI bash scripts) is deleted;
   the TypeScript and Rust tooling read receipts, logs and proofs.

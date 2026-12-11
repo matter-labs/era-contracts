@@ -348,7 +348,7 @@ library L2GenesisForceDeploymentsHelper {
     /// initialized, and their `initL2`s are one-shot. The v31 contracts keep the position v31 called them from,
     /// so the genesis sequence is unchanged; none of them reads the wiring. The atomic-interop built-ins are the
     /// v33 additions (see
-    /// {protocol-docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}).
+    /// {docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}).
     function _initContractsAfterWiring(
         FixedForceDeploymentsData memory _fixedForceDeploymentsData,
         ZKChainSpecificForceDeploymentsData memory _additionalForceDeploymentsData

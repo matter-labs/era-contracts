@@ -7,9 +7,13 @@ of its domain, in a canonical order, plus whatever the prepare declared as an ex
 
 **Scope:** L1 + L2 era-contracts, upgrade tooling, governance proposal shape.
 
+The Era (EraVM) and ZKsync OS ecosystems are split: Era chains and the Era CTM take nothing from v34
+on and stay on their own line, also where an Era CTM is registered on the same Bridgehub (ZKsync OS
+testnet). Every prepare, bootstrap and package described here is ZKsync OS only.
+
 This is the architecture document. Two other documents complete it and are not restated here:
 
-- [`protocol-docs/ecosystem-upgrade-coordination.md`](../protocol-docs/ecosystem-upgrade-coordination.md)
+- [`ecosystem-upgrade-coordination.md`](./ecosystem-upgrade-coordination.md)
   is the **coordination spec**: what each domain executor's entrypoint does, the order governance
   calls them in within one proposal, and where ordering and atomicity are enforced.
 - [`l1-contracts/deploy-scripts/upgrade/README.md`](../l1-contracts/deploy-scripts/upgrade/README.md)
@@ -56,7 +60,7 @@ A transition describes one CTM's chain-version edge and nothing else. Infrastruc
 to a third object, the **proxy upgrade transition** (one per domain), which is also what makes them
 separable: replacing a singleton behind a CTM-domain proxy is an upgrade with no transition at all,
 and therefore costs no chain-version edge. See
-[the coordination document](../protocol-docs/ecosystem-upgrade-coordination.md).
+[the coordination document](./ecosystem-upgrade-coordination.md).
 
 ## Contract map
 
@@ -190,6 +194,16 @@ to end. `ProxyUpgradeRowLib.toRows` flattens the array into the `ProxyUpgradeRow
 apply, dropping the inert slots. An executor has its domain's inventory length compiled in and checks it
 again after the engine returns, so a member appended to the enum needs a new executor.
 
+**The slot is a label the chain does not bind.** On chain a row applies to whatever proxy its
+`proxy` field names, provided the applying executor's `ProxyAdmin` administers it: a row placed in
+another member's slot applies just the same, and the duplicate-row check compares proxies, not
+slots. That a slot names its own member is established by package verification, which resolves
+each slot's proxy from live state (the Bridgehub for the ecosystem domain, the CTM for the CTM
+domain) and refuses a row naming any other contract. Rows also apply in enum order, so a row's
+`initializeUpgrade` runs with the lower-numbered slots already upgraded and the higher-numbered
+ones not yet: a reinitializer may depend only on lower-numbered members, which is part of
+reviewing every new `initializeUpgrade`.
+
 **What the length check does not give you.** It guarantees the SLOTS exist, not that preparation
 populated every intended change: an inert slot is the same bytes whether the upgrade deliberately
 leaves the contract alone or whether nobody wrote its row builder. Nothing on-chain can tell those
@@ -225,7 +239,8 @@ that adds or drops a reinitializing row changes it there with its prepare.
 ### Follow-up calls: the pinned upgrade engine
 
 A reinitializer reaches only its own proxy. Work BETWEEN contracts after a swap — re-pointing the
-CTM at a new contract, wiring the ServerNotifier, anything `setAddresses`-shaped — used to be a
+CTM at a new contract (not at another ServerNotifier: that is a `forward`), wiring the ServerNotifier
+it has, anything `setAddresses`-shaped — used to be a
 declared governance call, which a reviewer of contracts never sees. Every
 `ProxyUpgradeTransition` therefore pins a `proxyUpgradeEngine`, and the domain's executor applies the
 transition by DELEGATECALLING exactly `IProxyUpgradeEngine.executeUpgrade(context, inventory)` on
@@ -245,18 +260,24 @@ it (`ProxyUpgradeExecutorBase`):
   read the same under the delegatecall. Only configuration an immutable cannot hold (a dynamic
   array, say) goes in the engine's own storage, read through an external call to
   `context.proxyUpgradeEngine`.
+- Before the engine runs, a CTM executor refuses a CTM whose `admin()` is the `ProxyAdmin`
+  (`ProxyUpgradeCTMAdminIsProxyAdmin`): a CTM the `ProxyAdmin` no longer administers answers
+  `getProxyAdmin` with its own `admin()`, so in that state a moved CTM would read as unmoved.
 - After the engine returns, the executor requires its `owner` and `pendingOwner` unchanged
   (`ProxyUpgradeEngineChangedExecutorOwnership`), the owner of its `ProxyAdmin` and, for a CTM executor,
-  the owner, pending owner and proxy admin of the CTM and of its ServerNotifier unchanged
-  (`ProxyUpgradeEngineMovedDomainAuthority`: a hook cannot transfer or nominate those holders through
-  their setters, nor move those proxies with `changeProxyAdmin`; a succession is a `forward`), and
-  every row at its `implNew` again, so a hook that moves a row's proxy is caught. The check compares
-  what those getters return, and rows: a hook that swaps the implementation of, or `upgradeAndCall`s
-  into, a proxy that is not a row (the CTM and the ServerNotifier included) can change what they
-  return, and that, like moving another proxy to another `ProxyAdmin` or re-pointing the CTM at
-  another ServerNotifier, is engine code the release review covers. Called directly with a real `ProxyAdmin`, an engine reverts
-  (`ProxyUpgradeEngineAuthorityMismatch`); a direct call lends nothing anyway, as the engine holds
-  no authority or storage of its own.
+  the CTM's owner, pending owner, admin, proxy admin and ServerNotifier, and that ServerNotifier's
+  owner, pending owner, proxy admin and CTM, unchanged (`ProxyUpgradeEngineMovedDomainAuthority`: a
+  hook cannot transfer those holders, nominate an owner, take the CTM's admin role, re-point the CTM
+  at another ServerNotifier or the ServerNotifier at another CTM, nor move those proxies with
+  `changeProxyAdmin`; a succession is a `forward`), and every row at its `implNew` again, so a hook
+  that moves a row's proxy is caught. The CTM's `pendingAdmin` is private, so a hook that only
+  nominates a CTM admin is not seen; today that role gates only its own succession. The check
+  compares what those getters return, and rows: a hook that swaps the implementation of, or
+  `upgradeAndCall`s into, any proxy under the `ProxyAdmin` (rows, the CTM and the ServerNotifier
+  included) can change what it returns or stores, and that, like moving another proxy to another
+  `ProxyAdmin`, is engine code the release review covers. Called directly with a real `ProxyAdmin`,
+  an engine reverts (`ProxyUpgradeEngineAuthorityMismatch`); a direct call lends nothing anyway, as
+  the engine holds no authority or storage of its own.
 - A transition can be applied again; the rows skip themselves and the hooks run again. Every hook
   is therefore source-checked like a row: skip what is at its target, act on the reviewed source
   state, revert on anything else; `_checkPostconditions` reads the result back, so a forgotten or
@@ -273,7 +294,7 @@ An engine reaches what its executor holds:
 - the core executor: the ecosystem `ProxyAdmin`, and the L1 wiring setters below.
 
 Governance keeps ownership of the ecosystem contracts: the Bridgehub's owner freezes chains
-directly ([freezing a chain](../protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain)).
+directly ([freezing a chain](../docs/ecosystem-upgrade-coordination.md#freezing-a-chain)).
 Their wiring setters accept the owner and the contract's _upgrade authority_: the owner of the
 `ProxyAdmin` in the proxy's EIP-1967 admin slot (`UpgradeAuthorityLib`), which is the core executor.
 
@@ -436,7 +457,7 @@ flowchart TB
 Two executors, one authority root. Governance owns both; each holds one domain's protocol
 authority and answers only to its owner. Neither calls nor names the other: what ties one upgrade's
 legs together is the governance proposal that calls them, in the numbered order above
-([coordination spec](../protocol-docs/ecosystem-upgrade-coordination.md#execution)).
+([coordination spec](./ecosystem-upgrade-coordination.md#execution)).
 
 A fresh ecosystem is born in this shape. `DeployL1CoreContracts` deploys the core executor and
 hands it the ecosystem `ProxyAdmin`; `DeployCTM` deploys the CTM executor bound to the CTM and the
@@ -459,7 +480,7 @@ their chains into this model was removed in v36: a v36 CTM does not bring a pre-
 | `CTMUpgradeExecutor`  | one `ChainTypeManager` + its `ProxyAdmin` | `applyInfrastructureUpgrade`, `applyCTMUpgrade`, `forward` (owner); `upgradeChain` (owner, or the chain's own admin); `acceptCTMOwnership` (owner, or the nominating CTM owner) |
 
 What each entrypoint checks is the
-[coordination spec](../protocol-docs/ecosystem-upgrade-coordination.md#execution).
+[coordination spec](./ecosystem-upgrade-coordination.md#execution).
 
 `UpgradeExecutorBase` gives every executor ONE role. `owner` (`Ownable2Step`) drives the fixed
 entrypoints, whose inputs are write-once objects, and the same owner can `forward` raw calls — the
@@ -478,24 +499,25 @@ method the executor has no entrypoint for, through the executor's owner-gated, l
 A release's pinned upgrade engine reaches the same methods from inside `applyInfrastructureUpgrade`,
 reviewed with the release and not logged as `CallForwarded`
 ([above](#follow-up-calls-the-pinned-upgrade-engine)), so every `forward` cell below holds for it
-too, except the last row: the executor's post-check refuses an ownership move
-(`ProxyUpgradeEngineMovedDomainAuthority`).
+too, except a completed `setPendingAdmin` (the admin role changing hands), `setServerNotifier` and the
+last row: the executor's post-check refuses those (`ProxyUpgradeEngineMovedDomainAuthority`), as it
+refuses any other change of the holders it compares.
 
-| CTM owner method                                                                                    | Through the executors                                                                                                                               | Chain side                              |
-| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `setNewVersionUpgradeFromTransition` (installs the target release too)                              | `applyCTMUpgrade` (the transition governance approved)                                                                                              | —                                       |
-| `upgradeChainFromVersion(chainId, oldVersion)`                                                      | `upgradeChain`                                                                                                                                      | —                                       |
-| `L1ChainAssetHandler.pauseCTMMigration` / `unpauseCTMMigration` (as CTM owner; incident control)    | `forward`                                                                                                                                           | —                                       |
-| `replaceUpgradeTransition` (repair a departed version's transition)                                 | `forward`                                                                                                                                           | —                                       |
-| `setProtocolVersionDeadline`                                                                        | `forward`                                                                                                                                           | —                                       |
-| `freezeChain`, `unfreezeChain`                                                                      | `forward`; the Bridgehub's owner also calls them directly ([freezing a chain](../protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain)) | — (`onlyChainTypeManager`)              |
-| `setValidator`, `setPriorityTxMaxGasLimit`, `deactivatePriorityMode`, `setValidatorTimelockPostV29` | `forward`                                                                                                                                           | — (`onlyChainTypeManager`)              |
-| `revertBatches`                                                                                     | `forward`                                                                                                                                           | validator (`revertBatchesSharedBridge`) |
-| `changeFeeParams`, `setTokenMultiplier`                                                             | `forward` only                                                                                                                                      | chain admin                             |
-| `setPendingAdmin`                                                                                   | `forward` only                                                                                                                                      | CTM admin (`onlyOwnerOrAdmin`)          |
-| `setServerNotifier` (owner only: the notifier binding is governance's)                              | `forward` only                                                                                                                                      | —                                       |
-| `executeUpgrade` (arbitrary cut)                                                                    | `forward` only — deliberately: the bypass the object-driven path exists to remove                                                                   | —                                       |
-| CTM / ProxyAdmin `transferOwnership` (executor succession)                                          | `forward` only                                                                                                                                      | —                                       |
+| CTM owner method                                                                                    | Through the executors                                                                                                                      | Chain side                              |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `setNewVersionUpgradeFromTransition` (installs the target release too)                              | `applyCTMUpgrade` (the transition governance approved)                                                                                     | —                                       |
+| `upgradeChainFromVersion(chainId, oldVersion)`                                                      | `upgradeChain`                                                                                                                             | —                                       |
+| `L1ChainAssetHandler.pauseCTMMigration` / `unpauseCTMMigration` (as CTM owner; incident control)    | `forward`                                                                                                                                  | —                                       |
+| `replaceUpgradeTransition` (repair a departed version's transition)                                 | `forward`                                                                                                                                  | —                                       |
+| `setProtocolVersionDeadline`                                                                        | `forward`                                                                                                                                  | —                                       |
+| `freezeChain`, `unfreezeChain`                                                                      | `forward`; the Bridgehub's owner also calls them directly ([freezing a chain](../docs/ecosystem-upgrade-coordination.md#freezing-a-chain)) | — (`onlyChainTypeManager`)              |
+| `setValidator`, `setPriorityTxMaxGasLimit`, `deactivatePriorityMode`, `setValidatorTimelockPostV29` | `forward`                                                                                                                                  | — (`onlyChainTypeManager`)              |
+| `revertBatches`                                                                                     | `forward`                                                                                                                                  | validator (`revertBatchesSharedBridge`) |
+| `changeFeeParams`, `setTokenMultiplier`                                                             | `forward` only                                                                                                                             | chain admin                             |
+| `setPendingAdmin`                                                                                   | `forward` only                                                                                                                             | CTM admin (`onlyOwnerOrAdmin`)          |
+| `setServerNotifier` (owner only: the notifier binding is governance's)                              | `forward` only                                                                                                                             | —                                       |
+| `executeUpgrade` (arbitrary cut)                                                                    | `forward` only — deliberately: the bypass the object-driven path exists to remove                                                          | —                                       |
+| CTM / ProxyAdmin `transferOwnership` (executor succession)                                          | `forward` only                                                                                                                             | —                                       |
 
 The executors hold more authorities, reached the same way (`forward`, or the pinned engine
 inside a proxy leg):
@@ -577,9 +599,8 @@ keccak256)`) — it is the identity check, which proves their code but not the v
    the CTM's own immutables, the sub-verifiers the walk read) or the env's permanent values
    (`testnet_verifier`), never against anything the package supplies. A member the departing release already names was reviewed when it was installed and
    is not re-derived. A release may carry over the verifier already in force where it departs
-   from, which an earlier build produced. `ZiskVerifier`'s snarkJS Plonk backend is built outside
-   this repository, so it is held to the runtime codehash pinned in
-   `tools/verifier-gen/data/ZiSK_plonk_backend.toml` instead. Every proxy row must also name the
+   from, which an earlier build produced. The verifier walk reads `ZiskVerifier.SNARK_VERIFIER()` and checks that it runs the
+   reviewed `PilfflonkVerifier`. Every proxy row must also name the
    proxy of its slot, discovered on chain from the reviewed Bridgehub or from a CTM registered on
    it. Code the build does not produce for the role is a finding.
 3. **Do the governance calls execute those objects, and nothing else?** For an upgrade the bundle
@@ -630,7 +651,8 @@ an ADDRESS; what it runs is held to the reviewed build off chain (question 2), n
 - The source-checked edges: every proxy row departs from `expectedOldImpl`, and a transition
   departs from the CTM's live `currentRelease` and its live `protocolVersion`.
 - Domains: each executor applies only objects of its own domain (`ProxyUpgradeDomainMismatch`),
-  through the `ProxyAdmin` it is bound to, and only for its owner.
+  through the `ProxyAdmin` it is bound to, and only for its owner. Before the pinned engine runs, a
+  CTM executor refuses a CTM whose admin is its `ProxyAdmin` (`ProxyUpgradeCTMAdminIsProxyAdmin`).
 
 **Post-state verification.** A second layer proves the upgrade LANDED, in the transaction that
 applies it:
@@ -662,7 +684,7 @@ The CTM stores one release pointer and derives genesis data from it:
   `setProtocolVersionDeadline` (owner, through the executor's `forward`) keeps moving it afterwards,
   and a stored value takes precedence. `replaceUpgradeTransition` repairs a departed version's
   transition without moving the CTM (see "Replacing a committed transition" in the
-  [coordination spec](../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+  [coordination spec](../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 - The legacy cut-taking commit path and its state are gone since v36: `setNewVersionUpgrade`,
   `setUpgradeDiamondCut` and the `upgradeCutHash`, `protocolVersionVerifier` and
   `upgradeCutDataBlock` views were removed, and their slots remain only as `__DEPRECATED_*` for the
@@ -754,7 +776,7 @@ action listed in the prepare output (see the runbook). One proposal applies the 
 order — the ecosystem rows, then the CTM-domain rows, then the transition — and reverts all of them
 if one fails. One CTM may still manage many chains. What each leg checks, and where ordering and
 atomicity are enforced, are the
-[coordination spec](../protocol-docs/ecosystem-upgrade-coordination.md).
+[coordination spec](./ecosystem-upgrade-coordination.md).
 
 **`upgradeChain(transition, chainId)`** is the per-chain crossing. The executor's owner may
 upgrade any chain at any time; a chain's **own admin** may upgrade **that** chain at any time
@@ -780,7 +802,7 @@ release's routing. The check binds a transition to its departing release's routi
 CTM: a transition names no CTM, and `setNewVersionUpgradeFromTransition` checks only that it departs
 the CTM's `currentRelease` and version, so another CTM on `fromRelease` would commit it and its
 chains would cross. The CTM boundary is the executor's binding
-([coordination spec](../protocol-docs/ecosystem-upgrade-coordination.md#ordering-and-atomicity)).
+([coordination spec](./ecosystem-upgrade-coordination.md#ordering-and-atomicity)).
 The engine then applies `transition.facetCuts()` verbatim, then
 runs the shared storage part (`BaseZkSyncUpgrade._upgrade`) with inputs read straight from the same
 object: the version edge and schedule from the transition, the verifier of its TARGET release (never
@@ -788,7 +810,7 @@ the CTM's live `currentRelease()`), and the L2 protocol upgrade transaction comp
 plan with the executing chain’s ID and Bridgehub. The delegate composer builds final
 chain-specific calldata directly, in one pass; tooling reads that same transaction through
 `ICTMTransition.l2UpgradeTx(bridgehub, chainId)`, which forwards to the per-release engine. What a
-node must do to follow an edge is [Node integration](../protocol-docs/node-upgrade-integration.md).
+node must do to follow an edge is [Node integration](../docs/node-upgrade-integration.md).
 There is no intermediate proposal struct, selector resolution or re-diffing at execution time.
 
 The transition's third derived read is for reviewers: `ICTMTransition.releaseDiff()` compares the two
@@ -834,7 +856,7 @@ bytecode hash names an auditable artifact, not a behavior.
 ## Rules enforced at construction
 
 **Release shape.** At construction: nonzero `DiamondInit`, genesis upgrade and verifier, a nonzero
-genesis batch hash, a nonempty facet array, exactly one row per facet address
+genesis batch hash, a nonempty facet array, exactly one row per nonzero facet address
 (`Diamond._addOneFunction` requires uniform freezability per facet), and an L2 table with one slot
 per `L2EcosystemContract`. The rules that read the members' code are the release's `validate()`:
 code at every member, facets included; every facet row has selectors; a selector appears in at
@@ -868,7 +890,7 @@ composes a new chain's L2 genesis transaction) and the genesis batch. Existing c
 transaction on such an edge, so a new chain created at the target release must start from the same
 L2 state they are in (`L1OnlyEdgeChangesL2State`). A minor edge without an L2 side runs only on
 nodes that accept its all-zero transaction
-([node integration](../protocol-docs/node-upgrade-integration.md#requirements), requirement 3);
+([node integration](./node-upgrade-integration.md#requirements), requirement 3);
 until then it has no working path on ZKsync OS. An edge that changes the L2 description must
 carry an L2 side — at least an authored delegate that brings existing chains there — and so is a
 minor edge. The prepare rebuilds the L2 bytecode and reuses the live genesis upgrade only when its
@@ -885,7 +907,7 @@ usual compatibility review of storage layout, proof handling and L2 interaction.
 
 **Schedule.** `oldProtocolVersionDeadline >= upgradeTimestamp`, so the old protocol is never disabled
 before chains may upgrade. Both are the transition's, and both are chain-side — see
-[the coordination document](../protocol-docs/ecosystem-upgrade-coordination.md#the-chain-schedule).
+[the coordination document](./ecosystem-upgrade-coordination.md#the-chain-schedule).
 
 **L2 plan.** `L2PlanLib.build` checks the remaining input constraints: canonical bytecode-info
 lengths, a delegate whenever deployments or a composer exist, a composer whenever there is a
@@ -909,7 +931,7 @@ prepare deploys one only for an engine with hooks of its own, and the upgrade re
 unless its engine is a reviewed one with hooks of its own; an upgrade that leaves a domain alone
 omits that domain's object. Preparation refuses an upgrade with no object at all. A package
 upgrades one CTM through that CTM's own executor; the
-[multi-CTM extension boundary](../protocol-docs/ecosystem-upgrade-coordination.md#future-multi-ctm-extension)
+[multi-CTM extension boundary](./ecosystem-upgrade-coordination.md#future-multi-ctm-extension)
 identifies what a package spanning several CTMs needs.
 
 ## Deployment determinism
@@ -934,11 +956,11 @@ Gateway deployer takes a pre-deployed release address instead (`GatewayCTMDeploy
 
 ## Related
 
-- [Ecosystem upgrade coordination](../protocol-docs/ecosystem-upgrade-coordination.md) — the
+- [Ecosystem upgrade coordination](./ecosystem-upgrade-coordination.md) — the
   coordination spec.
 - [Upgrade operations](upgrade-operations.md) — the ServerNotifier's place in the CTM domain,
   executor succession, monitoring, recovery and the incident-only migration pauses.
-- [Node integration](../protocol-docs/node-upgrade-integration.md) — what a ZKsync OS node must do
+- [Node integration](../docs/node-upgrade-integration.md) — what a ZKsync OS node must do
   to follow an edge; a rollout gate.
 - [Upgrade scripts runbook](../l1-contracts/deploy-scripts/upgrade/README.md) — prepare, compose,
   verify, replay, chain crossing.

@@ -40,7 +40,7 @@ import {L2_INTEROP_CENTER_ADDR, L2_INTEROP_HANDLER_ADDR} from "contracts/common/
 /// @notice Covers accepted flows ({ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED}) in `AtomicFlowManager`: the
 /// destination-side `accept`, the destination check `append` adds for them, the one participation value each
 /// chain inserts after its last step, and how finality and the timeout refund prove those values. See
-/// {protocol-docs/atomicity/acceptance.md}.
+/// {docs/atomicity/acceptance.md}.
 /// @dev Manager + commitment tree run at their canonical predeploys. Finality and absence proofs are real
 /// end-to-end per {AtomicInteropProofBuilder}, whose one oracle tree plays every remote chain; each proof's
 /// chain binding is its `sourceChainId`. The receive filter is stubbed: it is owned by `L2Bridgehub` and

@@ -9,7 +9,7 @@ pragma solidity ^0.8.21;
 /// @custom:security-contact security@matterlabs.dev
 interface IChainConfigApplier {
     /// @notice Applies the configuration update the chain admin scheduled, once its timestamp has passed.
-    /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// See {docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainAddress The address of the chain being updated.
     /// @param _expectedChangesHash `keccak256(abi.encode(changes))` of the changes the caller expects the scheduled
     /// update to consist of; the call reverts if the scheduled update differs.

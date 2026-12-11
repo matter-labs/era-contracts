@@ -8,7 +8,7 @@ import {OnlyNormalMode} from "contracts/common/L1ContractErrors.sol";
 
 /// @notice In Priority Mode a permissionless settler proves batches against the chain config hash and settles
 /// them through the chain's DA pair, so the chain admin must not change either while it is active.
-/// See {protocol-docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
+/// See {docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
 contract PriorityModeChainConfigTest is ChainConfigTest {
     /// @dev One call per setter of a field hashed into the chain config hash, each with a value that changes it.
     ///      A field added to `_getZKsyncOSChainConfigHash` must get its setter here: it changes

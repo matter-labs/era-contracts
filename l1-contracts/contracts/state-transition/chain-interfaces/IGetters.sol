@@ -62,7 +62,7 @@ interface IGetters is IZKChainBase {
     function getProofMode() external view returns (uint256);
 
     /// @return Whether the chain permanently requires its second proof system.
-    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// See {docs/interop-gating.md#second-proof-system-requirement}.
     function isSecondProofSystemRequired() external view returns (bool);
 
     /// @return Named disable flags for each proof system; these do not indicate verifier support.
@@ -136,7 +136,7 @@ interface IGetters is IZKChainBase {
     function getZKsyncOSMaxTxGasLimit() external view returns (uint64);
 
     /// @notice Returns the current runtime configuration hash on this chain copy.
-    /// @return The hash used to validate batch commits; see {protocol-docs/chain-config.md}.
+    /// @return The hash used to validate batch commits; see {docs/chain-config.md}.
     function getZKsyncOSChainConfigHash() external view returns (bytes32);
 
     /// @notice Returns whether operator filtering of priority transactions is enabled.

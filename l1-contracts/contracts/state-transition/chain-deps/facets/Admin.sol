@@ -110,7 +110,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function _executeDiamondCut(Diamond.DiamondCutData memory _diamondCut) internal {
         Diamond.diamondCut(_diamondCut);
         // Repeats the check of `BaseZkSyncUpgrade._setVerifier`, for an upgrade that sets the verifier without it.
-        // See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+        // See {docs/interop-gating.md#second-proof-system-requirement}.
         if (s.secondProofSystemRequired) {
             uint256 proofMode = IZKsyncOSVerifier(address(s.verifier)).getProofMode(0);
             if (proofMode != ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE) {
@@ -197,7 +197,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         emit NewZKsyncOSLargeContracts(oldEnabled, _enabled);
     }
 
-    /// @notice Enforces the configuration-update boundary described in {protocol-docs/chain-config.md}.
+    /// @notice Enforces the configuration-update boundary described in {docs/chain-config.md}.
     function _enforceNoUnverifiedBatchesForChainConfigUpdate() internal view {
         if (s.totalBatchesCommitted != s.totalBatchesVerified) {
             revert ZKsyncOSChainConfigUpdateWithUnverifiedBatches(s.totalBatchesVerified, s.totalBatchesCommitted);
@@ -390,7 +390,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     /// @inheritdoc IAdmin
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external {
         // In Priority Mode the proof mode is part of what a permissionless settler proves against, so only
-        // governance may change it there. See {protocol-docs/system/contracts/chain_management/stage1.md}.
+        // governance may change it there. See {docs/system/contracts/chain_management/stage1.md}.
         address authorized = s.priorityModeInfo.activated || (!_enabled && s.secondProofSystemRequired)
             ? IOwnable(s.bridgehub).owner()
             : s.admin;
@@ -465,11 +465,11 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (s.zksyncOSL1TxFilteringEnabled) {
             revert NotCompatibleWithPriorityMode();
         }
-        // See {protocol-docs/system/contracts/chain_management/stage1.md}.
+        // See {docs/system/contracts/chain_management/stage1.md}.
         if (s.pausedDepositsTimestamp != 0) {
             revert NotCompatibleWithPriorityMode();
         }
-        // See {protocol-docs/system/contracts/chain_management/stage1.md}.
+        // See {docs/system/contracts/chain_management/stage1.md}.
         if (s.baseTokenGasPriceMultiplierDenominator == 0) {
             revert NotCompatibleWithPriorityMode();
         }

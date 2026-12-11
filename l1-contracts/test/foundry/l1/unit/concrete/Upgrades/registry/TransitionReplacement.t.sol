@@ -39,7 +39,7 @@ import {AuthoredL2Plan, TransitionManifest} from "contracts/upgrades/registry/Re
 /// @notice `ChainTypeManager.replaceUpgradeTransition`: governance repairs the transition committed
 ///         for an already-departed version, through the CTM executor's `forward`, against the real
 ///         chain and engines of the registry-driven fixture. See "Replacing a committed transition"
-///         in {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         in {docs/ecosystem-upgrade-coordination.md}.
 /// @dev The fixture's releases: R0 (the genesis release, version 0), R32 (verifier change) and R33
 ///      (a new AdminFacet and an L2 table row). Its transitions: `transitionV32` R0 -> R32 (L1-only)
 ///      and `transitionV33` R32 -> R33.

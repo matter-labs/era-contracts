@@ -91,7 +91,7 @@ contract CoreUpgradeNoLegForFresh is DefaultCoreUpgrade {}
 ///         no bootstrap — is born in the registry model: it runs a registry-driven upgrade to the next minor
 ///         directly through the executors the deployment created, and a committed transition of it can be
 ///         repaired through the replacement prepare (`DefaultTransitionReplacement`). See "Replacing a
-///         committed transition" in {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         committed transition" in {docs/ecosystem-upgrade-coordination.md}.
 contract UpgradeIntegrationTestFreshEcosystemLocal is ZKChainDeployer {
     using stdToml for string;
 

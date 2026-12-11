@@ -52,6 +52,7 @@ export interface ChainConfig {
   rpcUrl: string;
   baseToken: string;
   validiumMode: boolean;
+  enableZisk: boolean;
 }
 
 export interface ChainAddresses {

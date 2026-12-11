@@ -44,7 +44,7 @@ import {
 } from "contracts/common/L1ContractErrors.sol";
 
 /// @notice Scheduled chain configuration updates: the admin schedules on the ServerNotifier, a validator applies
-/// through the ValidatorTimelock's `UPGRADER_ROLE`. See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+/// through the ValidatorTimelock's `UPGRADER_ROLE`. See {docs/chain-config.md#scheduled-configuration-updates}.
 contract ScheduledChainConfigUpdateTest is ChainConfigTest {
     /// @dev The fields an update can change, as the tests expect them on the chain.
     // solhint-disable-next-line gas-struct-packing
@@ -383,7 +383,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         assertEq(getters.getTotalBatchesVerified(), 0);
     }
 
-    /// @dev See {protocol-docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
+    /// @dev See {docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
     function test_RevertWhen_scheduleInPriorityMode() public {
         utilsFacet.util_setPriorityModeActivated(true);
         bytes[] memory update = _changingUpdate();

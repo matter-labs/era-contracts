@@ -33,7 +33,7 @@ import {
 
 /// @notice The chain features of `ChainRegistrationSender` alone. The Bridgehub, the message root and the chains are
 /// mocked to isolate the feature rules; the end-to-end flow with real contracts is in `EnableInterop.t.sol`.
-/// See {protocol-docs/chain-features.md}.
+/// See {docs/chain-features.md}.
 contract ChainRegistrationSenderFeaturesUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant OTHER_CHAIN_ID = 272;
@@ -211,7 +211,7 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     //////////////////////////////////////////////////////////////*/
 
     /// @notice The upgrade copies the interop flag of every chain the Bridgehub lists from the message root, and
-    /// those chains are then enabled like any other. See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    /// those chains are then enabled like any other. See {docs/chain-features.md#upgrading-to-v0360}.
     function testFuzz_initializeUpgrade_copiesTheMessageRootsInteropFlags(bool _chain, bool _otherChain) public {
         _mockLegacyInterop(_chain, _otherChain);
 

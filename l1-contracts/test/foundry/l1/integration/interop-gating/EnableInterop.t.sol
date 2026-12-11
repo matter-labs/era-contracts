@@ -20,7 +20,7 @@ import {
 import {InteropGatingDeployer} from "../_SharedInteropGatingDeployer.t.sol";
 
 /// @notice Enabling interop through the `ChainRegistrationSender`, and the preconditions it checks.
-/// See {protocol-docs/interop-gating.md#enabling-interop} and {protocol-docs/chain-features.md}.
+/// See {docs/interop-gating.md#enabling-interop} and {docs/chain-features.md}.
 contract EnableInteropTest is InteropGatingDeployer {
     uint256 internal constant UNREGISTERED_CHAIN_ID = 123456;
 

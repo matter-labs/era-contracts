@@ -1,26 +1,41 @@
-use alloy::node_bindings::AnvilInstance;
-use alloy::primitives::Address;
+use alloy::node_bindings::{Anvil, AnvilInstance};
+use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;
 use anyhow::Context;
 use serde_json::json;
 
+use crate::common::abi::ZkChainAbi;
 use crate::common::ethereum::get_provider;
+use crate::common::logger;
 
-/// Start anvil forking the given RPC URL with auto-impersonation enabled.
+/// `ZKChainStorage` slots of a chain diamond's batch counters.
+const TOTAL_BATCHES_EXECUTED_SLOT: u64 = 11;
+const TOTAL_BATCHES_VERIFIED_SLOT: u64 = 12;
+const TOTAL_BATCHES_COMMITTED_SLOT: u64 = 13;
+
+/// Block gas limit of the anvil forks this tool starts. The forked block's own limit (60M on
+/// Sepolia) is too low: scripts like bridgehub multicalls exceed it and would spuriously run out
+/// of gas.
 ///
-/// Auto-impersonation is on because simulate-mode forge runs always use
-/// `--sender X --unlocked` — the fork must sign for arbitrary addresses.
-///
-/// The fork intentionally inherits the parent chain ID. Several deployment
-/// scripts read `block.chainid` while generating calldata, so overriding it
-/// would produce bundles for the wrong source chain.
-pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
-    alloy::node_bindings::Anvil::new()
-        .fork(fork_url)
+/// Not `--disable-block-gas-limit`, which sets the limit to `u64::MAX`. Anvil gives a call that
+/// names no gas the block gas limit, and since v1.10 a fork of a chain past Glamsterdam (EIP-8037;
+/// Sepolia) refuses a gas limit above `u32::MAX`, so every such `eth_call` failed there with
+/// "Transaction gas limit is greater than the block gas limit".
+pub const FORK_BLOCK_GAS_LIMIT: u64 = u32::MAX as u64;
+
+/// Configure an Anvil fork for impersonated Forge simulations.
+pub(crate) fn simulation_fork(fork_url: &str) -> Anvil {
+    Anvil::new()
+        .arg("--gas-limit")
+        .arg(FORK_BLOCK_GAS_LIMIT.to_string())
         .arg("--auto-impersonate")
-        // Scripts like bridgehub multicalls can exceed the 30M default block
-        // gas limit; lift it so simulations don't spuriously OOG.
-        .arg("--disable-block-gas-limit")
+        .fork(fork_url)
+}
+
+/// Start an Anvil simulation fork. It inherits the parent chain ID because deployment scripts
+/// read `block.chainid` when generating calldata.
+pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
+    simulation_fork(fork_url)
         .try_spawn()
         .context("failed to spawn anvil — is it installed?")
 }
@@ -42,6 +57,73 @@ pub async fn set_balance(rpc_url: &str, address: Address) -> anyhow::Result<()> 
         )
         .await
         .with_context(|| format!("anvil_setBalance({address:#x}) failed against {rpc_url}"))?;
+    Ok(())
+}
+
+/// Count every batch `chain` has committed as verified and executed on an anvil fork, so a
+/// simulated diamond cut gets past `NotAllBatchesExecuted`. The slots are checked against the
+/// diamond's getters before anything is written. Only safe against anvil — real L1 rejects the call.
+pub async fn emulate_all_batches_executed(rpc_url: &str, chain: Address) -> anyhow::Result<()> {
+    let provider = get_provider(rpc_url)?;
+    let zk_chain = ZkChainAbi::new(chain, provider.clone());
+    let executed = zk_chain.getTotalBatchesExecuted().call().await?;
+    let verified = zk_chain.getTotalBatchesVerified().call().await?;
+    let committed = zk_chain.getTotalBatchesCommitted().call().await?;
+    for (slot, expected, name) in [
+        (
+            TOTAL_BATCHES_EXECUTED_SLOT,
+            executed,
+            "totalBatchesExecuted",
+        ),
+        (
+            TOTAL_BATCHES_VERIFIED_SLOT,
+            verified,
+            "totalBatchesVerified",
+        ),
+        (
+            TOTAL_BATCHES_COMMITTED_SLOT,
+            committed,
+            "totalBatchesCommitted",
+        ),
+    ] {
+        let stored = provider
+            .get_storage_at(chain, U256::from(slot))
+            .await
+            .with_context(|| format!("reading slot {slot} of {chain:#x}"))?;
+        anyhow::ensure!(
+            stored == expected,
+            "slot {slot} of {chain:#x} holds {stored}, not {name} = {expected}: the diamond's storage \
+             layout moved, update the batch counter slots"
+        );
+    }
+    if executed == committed && verified == committed {
+        return Ok(());
+    }
+
+    logger::warn(format!(
+        "[SIMULATION] {chain:#x} has executed {executed} of {committed} committed batches: counting \
+         all of them as executed on the fork. On L1 the cut still needs them executed."
+    ));
+    let value = format!("{:#x}", B256::from(committed));
+    for slot in [TOTAL_BATCHES_EXECUTED_SLOT, TOTAL_BATCHES_VERIFIED_SLOT] {
+        provider
+            .raw_request::<_, serde_json::Value>(
+                "anvil_setStorageAt".into(),
+                json!([
+                    format!("{chain:#x}"),
+                    format!("{:#x}", U256::from(slot)),
+                    value
+                ]),
+            )
+            .await
+            .with_context(|| {
+                format!("anvil_setStorageAt({chain:#x}, {slot}) failed against {rpc_url}")
+            })?;
+    }
+    provider
+        .raw_request::<_, serde_json::Value>("evm_mine".into(), json!([]))
+        .await
+        .with_context(|| format!("evm_mine failed against {rpc_url}"))?;
     Ok(())
 }
 

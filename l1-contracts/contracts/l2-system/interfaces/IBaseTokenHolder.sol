@@ -6,7 +6,7 @@ pragma solidity ^0.8.20;
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Interface for the BaseTokenHolder contract that holds the chain's base-token reserve.
-/// See {protocol-docs/bridging.md#base-token-handling}.
+/// See {docs/bridging.md#base-token-handling}.
 interface IBaseTokenHolder {
     /// @notice Emitted when base tokens are given out from the holder via interop bridging.
     /// @dev Only emitted for inbound bridging through `give`; L1 deposits mint without this
@@ -38,7 +38,7 @@ interface IBaseTokenHolder {
 
     /// @notice Returns base tokens escrowed by a failed/timed-out bridge-out to the original depositor.
     /// @dev Callable only by the NativeTokenVault (atomic-interop timeout recovery); see
-    /// {protocol-docs/bridging.md#base-token-handling}. Like `give`, this pushes ETH and may revert if
+    /// {docs/bridging.md#base-token-handling}. Like `give`, this pushes ETH and may revert if
     /// `_to` rejects it — recovery targets the original depositor by design.
     /// @param _to The original depositor to refund.
     /// @param _amount The amount of base tokens to return.

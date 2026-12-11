@@ -23,7 +23,7 @@ import {ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 /// @notice One executor per CTM: each `CTMUpgradeExecutor` is bound by immutables to one CTM and that
 ///         CTM's `ProxyAdmin`, so what it applies lands on that domain only; and the domain moves to a
 ///         successor executor through `forward` with no other contract to rebind
-///         ({protocol-docs/ecosystem-upgrade-coordination.md}).
+///         ({docs/ecosystem-upgrade-coordination.md}).
 /// @dev A second real CTM, initialized on the same release, exists to show the binding is the
 ///      executor's: the same transition object is acceptable to both CTMs (it carries no CTM
 ///      pointer), and which CTM a governance call reaches is decided by the executor it targets —

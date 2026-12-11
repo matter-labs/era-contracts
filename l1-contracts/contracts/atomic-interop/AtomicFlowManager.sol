@@ -61,7 +61,7 @@ import {RecoverToL1NotSupported, Unauthorized} from "../common/L1ContractErrors.
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice See {IAtomicFlowManager}. Coordinates atomic interop flows on this chain (send-side commit,
-/// destination-side acceptance, per-chain participation, finality gate, timeout refund); it never custodies funds. See {protocol-docs/atomicity/flow.md#the-atomicflowmanager};
+/// destination-side acceptance, per-chain participation, finality gate, timeout refund); it never custodies funds. See {docs/atomicity/flow.md#the-atomicflowmanager};
 /// the exact finalization/timeout conditions live in the {AtomicInteropProof} library header.
 contract AtomicFlowManager is IAtomicFlowManager {
     /// @dev (flowId, bundleHash) => leg state on this chain (see {LegState}).
@@ -209,7 +209,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
 
         // Bind the absence proof to a chain the leg declares: a commitment value is trivially absent from any
         // OTHER chain's tree, so an unbound proof would allow a double-mint refund of a finalized flow. See
-        // {protocol-docs/atomicity/proofs.md#timeout}.
+        // {docs/atomicity/proofs.md#timeout}.
         AtomicFlowPreimage calldata preimage = _flow.preimage;
         uint256 n = preimage.legBundleHashes.length;
         if (_missingLegIndex >= n) {
@@ -284,7 +284,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
 
     /// @dev Reverses every recoverable call embedded in `_bundle`, re-crediting the original depositor.
     /// Dispatch rationale and the two mechanisms:
-    /// {protocol-docs/atomicity/recovery.md#_recoverbundle-reversing-the-burns}.
+    /// {docs/atomicity/recovery.md#_recoverbundle-reversing-the-burns}.
     /// @dev A bundle where no call is recoverable has no source funds to return: the refund then simply
     /// flips the leg to `Reverted` without moving anything — the state transition must not be blocked.
     function _recoverBundle(InteropBundle memory _bundle) internal {
@@ -306,7 +306,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
             // down the whole claim); its `value`, if any, is handled below. The
             // sender reports via the return value whether it recognised (and reversed) the call; nothing
             // is done with the answer — an unrecognised call simply has nothing to recover (see known
-            // issue 1 in {protocol-docs/atomicity/security.md#known-issues-to-be-fixed-in-this-release}).
+            // issue 1 in {docs/atomicity/security.md#known-issues-to-be-fixed-in-this-release}).
             if (c.from == L2_ASSET_ROUTER_ADDR) {
                 // slither-disable-next-line unused-return
                 IAtomicRecoverable(c.from).recoverAtomicCall(destChainId, c.data);
@@ -461,7 +461,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         emit FlowParticipated(_flowId, _flowPreimage.deadline, index);
     }
 
-    /// @dev Atomic interop is L1-settling only in this release (see {protocol-docs/atomicity/security.md#trust-assumptions});
+    /// @dev Atomic interop is L1-settling only in this release (see {docs/atomicity/security.md#trust-assumptions});
     /// checked wherever the settlement layer is consumed: local steps, finality and refund verification.
     function _checkSettlementLayerIsL1(uint256 _settlementLayerChainId) internal view {
         if (_settlementLayerChainId != L1_CHAIN_ID) {
@@ -470,7 +470,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
     }
 
     /// @notice Reverts unless this chain accepts interop from `_legChainId`: the chain itself, or a peer its
-    /// admin allowed. See {protocol-docs/interop-gating.md#receive-filter}.
+    /// admin allowed. See {docs/interop-gating.md#receive-filter}.
     /// @param _legChainId A chain whose IMT proof this chain is about to accept.
     function _checkLegChainAllowed(uint256 _legChainId) internal view {
         if (_legChainId != block.chainid && !IL2Bridgehub(address(L2_BRIDGEHUB)).isPeerAllowed(_legChainId)) {

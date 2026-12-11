@@ -7,7 +7,7 @@ import {IProxyUpgradeTransition} from "../objects/IProxyUpgradeTransition.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The ecosystem domain's executor: applies Core-domain proxy upgrade transitions through the
-///         ecosystem `ProxyAdmin` it owns. See {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         ecosystem `ProxyAdmin` it owns. See {docs/ecosystem-upgrade-coordination.md}.
 interface ICoreUpgradeExecutor {
     /// @notice Emitted after a Core-domain transition's rows were applied through the bound admin.
     event L1UpgradeApplied(address indexed coreTransition);

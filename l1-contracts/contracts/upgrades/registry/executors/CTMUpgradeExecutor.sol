@@ -20,7 +20,7 @@ import {ProxyUpgradeDomain} from "../RegistryTypes.sol";
 /// @notice Domain executor BOUND to one immutable ChainTypeManager: it owns that CTM and its
 ///         `ProxyAdmin`, applies CTM-domain `ProxyUpgradeTransition` objects, commits write-once
 ///         `CTMTransition` objects on the CTM, and runs the per-chain `upgradeChain`. See
-///         {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         {docs/ecosystem-upgrade-coordination.md}.
 /// @dev Fixed logic. Its one delegatecall is into the engine an approved infrastructure transition
 ///      pins ({ProxyUpgradeExecutorBase}); there is no generic one. The transition it commits is the exact deployed
 ///      object governance approved, never a proxy. Every other owner operation of the CTM (freezing

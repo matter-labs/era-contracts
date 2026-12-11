@@ -37,7 +37,7 @@ import {
 /// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root, the vault and the chains are mocked to
 /// isolate the sender's checks; the end-to-end flow with real contracts is in the integration test
 /// `ChainRegistrationSender.t.sol`; its chain features are in `ChainRegistrationSenderFeatures.t.sol`. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+/// {docs/interop-gating.md#interop-peer-whitelist}.
 contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant PEER_CHAIN_ID = 272;

@@ -14,7 +14,7 @@ import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 /// @notice The post-state of a registry edge, asserted by the tests and the fork replay themselves:
 ///         the contracts check only what can change between review and execution, and a completed
 ///         edge's state is a post-condition of reviewed code within one transaction — see
-///         {protocol-docs/ecosystem-upgrade.md#where-each-check-lives}. protocol-ops asserts the
+///         {docs/ecosystem-upgrade.md#where-each-check-lives}. protocol-ops asserts the
 ///         same after a replay (`registry::applied`), and so do the anvil runners.
 abstract contract RegistryPostState is StdAssertions {
     /// @notice `_transition` is committed on `_ctm` and the CTM moved to its target: the edge it
