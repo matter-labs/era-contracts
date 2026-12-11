@@ -17,8 +17,6 @@ error AddressMismatch(address expected, address supplied);
 error AddressNotZero();
 // 0x615e82fc
 error AirbenderCommitmentRequired();
-// 0xc237efd5
-error AirbenderV3VerifierNotSet(address chainAddress);
 // 0x2271414b
 error AirbenderVerificationFailed();
 // 0xb577eb6c
