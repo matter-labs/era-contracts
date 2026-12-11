@@ -13,7 +13,8 @@
 #      arguments, the keys people read; and each chain's calls, built as protocol_ops' chain commands build them
 #   5. on the fork, as the real senders (impersonated): what must revert before governance, stages 0/1/2 with an
 #      unpause by anyone between 0 and 1, the CTM after them; a v3 input recorded by markVerified from GkrWhirVerifier
-#      (impersonated) with an Era chain hash, after being refused with another; each chain's timestamp, the old
+#      (impersonated) with an Era chain hash, after being refused with another; an aggregate recorded the same way under
+#      each aggregated chain hash and opened by anyone with recordAggregatedBatches; each chain's timestamp, the old
 #      verifier refusing the type-10 layout, its upgrade through the ValidatorTimelock, the multisig validator holding
 #      its upgrader role if there is one, and from the same state its ChainAdmin; then on the upgraded chain the
 #      recorded input accepted by the new verifier with Boojum disabled and an unrecorded one refused, and the
@@ -233,6 +234,14 @@ if not all(hashes):
     sys.exit("  EraAirbenderV3ChainHashes.sol: a chain hash is missing")
 for i, m in enumerate(hashes):
     print(f"export SRC_CHAIN_HASH_{i}={m.group(1)}")
+aggregated = [re.search(rf"ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_{i} = (0x[0-9a-fA-F]{{64}});", src) for i in range(3)]
+if not all(aggregated):
+    sys.exit("  EraAirbenderV3ChainHashes.sol: an aggregated chain hash is missing")
+values = [m.group(1).lower() for m in hashes + aggregated]
+if len(set(values)) != 6 or any(int(v, 16) == 0 for v in values):
+    sys.exit("  EraAirbenderV3ChainHashes.sol: the six chain hashes must be non-zero and distinct")
+for i, m in enumerate(aggregated):
+    print(f"export SRC_AGG_CHAIN_HASH_{i}={m.group(1)}")
 print(f"export DECLARED_GKR_CREATION_KECCAK={verifier['creation_code_keccak256']}")
 print(f"export DECLARED_GKR_ZEROED_KECCAK={verifier['runtime_code_immutables_zeroed_keccak256']}")
 print(f"export DECLARED_SETUP_INIT_KECCAK={setup['contract']['initcode_hash']}")
@@ -253,7 +262,8 @@ chk "setup.json final_pc = the pin" "$VENDOR_FINAL_PC" "$PIN_FINAL_PC"
 # The adapter's key, from the pins and the reviewed chain hashes: what the genesis must carry.
 KEY_PREIMAGE=0x${PIN_GKR_CREATION_KECCAK#0x}${PIN_SETUP_RUNTIME_HASH#0x}$(printf '%08x' "$PIN_FINAL_PC")
 for i in 0 1 2; do v=SRC_CHAIN_HASH_$i; KEY_PREIMAGE=$KEY_PREIMAGE${!v#0x}; done
-chk "genesis Airbender key = keccak(creation keccak, setup runtime hash, final PC, chain hashes 0..2)" \
+for i in 0 1 2; do v=SRC_AGG_CHAIN_HASH_$i; KEY_PREIMAGE=$KEY_PREIMAGE${!v#0x}; done
+chk "genesis Airbender key = keccak(creation keccak, setup runtime hash, final PC, chain hashes 0..2, aggregated 0..2)" \
   "$(cast keccak "$KEY_PREIMAGE")" "$VK_AIRBENDER"
 [ "$FAILED" = "0" ] || die "the vendored artifacts, the pins and the genesis disagree"
 
@@ -556,6 +566,9 @@ chk "adapter GKR_WHIR_VERIFIER = the output's" "$(call "$ADAPTER" 'GKR_WHIR_VERI
 for i in 0 1 2; do
   v=SRC_CHAIN_HASH_$i
   chk "adapter CHAIN_HASH_$i = EraAirbenderV3ChainHashes.sol" "$(call "$ADAPTER" "CHAIN_HASH_$i()(bytes32)")" "${!v}"
+  v=SRC_AGG_CHAIN_HASH_$i
+  chk "adapter AGGREGATED_CHAIN_HASH_$i = EraAirbenderV3ChainHashes.sol" \
+    "$(call "$ADAPTER" "AGGREGATED_CHAIN_HASH_$i()(bytes32)")" "${!v}"
 done
 chk "adapter verificationKeyHash() = genesis Airbender key" "$(call "$ADAPTER" 'verificationKeyHash()(bytes32)')" "$VK_AIRBENDER"
 
@@ -1054,6 +1067,40 @@ for i in 0 1 2; do
   chk "adapter: isVerified(input $i)" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$input")" true
 done
 chk "adapter: the unrecorded input stays unrecorded" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI_UNRECORDED")" false
+
+echo "== The aggregated record path: an aggregate from GkrWhirVerifier (impersonated), then opened by anyone"
+# Hash 0 with two batches, hashes 1 and 2 with one each (the aggregator's minimum).
+for i in 0 1 2; do
+  v=SRC_AGG_CHAIN_HASH_$i
+  first_pi=$(cast keccak "v0.34.2 rehearsal: batch a of the aggregate under AGGREGATED_CHAIN_HASH_$i")
+  if [ "$i" = "0" ]; then
+    second_pi=$(cast keccak "v0.34.2 rehearsal: batch b of the aggregate under AGGREGATED_CHAIN_HASH_0")
+    list="[$first_pi,$second_pi]"; count=2; aggregate=$(cast keccak "0x${first_pi#0x}${second_pi#0x}")
+  else
+    second_pi=; list="[$first_pi]"; count=1; aggregate=$(cast keccak "$first_pi")
+  fi
+  open=$(cast calldata 'recordAggregatedBatches(bytes32[])' "$list")
+  reverts "adapter: recordAggregatedBatches before aggregate $i is verified reverts with AggregateNotVerified" \
+    "$ANYONE" "$ADAPTER" "$open" 'AggregateNotVerified(bytes32)'
+  send "$GKR" "$ADAPTER" "$(cast calldata 'markVerified(bytes32,bytes32)' "$aggregate" "${!v}")" \
+    "adapter.markVerified(aggregate $i, AGGREGATED_CHAIN_HASH_$i) from GkrWhirVerifier"
+  emitted "adapter emitted MarkedVerifiedAggregate(aggregate $i, AGGREGATED_CHAIN_HASH_$i)" "$ADAPTER" \
+    'MarkedVerifiedAggregate(bytes32,bytes32)' "$aggregate" "$(cast abi-encode 'f(bytes32)' "${!v}")"
+  chk "adapter: isAggregateVerified(aggregate $i)" "$(call "$ADAPTER" 'isAggregateVerified(bytes32)(bool)' "$aggregate")" true
+  chk "adapter: the aggregate itself is not a batch record" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$aggregate")" false
+  chk "adapter: its first batch is not recorded yet" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$first_pi")" false
+  reverts "adapter: another list than aggregate $i's reverts with AggregateNotVerified" "$ANYONE" "$ADAPTER" \
+    "$(cast calldata 'recordAggregatedBatches(bytes32[])' "[$first_pi,$V3_PI_UNRECORDED]")" 'AggregateNotVerified(bytes32)'
+  send "$ANYONE" "$ADAPTER" "$open" "adapter.recordAggregatedBatches($count of aggregate $i) from anyone"
+  emitted "adapter emitted MarkedVerifiedAggregatedBatches(aggregate $i, $count)" "$ADAPTER" \
+    'MarkedVerifiedAggregatedBatches(bytes32,uint256)' "$aggregate" "$(cast abi-encode 'f(uint256)' "$count")"
+  for pi in $first_pi $second_pi; do
+    chk "adapter: isVerified(a batch of aggregate $i)" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$pi")" true
+  done
+done
+reverts "adapter: recordAggregatedBatches of an empty list reverts with TooFewAggregatedBatches" "$ANYONE" "$ADAPTER" \
+  "$(cast calldata 'recordAggregatedBatches(bytes32[])' '[]')" 'TooFewAggregatedBatches(uint256)'
+chk "adapter: the unrecorded input still stays unrecorded" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI_UNRECORDED")" false
 
 while read -r id diamond admin owner upgrader <&3; do
   [ -f "$S/chain_$id.env" ] || { fail "chain $id: no calls from step 4 (see above)"; continue; }

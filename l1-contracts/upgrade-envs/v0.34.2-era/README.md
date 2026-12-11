@@ -6,16 +6,16 @@ multi-proof verifier for the v3 proof layout as v0.34.2 and moves each chain to 
 nothing else changes: no facets, no validators, no L2 upgrade transaction, no base-system hashes, no chain-creation
 params.
 
-| Environment                | Status                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+The adapter also accepts aggregated v3 proofs (the doc's "Aggregated proofs"). This upgrade only makes that path
+available: the plan is to keep sending one proof per batch.
 
-- stage: `output/stage/` is generate run [48800111567](https://github.com/matter-labs/era-contracts/actions/runs/48800111567)
-  (Sepolia block 12316170).
+| Environment                | Status                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Not generated yet for this base. Governance: one Emergency Upgrade Board proposal |
 
-Built from the unmerged #2750 at `6bb27402f`: the genesis, with the Airbender key, on #2760 at `3f9060882` (the
-verifier, with the chain hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`). Until those land, the generated
-addresses and hashes are placeholders.
+Built from the unmerged #2760 at `7d9e2dd77d`: the verifier with the chain hashes of
+`eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released yet, and
+the genesis with the Airbender key. Until it lands, the generated addresses and hashes are placeholders.
 
 ## What changes
 
@@ -33,8 +33,8 @@ addresses and hashes are placeholders.
   then gets its ServerNotifier timestamp and `upgradeChainFromVersion(diamond, v0.34.1, cut)` from `protocol_ops chain`
   bundles.
 - **Keys:** `verificationKeyHash()` and `verificationKeyHash(0)` stay the FFLONK key. `verificationKeyHash(2)` becomes
-  the adapter's `0xf4c2d706…`, the keccak of `GkrWhirVerifier`'s creation-code hash, the setup runtime hash, the final
-  PC and the three accepted chain hashes (was the PLONK key `0x010341d9…`).
+  the adapter's `0x17193836…`, the keccak of `GkrWhirVerifier`'s creation-code hash, the setup runtime hash, the final
+  PC, the three accepted chain hashes and the three aggregated ones (was the PLONK key `0x010341d9…`).
 
 ## The proof
 
@@ -54,12 +54,13 @@ type 10. A v3 proof can be recorded as soon as the deployments are on chain; unt
 Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 1. **Prerequisites.**
-   - The contracts commit: #2760 and the genesis merged, or a commit agreed with their owners. Records keyed by the
+   - The contracts commit: #2760 merged, or a commit agreed with its owners. Records keyed by the
      public input alone (Anton's review of #2760) replace #2764's per-chain records, which Vlad asked for: both agree
      in writing.
    - The server and provers send v3 proofs (zksync-era-private#303): the raw proof to `GKR_WHIR_VERIFIER()`, then
-     type-10 `proveBatches` on the usual path (the multisig validator on stage); the Airbender prover's key is
-     `0xf4c2d706…`. The proof transaction's 109 KB of calldata alone needs about 7.0M gas on Sepolia (its calldata
+     type-10 `proveBatches` on the usual path (the multisig validator on stage). The Airbender prover's key is
+     `0x17193836…`: it covers the aggregated chain hashes even when nothing is aggregated, so the prover must compute
+     its key over both sets, or the node hands it no batch. The proof transaction's 109 KB of calldata alone needs about 7.0M gas on Sepolia (its calldata
      floor): stage's node sends with a fixed 11M limit, but #303's calculated gas mode gives 6.9M, which Sepolia
      rejects.
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
@@ -104,8 +105,11 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   sending `markVerified` as `GkrWhirVerifier`.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract and the adapter need about
-  26.4M and 34.1M gas (estimated on 2026-12-11). `protocol_ops` sizes each transaction from a live estimate, below the 200M block limit. The
+  26.4M and 34.1M gas (estimated on 2026-12-11, before the adapter gained the aggregated path). `protocol_ops` sizes each transaction from a live estimate, below the 200M block limit. The
   rehearsal's per-transaction cap check holds only where the old pricing and the cap still apply.
+- An aggregated proof. The aggregator isn't released, so no proof of it exists: the aggregated path is shown the same
+  way, with `markVerified` sent as `GkrWhirVerifier` and `recordAggregatedBatches` from anyone. If the released
+  aggregator's chain hashes differ from the adapter's, using it needs a new adapter and another patch.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
 - The Board path itself; `rehearse.sh` sends the stages as the PUH.
 
