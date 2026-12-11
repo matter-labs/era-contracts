@@ -1,8 +1,25 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Config} from "../../deploy-scripts/ecosystem/DeployL1CoreUtils.s.sol";
-import {CoreDeployedAddresses} from "../../deploy-scripts/utils/Types.sol";
+import {CoreDeployedAddresses} from "./Types.sol";
+
+struct Config {
+    uint256 l1ChainId;
+    address ownerAddress;
+    address deployerAddress;
+    ContractsConfig contracts;
+    TokensConfig tokens;
+}
+
+struct ContractsConfig {
+    address governanceSecurityCouncilAddress;
+    uint256 governanceMinDelay;
+    uint256 maxNumberOfChains;
+}
+
+struct TokensConfig {
+    address tokenWethAddress;
+}
 
 /// @title IDeployL1CoreContracts
 /// @notice Interface for the L1 Core Contracts deployment script

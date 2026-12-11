@@ -36,7 +36,7 @@ import {
     BridgeContracts,
     CTMDeployedAddresses,
     CTMAdminAddresses
-} from "./Types.sol";
+} from "contracts/script-interfaces/Types.sol";
 import {ProtocolVersionFeatures} from "./ProtocolVersionFeatures.sol";
 import {StateTransitionContracts, Verifiers, Facets} from "contracts/common/StateTransitionTypes.sol";
 import {DeployCTML1OrGateway} from "../ctm/DeployCTML1OrGateway.sol";

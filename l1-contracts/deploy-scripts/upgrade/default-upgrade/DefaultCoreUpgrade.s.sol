@@ -25,7 +25,7 @@ import {
     L1EcosystemContract,
     L1_ECOSYSTEM_CONTRACT_COUNT
 } from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
-import {BridgehubAddresses, BridgesDeployedAddresses} from "../../utils/Types.sol";
+import {BridgehubAddresses, BridgesDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 
 import {AddressIntrospector} from "../../utils/AddressIntrospector.sol";
 import {CoreUpgradeParams} from "./UpgradeParams.sol";
