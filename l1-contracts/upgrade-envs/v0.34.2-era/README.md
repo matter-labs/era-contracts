@@ -10,9 +10,9 @@ params.
 | -------------------------- | ------------------------------------------------------------------- |
 | stage (Sepolia, chain 499) | Not generated yet. Governance: one Emergency Upgrade Board proposal |
 
-Built from the unmerged #2760 at `5f1b4dc02` (the verifier, with the chain hashes of
-`eravm-airbender-verifier-v31.7.0-alpha.3`) and #2750 at `1b8a213f1` (the genesis, with the Airbender key). Until
-those land, the generated addresses and hashes are placeholders.
+Built from the unmerged #2750 at `6bb27402f`: the genesis, with the Airbender key, on #2760 at `3f9060882` (the
+verifier, with the chain hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`). Until those land, the generated
+addresses and hashes are placeholders.
 
 ## What changes
 
@@ -43,7 +43,8 @@ those land, the generated addresses and hashes are placeholders.
   commitments hash to it. Verification costs a few million gas and the proof is about 109 KB of calldata.
 
 A chain's verifier changes at `upgradeChainFromVersion`: every proof sent before it must be type 4, every proof after it
-type 10. A v3 proof can be recorded as soon as the deployments are on chain.
+type 10. A v3 proof can be recorded as soon as the deployments are on chain; until stage 1 names the new verifier, the
+`GkrWhirVerifier` address comes from the output's `gkr_whir_verifier_addr`.
 
 ## Executing it
 
