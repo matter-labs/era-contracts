@@ -618,7 +618,7 @@ chk "the fixture sent to GkrWhirVerifier from anyone: verified, then UnacceptedC
 # GkrWhirVerifier may refuse a bad proof by a revert or by another EVM error (out of gas, an invalid opcode): either
 # passes. A success, the adapter's error, or a provider error (rate limit, timeout, a fork's failed fetch) doesn't.
 got=$(fixture_revert "$ANYONE" "$GKR" 1) || got="no revert data: $got"
-got_lc=$(lc "$got")
+got_lc=$(tr '[:upper:]' '[:lower:]' <<< "$got")
 if { [[ $got == revert* ]] && [ "$(lc "${got#revert }")" != "$(lc "$EXPECTED_UNACCEPTED")" ]; } \
   || { [[ $got == "no revert data: failed without a revert: "* ]] \
     && [[ $got_lc == *"evm error"* || $got_lc == *"out of gas"* ]] && [[ $got_lc != *database* ]]; }; then
