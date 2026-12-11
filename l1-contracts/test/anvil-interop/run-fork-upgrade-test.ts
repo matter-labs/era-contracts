@@ -28,6 +28,17 @@
  *
  * Per-chain L2 RPCs can also live in `config/fork-l2-rpcs.json` (gitignored):
  *   { "270": "https://mainnet.era.zksync.io", "271": "https://rpc.chain271.xyz" }
+ *
+ * Release chain bundles (`generate-chain-upgrade-calldata.yaml`, before the ecosystem upgrade has
+ * run on L1): with FORK_ENV_PRESET and FORK_CHAIN_BUNDLES_OUT=<dir>, step 7 is one
+ * `protocol_ops chain upgrade-bundles` run against the fork, with this script's own arguments
+ * passed on as they are, e.g.
+ *   FORK_ENV_PRESET=stage3 FORK_CHAIN_BUNDLES_OUT=/tmp/out L1_FORK_URL=... \
+ *     ts-node run-fork-upgrade-test.ts --chains 27271,27273 --l1-tx-filtering enable --upgrade-timestamp 1
+ * It writes <dir>/chain-upgrades/<id>/ and <dir>/simulator/, sends the bundles on the fork, and
+ * leaves <dir> in place. No L2 is forked, and the contracts are built with the default Foundry
+ * profile, as a release builds them: the chain calldata carries the addresses of what the ecosystem
+ * upgrade deploys, and the test profile's bytecode lands at other addresses.
  */
 
 import * as fs from "fs";
@@ -45,6 +56,7 @@ import {
   prepareUpgradeHarnessInputs,
   readEcosystemOutput,
   readGenesisProtocolVersion,
+  runChainUpgradeBundles,
   runChainUpgradesAndRelayL2,
   runChainUpgradesPerCtm,
   runEcosystemUpgradeScripts,
@@ -124,7 +136,6 @@ async function resolveL1Addresses(
 async function main(): Promise<void> {
   const anvilManager = new AnvilManager();
   let cleanupUpgradeHarnessInputs: (() => void) | null = null;
-  process.env.FOUNDRY_PROFILE = "anvil-interop";
   const keepChains = process.env.ANVIL_INTEROP_KEEP_CHAINS === "1";
 
   // Env-preset mode: drive everything from `permanent-values/<preset>.toml`
@@ -142,6 +153,19 @@ async function main(): Promise<void> {
   // `GetDiamondCutData.getDiamondCutData` reverts with `NoLogsFound`).
   // Lets us still reach + validate prepare and governance on the same fork.
   const skipChainUpgrades = process.env.FORK_SKIP_CHAIN_UPGRADES === "1";
+  // Release chain bundles: see the header. The arguments are `chain upgrade-bundles`' own.
+  const chainBundlesOut = process.env.FORK_CHAIN_BUNDLES_OUT?.trim();
+  const chainBundlesArgs = process.argv.slice(2);
+  if (chainBundlesOut) {
+    if (!envPreset) throw new Error("FORK_CHAIN_BUNDLES_OUT needs FORK_ENV_PRESET");
+    if (skipChainUpgrades) throw new Error("FORK_CHAIN_BUNDLES_OUT and FORK_SKIP_CHAIN_UPGRADES=1 exclude each other");
+    const set = chainBundlesArgs.find((arg) => /^--(env|l1-rpc-url|out)(=|$)/.test(arg));
+    if (set) throw new Error(`${set.split("=")[0]} is set by this script: the env preset, the fork and the out dir`);
+  } else if (chainBundlesArgs.length > 0) {
+    throw new Error("Arguments are for `chain upgrade-bundles`, which needs FORK_CHAIN_BUNDLES_OUT");
+  }
+  // A release builds with the default profile; everything else here is a test.
+  if (!chainBundlesOut) process.env.FOUNDRY_PROFILE = "anvil-interop";
 
   try {
     // ── Step 0: Load fork config ─────────────────────────────────
@@ -180,8 +204,14 @@ async function main(): Promise<void> {
     const l1Provider = createProvider(l1Chain.rpcUrl);
 
     // ── Step 2: Discover chains from forked Bridgehub ────────────
+    // Release chain bundles: `chain upgrade-bundles --chains` picks the chains at step 7.
     console.log(`\n=== Step 2: Discovering chains from Bridgehub (${elapsed()}) ===\n`);
-    const chains = skipL2 ? await discoverForkChainsL1Only(l1Provider, cfg) : await discoverForkChains(l1Provider, cfg);
+    let chains: Awaited<ReturnType<typeof discoverForkChainsL1Only>> = [];
+    if (chainBundlesOut) {
+      console.log("  Skipped: the chains come from `chain upgrade-bundles --chains`");
+    } else {
+      chains = skipL2 ? await discoverForkChainsL1Only(l1Provider, cfg) : await discoverForkChains(l1Provider, cfg);
+    }
     for (const c of chains) {
       console.log(
         `  Chain ${c.chainId}: diamondProxy=${c.diamondProxy} admin=${c.chainAdmin}` +
@@ -190,8 +220,8 @@ async function main(): Promise<void> {
     }
 
     // ── Step 3: Start forked L2 anvils ───────────────────────────
-    if (skipL2) {
-      console.log("\n=== Step 3: Skipped (FORK_SKIP_L2=1, L1-only mode) ===\n");
+    if (skipL2 || chainBundlesOut) {
+      console.log("\n=== Step 3: Skipped (L1-only mode) ===\n");
     } else {
       console.log(`\n=== Step 3: Starting forked L2 anvils (${elapsed()}) ===\n`);
       for (let i = 0; i < chains.length; i++) {
@@ -225,7 +255,7 @@ async function main(): Promise<void> {
 
     // ── Step 5: Run ecosystem upgrade forge scripts ──────────────
     console.log(`\n=== Step 5: Running the default ecosystem upgrade prepare (${elapsed()}) ===\n`);
-    const upgradeChainAddresses = chains.map((c) => ({ chainId: c.chainId, diamondProxy: c.diamondProxy }));
+    let upgradeChainAddresses = chains.map((c) => ({ chainId: c.chainId, diamondProxy: c.diamondProxy }));
 
     let prepareDir: string;
     let upgradeHarnessInputsRef: ReturnType<typeof prepareUpgradeHarnessInputs> | null = null;
@@ -242,6 +272,7 @@ async function main(): Promise<void> {
         bridgehubAddress: cfg.bridgehubAddress,
         outBaseDir,
         executeBundles: true,
+        deployerAddress: process.env.FORK_DEPLOYER_ADDRESS?.trim() || undefined,
       });
       prepareDir = result.prepareOutDir;
     } else {
@@ -303,6 +334,16 @@ async function main(): Promise<void> {
     // ── Step 7: Per-chain DefaultChainUpgrade (+ L2 relay if not skipL2) ──
     if (skipChainUpgrades) {
       console.log("\n=== Step 7: Skipped (FORK_SKIP_CHAIN_UPGRADES=1) ===\n");
+    } else if (chainBundlesOut) {
+      console.log(`\n=== Step 7: Release chain upgrade bundles (${elapsed()}) ===\n`);
+      upgradeChainAddresses = await runChainUpgradeBundles({
+        l1Provider,
+        rpcUrl: l1Chain.rpcUrl,
+        bridgehubAddr: cfg.bridgehubAddress,
+        envName: envPreset!,
+        outDir: path.resolve(chainBundlesOut),
+        bundleArgs: chainBundlesArgs,
+      });
     } else {
       console.log(`\n=== Step 7: Per-chain DefaultChainUpgrade (${elapsed()}) ===\n`);
       const chainsOutDir = upgradeHarnessInputsRef
@@ -337,6 +378,10 @@ async function main(): Promise<void> {
     // We skip only when the per-chain L1 upgrade tx wasn't broadcast.
     if (skipChainUpgrades) {
       console.log("\n=== Step 8: Skipped protocol-version verify (FORK_SKIP_CHAIN_UPGRADES=1) ===\n");
+    } else if (chainBundlesOut) {
+      // A chain that is several versions behind takes one cut at a time, so its bundles need not
+      // reach the release's version: step 7 checked that each chain's version moved.
+      console.log("\n=== Step 8: Protocol versions checked per chain in step 7 ===\n");
     } else {
       console.log(`\n=== Step 8: Verifying protocol versions (${elapsed()}) ===\n`);
       await verifyProtocolVersions(l1Provider, upgradeChainAddresses, readGenesisProtocolVersion().toHexString());

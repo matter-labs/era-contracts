@@ -48,6 +48,21 @@ on:
         required: false
         type: string
         default: ""
+      before_ecosystem_upgrade:
+        description: "Tick for chain bundles BEFORE the ecosystem upgrade has run on L1. The fork upgrade harness (l1-contracts/test/anvil-interop/run-fork-upgrade-test.ts) runs this checkout's ecosystem upgrade and its governance stages on a fork of L1, prepares the bundles against that fork and sends them there. Dispatch on the ref the ecosystem calldata was generated from: here protocol_ops and the contracts are built from the checkout, and protocol_ops_tag only reads the env's L1. Unticked: L1 as it is, where a chain is only upgradable once its CTM has the new version."
+        required: false
+        type: boolean
+        default: false
+      deployer_address:
+        description: "before_ecosystem_upgrade only: the deployer EOA of the ecosystem generation run (its bundle-metadata.json records it). It is in the init code of a few deployments, so with another address the fork's contracts, and the chain calldata that names them, differ from the ecosystem calldata."
+        required: false
+        type: string
+        default: ""
+      fork_block:
+        description: "before_ecosystem_upgrade only: L1 block to fork at (BLANK = chain tip). Needed once the upgrade's contracts are deployed, when a tip fork reverts in the prepare: use the block the ecosystem generation run forked at."
+        required: false
+        type: string
+        default: ""
       upgrade:
         description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
         required: false
@@ -73,6 +88,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The fork upgrade harness builds the contracts.
+          submodules: ${{ inputs.before_ecosystem_upgrade && 'recursive' || 'false' }}
+
+      # Before any container run: Docker would create the mounted directory as root, and the
+      # fork upgrade harness writes to it as the runner's user.
+      - name: Create the work directory
+        run: mkdir -p "$WORK_DIR"
 
       # The env's L1 picks the secret, as in generate-ecosystem-upgrade-calldata.yaml.
       - name: Select L1 RPC
@@ -99,6 +121,7 @@ jobs:
       # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
       # or nothing when no chain is eligible.
       - name: Prepare the bundles and their simulator scenarios
+        if: ${{ !inputs.before_ecosystem_upgrade }}
         env:
           CHAINS: ${{ inputs.chains }}
           UPGRADE: ${{ inputs.upgrade }}
@@ -123,6 +146,87 @@ jobs:
             --l1-tx-filtering                "$L1_TX_FILTERING" \
             --out /contracts/work
           [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
+
+      # ── Before the ecosystem upgrade has run on L1 ──────────────────────────────────────────
+      # A chain's bundle reads its cut from the CTM, which has none until governance has executed
+      # the ecosystem upgrade. The fork upgrade harness runs that upgrade on a fork first: this
+      # checkout's `ecosystem upgrade-prepare-all` for the env, then governance stages 0, 1 and 2.
+      # Its last step is the same `chain upgrade-bundles` call as above, against the fork, after
+      # which it sends every chain's bundles there and fails if one reverts. The build is the one
+      # of generate-ecosystem-upgrade-calldata.yaml, step for step: the fork's contracts must be
+      # byte-identical to the ones the ecosystem calldata deploys, or the chain calldata names
+      # addresses that calldata never creates.
+      - name: Install Foundry
+        if: ${{ inputs.before_ecosystem_upgrade }}
+        uses: ./.github/actions/install-foundry
+
+      - name: Use Node.js
+        if: ${{ inputs.before_ecosystem_upgrade }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install Rust toolchain
+        if: ${{ inputs.before_ecosystem_upgrade }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+
+      - name: Build the contracts and protocol_ops
+        if: ${{ inputs.before_ecosystem_upgrade }}
+        run: |
+          set -euo pipefail
+          yarn
+          yarn da build:foundry
+          yarn l1 build:foundry
+          forge --version | head -1
+          anvil --version | head -1
+          (cd protocol-ops && cargo build --release)
+          yarn --cwd l1-contracts/test/anvil-interop install
+
+      - name: Prepare the bundles on a fork with the ecosystem upgrade applied
+        if: ${{ inputs.before_ecosystem_upgrade }}
+        working-directory: l1-contracts/test/anvil-interop
+        env:
+          FORK_ENV_PRESET: ${{ inputs.environment }}
+          FORK_CHAIN_BUNDLES_OUT: ${{ env.WORK_DIR }}
+          FORK_DEPLOYER_ADDRESS: ${{ inputs.deployer_address }}
+          L1_FORK_BLOCK: ${{ inputs.fork_block }}
+          # Keeps the fork's ecosystem.toml for the artifact below.
+          FORK_KEEP_OUTPUTS: "1"
+          CHAINS: ${{ inputs.chains }}
+          UPGRADE: ${{ inputs.upgrade }}
+          UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
+          ACR: ${{ inputs.access_control_restriction }}
+          ACKNOWLEDGE_UNRECOMMENDED_NODA: ${{ inputs.acknowledge_unrecommended_noda }}
+          ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
+          L1_TX_FILTERING: ${{ inputs.l1_tx_filtering }}
+        run: |
+          set -euo pipefail
+          echo "::notice::Bundles prepared on a fork with this checkout's ecosystem upgrade applied"
+          L1_FORK_URL="$L1_RPC_URL" yarn ts-node run-fork-upgrade-test.ts \
+            --chains                         "$CHAINS" \
+            --upgrade                        "$UPGRADE" \
+            --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
+            --access-control-restriction     "$ACR" \
+            --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
+            --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
+            --l1-tx-filtering                "$L1_TX_FILTERING"
+          [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
+
+      # What the fork's ecosystem upgrade deployed and executed, to compare with the ecosystem
+      # generation run's: the chain calldata is only valid if the two agree.
+      - name: Upload the fork's ecosystem upgrade
+        if: ${{ always() && inputs.before_ecosystem_upgrade }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-ecosystem-upgrade-${{ inputs.environment }}-${{ github.run_id }}
+          path: |
+            l1-contracts/test/anvil-interop/outputs/fork-upgrade-${{ inputs.environment }}/
+            ${{ env.WORK_DIR }}/
+          if-no-files-found: warn
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('protocol-ops-workdir/chain-upgrades/**') != '' }}

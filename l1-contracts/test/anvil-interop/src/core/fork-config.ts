@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { parse as parseToml } from "toml";
 
 export interface ForkConfig {
   l1ForkUrl: string;
@@ -98,11 +99,37 @@ function loadL2RpcMap(configDir: string): Map<number, string> {
 }
 
 /**
+ * The Bridgehub of the env preset named by FORK_ENV_PRESET, from
+ * `upgrade-envs/permanent-values/<preset>.toml`. Undefined without a preset.
+ */
+function presetBridgehubAddress(configDir: string): string | undefined {
+  const preset = process.env.FORK_ENV_PRESET?.trim();
+  if (!preset) return undefined;
+  if (!/^[a-z0-9-]+$/.test(preset)) {
+    throw new Error(`FORK_ENV_PRESET is not an env name: ${preset}`);
+  }
+  // config/ -> anvil-interop/ -> test/ -> l1-contracts/
+  const presetPath = path.resolve(configDir, "../../../upgrade-envs/permanent-values", `${preset}.toml`);
+  if (!fs.existsSync(presetPath)) {
+    throw new Error(`FORK_ENV_PRESET=${preset}: no such env preset: ${presetPath}`);
+  }
+  const parsed = parseToml(fs.readFileSync(presetPath, "utf8")) as {
+    core_contracts?: { bridgehub_proxy_addr?: string };
+  };
+  const address = parsed.core_contracts?.bridgehub_proxy_addr;
+  if (!address) {
+    throw new Error(`${presetPath}: no [core_contracts] bridgehub_proxy_addr`);
+  }
+  return address;
+}
+
+/**
  * Load the full fork-mode config from env vars + config/fork-l2-rpcs.json.
  *
  * Required env vars:
  *   L1_FORK_URL         — upstream L1 RPC to fork
- *   BRIDGEHUB_ADDRESS   — L1 Bridgehub proxy on the forked L1
+ *   BRIDGEHUB_ADDRESS   — L1 Bridgehub proxy on the forked L1. With FORK_ENV_PRESET it defaults to
+ *                         the preset's `[core_contracts] bridgehub_proxy_addr`.
  *
  * Optional env vars:
  *   L1_FORK_BLOCK       — pin the L1 fork to a specific block
@@ -113,9 +140,9 @@ export function loadForkConfig(configDir: string): ForkConfig {
   if (!l1ForkUrl || l1ForkUrl.trim().length === 0) {
     throw new Error("L1_FORK_URL env var is required");
   }
-  const bridgehubAddress = process.env.BRIDGEHUB_ADDRESS;
-  if (!bridgehubAddress || bridgehubAddress.trim().length === 0) {
-    throw new Error("BRIDGEHUB_ADDRESS env var is required");
+  const bridgehubAddress = process.env.BRIDGEHUB_ADDRESS?.trim() || presetBridgehubAddress(configDir);
+  if (!bridgehubAddress) {
+    throw new Error("BRIDGEHUB_ADDRESS env var is required (or FORK_ENV_PRESET, whose preset records it)");
   }
 
   return {

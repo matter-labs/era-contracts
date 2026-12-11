@@ -375,9 +375,10 @@ async function executeSafeBundles(outDir: string, rpcUrl: string): Promise<void>
           data: transactions[i].data,
           gasLimit: 30_000_000,
         });
-        const receipt = await tx.wait();
-        if (receipt.status !== 1) {
-          const trace = await traceFailedTx(provider, receipt.transactionHash);
+        // ethers throws on a reverted receipt, so the trace is fetched from the hash.
+        const receipt = await tx.wait().catch(() => undefined);
+        if (receipt?.status !== 1) {
+          const trace = await traceFailedTx(provider, tx.hash);
           throw new Error(
             `Safe bundle ${path.basename(bundle.file)} tx ${i + 1}/${transactions.length} reverted:\n${trace}`
           );
@@ -406,6 +407,7 @@ export async function runEcosystemUpgradeScriptsForEnv(params: {
   bridgehubAddress: string;
   outBaseDir: string;
   executeBundles?: boolean;
+  deployerAddress?: string;
 }): Promise<{ prepareOutDir: string }> {
   const prepareOutDir = path.join(params.outBaseDir, "prepare");
   fs.rmSync(prepareOutDir, { recursive: true, force: true });
@@ -422,6 +424,8 @@ export async function runEcosystemUpgradeScriptsForEnv(params: {
     "--out",
     prepareOutDir,
     "--additional-args=--memory-limit=536870912",
+    // The deployer is in the init code of a few deployments, so their addresses depend on it.
+    ...(params.deployerAddress ? ["--deployer-address", params.deployerAddress] : []),
   ]);
 
   if (params.executeBundles) {
@@ -1163,6 +1167,70 @@ export async function verifyProtocolVersions(
       );
     }
   }
+}
+
+/**
+ * Release variant of the per-chain step: one `chain upgrade-bundles` run with the release's own
+ * arguments, as `generate-chain-upgrade-calldata.yaml` passes them, against the fork the ecosystem
+ * upgrade just ran on. It writes `<outDir>/chain-upgrades/<id>/` and `<outDir>/simulator/`, which is
+ * what the release publishes. Every chain's bundles are then sent on the fork, in manifest order, so
+ * calldata that does not execute is never published. Returns the chains it upgraded; none when no
+ * chain was eligible.
+ */
+export async function runChainUpgradeBundles(params: {
+  l1Provider: ethers.providers.JsonRpcProvider;
+  rpcUrl: string;
+  bridgehubAddr: string;
+  envName: string;
+  outDir: string;
+  /// Passed to `chain upgrade-bundles` as they are: `--chains`, `--l1-tx-filtering`, ...
+  bundleArgs: string[];
+}): Promise<Array<{ chainId: number; diamondProxy: string }>> {
+  const { l1Provider, rpcUrl, bridgehubAddr, envName, outDir, bundleArgs } = params;
+
+  runProtocolOps([
+    "chain",
+    "upgrade-bundles",
+    "--env",
+    envName,
+    "--l1-rpc-url",
+    rpcUrl,
+    "--out",
+    outDir,
+    ...bundleArgs,
+  ]);
+
+  const chainsDir = path.join(outDir, "chain-upgrades");
+  if (!fs.existsSync(chainsDir)) {
+    console.log("  No chain to upgrade");
+    return [];
+  }
+  const chainIds = fs
+    .readdirSync(chainsDir)
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number)
+    .sort((a, b) => a - b);
+
+  const bridgehub = new ethers.Contract(bridgehubAddr, getAbi("L1Bridgehub"), l1Provider);
+  const upgraded = [];
+  for (const chainId of chainIds) {
+    const diamondProxy: string = await bridgehub.getZKChain(chainId);
+    const chain = { chainId, diamondProxy };
+    const getters = new ethers.Contract(diamondProxy, getAbi("GettersFacet"), l1Provider);
+    const versionBefore: ethers.BigNumber = await getters.getProtocolVersion();
+    // The upgrade requires every committed batch executed, which the chain's operator sees to on L1.
+    await forceBatchExecutedEqualsCommitted(l1Provider, diamondProxy);
+    const hadProofSystemSetter = await hasProofSystemSetter(l1Provider, diamondProxy);
+    await executeSafeBundles(path.join(chainsDir, String(chainId)), rpcUrl);
+    await assertZiskDisabledWithSetter(l1Provider, chain, hadProofSystemSetter);
+    const versionAfter: ethers.BigNumber = await getters.getProtocolVersion();
+    if (!versionAfter.gt(versionBefore)) {
+      throw new Error(`Chain ${chainId}: its bundles left it on protocol version ${versionBefore.toHexString()}`);
+    }
+    console.log(`  ✅ chain ${chainId}: ${versionBefore.toHexString()} -> ${versionAfter.toHexString()}`);
+    upgraded.push(chain);
+  }
+  return upgraded;
 }
 
 // ── Governance calls ─────────────────────────────────────────────────

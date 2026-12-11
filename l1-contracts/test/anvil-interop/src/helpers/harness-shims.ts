@@ -30,6 +30,7 @@ const EIP1967_ADMIN_SLOT = "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6
 // `ZKChainStorage` field offsets are absolute. Used by
 // `forceBatchExecutedEqualsCommitted`.
 const ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT = 11;
+const ZK_CHAIN_TOTAL_BATCHES_VERIFIED_SLOT = 12;
 const ZK_CHAIN_TOTAL_BATCHES_COMMITTED_SLOT = 13;
 
 const systemContextAbi = getAbi("SystemContext") as ContractInterface;
@@ -81,11 +82,11 @@ export async function forceBatchExecutedEqualsCommitted(
     ethers.utils.hexValue(ZK_CHAIN_TOTAL_BATCHES_COMMITTED_SLOT),
     "latest",
   ]);
-  await provider.send("anvil_setStorageAt", [
-    diamondProxyAddr,
-    ethers.utils.hexValue(ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT),
-    committedHex,
-  ]);
+  // Verified too: a ZKsync OS chain-config update reverts with unverified batches
+  // (`ZKsyncOSChainConfigUpdateWithUnverifiedBatches`). As protocol_ops' `emulate_all_batches_executed`.
+  for (const slot of [ZK_CHAIN_TOTAL_BATCHES_EXECUTED_SLOT, ZK_CHAIN_TOTAL_BATCHES_VERIFIED_SLOT]) {
+    await provider.send("anvil_setStorageAt", [diamondProxyAddr, ethers.utils.hexValue(slot), committedHex]);
+  }
 }
 
 /**
