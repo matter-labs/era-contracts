@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.10;
+
+import {StateTransitionDeployedAddresses, DAContracts} from "../common/StateTransitionTypes.sol";
+
+struct BridgehubContracts {
+    address bridgehub;
+    address messageRoot;
+    address ctmDeploymentTracker;
+    address chainAssetHandler;
+    address chainRegistrationSender;
+}
+
+struct BridgehubAddresses {
+    BridgehubContracts proxies;
+    BridgehubContracts implementations;
+}
+
+struct BridgeContracts {
+    address l1AssetRouter;
+    address l1Nullifier;
+    address l1NativeTokenVault;
+    address l1InteropHandler;
+}
+
+struct BridgesDeployedAddresses {
+    BridgeContracts proxies;
+    BridgeContracts implementations;
+    address bridgedStandardERC20Implementation;
+    address bridgedTokenBeacon;
+    address l1WethToken;
+    bytes32 ethTokenAssetId;
+}
+
+struct L1CoreAdminAddresses {
+    address transparentProxyAdmin;
+    address governance;
+    address bridgehubAdmin;
+    address accessControlRestrictionAddress;
+    address create2Factory;
+}
+
+struct CoreDeployedAddresses {
+    BridgehubAddresses bridgehub;
+    BridgesDeployedAddresses bridges;
+    L1CoreAdminAddresses shared;
+}
+
+/// @notice L1-specific DA addresses that extend the shared `DAContracts`.
+struct DataAvailabilityDeployedAddresses {
+    DAContracts daContracts;
+    address availBridge;
+    address availL1DAValidator;
+    address l1BlobsDAValidatorZKsyncOS;
+}
+
+struct CTMAdminAddresses {
+    address transparentProxyAdmin;
+    address governance;
+    address accessControlRestrictionAddress;
+    address eip7702Checker;
+    address chainTypeManagerAdmin;
+    address chainTypeManagerOwner;
+}
+
+/// @notice Additional verifier addresses for a multiprover CTM deployment.
+struct MultiProofAddresses {
+    address airbenderVerifier;
+    address ziskSnarkVerifier;
+    address ziskVerifier;
+    address ziskTestnetVerifier;
+    address multiProofVerifier;
+}
+
+struct CTMDeployedAddresses {
+    StateTransitionDeployedAddresses stateTransition;
+    DataAvailabilityDeployedAddresses daAddresses;
+    CTMAdminAddresses admin;
+    address chainAdmin;
+    MultiProofAddresses multiProof;
+}
+
+struct ChainCreationParamsConfig {
+    bytes32 genesisRoot;
+    uint256 genesisRollupLeafIndex;
+    bytes32 genesisBatchCommitment;
+    uint256 latestProtocolVersion;
+}

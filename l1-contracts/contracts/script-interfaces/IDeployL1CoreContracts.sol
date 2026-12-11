@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {CoreDeployedAddresses} from "../../deploy-scripts/utils/Types.sol";
+import {CoreDeployedAddresses} from "./DeploymentTypes.sol";
 
 struct Config {
     uint256 l1ChainId;
