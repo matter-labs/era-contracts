@@ -6,10 +6,7 @@ import {AccessControlEnumerablePerChainAddressUpgradeable} from "../AccessContro
 import {LibMap} from "../libraries/LibMap.sol";
 import {Diamond} from "../libraries/Diamond.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
-import {IEraMultiProofVerifier} from "../chain-interfaces/IEraMultiProofVerifier.sol";
-import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {
-    AirbenderV3VerifierNotSet,
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
@@ -328,19 +325,6 @@ contract ValidatorTimelock is
         bytes calldata // _proofData (unused in this specific implementation)
     ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
         _propagateToAddress(_getPropagationAddress(_chainAddress));
-    }
-
-    /// @inheritdoc IValidatorTimelock
-    function submitAirbenderV3Proof(
-        address _chainAddress,
-        bytes calldata _proof
-    ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
-        IEraAirbenderV3Verifier airbenderVerifier = IEraMultiProofVerifier(IZKChain(_chainAddress).getVerifier())
-            .AIRBENDER_VERIFIER();
-        if (address(airbenderVerifier) == address(0)) {
-            revert AirbenderV3VerifierNotSet(_chainAddress);
-        }
-        airbenderVerifier.submitProof(_chainAddress, _proof);
     }
 
     /// @inheritdoc IValidatorTimelock
