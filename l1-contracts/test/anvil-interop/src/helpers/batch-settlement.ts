@@ -23,6 +23,7 @@ import {
   PROOF_ENCODING_VERSION,
   PUBLIC_INPUT_SHIFT,
   STORED_BATCH_INFO_TUPLE_TYPE,
+  TESTNET_COMMIT_TIMESTAMP_NOT_OLDER,
   ZKSYNC_OS_MOCK_PROOF_MAGIC,
   ZKSYNC_OS_MOCK_VERIFICATION_TYPE,
 } from "../core/const";
@@ -81,6 +82,14 @@ export class BatchSettler {
    */
   static async create(operator: ethers.Wallet, chains: ChainRef[], genesis: GenesisBatchParams): Promise<BatchSettler> {
     const provider = operator.provider as ethers.providers.JsonRpcProvider;
+    // Fixture snapshots start at Unix time 1. Commit subtracts the testnet timestamp window
+    // from the L1 clock, so advance past that window before settling any batches.
+    const { timestamp } = await provider.getBlock("latest");
+    if (timestamp < TESTNET_COMMIT_TIMESTAMP_NOT_OLDER) {
+      await provider.send("evm_increaseTime", [TESTNET_COMMIT_TIMESTAMP_NOT_OLDER - timestamp]);
+      await provider.send("evm_mine", []);
+    }
+
     const batchZero: StoredBatchInfo = {
       batchNumber: BigNumber.from(0),
       batchHash: genesis.genesisBatchHash,

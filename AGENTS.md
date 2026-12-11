@@ -1,5 +1,9 @@
 # General guidelines
 
+## Public repository
+
+Keep private repository details out of files, commit messages and PR descriptions. Reference public interfaces and public issues.
+
 ## Never kill Anvil processes globally
 
 Never run `pkill -f anvil`, `killall anvil`, or any blanket kill command for Anvil processes. Multiple Anvil sessions may be running in parallel (e.g., interop tests, local development chains). Killing all Anvil processes can destroy other users' or sessions' work.
@@ -31,7 +35,7 @@ Unless the user explicitly asks about Era:
 
 1. Avoid using magic numbers. Most constant numbers especially for system params / well known chain ids must be represented as a constant.
 2. All constants should be placed in the dedicated file (e.g. `common/Config.sol` in `l1-contracts`). if you do not know where to put the constant to, please closely analyze the corresponding project. If this file can not be found, please create one.
-3. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
+3. New L2 contracts inherit `PausableUpgradeable` for the purpose of potential future use. Adding it to an existing L2 contract is a storage-layout change: inherited storage is laid out before the contract's own, so listing it ahead of a base that holds storage shifts that storage in the deployed proxy or built-in. That is why `L2InteropHandler` doesn't inherit it ({docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}). At the moment none of the L2 contracts actually use it as the intended flow of pausing chains is the freezing mechanism: <TODO: link to the zknation doc about freezing>. This is not a strict rule: some shared bases are used on both L1 and L2, and for ease of implementation the pausability defined there may leak into the L2 version. New L2-only contracts should avoid `whenNotPaused` and `pause` / `unpause` externals.
 
 ## Rules the checks enforce
 
@@ -51,17 +55,18 @@ Removing or rewriting an existing try/catch or `staticcall` in a protocol contra
 
 AI-generated code tends to over-explain: huge doc comments that restate the protocol, repeat themselves, and carry a high noise-to-signal ratio. The rules below exist to keep every piece of information described **exactly once**, in the right place.
 
-### Single source of truth: `protocol-docs/`
+### Single source of truth: `docs/`
 
-- The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `protocol-docs/`.
-- Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{protocol-docs/<path>.md}` instead of restating it.
-- When adding a feature whose design/motivation is not yet in `protocol-docs/`, add it there — do not write it into contract comments instead.
+- The protocol (flows, motivations, security arguments, design trade-offs) is described in markdown files under `docs/`.
+- Every piece of information must be described once if possible. If the motivation for a function's behavior is already described in the protocol docs, reference it as `{docs/<path>.md}` instead of restating it.
+- `{docs/<path>.md}` is the same pointer under the folder's old name and resolves to `docs/` too. Leave it as is in contract sources: rewriting a comment changes the contract's metadata hash, and so its bytecode.
+- When adding a feature whose design/motivation is not yet in `docs/`, add it there — do not write it into contract comments instead.
 
 ### Doc comments (natspec)
 
 - Contract and function doc comments consist of a `@notice` with a high-level summary plus `@param` descriptions (and `@return` where useful). That's it.
 - Anything inherited from an interface must use `/// @inheritdoc` — never copy the interface docs into the implementation.
-- `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `protocol-docs/` or in the function's own `@notice`.
+- `@dev` comments and inline comments are allowed, but they must only describe implementation or UX gotchas (things a reader of _this code_ would trip over) — never protocol motivation or behavior descriptions that belong in `docs/` or in the function's own `@notice`.
 
 ### Never re-describe a function at its call sites
 
@@ -76,7 +81,7 @@ Do not write comments that explain how Solidity works, or that preempt a misread
 
 ### SDKs, tests, scripts
 
-- Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `protocol-docs/` for protocol context instead of restating it in comments.
+- Test files, dev tooling, deploy scripts, and SDK code follow the same rules: point to `docs/` for protocol context instead of restating it in comments.
 
 ## Testing Guidelines
 
@@ -122,6 +127,12 @@ Tests must be readable for both humans and AI:
 - Any guideline deviation (use of mocks, missing checks, etc.) should be explicitly explained in the test.
 - Structure tests and the overall codebase to be AI-friendly: keep things clean, avoid complicated structures, and include in-code documentation. AI usage is increasing, and investing effort into clarity pays off.
 
+### CI Workflows and Tooling
+
+- Test workflow logic only where a regression would go unnoticed and be costly: mainly the safety guards of workflows that hold keys or broadcast to real networks.
+- Don't add tests for workflow behaviour whose failure shows up as a red run you can fix by hand.
+- Logic that needs real tests belongs in `protocol_ops`, not in bash inside a workflow file.
+
 ## Debugging Strategies
 
 Two things specific to this repository to check when a Solidity build or a script fails on a missing function, member or struct field:
@@ -136,8 +147,8 @@ Two things specific to this repository to check when a Solidity build or a scrip
 The repository builds and tests with upstream Foundry (ordinary EVM, no `--zksync`). One pinned
 version covers forge, cast and anvil alike, and it lives in
 [`.github/foundry-versions.env`](.github/foundry-versions.env) — CI installs it through
-`.github/actions/install-foundry`, `recompute_hashes.sh` reads the same file, and the Docker base
-image takes it as a build arg. Install it with:
+`.github/actions/install-foundry`, `recompute_hashes.sh` reads the same file, and so does the
+Docker image's toolchain stage. Install it with:
 
 ```bash
 curl -L https://foundry.paradigm.xyz | bash
@@ -236,6 +247,23 @@ anvil-interop chain states (chain creation reads the genesis root), then the reg
 `yarn l1 regen` reads the existing genesis image, so refresh genesis first if its inputs changed;
 the **Update All Generated Artifacts** workflow refreshes the CI-checked artifacts on a PR.
 
+## Generated Artifacts and Draft-PR CI Policy
+
+The repo commits several build-derived artifacts: `AllContractsHashes.json`, `l1-contracts/selectors`, `l1-contracts/zkstack-out/`, and the anvil-interop chain-state snapshots (`l1-contracts/test/anvil-interop/chain-states/`). A contract change can invalidate any of them (the hashes and chain states follow bytecode, the selectors and zkstack-out follow ABIs), and the only fix is a regeneration + commit. The checks that validate them (`check-hashes`, `check-selectors`, `check-zkstack-out`, `state-generation-check`) are the pre-merge tier in `.github/workflows/pre-merge-checks.yaml`: they skip while a PR is a draft, and `pre-merge-verified` reports their verdict. The full flow is "CI tiers" in `docs/ai-review/docs/ci-green.md`.
+
+**Regenerate once per PR, right before merge — never per commit** (one exception below: zkstack-out).
+
+Open PRs as **drafts** while iterating. While a PR is in draft / under active development:
+
+- Do NOT regenerate these artifacts after every change, locally or via CI dispatch. The exception is `l1-contracts/zkstack-out/`: it is ABI-only, `yarn l1 build:foundry` rewrites it, and the per-commit `protocol-ops-clippy` job compiles against the committed copy, so commit whatever the build changes there together with the contract change that moved it.
+- These checks skip on a draft PR; a red result from an earlier non-draft run (theirs or `pre-merge-verified`'s) is EXPECTED and ACCEPTABLE there. Do not spend time investigating these failures, do not treat them as blockers, and do not try to fix them — they will all be cleared by the single pre-merge regeneration. `check-zkstack-out` is the exception: commit the build output as above.
+- Stale chain-state snapshots also break the tests that consume them: the anvil-interop integration tests load contract bytecode from the snapshots, so after a bytecode change they may fail — or silently exercise the old code — until the snapshots are regenerated. When interop tests fail right after a contract change, suspect snapshot staleness before debugging the contracts; to run the suite against your actual code locally, use `ANVIL_INTEROP_FRESH_DEPLOY=1`.
+
+When the PR is done and ready to merge:
+
+1. If the PR changed anything that feeds the artifacts (Solidity or Yul sources, compiler settings, deploy or generator scripts, the anvil-interop setup), dispatch the **Update All Generated Artifacts** workflow (Actions tab) with the PR number. One dispatch regenerates and commits everything to the PR branch: hashes + selectors + zkstack-out, then the chain-state snapshots. It only accepts PRs whose branch is in this repo; for a PR from a fork, ask a maintainer. Never regenerate `AllContractsHashes.json` or the chain states locally — local toolchains diverge from CI, and CI is the only oracle. A PR that changes none of those (docs only, say) skips the dispatch: the regen always commits a new chain-state snapshot, even when nothing changed.
+2. Mark the PR **ready for review**: the pre-merge checks then run (a PR touching only docs and Markdown skips them), and `pre-merge-verified` must be green, with every other check, before merging. If a pre-merge check fails on a PR you didn't dispatch for, dispatch then. They also run on every later push, so a review fix that changes bytecode needs another dispatch.
+
 ## Before Pushing Changes
 
 Push only from a state that has been through **Order of Work** above: the full suite green, then one
@@ -265,6 +293,36 @@ Read [`REVIEW.md`](REVIEW.md) and each guide in `docs/ai-review/docs/` whose "Re
 ## PR Description Maintenance
 
 Whenever an agent makes changes in a PR, it must update the PR description to reflect the current state of the changes and ensure it is up to date. If the PR already has a description with existing styling or wording, the agent must follow that same style and tone when updating it.
+
+### Description Structure
+
+The description explains the change at a high level. Keep the headers of `.github/pull_request_template.md` (What / Why / Checklist). Under **What**:
+
+- **Goal:** 1–2 sentences.
+- **How it works:** 3–4 sentences, more only if needed. Describe the flows, not contract names.
+- **Affected contracts**, **breaking changes** and **upgrade** (how the upgrade is supposed to happen): each only if relevant. If one needs more than 1–2 sentences, summarize it in 1–2 and link the docs the PR adds or changes (e.g. under `docs/`).
+
+Under **Why**: the problem behind the change, briefly, without repeating the Goal.
+
+Test results, regenerated files and other status don't go at the top: fold them into a `<details>` block before the Checklist.
+
+## Linear Review Queue
+
+PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's issues that carry the `era-contracts PR` label. When the task an agent works on is a PR in this repo, the agent **MUST** make sure the PR is in that queue:
+
+- If the task already has an open Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
+- If it has none (or only closed ones), create one in the Protocol (EVM) team with that label, before opening the PR.
+- Name the ticket (`EVM-123`) in the branch name or the PR title so the workflow can attach the PR. Do not add a plain PR URL as a ticket attachment.
+
+The `Linear review queue` workflow does the same for every PR that has no open ticket yet, and fills in the ticket's Area label and release project. It finds the ticket by the PR link or by the `EVM-123` in the branch or title, so an agent that skips that step can end up with a second ticket for the same PR. It changes existing tickets only for PRs whose author can push to the repo; any other PR gets a ticket of its own, unless an open ticket in the queue is already linked to it.
+
+The workflow tries to replace plain PR links with native GitHub attachments. It reports a failure if Linear returns a plain link.
+
+An agent without Linear access **MUST** say so in its report instead of skipping this silently.
+
+## PR Title Release Tag
+
+Every PR title **MUST** start with the release the change ships in: `[v36]`, `[v34-era]`, ..., or `[infra]` for work into main that isn't tied to a release (CI, tooling, docs). For example: `[v36] feat(interop): ...`. A PR into a release branch ships in that release, so it takes that release's tag even for CI or docs; a later release than the base branch's is fine for feature work stacked on that branch (`[v37]` into `draft/v0.36.0`). A release branch merged from this repo takes its own tag. The `PR title release tag` workflow adds the tag when the base branch, or a head branch in this repo (not a fork's), is a release branch, and fails otherwise until the title has one. The Linear review queue uses the tag to pick the ticket's project.
 
 ## Git Best Practices
 

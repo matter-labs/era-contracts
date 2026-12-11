@@ -139,7 +139,7 @@ abstract contract BaseZkSyncUpgrade is ZKChainBase {
             revert ZeroAddress();
         }
         // A chain that requires its second proof system must keep a verifier that supports it.
-        // See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+        // See {docs/interop-gating.md#second-proof-system-requirement}.
         if (s.secondProofSystemRequired) {
             uint256 proofMode = IZKsyncOSVerifier(address(_newVerifier)).getProofMode(0);
             if (proofMode != ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE) {

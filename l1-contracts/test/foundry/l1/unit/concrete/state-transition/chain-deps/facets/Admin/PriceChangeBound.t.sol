@@ -8,7 +8,7 @@ import {FeeParams, PubdataPricingMode} from "contracts/state-transition/chain-de
 
 /// @notice The price-change bound of `setTokenMultiplier` and `changeFeeParams` once Priority Mode can be
 /// activated, with the focus on small prices, zero included. See
-/// {protocol-docs/system/contracts/chain_management/stage1.md}.
+/// {docs/system/contracts/chain_management/stage1.md}.
 /// @dev The fee params below make the price the bound compares equal to `minimalL2GasPrice + nominator`:
 /// the denominator turns the reference L1 gas price into `nominator`, the batch overhead adds exactly that
 /// to the L2 gas price, and the pubdata term stays below it.

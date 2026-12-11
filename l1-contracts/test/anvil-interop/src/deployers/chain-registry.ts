@@ -195,6 +195,7 @@ export class ChainRegistry {
         base_token_addr: config.baseToken,
         bridgehub_create_new_chain_salt: config.chainId * 1000000,
         validium_mode: config.validiumMode,
+        enable_zisk: config.enableZisk,
         base_token_gas_price_multiplier_nominator: 1,
         base_token_gas_price_multiplier_denominator: 1,
         governance_security_council_address: ethers.constants.AddressZero,

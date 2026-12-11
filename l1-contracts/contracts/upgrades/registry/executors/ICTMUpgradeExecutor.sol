@@ -10,7 +10,7 @@ import {IChainTypeManager} from "../../../state-transition/IChainTypeManager.sol
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The CTM domain's executor: applies CTM-domain proxy upgrade transitions through the
 ///         CTM `ProxyAdmin` it owns, commits transitions on the bound CTM, and upgrades chains. See
-///         {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         {docs/ecosystem-upgrade-coordination.md}.
 interface ICTMUpgradeExecutor {
     /// @notice Emitted after a CTM-domain transition's rows were applied through the bound admin.
     event CTMInfrastructureUpgradeApplied(address indexed infrastructureTransition);

@@ -54,7 +54,7 @@ Seen in: the maintenance filterer's defensive branches and the bridge cap shared
 
 ### Markdown docs
 
-These apply to every `.md` file: `protocol-docs/`, `docs/`, and the READMEs.
+These apply to every `.md` file: `docs/`, `docs/`, and the READMEs.
 
 - Point at another doc with a relative link, `[ecosystem upgrade](../../ecosystem-upgrade.md)`. The brace pointer form that [`AGENTS.md`](AGENTS.md#single-source-of-truth-protocol-docs) prescribes is for code comments only ([#2530](https://github.com/matter-labs/era-contracts/pull/2530#discussion_r4247474693)). Why: links are clickable. The dead-links check covers them only on PRs into `main` and doesn't resolve anchors, so check an anchor by hand.
 - Don't write the current or previous release's number. Write "the current release" and paths as `v<minor>/` or `upgrade-envs/v<major>.<minor>.<patch>-<name>/`. Numbers are fine for history ([#2645](https://github.com/matter-labs/era-contracts/pull/2645#discussion_r4444791531)). Why: same as for code, they go stale at the next release.

@@ -31,6 +31,8 @@ contract DeployCTMWithOwnGovernanceScript is DeployCTMIntegrationScript {
 ///         is nominated to and protocol-ops' force-deployments check expects — even when the CTM has a governance of
 ///         its own.
 contract DeployCTMGovernanceTest is Test {
+    string internal constant CTM_CONFIG =
+        "/test/foundry/l1/integration/deploy-scripts/script-config/config-deploy-ctm.toml";
     string internal constant CTM_OUTPUT =
         "/test/foundry/l1/integration/deploy-scripts/script-out/output-deploy-ctm-own-governance.toml";
 
@@ -42,8 +44,6 @@ contract DeployCTMGovernanceTest is Test {
     function setUp() public {
         vm.setEnv("L1_CONFIG", "/test/foundry/l1/integration/deploy-scripts/script-config/config-deploy-l1.toml");
         vm.setEnv("L1_OUTPUT", "/test/foundry/l1/integration/deploy-scripts/script-out/output-deploy-l1.toml");
-        vm.setEnv("CTM_CONFIG", "/test/foundry/l1/integration/deploy-scripts/script-config/config-deploy-ctm.toml");
-        vm.setEnv("CTM_OUTPUT", CTM_OUTPUT);
         vm.setEnv(
             "PERMANENT_VALUES_INPUT",
             "/test/foundry/l1/integration/deploy-scripts/script-config/permanent-values.toml"
@@ -61,7 +61,7 @@ contract DeployCTMGovernanceTest is Test {
         assertEq(Ownable2Step(coreExecutor).pendingOwner(), ecosystem.shared.governance, "nomination outstanding");
         assertEq(Ownable2Step(coreExecutor).owner(), l1Script.getDeployerAddress(), "the deployer still owns it");
 
-        ctmScript.runForAnvilTest(ecosystem.bridgehub.proxies.bridgehub);
+        ctmScript.runInner(CTM_CONFIG, CTM_OUTPUT, ecosystem.bridgehub.proxies.bridgehub, false);
 
         _assertPinsTheEcosystemGovernance();
     }
@@ -71,7 +71,7 @@ contract DeployCTMGovernanceTest is Test {
         vm.prank(ecosystem.shared.governance);
         Ownable2Step(coreExecutor).acceptOwnership();
 
-        ctmScript.runForAnvilTest(ecosystem.bridgehub.proxies.bridgehub);
+        ctmScript.runInner(CTM_CONFIG, CTM_OUTPUT, ecosystem.bridgehub.proxies.bridgehub, false);
 
         _assertPinsTheEcosystemGovernance();
     }
@@ -91,7 +91,7 @@ contract DeployCTMGovernanceTest is Test {
         vm.expectRevert(
             "the ecosystem ProxyAdmin is not held by a CoreUpgradeExecutor: the ecosystem predates the registry model"
         );
-        ctmScript.runForAnvilTest(ecosystem.bridgehub.proxies.bridgehub);
+        ctmScript.runInner(CTM_CONFIG, CTM_OUTPUT, ecosystem.bridgehub.proxies.bridgehub, false);
     }
 
     function _assertPinsTheEcosystemGovernance() internal view {

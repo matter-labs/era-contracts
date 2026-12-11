@@ -11,7 +11,10 @@ cargo build --release
 
 ## Use
 
-Run all commands below from the `protocol-ops` directory.
+Run all commands below from the `protocol-ops` directory. For a rollout, run the same commands in the
+released image instead, `./protocol-ops.sh --tag sha256:<digest> <command>` from the root of a
+checkout of its commit ([release flow](../.github/workflows/README.md#release-flow)): its build is the
+one the calldata is reviewed against.
 
 ```bash
 cargo run --release --bin protocol_ops -- --help
@@ -71,7 +74,7 @@ reported the object (`[registry]` of the core and CTM prepare outputs), all with
 
 Governance executes the whole bundle in one transaction that reverts on any failing call, so the legs apply in
 that order or not at all (see
-[the coordination doc](../protocol-docs/ecosystem-upgrade-coordination.md)). A core-only upgrade needs no CTM leg.
+[the coordination doc](../docs/ecosystem-upgrade-coordination.md)). A core-only upgrade needs no CTM leg.
 Every call but a leg is declared in `external_actions`, and each prepare must emit its declared actions in
 declaration order. The merge refuses a package that would leave a reported object unapplied or that upgrades
 nothing, and a leg whose executor is missing or zero. `ecosystem upgrade-governance` replays that bundle on a fork as the governance owner, then holds the fork against everything a
@@ -96,13 +99,13 @@ Historical preparations must select the matching scripts and input explicitly. T
 `l1-contracts/test/anvil-interop/run-upgrade-test.ts` passes its test subclasses of these scripts explicitly, for
 the release edge's core side and the patch hop after it (`run-recurring-upgrade-test.ts` drives a registry-driven hop on
 a fresh ecosystem's own executors without protocol-ops). See
-[the activation requirements](../protocol-docs/chain-config.md#activation).
+[the activation requirements](../docs/chain-config.md#activation).
 
 ### Replacing a committed transition
 
 A transition already committed for a departed version is repaired with
 `ChainTypeManager.replaceUpgradeTransition` (see
-[Replacing a committed transition](../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+[Replacing a committed transition](../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Prepare it as the CTM prepare of an ordinary `upgrade-prepare-all`, naming the replaced transition in the upgrade
 input:
 
@@ -234,11 +237,8 @@ A release may carry over the verifier already in force where it departs from —
 release's — even when
 an earlier build produced it: the prepare pins the live verifier unless the version deploys one, and
 an unchanged verifier is not something the upgrade changes. Every other member must be this
-build's. `ZiskVerifier`'s snarkJS Plonk backend is built outside this repository, so no reviewed
-build describes it: the code at its `PLONK_VERIFIER()` must hash to a runtime pinned in
-`tools/verifier-gen/data/ZiSK_plonk_backend.toml` (next to the verification key it renders; how to
-recompute it is in `l1-contracts/contracts/state-transition/verifiers/README.md`), and no code, no
-applicable pin or another hash fails the run. An L2 member is a ZKsync OS bytecode info, held against
+build's. The verifier walk checks the vendored `PilfflonkVerifier` at the address returned by
+`ZiskVerifier.SNARK_VERIFIER()`. An L2 member is a ZKsync OS bytecode info, held against
 the reviewed hashes' `(blake2s, length, keccak256)`: each row of a release's L2 table must be the
 bytecode of the contract its `L2EcosystemContract` slot names (`EmptyContract` for the removed
 GWAssetTracker), its system-proxy shell `SystemContractProxy`'s, a plan's delegate
@@ -367,6 +367,21 @@ file per consecutive run of transactions by the same signer, plus a **`manifest.
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **`bundles`**  | One entry per bundle file, in execution order: `index`, `file`, `target` (the signer), `steps`, `tx_count`.                         |
 | **`metadata`** | One entry per command run into this directory: `command` (CLI path id, e.g. `chain.init`), `input` and `output` (both may be `{}`). |
+
+`chain upgrade` and `chain set-upgrade-timestamp` end every bundle with `assertTxOrigin()` on an env
+that configures a `TxOriginAsserter`, unless `--skip-tx-origin-assertion` is passed: see
+[`upgrade-envs/README.md`](../l1-contracts/upgrade-envs/README.md). `chain upgrade-bundles` runs both
+for several chains, as `generate-chain-upgrade-calldata.yaml` does, takes `--assert-tx-origin false`
+instead, and fails unless every bundle under `<out>/chain-upgrades/` ends with the call on such an env
+(`dev check-tx-origin-assertion`).
+It passes its required `--l1-tx-filtering` to each chain's `chain upgrade`
+([chain-config.md](../docs/chain-config.md#l1-transaction-filtering)).
+`chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
+that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
+`ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact. With `--upgrade`,
+`chain upgrade-bundles` refuses chain ids listed in `--chains` that `chain eligible-chains --upgrade`
+does not print. It also refuses, with or without `--upgrade`, an `--out` whose `chain-upgrades/` or
+`simulator/` already holds anything.
 
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),

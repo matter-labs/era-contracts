@@ -43,7 +43,7 @@ struct ImtProof {
 /// flow hashes as {AtomicFlowPreimageV35}. Supplied by the
 /// sender in the `atomicBundle` ERC-7786 attribute; {AtomicFlowManager.append} recomputes `flowId`
 /// from it and verifies the committing bundle is one of the legs, so a wrong or stale preimage
-/// reverts the send. See {protocol-docs/atomicity/flow.md#1-atomic-send-append}.
+/// reverts the send. See {docs/atomicity/flow.md#1-atomic-send-append}.
 /// @param version Preimage format version: {ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED} for new flows, or
 /// {ATOMIC_FLOW_PREIMAGE_VERSION_SOURCE_ONLY} for a flow sent before accepted flows were introduced.
 /// @param deadline The flow deadline (a settlement-layer timestamp).
@@ -52,7 +52,7 @@ struct ImtProof {
 /// @param legSourceChainIds Each leg's source chain, aligned with `legBundleHashes` (may repeat, need not be
 /// ascending).
 /// @param legDestinationChainIds Each leg's destination chain, aligned with `legBundleHashes`. Empty for a
-/// source-only flow. See {protocol-docs/atomicity/acceptance.md}.
+/// source-only flow. See {docs/atomicity/acceptance.md}.
 struct AtomicFlowPreimage {
     bytes1 version;
     uint64 deadline;
@@ -91,7 +91,7 @@ struct AtomicFlow {
 /// @param proofs Source-only flows: one inclusion proof per leg's commit value, in `legSourceChainIds` order.
 /// Accepted flows: one inclusion proof per participating chain's participation value, in order of each
 /// chain's first appearance in `legSourceChainIds` followed by `legDestinationChainIds`. See
-/// {protocol-docs/atomicity/acceptance.md#commitments}.
+/// {docs/atomicity/acceptance.md#commitments}.
 struct AtomicFinalityProof {
     AtomicFlow flow;
     ImtProof[] proofs;
@@ -116,7 +116,7 @@ bytes4 constant ATOMIC_PARTICIPATION_LEAF_TAG = bytes4(keccak256("AtomicInterop.
 /// accepted flows were introduced.
 bytes1 constant ATOMIC_FLOW_PREIMAGE_VERSION_SOURCE_ONLY = 0x01;
 /// @dev Accepted flow: each chain of the flow commits its outgoing legs, accepts its incoming legs, and then
-/// inserts one participation value, all in time. See {protocol-docs/atomicity/acceptance.md}.
+/// inserts one participation value, all in time. See {docs/atomicity/acceptance.md}.
 bytes1 constant ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED = 0x02;
 
 /// @dev The maximum number of legs in an atomic flow. Committing a leg is cheap (at most one IMT insert), but

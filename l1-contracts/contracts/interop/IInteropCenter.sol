@@ -9,12 +9,12 @@ import {AtomicFlowPreimage} from "../atomic-interop/IAtomicInterop.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Interface of the {InteropCenter}. See {protocol-docs/interop.md#zksync-interop-protocol}.
+/// @notice Interface of the {InteropCenter}. See {docs/interop.md#zksync-interop-protocol}.
 interface IInteropCenter {
     /// @notice Send-side metadata for an atomic bundle, parsed from the `atomicBundle` attribute.
     /// Deliberately NOT part of the cross-chain {InteropBundle}: `bundleHash` must not depend on the
     /// flowId preimage (circular — the preimage's leg hashes include this bundle's own hash). See
-    /// {protocol-docs/interop.md#atomic-bundles}.
+    /// {docs/interop.md#atomic-bundles}.
     struct AtomicSend {
         AtomicFlowPreimage flowPreimage;
         uint256 lowNullifierIndex;
@@ -102,7 +102,7 @@ interface IInteropCenter {
     function accumulatedZKFees(address coinbase) external view returns (uint256);
 
     /// @notice Returns the monotonic interop fee unit counter: one unit per call of every L2->L2 bundle sent since
-    /// the counter was introduced. See {protocol-docs/interop-fee.md}.
+    /// the counter was introduced. See {docs/interop-fee.md}.
     /// @return The number of interop fee units sent.
     function interopFeeUnits() external view returns (uint256);
 
@@ -123,7 +123,7 @@ interface IInteropCenter {
     function claimZKFees(address _receiver) external;
 
     /// @notice One-shot initialization for the InteropCenter; must never run again after v31.
-    ///      See {protocol-docs/interop.md#initialization-and-versioning-notes}.
+    ///      See {docs/interop.md#initialization-and-versioning-notes}.
     /// @param _l1ChainId The chain ID of L1.
     /// @param _owner The owner address.
     /// @param _zkTokenAssetId The ZK token asset ID.
@@ -166,7 +166,7 @@ interface IInteropCenter {
     ///      `bundleHash`) from this value before the real send. Requires no `atomicBundle` attribute and does not
     ///      consume the `interopBundleSalt` uniqueness slot. `msg.value` must cover the indirect calls'
     ///      `indirectCallMessageValue`; pass the real send's. Any other revert means the bundle did not assemble.
-    ///      See {protocol-docs/interop.md#bundle-hash-preview}.
+    ///      See {docs/interop.md#bundle-hash-preview}.
     /// @param _destinationChainId Same as {sendBundle}.
     /// @param _callStarters Same as {sendBundle}.
     /// @param _bundleAttributes Same as {sendBundle}.

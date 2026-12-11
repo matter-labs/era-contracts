@@ -348,6 +348,7 @@ export class DeploymentRunner {
         rpcUrl: l2Chain.rpcUrl,
         baseToken,
         validiumMode: false,
+        enableZisk: chainConfig.interop === true,
       };
     });
   }

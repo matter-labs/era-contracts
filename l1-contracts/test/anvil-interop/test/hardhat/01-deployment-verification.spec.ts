@@ -94,7 +94,7 @@ describe("01 - Deployment Verification", function () {
     }
   });
 
-  // See {protocol-docs/interop-gating.md}.
+  // See {docs/interop-gating.md}.
   describe("Interop gating", () => {
     const l2ChainConfigs = runner.getConfig().chains.filter((c) => c.role !== "l1");
     let l1Provider: providers.JsonRpcProvider;

@@ -39,7 +39,7 @@ contract RecordingAssetHandler {
 }
 
 /// @notice The L1 asset router lets chains without interop use only the native token vault and the chain asset
-/// handler. See {protocol-docs/interop-gating.md#asset-handler-restriction}.
+/// handler. See {docs/interop-gating.md#asset-handler-restriction}.
 /// @dev The router is isolated from the Bridgehub and sender: it only reads the chain asset handler,
 /// the chain's base token and the chain's interop flag from them, which are mocked.
 contract L1AssetRouterAssetHandlerRestrictionTest is Test {

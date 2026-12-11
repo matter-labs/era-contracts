@@ -208,7 +208,7 @@ contract AtomicFlowManagerFinalizeTest is AtomicInteropProofBuilder {
     }
 
     /// @notice The receive filter: a flow finalizes only if this chain accepts every leg's source
-    /// ({protocol-docs/interop-gating.md#receive-filter}). A leg from a source the chain doesn't allow
+    /// ({docs/interop-gating.md#receive-filter}). A leg from a source the chain doesn't allow
     /// fails the gate even with a genuine in-time inclusion proof.
     function test_RevertWhen_LegSourceNotAllowed() public {
         AtomicFinalityProof memory finality = _validFinality();

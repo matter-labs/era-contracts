@@ -258,3 +258,140 @@ pub mod i_finalize_chain_init {
     );
 }
 pub use i_finalize_chain_init::IFinalizeChainInitAbi;
+
+pub(crate) mod simulator {
+    alloy::sol! {
+        struct ChainAdminCall {
+            address target;
+            uint256 value;
+            bytes data;
+        }
+
+        #[sol(rpc)]
+        interface ICtmOwner {
+            function owner() external view returns (address);
+        }
+
+        interface ChainAdminAbi {
+            function multicall(ChainAdminCall[] _calls, bool _requireSuccess) external payable;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod simulator_test {
+    alloy::sol! {
+        function setUpgradeTimestamp(uint256 chainId, uint256 timestamp);
+        struct FacetCut { address facet; uint8 action; bool isFreezable; bytes4[] selectors; }
+        struct DiamondCutData { FacetCut[] facetCuts; address initAddress; bytes initCalldata; }
+        function upgradeChainFromVersion(address chain, uint256 oldProtocolVersion, DiamondCutData diamondCut);
+    }
+}
+
+pub(crate) mod verifier_only {
+    alloy::sol! {
+        #[sol(rpc)]
+        interface IVerifierOnlyCtm {
+            function owner() external view returns (address);
+            function BRIDGE_HUB() external view returns (address);
+            function protocolVersion() external view returns (uint256);
+            function protocolVersionVerifier(uint256 _protocolVersion) external view returns (address);
+            function protocolVersionIsActive(uint256 _protocolVersion) external view returns (bool);
+            function upgradeCutHash(uint256 _protocolVersion) external view returns (bytes32);
+            function initialCutHash() external view returns (bytes32);
+            function initialForceDeploymentHash() external view returns (bytes32);
+            function newChainCreationParamsBlock(uint256 _protocolVersion) external view returns (uint256);
+            function defaultUpgrade() external view returns (address);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyVerifier {
+            function verificationKeyHash() external view returns (bytes32);
+            function PLONK_VERIFIER() external view returns (address);
+            function IS_TESTNET_VERIFIER() external view returns (bool);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyStageValidator {
+            function CHAIN_TYPE_MANAGER() external view returns (address);
+            function NEW_PROTOCOL_VERSION() external view returns (uint256);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyTimer {
+            function TIMER_GOVERNANCE() external view returns (address);
+            function INITIAL_DELAY() external view returns (uint256);
+            function deadline() external view returns (uint256);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyBridgehub {
+            function chainAssetHandler() external view returns (address);
+            function getZKChain(uint256 _chainId) external view returns (address);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyChainAssetHandler {
+            function migrationPaused() external view returns (bool);
+        }
+
+        #[sol(rpc)]
+        interface IVerifierOnlyChain {
+            function getProtocolVersion() external view returns (uint256);
+            function getVerifier() external view returns (address);
+        }
+
+        /// The two ways the governance stages are executed by hand.
+        interface IVerifierOnlyExecution {
+            struct Call {
+                address target;
+                uint256 value;
+                bytes data;
+            }
+            struct Operation {
+                Call[] calls;
+                bytes32 predecessor;
+                bytes32 salt;
+            }
+            /// `Governance.execute`, once per stage.
+            function execute(Operation calldata _operation) external payable;
+            /// `EmergencyUpgradeBoard.executeEmergencyUpgrade`, once per stage.
+            function executeEmergencyUpgrade(
+                Call[] calldata _calls,
+                bytes32 _salt,
+                bytes calldata _guardiansSignatures,
+                bytes calldata _securityCouncilSignatures,
+                bytes calldata _zkFoundationSignatures
+            ) external;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod description_test {
+    alloy::sol! {
+        struct Call { address target; uint256 value; bytes data; }
+        function multicall(Call[] calls, bool requireSuccess);
+        function setUpgradeTimestamp(uint256 first, uint256 timestamp);
+        function pauseMigration();
+        function startTimer();
+        function createNewVerifierOnlyUpgrade(uint256 oldVersion, uint256 deadline, uint256 newVersion, address verifier);
+        function setAddresses();
+        function upgrade(address proxy, address implementation);
+    }
+}
+
+pub(crate) mod tx_origin {
+    alloy::sol! {
+        #[sol(rpc)]
+        interface ITxOriginAsserter {
+            function assertTxOrigin() external view;
+            function authority() external view returns (address);
+        }
+
+        #[sol(rpc)]
+        interface IAuthoritySafe {
+            function getOwners() external view returns (address[] memory);
+        }
+    }
+}

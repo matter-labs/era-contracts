@@ -11,15 +11,14 @@ documentation they implement. It is consumed as a git submodule by the ZK Stack 
 
 ## Repository layout
 
-| Directory                                                       | Contents                                                                                                                                 |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| [`l1-contracts/`](./l1-contracts)                               | L1 and L2 contracts (bridgehub, bridges, chain-type manager, chain diamond, interop, ZKsync OS built-ins), Foundry deploy scripts, tests |
-| [`protocol-ops/`](./protocol-ops)                               | Rust CLI that drives the Foundry scripts for ecosystem, chain, CTM and upgrade flows, and generates governance calldata                  |
-| [`tools/zksync-os-genesis-gen/`](./tools/zksync-os-genesis-gen) | Generator of the ZKsync OS genesis state (the predeployed built-in contract set)                                                         |
-| [`protocol-docs/`](./protocol-docs)                             | The protocol documentation — flows, motivations, security arguments — written once and referenced from the code                          |
-| [`docs/`](./docs)                                               | Design documents for the repository's own machinery (registry-driven upgrades, governance self-migration, AI review guides)              |
-| [`audits/`](./audits)                                           | Audit reports                                                                                                                            |
-| [`environments/`](./environments), [`configs/`](./configs)      | Per-environment addresses and genesis configuration                                                                                      |
+| Directory                                                       | Contents                                                                                                                                                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`l1-contracts/`](./l1-contracts)                               | L1 and L2 contracts (bridgehub, bridges, chain-type manager, chain diamond, interop, ZKsync OS built-ins), Foundry deploy scripts, tests                           |
+| [`protocol-ops/`](./protocol-ops)                               | Rust CLI that drives the Foundry scripts for ecosystem, chain, CTM and upgrade flows, and generates governance calldata                                            |
+| [`tools/zksync-os-genesis-gen/`](./tools/zksync-os-genesis-gen) | Generator of the ZKsync OS genesis state (the predeployed built-in contract set)                                                                                   |
+| [`docs/`](./docs)                                               | The protocol documentation (flows, motivations, security arguments), written once and referenced from the code, and the design documents for the upgrade machinery |
+| [`audits/`](./audits)                                           | Audit reports                                                                                                                                                      |
+| [`configs/`](./configs)                                         | Genesis configuration                                                                                                                                              |
 
 The repository is **ZKsync OS only**: EraVM chains cannot be created, upgraded or tested from it (the EraVM
 workspaces, the `zksolc` toolchain and the dual-VM tooling were removed). Audited legacy contracts are kept where
@@ -27,11 +26,12 @@ live ecosystems still depend on them.
 
 ## Documentation
 
-- [`protocol-docs/`](./protocol-docs/README.md) is the single source of truth for the protocol. Start with the
-  [system architecture](./protocol-docs/system/README.md); the guides for
-  [deploying](./protocol-docs/ecosystem-deployment.md) and [upgrading](./protocol-docs/ecosystem-upgrade.md) an
+- [`docs/`](./docs/README.md) is the single source of truth for the protocol. Start with the
+  [system architecture](./docs/system/README.md); the [atomic interop developer guide](./docs/atomic-interop/README.md)
+  and the guides for [deploying](./docs/ecosystem-deployment.md) and [upgrading](./docs/ecosystem-upgrade.md) an
   ecosystem sit next to it, with the flow documents (interop, atomic interop, bridging, the message root, the chain
-  lifecycle). Code comments point here instead of restating it.
+  lifecycle). Code comments point here instead of restating it; contract comments that point to
+  `docs/<path>.md`, the folder's old name, mean `docs/<path>.md`.
 - [`docs/registry-driven-upgrades.md`](./docs/registry-driven-upgrades.md) describes the upgrade model: write-once
   release / transition objects and bound executors.
 - Working conventions for contributors and AI agents are in [`AGENTS.md`](./AGENTS.md).

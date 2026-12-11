@@ -28,7 +28,6 @@ jobs:
       base_sha: ${{ steps.plan.outputs.base_sha }}
       recipe: ${{ steps.plan.outputs.recipe }}
       node_version: ${{ steps.plan.outputs.node_version }}
-      foundry_version: ${{ steps.plan.outputs.foundry_version }}
       coverage_command: ${{ steps.plan.outputs.coverage_command }}
     steps:
       - uses: actions/checkout@v4
@@ -68,11 +67,12 @@ jobs:
           ref: ${{ matrix.sha }}
           submodules: recursive
 
+      # The revision's own pin rather than the PR's: see `foundryVersion` in the planner.
       - &coverage-foundry-setup
         name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: ${{ needs.plan.outputs.foundry_version }}
+          version: ${{ matrix.foundry_version }}
 
       - &coverage-node-setup
         name: Use Node.js
@@ -126,7 +126,7 @@ jobs:
 
   test-foundry:
     if: github.event_name == 'pull_request'
-    needs: [build, check-verifier-generator-l1]
+    needs: [build]
     runs-on: ubuntu-latest
 
     steps:
@@ -150,8 +150,6 @@ jobs:
       - name: Restore this commit's artifacts
         uses: ./.github/actions/restore-ci-artifacts
 
-      # The real-pairing ZiSK suite needs the GPL-3 PLONK backend, which this
-      # repository does not ship; it skips here and runs in zksync-os-integration-tests.
       - name: Run tests
         working-directory: ./l1-contracts
         run: yarn test:foundry
@@ -251,10 +249,17 @@ jobs:
       # Installing the specific version of `lcov` because of
       # the `genhtml: ERROR: line ... of ... has branchcov but no linecov data` error.
       # https://github.com/zgosalvez/github-actions-report-lcov/issues/282
-      - name: Install LCOV
-        uses: hrishikesh-kadam/setup-lcov@6c1aa0cc9e1c02f9f58f01ac599f1064ccc83470 # v1.1.0
-        with:
-          ref: v1.16
+      - &install-lcov
+        name: Install LCOV
+        shell: bash
+        run: |
+          # LCOV 1.16 uses core Perl modules for the reporting commands in CI.
+          source_dir=$(mktemp -d)
+          trap 'rm -rf "$source_dir"' EXIT
+          git clone --quiet --depth 1 --branch v1.16 https://github.com/linux-test-project/lcov.git "$source_dir"
+          test "$(git -C "$source_dir" rev-parse HEAD)" = dfeb7505ef372f806ddb280b52a90f41cd8169cd
+          sudo make -s -C "$source_dir" install
+          lcov --version
 
       # To ignore coverage for certain directories modify the paths in this step as needed. The
       # below default ignores coverage results for the test and script directories. Alternatively,
@@ -293,11 +298,8 @@ jobs:
           path: l1-contracts/lcov.info
           if-no-files-found: error
 
-  # A group of specs per runner, sharded in-process within the job. A runner costs the same
-  # whether it uses one core or four, so the parallelism inside a job is free while extra jobs
-  # are not: measured, one spec per runner spent roughly three times the runner minutes to save
-  # well under a minute of wall clock, because each job pays its own fixed setup and the leg cannot
-  # beat its longest single spec.
+  # Three groups fit the current ten specs into one wave of up to four workers per runner,
+  # with shared setup for the specs in each group.
   coverage-anvil:
     # Without an explicit name, GitHub builds the job name from every matrix value, so the
     # spec list would end up in the check name and required-check names would shift whenever
@@ -332,6 +334,12 @@ jobs:
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
+
+      # Run the harness checks once per revision while the workspace dependencies are installed.
+      - name: Unit-test the interop harness
+        if: matrix.group == 'group-1'
+        working-directory: l1-contracts/test/anvil-interop
+        run: yarn test:unit
 
       # A multi-spec --spec list still shards in-process, so this group's specs run
       # concurrently on this runner and their reports are unioned into
@@ -394,20 +402,16 @@ jobs:
         with:
           ref: ${{ matrix.sha }}
 
-      - *coverage-node-setup
-
-      - name: Install dependencies
-        run: yarn
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ needs.plan.outputs.node_version }}
+          cache: yarn
+          cache-dependency-path: l1-contracts/test/anvil-interop/yarn.lock
 
       - name: Install anvil-interop dependencies
         working-directory: l1-contracts/test/anvil-interop
         run: yarn install
-
-      # Guards the union below. Pure string/map logic, no chains involved, runs in seconds.
-      # The merge and the completeness check both live here, so this job runs the harness suites.
-      - name: Unit-test the interop harness
-        working-directory: l1-contracts/test/anvil-interop
-        run: yarn test:unit
 
       - name: Download Foundry coverage
         uses: actions/download-artifact@v4
@@ -430,17 +434,15 @@ jobs:
       # Installing the specific version of `lcov` because of
       # the `genhtml: ERROR: line ... of ... has branchcov but no linecov data` error.
       # https://github.com/zgosalvez/github-actions-report-lcov/issues/282
-      - name: Install LCOV
-        uses: hrishikesh-kadam/setup-lcov@6c1aa0cc9e1c02f9f58f01ac599f1064ccc83470 # v1.1.0
-        with:
-          ref: v1.16
+      - *install-lcov
 
       # Merge produces two outputs:
       #   coverage/merged-lcov.info        — Foundry hits + Anvil hits
       #   coverage/anvil-rebased-lcov.info — Foundry's files/lines/functions, Anvil hits only
       # Both use Foundry as the baseline so all three reports share the same denominator.
       - name: Merge Foundry + Anvil coverage
-        run: yarn coverage:merge
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json scripts/merge-coverage.ts
 
       - name: Filter Anvil rebased coverage
         run: |
@@ -457,7 +459,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate Anvil untested lines report
-        run: npx ts-node scripts/generate-untested-lines-report.ts coverage/anvil-rebased-lcov.info coverage/ANVIL_UNTESTED_LINES_REPORT.md
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json \
+            scripts/generate-untested-lines-report.ts coverage/anvil-rebased-lcov.info coverage/ANVIL_UNTESTED_LINES_REPORT.md
 
       - name: Filter merged coverage
         run: |
@@ -474,7 +478,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate merged untested lines report
-        run: npx ts-node scripts/generate-untested-lines-report.ts coverage/merged-lcov.info coverage/MERGED_UNTESTED_LINES_REPORT.md
+        run: |
+          test/anvil-interop/node_modules/.bin/ts-node --project test/anvil-interop/tsconfig.json \
+            scripts/generate-untested-lines-report.ts coverage/merged-lcov.info coverage/MERGED_UNTESTED_LINES_REPORT.md
 
       - name: Verify the measured revision
         env:

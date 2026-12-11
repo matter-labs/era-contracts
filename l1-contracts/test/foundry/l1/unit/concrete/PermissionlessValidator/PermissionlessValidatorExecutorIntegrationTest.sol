@@ -73,7 +73,7 @@ contract PermissionlessValidatorExecutorIntegrationTest is ExecutorTest {
     }
 
     function test_settleBatchesSharedBridge_priorityModeIsNotChargedTheInteropFee() public {
-        // Switched on without a balance; see {protocol-docs/interop-fee.md#charging-and-enforcement}.
+        // Switched on without a balance; see {docs/interop-fee.md#charging-and-enforcement}.
         vm.prank(owner);
         interopFeeManager.setFee(ETH_TOKEN_ADDRESS, 1);
         PriorityOpsBatchInfo[] memory priorityOps = Utils.generatePriorityOps(1, 1);

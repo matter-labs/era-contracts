@@ -28,7 +28,7 @@
 //!
 //! Before any of that, every participating row must be a real edge ([`row_shape_errors`]). The
 //! row-carrying objects refuse a malformed row at construction too; this reports it before the
-//! vote (`protocol-docs/ecosystem-upgrade.md#where-each-check-lives`).
+//! vote (`docs/ecosystem-upgrade.md#where-each-check-lives`).
 
 use alloy::primitives::Address;
 use alloy::providers::Provider;
@@ -120,7 +120,7 @@ impl Inventory {
     /// code (`docs/registry-driven-upgrades.md#reinitializers-a-fixed-call-no-data`). A release that
     /// adds or drops a reinitializing row changes this with its prepare.
     pub(super) fn reinitializes(self, member: &str) -> bool {
-        // `CoreUpgrade_v36`'s vault and sender rows (`protocol-docs/chain-features.md#upgrading-to-v0360`).
+        // `CoreUpgrade_v36`'s vault and sender rows (`docs/chain-features.md#upgrading-to-v0360`).
         matches!(
             (self, member),
             (

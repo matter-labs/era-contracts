@@ -12,7 +12,7 @@ use crate::common::logger;
 /// Anvil startup timeout for `--check-fork-url`.
 const ANVIL_STARTUP_TIMEOUT_MS: u64 = 60_000;
 
-/// Render `EXECUTE.md`, the copy-into-MetaMask runbook, from an upgrade's transaction list.
+/// Render `EXECUTE.md`, the send-by-hand runbook, from an upgrade's transaction list.
 ///
 /// The input is an emergency-upgrade-board JSON, a Safe-bundle `manifest.json` (or its
 /// directory), or a transaction-simulator JSON array. The runbook has one table per run of txs
@@ -87,7 +87,8 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
         let mut anvil = alloy::node_bindings::Anvil::new()
             .fork(fork_url)
             .arg("--auto-impersonate")
-            .arg("--disable-block-gas-limit")
+            .arg("--gas-limit")
+            .arg(crate::common::anvil::FORK_BLOCK_GAS_LIMIT.to_string())
             .timeout(ANVIL_STARTUP_TIMEOUT_MS);
         if let Some(block) = args.check_fork_block {
             anvil = anvil.fork_block_number(block);

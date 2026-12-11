@@ -2,7 +2,7 @@
  * Off-chain port of the on-chain IndexedMerkleTree/FullMerkle plus builders for the {ImtProof}
  * structs that AtomicFlowManager / AtomicInteropProof verify. Must stay bit-for-bit compatible with
  * IndexedMerkleTree.sol / FullMerkle.sol and the on-chain id derivations (flowId / participationValue).
- * See {protocol-docs/atomicity/README.md#off-chain-tooling} and {protocol-docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
+ * See {docs/atomicity/README.md#off-chain-tooling} and {docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
  */
 
 import type { providers, Wallet } from "ethers";
@@ -15,7 +15,7 @@ export const ATOMIC_PARTICIPATION_LEAF_TAG: string = utils
   .slice(0, 10);
 
 /** The AtomicFlowPreimage.version new flows are sent in — mirrors ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED in
- *  IAtomicInterop.sol. See {protocol-docs/atomicity/acceptance.md}. */
+ *  IAtomicInterop.sol. See {docs/atomicity/acceptance.md}. */
 export const ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED = "0x02";
 
 /** Indexed-tree leaf, fields as uint256 decimal strings, in the on-chain field order. */
@@ -28,7 +28,7 @@ export interface IMTLeaf {
 /**
  * Mirror of `ImtProof` in IAtomicInterop.sol, used for both inclusion and non-inclusion. For
  * inclusion `leaf` is the value's own leaf; for non-inclusion it is the low-nullifier (predecessor)
- * leaf. See {protocol-docs/atomicity/proofs.md} for the proof semantics.
+ * leaf. See {docs/atomicity/proofs.md} for the proof semantics.
  */
 export interface ImtProof {
   sourceChainId: string;
@@ -62,7 +62,7 @@ export function indexedLeafHash(leaf: IMTLeaf): string {
 /**
  * Mirror of the Solidity `AtomicFlowPreimage` struct. `legBundleHashes` must be strictly ascending; `legSourceChainIds`
  * holds the legs' source chains and `legDestinationChainIds` their destination chains, both aligned with
- * `legBundleHashes` ({protocol-docs/atomicity/acceptance.md#commitments}); `deadline` is a settlement-layer
+ * `legBundleHashes` ({docs/atomicity/acceptance.md#commitments}); `deadline` is a settlement-layer
  * timestamp.
  */
 export interface AtomicFlowPreimage {
@@ -543,7 +543,7 @@ export function atomicFlowTuple(params: { flowId: string; preimage: AtomicFlowPr
 /**
  * Build the `AtomicFinalityProof` tuple {L2InteropHandler.executeAtomicBundle} consumes: the flow
  * definition ({AtomicFlow}) plus one participation inclusion proof per {participatingChains} entry, in that
- * order ({protocol-docs/atomicity/acceptance.md#commitments}).
+ * order ({docs/atomicity/acceptance.md#commitments}).
  * Tuple field order matches the struct: (flow, proofs).
  */
 export function atomicFinalityProofTuple(params: {

@@ -585,7 +585,7 @@ async function readLiveUpgradeInputs(
   const adminFacetView = new ethers.Contract(upgradeChains[0].diamondProxy, getAbi("AdminFacet"), l1Provider);
   const rollupDAManager: string = await adminFacetView.getRollupDAManager();
 
-  // The harness CTM deploys a multi-proof testnet verifier (`multi_proof_verifier` in its config).
+  // The harness CTM deploys a multi-proof testnet verifier.
   const liveVerifier = new ethers.Contract(
     await firstDiamond.getVerifier(),
     getAbi("MultiProofTestnetVerifier"),
@@ -851,7 +851,7 @@ async function deployUpgradeImplementations(
     newDiamondInit: await deployFromOut("DiamondInit", []),
     // A multi-proof testnet verifier like the live one: the ZKsync OS testnet verifier over the plonk
     // sub-verifier deployed above, next to the live ZiSK side. Interop chains require the second
-    // proof system ({protocol-docs/interop-gating.md#second-proof-system-requirement}), so a
+    // proof system ({docs/interop-gating.md#second-proof-system-requirement}), so a
     // single-proof verifier would not be accepted. No proofs are verified in this harness.
     newVerifierPlonk,
     newVerifier: await deployFromOut("MultiProofTestnetVerifier", [

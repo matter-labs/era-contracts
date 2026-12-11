@@ -413,7 +413,7 @@ contract ChainTypeManager is IChainTypeManager, ReentrancyGuard, Ownable2StepUpg
 
     /// @inheritdoc IChainTypeManager
     /// @dev The recovery invariant this preserves is stated once in
-    ///      {protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}.
+    ///      {docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}.
     ///      Unlike a commit it moves neither `protocolVersion` nor `currentRelease`.
     function replaceUpgradeTransition(
         ICTMTransition _expectedTransition,
@@ -460,7 +460,7 @@ contract ChainTypeManager is IChainTypeManager, ReentrancyGuard, Ownable2StepUpg
         emit NewUpgradeCutData(_newProtocolVersion, _transitionUpgradeCut(_transition));
     }
 
-    /// @dev See {protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}.
+    /// @dev See {docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}.
     /// @param _expectedTransition The transition being replaced.
     /// @param _replacement Its replacement.
     function _requireSameDeparture(ICTMTransition _expectedTransition, ICTMTransition _replacement) private view {
@@ -566,14 +566,14 @@ contract ChainTypeManager is IChainTypeManager, ReentrancyGuard, Ownable2StepUpg
     }
 
     /// @notice Freezes the specified chain. Callable by the owner and by the Bridgehub's owner
-    ///         ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
+    ///         ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
     /// @param _chainId the chainId of the chain
     function freezeChain(uint256 _chainId) external onlyOwnerOrBridgehubOwner {
         IZKChain(getZKChain(_chainId)).freezeDiamond();
     }
 
     /// @notice Unfreezes the specified chain. Callable by the owner and by the Bridgehub's owner
-    ///         ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
+    ///         ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
     /// @param _chainId the chainId of the chain
     function unfreezeChain(uint256 _chainId) external onlyOwnerOrBridgehubOwner {
         IZKChain(getZKChain(_chainId)).unfreezeDiamond();
@@ -660,7 +660,7 @@ contract ChainTypeManager is IChainTypeManager, ReentrancyGuard, Ownable2StepUpg
 
     /// @notice Sets the specified chain's Priority Mode transaction filterer: staged until the chain opts in to
     /// Priority Mode, live in both modes after. See
-    /// {protocol-docs/system/contracts/chain_management/stage1.md#criteria-to-activate-priority-mode}.
+    /// {docs/system/contracts/chain_management/stage1.md#criteria-to-activate-priority-mode}.
     /// @param _chainId the chainId of the chain
     /// @param _priorityModeTransactionFilterer the filterer, or zero for no filtering
     function setPriorityModeTransactionFilterer(

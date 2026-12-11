@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {ProofSystem, DisabledProofSystems, PUBLIC_INPUT_SHIFT} from "contracts/common/Config.sol";
+import {
+    ProofSystem,
+    DisabledProofSystems,
+    PUBLIC_INPUT_SHIFT,
+    ZISK_SNARK_PROOF_LENGTH
+} from "contracts/common/Config.sol";
 
 import {Test} from "forge-std/Test.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
-import {IZiskSnarkPlonkVerifier} from "contracts/state-transition/chain-interfaces/IZiskSnarkPlonkVerifier.sol";
+import {IZiskSnarkVerifier} from "contracts/state-transition/chain-interfaces/IZiskSnarkVerifier.sol";
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
 import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";
 import {NonZeroCarriedHash, ZiskVerificationFailed} from "contracts/common/L1ContractErrors.sol";
@@ -22,38 +27,37 @@ contract MockPassVerifier is IVerifier {
     }
 }
 
-/// @dev Stand-in for the snarkJS Plonk verifier that accepts iff the single
+/// @dev Stand-in for the pilfflonk verifier that accepts iff the single
 ///      public signal it is handed equals `EXPECTED_SIGNAL`. It lets the tests
 ///      assert the EXACT signal the on-chain reconstruction produces (the
 ///      digest formula, the sha256 preimage byte order and the field
 ///      reduction), and name a near-miss signal a real proof could never
 ///      carry. A wrong reconstruction hands a wrong signal and is rejected.
-contract ExpectSignalPlonkVerifier is IZiskSnarkPlonkVerifier {
+contract ExpectSignalSnarkVerifier is IZiskSnarkVerifier {
     uint256 public immutable EXPECTED_SIGNAL;
 
     constructor(uint256 _expectedSignal) {
         EXPECTED_SIGNAL = _expectedSignal;
     }
 
-    function verifyProof(uint256[24] calldata, uint256[1] calldata _pubSignals) external view returns (bool) {
+    function verifyProof(bytes32[69] calldata, uint256[1] calldata _pubSignals) external view returns (bool) {
         return _pubSignals[0] == EXPECTED_SIGNAL;
     }
 }
 
-/// @notice Range reconstruction with the regenerated ZiSK 1.3.0-alpha pins.
-/// @dev Shares the four batch commitments and the GPU-proved binding digest
-///      with ZiskVerifierRealProofTest.
+/// @notice Range reconstruction with the zksync-os-zisk ZiSK 1.4.0-alpha pins.
+/// @dev Shares the four batch commitments with ZiskVerifierRealProofTest.
 contract MultiProofRangeVectorTest is Test {
     /// @dev Inner state-transition guest programVK: the first field of the
     ///      binding digest. It is NOT the aggregated proof's wire [0..32].
-    bytes32 internal constant INNER_PROGRAM_VK = 0xf0f04fcce9192b6adad51ac756798e69ad9902537124af091fbc0de6075a6820;
+    bytes32 internal constant INNER_PROGRAM_VK = 0x2ec490cc1239f924eddc97fa13db1e4eee4124cdd85a15a1f518990d54f652d8;
     /// @dev Aggregator guest programVK: the aggregated proof's wire
     ///      public-values bytes [0..32].
     bytes32 internal constant AGGREGATOR_PROGRAM_VK =
-        0x27e68756ce585201b839f16f08d58eab314871d3f7fad020b41061570c7bcf2a;
+        0xe7f72bf4c1825a6f852e65fc872c810320218c63ed41cf9bb4345737a4ac31ec;
     /// @dev Vadcop-final root: the second field of the binding digest, and
     ///      wire public-values bytes [544..576].
-    bytes32 internal constant ROOT_C_VADCOP_FINAL = 0x05006517b6ccde5da4d890587ba62845b5af8a307c00e87d4b9d05099b16dc80;
+    bytes32 internal constant ROOT_C_VADCOP_FINAL = 0xe9414e134bb6945a148a79d44c8e850e5ef582a2b0e8dbfb2428ff0a515a6e66;
 
     /// @dev The four per-batch commitments (the first eight guest-public slots
     ///      of each per-batch ZiSK proof), in batch order.
@@ -69,7 +73,7 @@ contract MultiProofRangeVectorTest is Test {
     /// @dev keccak256(INNER_PROGRAM_VK || ROOT_C_VADCOP_FINAL || CHAINED_PI):
     ///      the aggregated proof carries it across the first eight guest-public
     ///      slots, public-values bytes [32..96].
-    bytes32 internal constant DIGEST = 0x519f1449ebefb30f2778bb9a4c544485e8787399d695679daac3a272e8b2a43d;
+    bytes32 internal constant DIGEST = 0xb1449f75ebc58ce20243dd3774c8f1a617b4e06df533c7e74c2e8cedc7bfb0b0;
 
     /// @dev BN254 scalar field modulus (must equal ZiskVerifier._RFIELD).
     uint256 internal constant RFIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
@@ -99,11 +103,9 @@ contract MultiProofRangeVectorTest is Test {
 
     function setUp() public {
         // The range verifier is the REAL ZiskVerifier. It reconstructs the ZiSK
-        // public values from its own pins; the Plonk stand-in accepts iff the
+        // public values from its own pins; the SNARK stand-in accepts iff the
         // reconstructed signal equals the one this vector implies.
-        ziskVerifier = new ZiskVerifier(
-            IZiskSnarkPlonkVerifier(address(new ExpectSignalPlonkVerifier(_expectedSignal())))
-        );
+        ziskVerifier = new ZiskVerifier(IZiskSnarkVerifier(address(new ExpectSignalSnarkVerifier(_expectedSignal()))));
         verifier = new MultiProofVerifier(IVerifier(address(new MockPassVerifier())), IVerifier(address(ziskVerifier)));
     }
 
@@ -134,7 +136,7 @@ contract MultiProofRangeVectorTest is Test {
         }
     }
 
-    /// @dev The single PLONK public signal the on-chain reconstruction must
+    /// @dev The single SNARK public signal the on-chain reconstruction must
     ///      produce for the pinned range: sha256 over the reconstructed
     ///      576-byte preimage (aggregatorProgramVK || guest publics carrying
     ///      DIGEST || rootCVadcopFinal), reduced mod the BN254 scalar field.
@@ -156,11 +158,11 @@ contract MultiProofRangeVectorTest is Test {
         return uint256(sha256(preimage)) % RFIELD;
     }
 
-    /// @dev Build a type-5 proof with an opaque 24-word ZiSK SNARK section (the
+    /// @dev Build a type-5 proof with an opaque ZiSK SNARK section (the
     ///      reconstruction never reads it).
     function _rangeProof(uint256 _previousHash) internal pure returns (uint256[] memory proof) {
         uint256 airbenderLen = 2;
-        proof = new uint256[](3 + airbenderLen + 24);
+        proof = new uint256[](3 + airbenderLen + ZISK_SNARK_PROOF_LENGTH);
         proof[0] = 5; // MULTI_PROOF_TYPE
         proof[1] = _previousHash;
         proof[2] = airbenderLen;
@@ -198,7 +200,7 @@ contract MultiProofRangeVectorTest is Test {
 
     /// @dev The contract's own reconstruction (chainedPI -> digest -> preimage
     ///      -> sha256 -> signal) reproduces the pinned vector exactly: the
-    ///      ExpectSignal Plonk stand-in accepts only that signal.
+    ///      ExpectSignal SNARK stand-in accepts only that signal.
     function test_bindingVector_reconstructsSignal_accepts() public view {
         assertTrue(verifier.verify(_publicInputs(), _rangeProof(0)));
     }
@@ -243,12 +245,12 @@ contract MultiProofRangeVectorTest is Test {
         assertTrue(spreadSignal != contiguousSignal, "slot width must change the signal");
 
         ZiskVerifier expectsSpread = new ZiskVerifier(
-            IZiskSnarkPlonkVerifier(address(new ExpectSignalPlonkVerifier(spreadSignal)))
+            IZiskSnarkVerifier(address(new ExpectSignalSnarkVerifier(spreadSignal)))
         );
         assertTrue(expectsSpread.verify(pis, _ziskSnarkWords()), "digest spread over guest publics");
 
         ZiskVerifier expectsContiguous = new ZiskVerifier(
-            IZiskSnarkPlonkVerifier(address(new ExpectSignalPlonkVerifier(contiguousSignal)))
+            IZiskSnarkVerifier(address(new ExpectSignalSnarkVerifier(contiguousSignal)))
         );
         assertFalse(expectsContiguous.verify(pis, _ziskSnarkWords()), "contiguous digest");
     }
@@ -259,16 +261,16 @@ contract MultiProofRangeVectorTest is Test {
     ///      because the reconstruction puts each pin in its own place.
     function test_swappedProgramVkPins_rejected() public {
         ZiskVerifier swappedExpectation = new ZiskVerifier(
-            IZiskSnarkPlonkVerifier(address(new ExpectSignalPlonkVerifier(_swappedPinSignal())))
+            IZiskSnarkVerifier(address(new ExpectSignalSnarkVerifier(_swappedPinSignal())))
         );
 
         assertTrue(_swappedPinSignal() != _expectedSignal(), "swap must change the signal");
         assertFalse(swappedExpectation.verify(_publicInputs(), _ziskSnarkWords()));
     }
 
-    /// @dev The 24 opaque SNARK words, as MultiProofVerifier hands them to the
+    /// @dev The opaque SNARK words, as MultiProofVerifier hands them to the
     ///      range verifier (the header is already stripped).
     function _ziskSnarkWords() internal pure returns (uint256[] memory words) {
-        words = new uint256[](24);
+        words = new uint256[](ZISK_SNARK_PROOF_LENGTH);
     }
 }
