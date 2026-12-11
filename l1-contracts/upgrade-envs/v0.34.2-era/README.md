@@ -9,9 +9,12 @@ params.
 The adapter also accepts aggregated v3 proofs (the doc's "Aggregated proofs"). This upgrade only makes that path
 available: the plan is to keep sending one proof per batch.
 
-| Environment                | Status                                                                            |
-| -------------------------- | --------------------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Not generated yet for this base. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                                    |
+| -------------------------- | ------------------------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+
+- stage: `output/stage/` is generate run [48861964983](https://github.com/matter-labs/era-contracts/actions/runs/48861964983)
+  (Sepolia block 12317737).
 
 Built from the unmerged #2760 at `7d9e2dd77d`: the verifier with the chain hashes of
 `eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released yet, and
@@ -105,8 +108,8 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   sending `markVerified` as `GkrWhirVerifier`.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract and the adapter need about
-  26.4M and 34.1M gas (estimated on 2026-12-11, before the adapter gained the aggregated path). `protocol_ops` sizes each transaction from a live estimate, below the 200M block limit. The
-  rehearsal's per-transaction cap check holds only where the old pricing and the cap still apply.
+  26.4M and 35.7M gas (estimated on 2026-12-11). `protocol_ops` sizes each transaction from a live estimate, below the
+  200M block limit. The rehearsal's per-transaction cap check holds only where the old pricing and the cap still apply.
 - An aggregated proof. The aggregator isn't released, so no proof of it exists: the aggregated path is shown the same
   way, with `markVerified` sent as `GkrWhirVerifier` and `recordAggregatedBatches` from anyone. If the released
   aggregator's chain hashes differ from the adapter's, using it needs a new adapter and another patch.
