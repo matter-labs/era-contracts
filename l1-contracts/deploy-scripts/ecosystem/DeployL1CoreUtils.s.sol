@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {Config} from "contracts/script-interfaces/IDeployL1CoreContracts.sol";
 import {stdToml} from "forge-std/StdToml.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
@@ -13,24 +14,6 @@ import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {ChainRegistrationSender} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {CoreDeployedAddresses} from "../utils/Types.sol";
 import {DeployUtils} from "../utils/deploy/DeployUtils.sol";
-
-struct Config {
-    uint256 l1ChainId;
-    address ownerAddress;
-    address deployerAddress;
-    ContractsConfig contracts;
-    TokensConfig tokens;
-}
-
-struct ContractsConfig {
-    address governanceSecurityCouncilAddress;
-    uint256 governanceMinDelay;
-    uint256 maxNumberOfChains;
-}
-
-struct TokensConfig {
-    address tokenWethAddress;
-}
 
 contract DeployL1CoreUtils is DeployUtils {
     using stdToml for string;

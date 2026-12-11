@@ -1,7 +1,38 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {CTMDeployedAddresses, Config} from "../../deploy-scripts/ctm/DeployCTMUtils.s.sol";
+import {ChainCreationParamsConfig, CTMDeployedAddresses} from "../../deploy-scripts/utils/Types.sol";
+
+// Keep the deployment ABI's field order.
+// solhint-disable-next-line gas-struct-packing
+struct Config {
+    uint256 l1ChainId;
+    address deployerAddress;
+    address ownerAddress;
+    bytes32 zkTokenAssetId;
+    bool testnetVerifier;
+    MultiProofConfig multiProof;
+    ContractsConfig contracts;
+}
+
+/// @notice Deploy-time settings of the ZiSK multi-proof lane. They sit in
+///         their own struct so that `Config` stays within the stack budget the
+///         optimizer-free coverage build allows.
+struct MultiProofConfig {
+    address ziskRangeVerifierAddr;
+}
+
+struct ContractsConfig {
+    address multicall3Addr;
+    uint256 validatorTimelockExecutionDelay;
+    address governanceSecurityCouncilAddress;
+    uint256 governanceMinDelay;
+    bytes diamondCutData;
+    uint256 maxNumberOfChains;
+    // questionable
+    address availL1DAValidator;
+    ChainCreationParamsConfig chainCreationParams;
+}
 
 /// @title IDeployCTM
 /// @notice Interface for the Chain Type Manager (CTM) deployment script

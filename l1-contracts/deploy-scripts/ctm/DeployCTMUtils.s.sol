@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {Config} from "contracts/script-interfaces/IDeployCTM.sol";
 import {stdToml} from "forge-std/StdToml.sol";
 import {console2 as console} from "forge-std/Script.sol";
 
@@ -36,35 +37,6 @@ import {CTMCoreDeploymentConfig, DeployCTML1OrGateway} from "./DeployCTML1OrGate
 import {CTMDeployedAddresses} from "../utils/Types.sol";
 import {Facets} from "contracts/common/StateTransitionTypes.sol";
 import {GenesisFacet, ReleaseGenesisData, ReleaseManifest} from "../../contracts/upgrades/registry/RegistryTypes.sol";
-
-struct Config {
-    uint256 l1ChainId;
-    address deployerAddress;
-    address ownerAddress;
-    bytes32 zkTokenAssetId;
-    bool testnetVerifier;
-    MultiProofConfig multiProof;
-    ContractsConfig contracts;
-}
-
-/// @notice Deploy-time settings of the ZiSK multi-proof lane. They sit in
-///         their own struct so that `Config` stays within the stack budget the
-///         optimizer-free coverage build allows.
-struct MultiProofConfig {
-    address ziskRangeVerifierAddr;
-}
-
-struct ContractsConfig {
-    address multicall3Addr;
-    uint256 validatorTimelockExecutionDelay;
-    address governanceSecurityCouncilAddress;
-    uint256 governanceMinDelay;
-    bytes diamondCutData;
-    uint256 maxNumberOfChains;
-    // questionable
-    address availL1DAValidator;
-    ChainCreationParamsConfig chainCreationParams;
-}
 
 struct GeneratedData {
     bytes forceDeploymentsData;
