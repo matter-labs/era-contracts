@@ -308,14 +308,9 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertFalse(adapter.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
     }
 
-    /// The unset (zero) production chain hashes record nothing, so the adapter accepts nothing.
-    function test_ProductionChainHashesAcceptNothingYet() public {
-        ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
+    /// The production adapter rejects the fixture's chain hash, whose test program is not ZKsync OS, and zero.
+    function test_ProductionAdapterRejectsTheFixtureAndZeroChainHashes() public {
+        ZKsyncOSAirbenderV3Verifier production = _production();
         (bool success, bytes memory returnData) = production.GKR_WHIR_VERIFIER().call(proofBytes);
         assertFalse(success);
         assertEq(returnData, abi.encodeWithSelector(UnacceptedChainHash.selector, FIXTURE_CHAIN_HASH));
@@ -323,6 +318,31 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         vm.expectRevert(abi.encodeWithSelector(UnacceptedChainHash.selector, bytes32(0)));
         production.markVerified(FIXTURE_PUBLIC_INPUT, bytes32(0));
         assertFalse(production.verify(_publicInputs(FIXTURE_PUBLIC_INPUT), _adapterProof(FIXTURE_PUBLIC_INPUT)));
+    }
+
+    /// The production adapter accepts each of its six chain hashes, and all six are set.
+    /// @dev Skipped while every production chain hash is zero: they are filled from the ZKsync OS release binaries
+    /// ({docs/airbender-v3-verifier.md#updating-the-chain-hashes}), and until then the adapter accepts nothing. Once
+    /// any is set, all six must be.
+    function test_ProductionAdapterAcceptsEachOfItsChainHashes() public {
+        ZKsyncOSAirbenderV3Verifier production = _production();
+        bytes32[6] memory chainHashes = _chainHashesOf(production);
+        bool anySet;
+        for (uint256 i = 0; i < chainHashes.length; ++i) {
+            anySet = anySet || chainHashes[i] != bytes32(0);
+        }
+        if (!anySet) {
+            vm.skip(true);
+        }
+        for (uint256 i = 0; i < chainHashes.length; ++i) {
+            assertTrue(chainHashes[i] != bytes32(0), "unset chain hash");
+            bytes32 publicInput = keccak256(abi.encode("folded batch range", i));
+            vm.prank(production.GKR_WHIR_VERIFIER());
+            vm.expectEmit(address(production));
+            emit ZKsyncOSAirbenderV3Verifier.MarkedVerified(publicInput, chainHashes[i]);
+            production.markVerified(publicInput, chainHashes[i]);
+            assertTrue(production.verify(_publicInputs(publicInput), _adapterProof(publicInput)));
+        }
     }
 
     /// A public input marked under any accepted chain hash verifies, with the public input as the only proof word.
@@ -378,20 +398,8 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
         assertEq(preimage.length, 260);
         assertEq(adapter.verificationKeyHash(), keccak256(preimage));
 
-        ZKsyncOSAirbenderV3Verifier production = new ZKsyncOSAirbenderV3Verifier(
-            _verifierCreationCode(),
-            setupData,
-            setupRuntimeHash,
-            finalPc
-        );
-        bytes32[6] memory productionChainHashes = [
-            production.SINGLE_BATCH_CHAIN_HASH_0(),
-            production.SINGLE_BATCH_CHAIN_HASH_1(),
-            production.SINGLE_BATCH_CHAIN_HASH_2(),
-            production.AGGREGATED_CHAIN_HASH_0(),
-            production.AGGREGATED_CHAIN_HASH_1(),
-            production.AGGREGATED_CHAIN_HASH_2()
-        ];
+        ZKsyncOSAirbenderV3Verifier production = _production();
+        bytes32[6] memory productionChainHashes = _chainHashesOf(production);
         assertEq(
             production.verificationKeyHash(),
             keccak256(
@@ -525,6 +533,24 @@ contract ZKsyncOSAirbenderV3VerifierTest is Test {
             deployed := create(0, add(_initCode, 0x20), mload(_initCode))
         }
         require(deployed != address(0), "deployment failed");
+    }
+
+    /// @dev The adapter as `DeployCTM` deploys it, over the production chain hashes.
+    function _production() internal returns (ZKsyncOSAirbenderV3Verifier) {
+        return new ZKsyncOSAirbenderV3Verifier(_verifierCreationCode(), setupData, setupRuntimeHash, finalPc);
+    }
+
+    /// @dev `_adapter`'s six accepted chain hashes, in the adapter's order.
+    function _chainHashesOf(ZKsyncOSAirbenderV3Verifier _adapter) internal view returns (bytes32[6] memory) {
+        return
+            [
+                _adapter.SINGLE_BATCH_CHAIN_HASH_0(),
+                _adapter.SINGLE_BATCH_CHAIN_HASH_1(),
+                _adapter.SINGLE_BATCH_CHAIN_HASH_2(),
+                _adapter.AGGREGATED_CHAIN_HASH_0(),
+                _adapter.AGGREGATED_CHAIN_HASH_1(),
+                _adapter.AGGREGATED_CHAIN_HASH_2()
+            ];
     }
 
     /// @dev The verifier's creation code, without constructor arguments, from the imported artifact.

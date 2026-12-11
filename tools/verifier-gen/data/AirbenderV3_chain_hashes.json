@@ -3,8 +3,8 @@
     "zksync_os_tag": null,
     "multiblock_batch_sha256": null,
     "aggregator_sha256": null,
-    "zksync_airbender_commit": null,
-    "soundness_mode": null
+    "zksync_airbender_commit": "b18faac88d4e50c3badb10bd98eab1dc9d50f3a7",
+    "soundness_mode": "ethproofs-soundcalc"
   },
   "chain_hashes": {
     "SINGLE_BATCH_CHAIN_HASH_0": "0x0000000000000000000000000000000000000000000000000000000000000000",

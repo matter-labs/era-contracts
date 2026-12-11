@@ -146,9 +146,11 @@ recursion chain hashes, and reverts otherwise:
 took zero, one, or two or more unrolled recursion layers, and
 `AGGREGATED_CHAIN_HASH_0`, `_1` and `_2` for an aggregated proof whose
 aggregator proof took zero, one, or two or more. Each release fills them from
-zksync-airbender's `cli l1-chain-hashes --soundness-mode ethproofs-soundcalc`
-on its ZKsync OS and aggregator programs; until then they are zero, and a zero
-hash accepts nothing. They live in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`
+zksync-airbender's
+`cli l1-chain-hashes --soundness-mode ethproofs-soundcalc --zk-compression-exit`
+on its ZKsync OS and aggregator programs, so only proofs made with the ZK
+compression exit are accepted; until then they are zero, and a zero hash
+accepts nothing. They live in `tools/verifier-gen/data/AirbenderV3_chain_hashes.json`
 with their provenance, and `tools/verifier-gen` (`--variant airbender-v3`)
 generates `ZKsyncOSAirbenderV3ChainHashes.sol` from it, which the adapter
 imports. CI checks that the committed file matches the data file, not that the
