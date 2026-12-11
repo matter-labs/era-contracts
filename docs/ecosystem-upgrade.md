@@ -264,6 +264,15 @@ executed on L1, and the timestamp bundle must be executed before the cut bundle.
 `chain upgrade` writes its bundle to `output/<env>/chain-upgrades/<id>/` by default; `chain
 set-upgrade-timestamp` writes one only when `--out` is given, and produces no bundle otherwise.
 
+Both commands read the cut from the CTM, so against L1 they work only once governance has executed
+the ecosystem upgrade. To have the chain bundles reviewed together with the ecosystem calldata,
+dispatch `generate-chain-upgrade-calldata.yaml` with `ecosystem_generate_run_id` set to the
+ecosystem generation run (`chain upgrade-bundles --ecosystem-bundle <deploy bundle>`): that run's
+deploy bundle and governance stages 0, 1 and 2 are replayed on a fork of L1, taken at the height
+the bundle records, and the chain bundles are prepared against the fork. The bundles hold the same
+calldata a run after the execution produces, as long as the ecosystem calldata that is executed is
+the one that was replayed.
+
 1. **Check the cut's preconditions first.** The cut reverts unless they hold on the chain: the
    chain is on exactly the old version, every committed batch has been executed (the release
    installs a new verifier, and batches awaiting proof under the old one would stop being

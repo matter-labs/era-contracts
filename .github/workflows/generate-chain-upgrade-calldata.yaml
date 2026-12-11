@@ -48,6 +48,11 @@ on:
         required: false
         type: string
         default: ""
+      ecosystem_generate_run_id:
+        description: "For chain bundles BEFORE the ecosystem upgrade has run on L1: the run id of its Ecosystem Upgrade Calldata run. That run's deploy bundle (artifact ecosystem-upgrade-deploy-inputs-<env>) and its governance stages are replayed on a fork of L1 first, and the bundles are prepared against that fork. BLANK = L1 as it is, where a chain is only upgradable once its CTM has the new version."
+        required: false
+        type: string
+        default: ""
       upgrade:
         description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
         required: false
@@ -56,6 +61,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Download the deploy bundle of the ecosystem generation run.
 
 jobs:
   upgrade:
@@ -96,10 +102,28 @@ jobs:
           echo "::add-mask::$rpc"
           echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
 
+      # The bundle lands under $WORK_DIR, which the container sees as /contracts/work.
+      - name: Check the ecosystem generation run id
+        if: ${{ inputs.ecosystem_generate_run_id != '' }}
+        env:
+          ECOSYSTEM_GENERATE_RUN_ID: ${{ inputs.ecosystem_generate_run_id }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ECOSYSTEM_GENERATE_RUN_ID" | grep -qE '^[0-9]+$' \
+            || { echo "::error::ecosystem_generate_run_id must be a run id"; exit 1; }
+      - name: Download the deploy bundle of the ecosystem generation run
+        if: ${{ inputs.ecosystem_generate_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ecosystem-upgrade-deploy-inputs-${{ inputs.environment }}
+          path: ${{ env.WORK_DIR }}/ecosystem-bundle
+          run-id: ${{ inputs.ecosystem_generate_run_id }}
+          github-token: ${{ github.token }}
       # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
       # or nothing when no chain is eligible.
       - name: Prepare the bundles and their simulator scenarios
         env:
+          ECOSYSTEM_GENERATE_RUN_ID: ${{ inputs.ecosystem_generate_run_id }}
           CHAINS: ${{ inputs.chains }}
           UPGRADE: ${{ inputs.upgrade }}
           UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
@@ -111,11 +135,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK_DIR"
+          # With a run id: the bundle's directory as the container sees it, else blank (L1 as it is).
+          ECOSYSTEM_BUNDLE=""
+          if [ -n "$ECOSYSTEM_GENERATE_RUN_ID" ]; then
+            META="$(find "$WORK_DIR/ecosystem-bundle" -name bundle-metadata.json -print -quit)"
+            [ -n "$META" ] || { echo "::error::no bundle-metadata.json in the deploy inputs of run $ECOSYSTEM_GENERATE_RUN_ID"; exit 1; }
+            BUNDLE_DIR="$(dirname "$META")"
+            ECOSYSTEM_BUNDLE="/contracts/work${BUNDLE_DIR#"$WORK_DIR"}"
+            echo "::notice::Bundles prepared on a fork with the ecosystem upgrade of run $ECOSYSTEM_GENERATE_RUN_ID replayed"
+          fi
           bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
             --env                            "$ENVIRONMENT" \
             --l1-rpc-url                     "$L1_RPC_URL" \
             --chains                         "$CHAINS" \
             --upgrade                        "$UPGRADE" \
+            --ecosystem-bundle               "$ECOSYSTEM_BUNDLE" \
             --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
             --access-control-restriction     "$ACR" \
             --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
