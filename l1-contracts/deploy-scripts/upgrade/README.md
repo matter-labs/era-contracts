@@ -1,5 +1,17 @@
 # Upgrade Scripts
 
+## Starting a new Era release
+
+On the new `draft/v0.<minor>.0-era` branch, cut from the previous release's branch, run `yarn new-release` (repo
+root) and open a "start the release" PR with its changes. It bumps the Era genesis version, moves the local upgrade
+fixture to one minor above it and renames the anvil-interop chain states; the header of `scripts/new-release.ts` lists
+what it changes and what it leaves to you. The genesis root and commitments stay the same, which holds while the
+server gates nothing on the new minor.
+
+The release's upgrade script (`v<minor>-era/`) and its `upgrade-envs/v0.<minor>.0-era/` inputs come with the
+features. The previous release keeps being prepared from its own branch: its scripts read the new version from the
+genesis.
+
 ## Preparing the scripts for a new upgrade
 
 You can use the latest `EcosystemUpgrade_v**` script as a starting point. As a rule of thumb, all contracts that were changed in the release branch should be upgraded. In case the compiler version or compilation configuration has changed, all contracts have to be upgraded, as the bytecodehashes will change for these contract. In general, deployed contracts should reflect the latest changes to contracts in the repository.
