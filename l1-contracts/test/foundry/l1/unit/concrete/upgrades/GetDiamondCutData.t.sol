@@ -37,6 +37,7 @@ contract GetDiamondCutDataTest is Test {
         address genesisUpgrade = makeAddr("genesisUpgrade");
 
         vm.recordLogs();
+        // solhint-disable-next-line func-named-parameters
         emit IChainTypeManager.NewChainCreationParams(
             genesisUpgrade,
             bytes32(uint256(1)),

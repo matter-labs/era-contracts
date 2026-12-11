@@ -351,12 +351,13 @@ test("keeps everything when nothing changed", () => {
 // Solidity also arrives through node_modules and remappings live in foundry.toml, so a dependency
 // or config change can alter what compiles with every recorded .sol blob identical.
 test("invalidates everything when a lock or config input changed", () => {
-  for (const changed of ["yarn.lock", "l1-contracts/foundry.toml"]) {
+  for (const changed of ["yarn.lock", "l1-contracts/foundry.toml", ".github/foundry-versions.env"]) {
     const { root, manifestPath } = fixture({
       sources: {
         "l1-contracts/contracts/A.sol": "contract A {}",
         "yarn.lock": 'resolved "1.0.0"\n',
         "l1-contracts/foundry.toml": '[profile.default]\nsolc_version = "0.8.28"\n',
+        ".github/foundry-versions.env": "FOUNDRY_VERSION=v1.8.4\n",
       },
       artifacts: { "l1-contracts/out/A.sol/A.json": "contracts/A.sol" },
     });

@@ -87,39 +87,39 @@ contract SafeStandIn {
 }
 
 contract EmergencyUpgradeCalldataTest is Test {
-    uint256 constant GUARDIANS_MEMBERS = 3;
-    uint256 constant GUARDIANS_THRESHOLD = 2;
-    uint256 constant COUNCIL_MEMBERS = 4;
-    uint256 constant COUNCIL_THRESHOLD = 3;
+    uint256 internal constant GUARDIANS_MEMBERS = 3;
+    uint256 internal constant GUARDIANS_THRESHOLD = 2;
+    uint256 internal constant COUNCIL_MEMBERS = 4;
+    uint256 internal constant COUNCIL_THRESHOLD = 3;
     /// @dev approveHash on every approving Guardian and Council member and on the ZK Foundation Safe, then execute.
-    uint256 constant TX_COUNT = GUARDIANS_THRESHOLD + COUNCIL_THRESHOLD + 2;
-    uint256 constant GOVERNANCE_STAGE_COUNT = 3;
+    uint256 internal constant TX_COUNT = GUARDIANS_THRESHOLD + COUNCIL_THRESHOLD + 2;
+    uint256 internal constant GOVERNANCE_STAGE_COUNT = 3;
     /// @dev `core_contracts.governance_kind` of an env whose bridgehub is owned by a ProtocolUpgradeHandler. Spelled
     /// out rather than imported from Utils.sol, so a wrong shared constant fails these tests.
-    string constant PUH_GOVERNANCE_KIND = "puh";
+    string internal constant PUH_GOVERNANCE_KIND = "puh";
 
     /// @dev Inputs and output of the script, in `script-out/` (git-ignored, writable by scripts). Forge runs the
     /// tests in parallel, so each test names its own files (`_writeInputs`).
-    string permanentValues;
-    string ecosystemToml;
-    string outputJson;
+    string internal permanentValues;
+    string internal ecosystemToml;
+    string internal outputJson;
 
-    EmergencyUpgradeCalldata script;
-    address owner = makeAddr("owner");
-    address stranger = makeAddr("stranger");
+    EmergencyUpgradeCalldata internal script;
+    address internal owner = makeAddr("owner");
+    address internal stranger = makeAddr("stranger");
 
-    BridgehubStandIn bridgehub;
-    ProtocolUpgradeHandlerStandIn handler;
-    EmergencyUpgradeBoardStandIn board;
-    MultisigStandIn guardians;
-    MultisigStandIn council;
-    SafeStandIn[] guardianSafes;
-    SafeStandIn[] councilSafes;
-    SafeStandIn zkFoundationSafe;
+    BridgehubStandIn internal bridgehub;
+    ProtocolUpgradeHandlerStandIn internal handler;
+    EmergencyUpgradeBoardStandIn internal board;
+    MultisigStandIn internal guardians;
+    MultisigStandIn internal council;
+    SafeStandIn[] internal guardianSafes;
+    SafeStandIn[] internal councilSafes;
+    SafeStandIn internal zkFoundationSafe;
 
-    IProtocolUpgradeHandler.Call[] stage0;
-    IProtocolUpgradeHandler.Call[] stage1;
-    IProtocolUpgradeHandler.Call[] stage2;
+    IProtocolUpgradeHandler.Call[] internal stage0;
+    IProtocolUpgradeHandler.Call[] internal stage1;
+    IProtocolUpgradeHandler.Call[] internal stage2;
 
     function setUp() public {
         script = new EmergencyUpgradeCalldata();
@@ -229,6 +229,7 @@ contract EmergencyUpgradeCalldataTest is Test {
             abi.encode(IProtocolUpgradeHandler.UpgradeProposal({calls: _calls, executor: address(board), salt: 0}))
         );
         for (uint256 i = 0; i < GUARDIANS_THRESHOLD; ++i) {
+            // solhint-disable-next-line func-named-parameters
             _assertApproveHash(
                 _json,
                 _offset + i,
@@ -239,6 +240,7 @@ contract EmergencyUpgradeCalldataTest is Test {
             );
         }
         for (uint256 i = 0; i < COUNCIL_THRESHOLD; ++i) {
+            // solhint-disable-next-line func-named-parameters
             _assertApproveHash(
                 _json,
                 _offset + GUARDIANS_THRESHOLD + i,
@@ -248,6 +250,7 @@ contract EmergencyUpgradeCalldataTest is Test {
                 id
             );
         }
+        // solhint-disable-next-line func-named-parameters
         _assertApproveHash(
             _json,
             _offset + TX_COUNT - 2,
@@ -322,6 +325,7 @@ contract EmergencyUpgradeCalldataTest is Test {
 
     /// @dev The env's permanent values (naming `bridgehub`) and an ecosystem.toml with `stage0`, `stage1` and
     /// `stage2`, in files named after `_test`.
+    // solhint-disable quotes, func-named-parameters
     function _writeInputs(string memory _test, string memory _governanceKind) internal {
         string memory prefix = string.concat("/script-out/emergency-board-test-", _test);
         permanentValues = string.concat(prefix, "-permanent-values.toml");
@@ -352,6 +356,8 @@ contract EmergencyUpgradeCalldataTest is Test {
             )
         );
     }
+
+    // solhint-enable quotes, func-named-parameters
 
     function _removeInputs() internal {
         vm.removeFile(string.concat(vm.projectRoot(), permanentValues));

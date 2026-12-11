@@ -13,10 +13,11 @@ use crate::common::ethereum::get_provider;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
 
-/// Print the ids of the chains a chain upgrade applies to, space-separated: every chain on the
-/// upgrade's `old_protocol_version` (`upgrade-envs/<upgrade>/<env>.toml`) whose CTM is the
-/// upgrade's `ctm`, or one of the env's `[[ctm_contracts.ctms]]` without it, or, when it sets no
-/// version, every chain behind its CTM whose CTM holds an upgrade cut for the chain's version.
+/// Print the ids of the chains a chain upgrade applies to, space-separated. With `--upgrade`, only
+/// chains whose CTM is the upgrade's `ctm` (`upgrade-envs/<upgrade>/<env>.toml`), or one of the
+/// env's `[[ctm_contracts.ctms]]` without it: those on the upgrade's `old_protocol_version`, or,
+/// when it sets no version, those behind their CTM whose CTM holds an upgrade cut for the chain's
+/// version. Without `--upgrade`, every chain behind its CTM with such a cut.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainEligibleChainsArgs {
     #[clap(flatten)]
@@ -36,13 +37,14 @@ pub struct ChainEligibleChainsArgs {
 enum Requirement {
     /// Exactly the upgrade's `old_protocol_version`, on one of `ctms`.
     Version { old: U256, ctms: Vec<Address> },
-    /// Behind its CTM, with a cut for it.
-    BehindItsCtm,
+    /// Behind its CTM, with a cut for it. With `ctms`, on one of them only: a named upgrade stays
+    /// within its CTMs on a bridgehub that has others.
+    BehindItsCtm { ctms: Option<Vec<Address>> },
 }
 
 fn requirement(upgrade: Option<&str>, env: Option<&str>) -> anyhow::Result<Requirement> {
     let Some(upgrade) = upgrade else {
-        return Ok(Requirement::BehindItsCtm);
+        return Ok(Requirement::BehindItsCtm { ctms: None });
     };
     let env = env.context("--upgrade needs --env")?;
     let env_ctms = EnvConfig::load(env)?
@@ -53,16 +55,15 @@ fn requirement(upgrade: Option<&str>, env: Option<&str>) -> anyhow::Result<Requi
     requirement_from(&upgrade_dir(upgrade)?.join(format!("{env}.toml")), env_ctms)
 }
 
-/// `env_ctms` stand in for an input without a `ctm`: an ecosystem upgrade covers every CTM of the
-/// env.
+/// The requirement of a named upgrade. It always carries the upgrade's CTMs, with or without an
+/// `old_protocol_version`. `env_ctms` stand in for an input without a `ctm` (or no input at all):
+/// an ecosystem upgrade covers every CTM of the env.
 fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requirement> {
-    if !input.is_file() {
-        return Ok(Requirement::BehindItsCtm);
-    }
-    let table = read_toml(input)?;
-    if !table.contains_key("old_protocol_version") {
-        return Ok(Requirement::BehindItsCtm);
-    }
+    let table = if input.is_file() {
+        read_toml(input)?
+    } else {
+        Default::default()
+    };
     let ctms = if table.contains_key("ctm") {
         vec![address(&table, "ctm")?]
     } else {
@@ -70,9 +71,12 @@ fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requ
     };
     anyhow::ensure!(
         !ctms.is_empty(),
-        "{}: old_protocol_version needs a ctm, or the env's [[ctm_contracts.ctms]]",
+        "{}: a named upgrade needs a ctm, or the env's [[ctm_contracts.ctms]]",
         input.display()
     );
+    if !table.contains_key("old_protocol_version") {
+        return Ok(Requirement::BehindItsCtm { ctms: Some(ctms) });
+    }
     Ok(Requirement::Version {
         old: uint(&table, "old_protocol_version")?,
         ctms,
@@ -83,6 +87,11 @@ fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requ
 /// A shared bridgehub can hold another CTM's chains on the same version.
 fn is_on(version: U256, chain_ctm: Address, old: U256, ctms: &[Address]) -> bool {
     version == old && ctms.contains(&chain_ctm)
+}
+
+/// Whether an upgrade limited to `ctms` covers a chain of `chain_ctm`. Without a limit, any chain.
+fn covers(ctms: Option<&[Address]>, chain_ctm: Address) -> bool {
+    ctms.is_none_or(|ctms| ctms.contains(&chain_ctm))
 }
 
 /// Whether a chain on `version` can take its CTM's upgrade: it is behind the CTM's version and the
@@ -134,7 +143,11 @@ pub async fn eligible_chain_ids(
             .with_context(|| format!("bridgehub.chainTypeManager({chain_id})"))?;
         let applies = match requirement {
             Requirement::Version { old, ref ctms } => is_on(version, ctm_address, old, ctms),
-            Requirement::BehindItsCtm => {
+            // Another CTM's chain is out, whatever cut that CTM holds.
+            Requirement::BehindItsCtm { ref ctms } if !covers(ctms.as_deref(), ctm_address) => {
+                false
+            }
+            Requirement::BehindItsCtm { .. } => {
                 let ctm = IChainTypeManagerAbi::new(ctm_address, provider.clone());
                 let ctm_version = ctm
                     .protocolVersion()
@@ -188,6 +201,22 @@ mod tests {
     }
 
     #[test]
+    fn a_named_upgrade_leaves_another_ctms_chain_out_even_with_a_cut() {
+        let (ctm, other_ctm) = (Address::repeat_byte(1), Address::repeat_byte(2));
+        let (v33_0, v33_2) = (U256::from(V33_0), U256::from(V33_2));
+        let cut = B256::repeat_byte(1);
+        // Both chains are behind their CTM, and both CTMs hold a cut.
+        let applies = |ctms: Option<&[Address]>, chain_ctm| {
+            covers(ctms, chain_ctm) && can_upgrade(v33_0, v33_2, cut)
+        };
+        assert!(applies(Some(&[ctm]), ctm));
+        assert!(!applies(Some(&[ctm]), other_ctm));
+        assert!(applies(Some(&[ctm, other_ctm]), other_ctm));
+        // Only a run that names no upgrade takes every CTM's chains.
+        assert!(applies(None, other_ctm));
+    }
+
+    #[test]
     fn the_upgrade_input_names_the_version_to_upgrade_from() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("testnet.toml");
@@ -195,9 +224,20 @@ mod tests {
         let env_ctms = vec![Address::repeat_byte(2), Address::repeat_byte(3)];
         let requirement_from = |input: &Path| requirement_from(input, env_ctms.clone());
 
-        assert_eq!(requirement_from(&input).unwrap(), Requirement::BehindItsCtm);
+        // No version: behind its CTM, still within the upgrade's CTMs.
+        let behind = |ctms: &[Address]| Requirement::BehindItsCtm {
+            ctms: Some(ctms.to_vec()),
+        };
+        assert_eq!(requirement_from(&input).unwrap(), behind(&env_ctms));
         std::fs::write(&input, "era_chain_id = 270\n").unwrap();
-        assert_eq!(requirement_from(&input).unwrap(), Requirement::BehindItsCtm);
+        assert_eq!(requirement_from(&input).unwrap(), behind(&env_ctms));
+        std::fs::write(&input, format!("ctm = \"{ctm}\"\n")).unwrap();
+        assert_eq!(requirement_from(&input).unwrap(), behind(&[ctm]));
+        let error = super::requirement_from(&input.with_extension("none"), Vec::new()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("a named upgrade needs a ctm"),
+            "{error:#}"
+        );
         // Without a `ctm`, the env's CTMs; an env without any refuses.
         std::fs::write(&input, "old_protocol_version = 0x2100000000\n").unwrap();
         assert_eq!(
@@ -209,7 +249,7 @@ mod tests {
         );
         let error = super::requirement_from(&input, Vec::new()).unwrap_err();
         assert!(
-            format!("{error:#}").contains("old_protocol_version needs a ctm"),
+            format!("{error:#}").contains("a named upgrade needs a ctm"),
             "{error:#}"
         );
         std::fs::write(
@@ -242,7 +282,7 @@ mod tests {
     fn without_an_upgrade_every_chain_behind_its_ctm_applies() {
         assert_eq!(
             requirement(None, Some("testnet")).unwrap(),
-            Requirement::BehindItsCtm
+            Requirement::BehindItsCtm { ctms: None }
         );
         assert!(requirement(Some("v0.33.2-verifier"), None).is_err());
     }
@@ -269,14 +309,36 @@ mod tests {
                 "{env}"
             );
         }
-        // v0.33.0-atomic-interop names no `ctm`: stage's Era CTM is among the env's.
+        // The release's inputs set no `old_protocol_version`: its chains are those behind the
+        // env's ZKsync OS CTM, not those of the Era CTM on the same bridgehub.
+        for (env, ctm, era_ctm) in [
+            (
+                "testnet",
+                "0x54D55e74De9c6003E7a68a1fE70E633f05761eb5",
+                "0x3Cc81628a14C824057a97C1B4Ab17758E5D18864",
+            ),
+            (
+                "stage",
+                "0x73bee414c6e006525f3CceeDf6D8004c0370502E",
+                "0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b",
+            ),
+        ] {
+            let Requirement::BehindItsCtm { ctms: Some(ctms) } =
+                requirement(Some(crate::common::env_config::DEFAULT_UPGRADE), Some(env)).unwrap()
+            else {
+                panic!("{env}: the release input sets no old_protocol_version");
+            };
+            assert_eq!(ctms, vec![ctm.parse::<Address>().unwrap()], "{env}");
+            assert!(!covers(Some(&ctms), era_ctm.parse().unwrap()), "{env}");
+        }
+        // v0.33.0-atomic-interop names no `ctm`: the env's CTMs apply.
         let Requirement::Version { ctms, .. } =
             requirement(Some("v0.33.0-atomic-interop"), Some("stage")).unwrap()
         else {
             panic!("v0.33.0-atomic-interop/stage.toml sets old_protocol_version");
         };
         assert!(ctms.contains(
-            &"0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b"
+            &"0x73bee414c6e006525f3CceeDf6D8004c0370502E"
                 .parse()
                 .unwrap()
         ));

@@ -16,7 +16,6 @@ echo "🧹 Cleaning up Anvil interop environment..."
 # Read chain ports from anvil-config.json (single source of truth)
 PORT_OFFSET="${ANVIL_INTEROP_PORT_OFFSET:-0}"
 RUN_SUFFIX="${ANVIL_INTEROP_RUN_SUFFIX:-}"
-PID_FILE="outputs/anvil-pids${RUN_SUFFIX}.json"
 STATE_DIR="outputs/state${RUN_SUFFIX}"
 BASE_PORTS=$(node -e "const c=require('./config/anvil-config.json');console.log(c.chains.map(ch=>ch.port).join(' '))" 2>/dev/null || echo "9545 4050 4051 4052 4053 4054")
 ANVIL_PORTS=""
@@ -27,34 +26,36 @@ done
 # Stop all Anvil instances - try graceful shutdown first using PIDs
 echo "Stopping Anvil instances..."
 
-# Try to use PID file for graceful shutdown
-if [ -f "$PID_FILE" ]; then
-    echo "Found PID file, attempting graceful shutdown..."
-    # Extract PIDs and kill them
-    pids=$(cat "$PID_FILE" | grep -o '"[0-9]*":' | grep -o '[0-9]*' || true)
-    for pid in $pids; do
-        if kill -0 "$pid" 2>/dev/null; then
-            echo "  Stopping Anvil process $pid..."
-            kill -TERM "$pid" 2>/dev/null || true
-        fi
-    done
+# Use current listeners so cleanup targets only the configured ports.
+sent_term=false
+for PORT in $ANVIL_PORTS; do
+    PID=$(lsof -ti :$PORT -sTCP:LISTEN 2>/dev/null || true)
+    if [ -n "$PID" ]; then
+        echo "  Stopping process on port $PORT (PID: $PID)..."
+        kill -TERM $PID 2>/dev/null || true
+        sent_term=true
+    fi
+done
+if [ "$sent_term" = true ]; then
     sleep 2
-    # Remove PID file
-    rm -f "$PID_FILE"
 fi
 
 # Fallback: Kill processes LISTENING on known Anvil ports only (not system-wide)
 # -sTCP:LISTEN ensures we only kill Anvil server processes, not Node.js clients
 # that happen to have connections to those ports.
 echo "Checking known Anvil ports..."
+sent_kill=false
 for PORT in $ANVIL_PORTS; do
     PID=$(lsof -ti :$PORT -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$PID" ]; then
         echo "  Killing process on port $PORT (PID: $PID)..."
         kill -9 $PID 2>/dev/null || true
+        sent_kill=true
     fi
 done
-sleep 1
+if [ "$sent_kill" = true ]; then
+    sleep 1
+fi
 
 # Verify ports are free
 ALL_CLEAR=true

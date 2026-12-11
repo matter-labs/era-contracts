@@ -7,8 +7,9 @@ use clap::{ArgAction, Parser};
 
 use crate::commands::chain::eligible_chains::eligible_chain_ids;
 use crate::commands::chain::set_upgrade_timestamp::{self, ChainSetUpgradeTimestampArgs};
-use crate::commands::chain::upgrade::{self, ChainUpgradeArgs};
+use crate::commands::chain::upgrade::{self, ChainUpgradeArgs, L1TxFiltering};
 use crate::commands::dev::check_tx_origin_assertion::{self, DevCheckTxOriginAssertionArgs};
+use crate::commands::ecosystem::bundle::{self, UpgradedFork};
 use crate::commands::ecosystem::chain_upgrade_scenarios::{self, ChainUpgradeScenariosArgs};
 use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeScriptArgs;
@@ -20,6 +21,8 @@ use crate::common::{EcosystemArgs, EcosystemChainArgs, SharedRunArgs};
 const CHAIN_UPGRADES_DIR: &str = "chain-upgrades";
 /// Under `--out`: the chains' simulator scenarios.
 const SIMULATOR_DIR: &str = "simulator";
+/// Under `--out`: what replaying `--ecosystem-bundle` leaves.
+const ECOSYSTEM_REPLAY_DIR: &str = "ecosystem-replay";
 
 /// Prepare the upgrade bundles of several chains and their transaction-simulator scenarios, for
 /// `generate-chain-upgrade-calldata.yaml`. Per chain, in `<out>/chain-upgrades/<chain id>/` (one
@@ -28,6 +31,11 @@ const SIMULATOR_DIR: &str = "simulator";
 /// `ecosystem chain-upgrade-scenarios` writes one scenario per chain to `<out>/simulator/`. A
 /// blank value and `true` / `false` stand for an input the workflow leaves empty or a checkbox, so
 /// it passes its inputs through as they are.
+///
+/// A chain can only take an upgrade its CTM has published. With `--ecosystem-bundle`, the bundles
+/// of an ecosystem upgrade that has not run on L1 yet are prepared all the same: its deploy bundle
+/// and governance stages are replayed on a fork of `--l1-rpc-url` first, and every step above runs
+/// against that fork.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainUpgradeBundlesArgs {
     /// Environment (`upgrade-envs/permanent-values/<env>.toml`).
@@ -47,6 +55,12 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long, default_value = "")]
     pub upgrade: String,
 
+    /// Deploy bundle of an ecosystem upgrade that has not run on L1 yet: the unpacked
+    /// `ecosystem-upgrade-deploy-inputs-<env>` artifact of its generation run, for this `--env`
+    /// (and `--upgrade`, when set). Blank: L1 as it is.
+    #[clap(long, default_value = "")]
+    pub ecosystem_bundle: String,
+
     /// Write each chain's `ServerNotifier.setUpgradeTimestamp` bundle first, with this timestamp.
     /// Blank: the upgrade bundle only.
     #[clap(long, default_value = "")]
@@ -65,6 +79,10 @@ pub struct ChainUpgradeBundlesArgs {
     /// `false` passes `--skip-tx-origin-assertion`.
     #[clap(long, action = ArgAction::Set, default_value_t = true)]
     pub assert_tx_origin: bool,
+
+    /// `chain upgrade --l1-tx-filtering`, for every chain of the run; there is no default.
+    #[clap(long, value_enum)]
+    pub l1_tx_filtering: L1TxFiltering,
 
     /// Directory for `chain-upgrades/` and `simulator/`.
     #[clap(long)]
@@ -107,8 +125,17 @@ enum ChainStep {
 }
 
 pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
+    check_upgrade(non_blank(&args.upgrade))?;
+    // Held until the scenarios are written: the fork stops when it is dropped.
+    let fork = upgraded_fork(&args).await?;
+    let args = match &fork {
+        Some(fork) => ChainUpgradeBundlesArgs {
+            l1_rpc_url: fork.rpc_url(),
+            ..args
+        },
+        None => args,
+    };
     let upgrade = non_blank(&args.upgrade);
-    check_upgrade(upgrade)?;
     let chain_ids = match &args.chains {
         Chains::Eligible => {
             eligible_chain_ids(&ecosystem(&args), &args.l1_rpc_url, upgrade).await?
@@ -134,6 +161,27 @@ pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
     }
 
     finish(&args).await
+}
+
+/// The fork `--ecosystem-bundle` asks for: `--l1-rpc-url` with that bundle's upgrade applied.
+async fn upgraded_fork(args: &ChainUpgradeBundlesArgs) -> anyhow::Result<Option<UpgradedFork>> {
+    let Some(ecosystem_bundle) = non_blank(&args.ecosystem_bundle) else {
+        return Ok(None);
+    };
+    let fork = bundle::fork_with_upgrade(
+        Path::new(ecosystem_bundle),
+        &args.env,
+        non_blank(&args.upgrade),
+        &args.l1_rpc_url,
+        &args.out.join(ECOSYSTEM_REPLAY_DIR),
+    )
+    .await
+    .context("replaying the ecosystem upgrade on a fork")?;
+    logger::info(format!(
+        "Preparing the chain bundles against the fork at {}",
+        fork.rpc_url()
+    ));
+    Ok(Some(fork))
 }
 
 /// After the bundles: the `assertTxOrigin()` check, then the scenarios.
@@ -177,6 +225,7 @@ fn ecosystem(args: &ChainUpgradeBundlesArgs) -> EcosystemArgs {
     EcosystemArgs {
         bridgehub: None,
         env: Some(args.env.clone()),
+        upgrade_env_dir: None,
     }
 }
 
@@ -203,7 +252,6 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
                 },
                 access_control_restriction: args.access_control_restriction,
                 upgrade_timestamp: timestamp.to_string(),
-                priority_op_lower_bound: None,
                 skip_tx_origin_assertion,
                 shared: shared.clone(),
             },
@@ -217,6 +265,8 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
         l1_da_validator: None,
         l2_da_commitment_scheme: None,
         acknowledge_unrecommended_noda: args.acknowledge_unrecommended_noda,
+        enable_zisk: false,
+        l1_tx_filtering: args.l1_tx_filtering,
         skip_tx_origin_assertion,
         shared,
     }));
@@ -248,10 +298,12 @@ mod tests {
             ("--l1-rpc-url", "http://l1"),
             ("--chains", "eligible"),
             ("--upgrade", ""),
+            ("--ecosystem-bundle", ""),
             ("--upgrade-timestamp", ""),
             ("--access-control-restriction", ZERO_ADDRESS),
             ("--acknowledge-unrecommended-noda", "false"),
             ("--assert-tx-origin", "true"),
+            ("--l1-tx-filtering", "unchanged"),
             ("--out", "/contracts/work"),
         ];
         for (flag, value) in overrides {
@@ -298,6 +350,59 @@ mod tests {
         };
         assert!(!upgrade.acknowledge_unrecommended_noda);
         assert!(!upgrade.skip_tx_origin_assertion);
+        assert!(!upgrade.enable_zisk);
+        assert_eq!(upgrade.l1_tx_filtering, L1TxFiltering::Unchanged);
+    }
+
+    /// The workflow passes a blank `--ecosystem-bundle` unless it downloaded one.
+    #[tokio::test]
+    async fn a_blank_ecosystem_bundle_leaves_l1_as_it_is() {
+        let args = workflow_args(&[]);
+        assert_eq!(args.ecosystem_bundle, "");
+        assert!(upgraded_fork(&args).await.unwrap().is_none());
+
+        let args = workflow_args(&[("--ecosystem-bundle", "/contracts/work/ecosystem-bundle")]);
+        assert_eq!(args.ecosystem_bundle, "/contracts/work/ecosystem-bundle");
+        // No such directory here: refused before anything is forked.
+        let error = upgraded_fork(&args).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("deploy bundle not found"),
+            "{error:#}"
+        );
+    }
+
+    /// The workflow's dropdown starts on `choose`, so a dispatch that leaves it there is refused.
+    #[test]
+    fn the_l1_tx_filtering_choice_reaches_every_chain_and_has_no_default() {
+        let args = workflow_args(&[("--l1-tx-filtering", "enable")]);
+        for chain_id in [5790, 61703] {
+            let steps = chain_steps(&args, chain_id);
+            let [ChainStep::Upgrade(upgrade)] = steps.as_slice() else {
+                panic!("expected the upgrade step alone");
+            };
+            assert_eq!(upgrade.l1_tx_filtering, L1TxFiltering::Enable);
+        }
+        let parse = |filtering: Option<&str>| {
+            let mut argv = vec![
+                "upgrade-bundles",
+                "--env",
+                "testnet",
+                "--l1-rpc-url",
+                "http://l1",
+                "--chains",
+                "eligible",
+                "--out",
+                "/contracts/work",
+            ];
+            if let Some(filtering) = filtering {
+                argv.extend(["--l1-tx-filtering", filtering]);
+            }
+            ChainUpgradeBundlesArgs::try_parse_from(argv)
+        };
+        assert!(parse(Some("unchanged")).is_ok());
+        for refused in [None, Some("choose"), Some("")] {
+            assert!(parse(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use alloy::primitives::{Address, U256};
 
 use crate::common::calldata::{
     self, as_address, as_uint, protocol_version, upgrade_timestamp_subject,
-    UpgradeTimestampSubject, ANY_CONTRACT,
+    UpgradeTimestampSubject, ANY_CONTRACT, PROOF_SYSTEM_ZISK,
 };
 use crate::common::env_config::{EnvConfig, GovernanceKind};
 use crate::common::execution_runbook;
@@ -320,6 +320,27 @@ impl Describer {
                         protocol_version(old)
                     ),
                 }
+            }
+            "setProofSystemStatus" => {
+                let system = match uint(0)? {
+                    system if system == U256::from(PROOF_SYSTEM_ZISK) => "ZiSK".to_string(),
+                    system => format!("proof system {system}"),
+                };
+                let verb = match args.get(1)? {
+                    DynSolValue::Bool(true) => "enable",
+                    _ => "disable",
+                };
+                format!("{verb} {system} on {}", self.names.display(target))
+            }
+            "setZKsyncOSL1TxFiltering" => {
+                let verb = match args.first()? {
+                    DynSolValue::Bool(true) => "enable",
+                    _ => "disable",
+                };
+                format!(
+                    "{verb} L1 transaction filtering on {}",
+                    self.names.display(target)
+                )
             }
             "assertTxOrigin" => "check that an authorized executor sends the batch".to_string(),
             "createNewChain" => format!("create chain {} on {}", uint(0)?, address(1)?),
