@@ -293,6 +293,15 @@ executed on L1, and the timestamp bundle must be executed before the upgrade bun
 `chain set-upgrade-timestamp` writes one only when `--out` is given, and produces no bundle
 otherwise.
 
+Both commands need a committed upgrade on the CTM, so against L1 they work once governance has executed
+the ecosystem upgrade. To have the chain bundles reviewed together with the ecosystem calldata,
+dispatch `generate-chain-upgrade-calldata.yaml` with `ecosystem_generate_run_id` set to the
+ecosystem generation run (`chain upgrade-bundles --ecosystem-bundle <deploy bundle>`): that run's
+deploy bundle and governance executions are replayed on a fork of L1, taken at the height
+the bundle records, and the chain bundles are prepared against the fork. The bundles hold the same
+calldata a run after the execution produces, as long as the ecosystem calldata that is executed is
+the one that was replayed.
+
 1. **Check the cut's preconditions first.** The cut reverts unless they hold on the chain: the
    chain is on exactly the old version, the transition's `upgradeTimestamp` has passed, every
    committed batch has been executed (the release installs a new verifier, and batches awaiting
@@ -463,9 +472,9 @@ The steps, the rules preparation enforces and the tests every release ships with
   been executed on L1. A minor bump without an L2 upgrade transaction needs a node that accepts the
   all-zero transaction ([Node integration](./node-upgrade-integration.md#requirements), requirement
   3); until the server meets it, such a bump has no working path on ZKsync OS. The older
-  `createNewVerifierOnlyUpgrade` rollout, `upgrade-envs/v0.33.2-verifier/`, is recorded here but
-  not runnable: `protocol_ops` refuses it (`UpgradeDescriptor::load_runnable`), and it is generated
-  from the branch of the release it belongs to (`main`).
+  `createNewVerifierOnlyUpgrade` rollout, `upgrade-envs/v0.33.2-verifier/`, must be generated and
+  checked with `replay-bundle` from its release branch (`main`). Chain calldata preparation can
+  replay the completed deploy artifact on its fork.
 - **Emergency.** Governance can freeze a chain (`freezeChain`, `unfreezeChain`) and execute an
   arbitrary cut for it (`ChainTypeManager.executeUpgrade(chainId, cut)`); both are CTM owner
   methods, reached through `CTMUpgradeExecutor.forward`

@@ -10,9 +10,9 @@
 //!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
 //!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
 //!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks are built in
-//!   (`commands::ecosystem::verifier_only_check`). This branch only records such upgrades: it has
-//!   neither their prepare script nor the per-stage emergency proposal script, so every command
-//!   that would run one refuses ([`UpgradeDescriptor::load_runnable`]).
+//!   (`commands::ecosystem::verifier_only_check`). Generation and checked bundle replay require
+//!   the release branch's prepare script ([`UpgradeDescriptor::load_runnable`]). Chain calldata
+//!   preparation can replay the completed artifact without that script.
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
 //!   The upgrade supplies its own checks, since `verify-bootstrap` only knows the release's

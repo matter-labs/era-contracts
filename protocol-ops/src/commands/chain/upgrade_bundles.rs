@@ -10,6 +10,7 @@ use crate::commands::chain::eligible_chains::eligible_chain_ids;
 use crate::commands::chain::set_upgrade_timestamp::{self, ChainSetUpgradeTimestampArgs};
 use crate::commands::chain::upgrade::{self, ChainUpgradeArgs, L1TxFiltering};
 use crate::commands::dev::check_tx_origin_assertion::{self, DevCheckTxOriginAssertionArgs};
+use crate::commands::ecosystem::bundle::{self, UpgradedFork};
 use crate::commands::ecosystem::chain_upgrade_scenarios::{self, ChainUpgradeScenariosArgs};
 use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeScriptArgs;
@@ -21,6 +22,8 @@ use crate::common::{EcosystemArgs, EcosystemChainArgs, SharedRunArgs};
 const CHAIN_UPGRADES_DIR: &str = "chain-upgrades";
 /// Under `--out`: the chains' simulator scenarios.
 const SIMULATOR_DIR: &str = "simulator";
+/// Under `--out`: what replaying `--ecosystem-bundle` leaves.
+const ECOSYSTEM_REPLAY_DIR: &str = "ecosystem-replay";
 
 /// Prepare the upgrade bundles of several chains and their transaction-simulator scenarios, for
 /// `generate-chain-upgrade-calldata.yaml`. Per chain, in `<out>/chain-upgrades/<chain id>/` (one
@@ -29,6 +32,11 @@ const SIMULATOR_DIR: &str = "simulator";
 /// `ecosystem chain-upgrade-scenarios` writes one scenario per chain to `<out>/simulator/`. A
 /// blank value and `true` / `false` stand for an input the workflow leaves empty or a checkbox, so
 /// it passes its inputs through as they are.
+///
+/// A chain can only take an upgrade its CTM has published. With `--ecosystem-bundle`, the bundles
+/// of an ecosystem upgrade that has not run on L1 yet are prepared all the same: its deploy bundle
+/// and governance calls are replayed on a fork of `--l1-rpc-url` first, and every step above runs
+/// against that fork.
 #[derive(Debug, Clone, Parser)]
 pub struct ChainUpgradeBundlesArgs {
     /// Environment (`upgrade-envs/permanent-values/<env>.toml`).
@@ -48,6 +56,12 @@ pub struct ChainUpgradeBundlesArgs {
     /// eligible chains and names the scenarios. Blank: none.
     #[clap(long, default_value = "")]
     pub upgrade: String,
+
+    /// Deploy bundle of an ecosystem upgrade that has not run on L1 yet: the unpacked
+    /// `ecosystem-upgrade-deploy-inputs-<env>` artifact of its generation run, for this `--env`
+    /// (and `--upgrade`, when set). Blank: L1 as it is.
+    #[clap(long, default_value = "")]
+    pub ecosystem_bundle: String,
 
     /// Write each chain's `ServerNotifier.setUpgradeTimestamp` bundle first, with this timestamp.
     /// Blank: the upgrade bundle only.
@@ -77,7 +91,8 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long, value_enum)]
     pub l1_tx_filtering: L1TxFiltering,
 
-    /// Directory for `chain-upgrades/` and `simulator/`, neither of which may hold anything yet.
+    /// Directory for new `chain-upgrades/` and `simulator/` outputs. With an ecosystem bundle,
+    /// `ecosystem-replay/` must also be empty.
     #[clap(long)]
     pub out: PathBuf,
 }
@@ -118,9 +133,18 @@ enum ChainStep {
 }
 
 pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
+    check_upgrade(non_blank(&args.upgrade))?;
+    check_fresh_out(&args.out, non_blank(&args.ecosystem_bundle).is_some())?;
+    // Held until the scenarios are written: the fork stops when it is dropped.
+    let fork = upgraded_fork(&args).await?;
+    let args = match &fork {
+        Some(fork) => ChainUpgradeBundlesArgs {
+            l1_rpc_url: fork.rpc_url(),
+            ..args
+        },
+        None => args,
+    };
     let upgrade = non_blank(&args.upgrade);
-    check_upgrade(upgrade)?;
-    check_fresh_out(&args.out)?;
     let ecosystem = ecosystem(&args);
     let chain_ids = selected_chains(&args.chains, upgrade, || {
         eligible_chain_ids(&ecosystem, &args.l1_rpc_url, upgrade)
@@ -145,6 +169,27 @@ pub async fn run(args: ChainUpgradeBundlesArgs) -> anyhow::Result<()> {
     }
 
     finish(&args).await
+}
+
+/// The fork `--ecosystem-bundle` asks for: `--l1-rpc-url` with that bundle's upgrade applied.
+async fn upgraded_fork(args: &ChainUpgradeBundlesArgs) -> anyhow::Result<Option<UpgradedFork>> {
+    let Some(ecosystem_bundle) = non_blank(&args.ecosystem_bundle) else {
+        return Ok(None);
+    };
+    let fork = bundle::fork_with_upgrade(
+        Path::new(ecosystem_bundle),
+        &args.env,
+        non_blank(&args.upgrade),
+        &args.l1_rpc_url,
+        &args.out.join(ECOSYSTEM_REPLAY_DIR),
+    )
+    .await
+    .context("replaying the ecosystem upgrade on a fork")?;
+    logger::info(format!(
+        "Preparing the chain bundles against the fork at {}",
+        fork.rpc_url()
+    ));
+    Ok(Some(fork))
 }
 
 /// After the bundles: the `assertTxOrigin()` check, then the scenarios.
@@ -184,11 +229,12 @@ fn check_upgrade(upgrade: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Refuse an `--out` whose `chain-upgrades/` or `simulator/` holds anything: a chain's manifest
-/// would gain this run's bundles next to the old ones, and the scenarios cover every chain
-/// directory there.
-fn check_fresh_out(out: &Path) -> anyhow::Result<()> {
-    for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+/// Refuse old bundle and scenario output. A fresh ecosystem fork also needs a fresh replay journal.
+fn check_fresh_out(out: &Path, replay_ecosystem: bool) -> anyhow::Result<()> {
+    for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR]
+        .into_iter()
+        .chain(replay_ecosystem.then_some(ECOSYSTEM_REPLAY_DIR))
+    {
         let dir = out.join(dir);
         let empty = match std::fs::read_dir(&dir) {
             Ok(mut entries) => entries.next().is_none(),
@@ -327,7 +373,11 @@ mod tests {
             ("--out", "/contracts/work"),
         ];
         for (flag, value) in overrides {
-            inputs.iter_mut().find(|(f, _)| f == flag).unwrap().1 = value;
+            if let Some(input) = inputs.iter_mut().find(|(f, _)| f == flag) {
+                input.1 = value;
+            } else {
+                inputs.push((flag, value));
+            }
         }
         let argv = std::iter::once("upgrade-bundles")
             .chain(inputs.iter().flat_map(|(flag, value)| [*flag, *value]));
@@ -372,6 +422,23 @@ mod tests {
         assert!(!upgrade.skip_tx_origin_assertion);
         assert!(!upgrade.enable_zisk);
         assert_eq!(upgrade.l1_tx_filtering, L1TxFiltering::Unchanged);
+    }
+
+    /// The workflow omits `--ecosystem-bundle` unless it downloaded one.
+    #[tokio::test]
+    async fn a_blank_ecosystem_bundle_leaves_l1_as_it_is() {
+        let args = workflow_args(&[]);
+        assert_eq!(args.ecosystem_bundle, "");
+        assert!(upgraded_fork(&args).await.unwrap().is_none());
+
+        let args = workflow_args(&[("--ecosystem-bundle", "/contracts/work/ecosystem-bundle")]);
+        assert_eq!(args.ecosystem_bundle, "/contracts/work/ecosystem-bundle");
+        // No such directory here: refused before anything is forked.
+        let error = upgraded_fork(&args).await.err().unwrap();
+        assert!(
+            format!("{error:#}").contains("deploy bundle not found"),
+            "{error:#}"
+        );
     }
 
     /// The workflow's dropdown starts on `choose`, so a dispatch that leaves it there is refused.
@@ -595,11 +662,11 @@ mod tests {
     #[tokio::test]
     async fn a_run_refuses_an_out_an_earlier_run_wrote_to() {
         let out = tempfile::tempdir().unwrap();
-        check_fresh_out(out.path()).unwrap();
-        for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR] {
+        check_fresh_out(out.path(), true).unwrap();
+        for dir in [CHAIN_UPGRADES_DIR, SIMULATOR_DIR, ECOSYSTEM_REPLAY_DIR] {
             std::fs::create_dir(out.path().join(dir)).unwrap();
         }
-        check_fresh_out(out.path()).unwrap();
+        check_fresh_out(out.path(), true).unwrap();
         for leftover in ["chain-upgrades/5790", "simulator/5790.yaml"] {
             let leftover = out.path().join(leftover);
             std::fs::write(&leftover, "").unwrap();
@@ -613,6 +680,14 @@ mod tests {
             assert!(err.contains("is not empty"), "{err}");
             std::fs::remove_file(leftover).unwrap();
         }
+        std::fs::write(out.path().join("ecosystem-replay/executed.json"), "{}").unwrap();
+        check_fresh_out(out.path(), false).unwrap();
+        let args = workflow_args(&[
+            ("--ecosystem-bundle", "/missing-bundle"),
+            ("--out", out.path().to_str().unwrap()),
+        ]);
+        let err = run(args).await.unwrap_err().to_string();
+        assert!(err.contains("ecosystem-replay is not empty"), "{err}");
     }
 
     #[tokio::test]

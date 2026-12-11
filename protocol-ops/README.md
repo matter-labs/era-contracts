@@ -396,12 +396,18 @@ instead, and fails unless every bundle under `<out>/chain-upgrades/` ends with t
 (`dev check-tx-origin-assertion`).
 It passes its required `--l1-tx-filtering` to each chain's `chain upgrade`
 ([chain-config.md](../docs/chain-config.md#l1-transaction-filtering)).
+With `--ecosystem-bundle <dir>` it prepares the bundles before the ecosystem upgrade has run on L1: the deploy
+bundle of that upgrade's generation run and its governance calls are replayed on a fork of `--l1-rpc-url`
+first, and every chain's bundle is prepared against that fork (the workflow's `ecosystem_generate_run_id`).
+`ecosystem apply-upgrade-on-fork` runs the same replay on an existing Anvil fork from a prepared
+upgrade's `manifest.json` and `ecosystem.toml`. For a single-bundle package, `--env` selects the
+governance kind. Older staged packages use direct impersonation.
 `chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
 that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
 `ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact. With `--upgrade`,
 `chain upgrade-bundles` refuses chain ids listed in `--chains` that `chain eligible-chains --upgrade`
-does not print. It also refuses, with or without `--upgrade`, an `--out` whose `chain-upgrades/` or
-`simulator/` already holds anything.
+does not print. It refuses an `--out` with existing `chain-upgrades/` or `simulator/` contents.
+With `--ecosystem-bundle`, `ecosystem-replay/` must also be empty.
 
 Without `--out` no bundles are written, unless the command derives a default from `--env`:
 `upgrade-prepare-all` (which also rewrites the release's canonical `ecosystem.toml`),

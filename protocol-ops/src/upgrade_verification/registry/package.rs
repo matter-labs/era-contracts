@@ -84,8 +84,15 @@ impl RegistryPackage {
     /// rather than refused: a governance TOML that is not a registry package at all.
     pub(crate) fn load_if_registry(ecosystem_toml: &Path) -> anyhow::Result<Option<Self>> {
         let root = read_toml(ecosystem_toml)?;
-        let calls = bundle_in(&root)?;
-        ctm_proxy_admin_split_of(&root, &calls)?;
+        Self::from_toml_if_registry(ecosystem_toml, &root)
+    }
+
+    pub(crate) fn from_toml_if_registry(
+        ecosystem_toml: &Path,
+        root: &toml::Value,
+    ) -> anyhow::Result<Option<Self>> {
+        let calls = bundle_in(root)?;
+        ctm_proxy_admin_split_of(root, &calls)?;
         let legs = recover_legs(&calls)?;
         let migrates = migrate_targets(&calls);
         let replacement = recover_replacement(&calls)?;
@@ -110,7 +117,7 @@ impl RegistryPackage {
             }
             return Ok(Some(Self::Bootstrap(BootstrapPackage::load(
                 ecosystem_toml,
-                &root,
+                root,
                 calls,
             )?)));
         }
@@ -126,7 +133,7 @@ impl RegistryPackage {
             }
             return Ok(Some(Self::Replacement(Box::new(ReplacementPackage::load(
                 ecosystem_toml,
-                &root,
+                root,
                 forward,
                 calls,
             )?))));
@@ -136,7 +143,7 @@ impl RegistryPackage {
         }
         Ok(Some(Self::Upgrade(UpgradePackage::load(
             ecosystem_toml,
-            &root,
+            root,
             calls,
             legs,
         )?)))
