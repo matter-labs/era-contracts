@@ -136,14 +136,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK_DIR"
-          # With a run id: the bundle's directory as the container sees it, else blank (L1 as it is).
-          ECOSYSTEM_BUNDLE=""
+          # Only with a run id: the bundle's directory as the container sees it. Without one the
+          # flag is left out (L1 as it is), so an image from before the option still runs. The
+          # `[@]+` form expands an empty array to nothing under `set -u` on every bash.
+          ECOSYSTEM_BUNDLE_ARGS=()
           if [ -n "$ECOSYSTEM_GENERATE_RUN_ID" ]; then
             DOWNLOADED="$GITHUB_WORKSPACE/ecosystem-bundle"
             META="$(find "$DOWNLOADED" -name bundle-metadata.json -print -quit)"
             [ -n "$META" ] || { echo "::error::no bundle-metadata.json in the deploy inputs of run $ECOSYSTEM_GENERATE_RUN_ID"; exit 1; }
             BUNDLE_DIR="$(dirname "$META")"
-            ECOSYSTEM_BUNDLE="/contracts/ecosystem-bundle${BUNDLE_DIR#"$DOWNLOADED"}"
+            ECOSYSTEM_BUNDLE_ARGS=(--ecosystem-bundle "/contracts/ecosystem-bundle${BUNDLE_DIR#"$DOWNLOADED"}")
             export EXTRA_MOUNTS="$EXTRA_MOUNTS $DOWNLOADED:/contracts/ecosystem-bundle"
             echo "::notice::Bundles prepared on a fork with the ecosystem upgrade of run $ECOSYSTEM_GENERATE_RUN_ID replayed"
           fi
@@ -152,7 +154,7 @@ jobs:
             --l1-rpc-url                     "$L1_RPC_URL" \
             --chains                         "$CHAINS" \
             --upgrade                        "$UPGRADE" \
-            --ecosystem-bundle               "$ECOSYSTEM_BUNDLE" \
+            ${ECOSYSTEM_BUNDLE_ARGS[@]+"${ECOSYSTEM_BUNDLE_ARGS[@]}"} \
             --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
             --access-control-restriction     "$ACR" \
             --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \

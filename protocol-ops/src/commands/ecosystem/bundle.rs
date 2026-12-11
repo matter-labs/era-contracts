@@ -1514,11 +1514,27 @@ async fn apply_upgrade_on_fork(
     execute_governance_stages(rpc_url, bridgehub, &paths.ecosystem_toml).await
 }
 
+/// Refuse a caller's fork whose next block would reject the bundles' transactions: the unlocked
+/// replay sends them at a fixed gas price, whatever the fork asks. [`fork_with_upgrade`] pins its
+/// own fork's base fee instead.
+fn ensure_replayable_base_fee(next_base_fee: u128) -> anyhow::Result<()> {
+    use crate::commands::dev::execute_safe::GAS_PRICE_FLOOR_WEI;
+    anyhow::ensure!(
+        next_base_fee <= GAS_PRICE_FLOOR_WEI,
+        "the fork's next block has a base fee of {next_base_fee} wei, but the bundles' transactions \
+         are sent at {GAS_PRICE_FLOOR_WEI} wei and would be rejected: start anvil with \
+         `--block-base-fee-per-gas 0`, which keeps the base fee at zero"
+    );
+    Ok(())
+}
+
 /// `ecosystem apply-upgrade-on-fork`: the arguments name the fork and the prepared upgrade.
 #[derive(Debug, Clone, Parser)]
 pub struct ApplyUpgradeOnForkArgs {
-    /// The anvil fork to run the upgrade on (started with `--auto-impersonate`). Its fees and
-    /// clock are the caller's: only the timer's deadline moves the clock.
+    /// The anvil fork to run the upgrade on, started with `--auto-impersonate` and
+    /// `--block-base-fee-per-gas 0`: the bundles' transactions are sent at 1 gwei, so a higher
+    /// base fee is refused. Its fees and clock stay the caller's: only the timer's deadline
+    /// moves the clock.
     #[clap(long)]
     pub l1_rpc_url: String,
     /// The ecosystem's Bridgehub: its owner sends the governance stages.
@@ -1546,6 +1562,13 @@ pub async fn run_apply_upgrade_on_fork(args: ApplyUpgradeOnForkArgs) -> anyhow::
         client.to_ascii_lowercase().starts_with("anvil"),
         "--l1-rpc-url is {client}, not anvil: this command impersonates the upgrade's signers"
     );
+    let next_base_fee = get_provider(&args.l1_rpc_url)?
+        .get_fee_history(1, alloy::eips::BlockNumberOrTag::Latest, &[])
+        .await
+        .context("eth_feeHistory on --l1-rpc-url")?
+        .next_block_base_fee()
+        .ok_or_else(|| anyhow::anyhow!("eth_feeHistory on --l1-rpc-url gave no base fee"))?;
+    ensure_replayable_base_fee(next_base_fee)?;
     let manifest = fs::canonicalize(&args.manifest)
         .with_context(|| format!("manifest not found: {}", args.manifest.display()))?;
     let work_dir = match args.out {
@@ -1667,6 +1690,19 @@ pub fn run_verify_bundle(args: VerifyBundleArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The replay's transactions pay 1 gwei: a fork asking for more is refused before anything is sent.
+    #[test]
+    fn a_fork_base_fee_above_the_replay_gas_price_is_refused() {
+        for accepted in [0, 1, 1_000_000_000] {
+            ensure_replayable_base_fee(accepted).unwrap();
+        }
+        let refused = ensure_replayable_base_fee(2_000_000_000)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("2000000000 wei"), "{refused}");
+        assert!(refused.contains("--block-base-fee-per-gas 0"), "{refused}");
+    }
 
     /// A stage is `abi.encode(Call[])`, as `[governance_calls]` of an `ecosystem.toml` holds it.
     #[test]
