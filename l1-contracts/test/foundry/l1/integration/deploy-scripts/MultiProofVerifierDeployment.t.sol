@@ -3,7 +3,7 @@ pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 
-import {CTMDeployedAddresses} from "deploy-scripts/utils/Types.sol";
+import {CTMDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 import {DeployCTMScript} from "deploy-scripts/ctm/DeployCTM.s.sol";
 import {DeployCTML1OrGateway} from "deploy-scripts/ctm/DeployCTML1OrGateway.sol";
 import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";

@@ -12,7 +12,7 @@ import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1ChainAssetHandler} from "contracts/core/chain-asset-handler/L1ChainAssetHandler.sol";
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {ChainRegistrationSender} from "contracts/core/chain-registration/ChainRegistrationSender.sol";
-import {CoreDeployedAddresses} from "../utils/Types.sol";
+import {CoreDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 import {DeployUtils} from "../utils/deploy/DeployUtils.sol";
 
 contract DeployL1CoreUtils is DeployUtils {

@@ -31,11 +31,14 @@ import {L1InteropFeeManager} from "contracts/core/interop-fee/L1InteropFeeManage
 import {DeployUtils} from "../utils/deploy/DeployUtils.sol";
 import {ChainCreationParamsLib} from "./ChainCreationParamsLib.sol";
 
-import {StateTransitionDeployedAddresses, ChainCreationParamsConfig, CoreDeployedAddresses} from "../utils/Types.sol";
+import {
+    ChainCreationParamsConfig,
+    CoreDeployedAddresses,
+    CTMDeployedAddresses
+} from "contracts/script-interfaces/Types.sol";
 import {CTMCoreDeploymentConfig, DeployCTML1OrGateway} from "./DeployCTML1OrGateway.sol";
 
-import {CTMDeployedAddresses} from "../utils/Types.sol";
-import {Facets} from "contracts/common/StateTransitionTypes.sol";
+import {Facets, StateTransitionDeployedAddresses} from "contracts/common/StateTransitionTypes.sol";
 import {GenesisFacet, ReleaseGenesisData, ReleaseManifest} from "../../contracts/upgrades/registry/RegistryTypes.sol";
 
 struct GeneratedData {

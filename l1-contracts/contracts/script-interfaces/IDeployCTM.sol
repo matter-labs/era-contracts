@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {ChainCreationParamsConfig, CTMDeployedAddresses} from "./DeploymentTypes.sol";
+import {ChainCreationParamsConfig, CTMDeployedAddresses} from "./Types.sol";
 
 // Keep the deployment ABI's field order.
 // solhint-disable-next-line gas-struct-packing

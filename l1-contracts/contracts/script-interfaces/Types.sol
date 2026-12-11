@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.10;
 
-import {StateTransitionDeployedAddresses, DAContracts} from "../common/StateTransitionTypes.sol";
+import {L2DACommitmentScheme} from "contracts/common/Config.sol";
+import {StateTransitionDeployedAddresses, DAContracts} from "contracts/common/StateTransitionTypes.sol";
 
 struct BridgehubContracts {
     address bridgehub;
@@ -14,6 +15,26 @@ struct BridgehubContracts {
 struct BridgehubAddresses {
     BridgehubContracts proxies;
     BridgehubContracts implementations;
+}
+
+struct ZkChainAddresses {
+    uint256 chainId;
+    address zkChainProxy;
+    address chainAdmin;
+    address pendingChainAdmin;
+    address chainTypeManager;
+    address baseToken;
+    address transactionFilterer;
+    address settlementLayer;
+    address l1DAValidator;
+    L2DACommitmentScheme l2DAValidatorScheme;
+    bytes32 baseTokenAssetId;
+    address baseTokenAddress;
+    address governance;
+    address accessControlRestrictionAddress;
+    address diamondProxy;
+    address chainProxyAdmin;
+    address l2LegacySharedBridge;
 }
 
 struct BridgeContracts {
@@ -84,5 +105,6 @@ struct ChainCreationParamsConfig {
     bytes32 genesisRoot;
     uint256 genesisRollupLeafIndex;
     bytes32 genesisBatchCommitment;
+    // TODO probably move this to separate struct
     uint256 latestProtocolVersion;
 }
