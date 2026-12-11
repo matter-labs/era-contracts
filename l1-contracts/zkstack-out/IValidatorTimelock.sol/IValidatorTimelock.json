@@ -534,6 +534,24 @@
   },
   {
     "type": "function",
+    "name": "recordAirbenderV3AggregatedBatches",
+    "inputs": [
+      {
+        "name": "_chainAddress",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_batchPublicInputs",
+        "type": "bytes32[]",
+        "internalType": "bytes32[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "removeValidator",
     "inputs": [
       {
