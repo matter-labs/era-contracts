@@ -6,6 +6,11 @@ import {Test} from "forge-std/Test.sol";
 import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 import {IVerificationRegistry} from "contracts/vendor/airbender-v3/IVerificationRegistry.sol";
 import {DeployFailed, UnacceptedChainHash, Unauthorized} from "contracts/common/L1ContractErrors.sol";
+import {
+    ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0,
+    ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1,
+    ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2
+} from "contracts/state-transition/verifiers/EraAirbenderV3ChainHashes.sol";
 
 /// @notice Accepts the chain hashes it is constructed with instead of the production ones, so that upstream's fixture,
 /// a proof of another program, can be recorded.
@@ -35,6 +40,41 @@ contract EraAirbenderV3VerifierHarness is EraAirbenderV3Verifier {
 
     function _storeAccepted(bytes memory _creationCode, bytes32[3] memory _accepted) private returns (bytes memory) {
         accepted = _accepted;
+        return _creationCode;
+    }
+}
+
+/// @notice Also accepts the aggregated chain hashes it is constructed with instead of the production ones.
+contract EraAirbenderV3AggregatingHarness is EraAirbenderV3VerifierHarness {
+    bytes32[3] internal acceptedAggregated;
+
+    /// @dev `_acceptedAggregated` is stored while the base constructors' arguments are evaluated, like `_accepted`.
+    constructor(
+        bytes memory _gkrWhirVerifierCreationCode,
+        address _setupData,
+        bytes32 _setupRuntimeHash,
+        uint32 _finalPc,
+        bytes32[3] memory _accepted,
+        bytes32[3] memory _acceptedAggregated
+    )
+        EraAirbenderV3VerifierHarness(
+            _storeAcceptedAggregated(_gkrWhirVerifierCreationCode, _acceptedAggregated),
+            _setupData,
+            _setupRuntimeHash,
+            _finalPc,
+            _accepted
+        )
+    {}
+
+    function _acceptedAggregatedChainHashes() internal view override returns (bytes32[3] memory) {
+        return acceptedAggregated;
+    }
+
+    function _storeAcceptedAggregated(
+        bytes memory _creationCode,
+        bytes32[3] memory _acceptedAggregated
+    ) private returns (bytes memory) {
+        acceptedAggregated = _acceptedAggregated;
         return _creationCode;
     }
 }
@@ -317,16 +357,78 @@ contract EraAirbenderV3VerifierTest is Test {
         }
     }
 
+    // --- Aggregated proofs through the real verifier ---
+
+    /// The real verifier's report reaches `markVerified` with enough gas to record: an adapter that takes the fixture's
+    /// chain hash as an aggregated one records the fixture's public input as a verified aggregate, not as a batch's.
+    function test_DirectVerifierCallRecordsAnAggregatedStatement() public {
+        bytes32[3] memory none;
+        EraAirbenderV3Verifier aggregating = new EraAirbenderV3AggregatingHarness(
+            _verifierCreationCode(),
+            setupData,
+            setupRuntimeHash,
+            finalPc,
+            none,
+            _accepting(FIXTURE_CHAIN_HASH)
+        );
+        vm.expectEmit(address(aggregating));
+        emit EraAirbenderV3Verifier.MarkedVerifiedAggregate(FIXTURE_PUBLIC_INPUT, FIXTURE_CHAIN_HASH);
+        _send(aggregating, proofBytes);
+        assertTrue(aggregating.isAggregateVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(aggregating.isVerified(FIXTURE_PUBLIC_INPUT), "an aggregate is not a batch's public input");
+    }
+
+    /// A single-batch proof records its public input only, not an aggregate.
+    function test_DirectVerifierCallOfASingleBatchProofRecordsNoAggregate() public {
+        _send(adapter, proofBytes);
+        assertTrue(adapter.isVerified(FIXTURE_PUBLIC_INPUT));
+        assertFalse(adapter.isAggregateVerified(FIXTURE_PUBLIC_INPUT));
+    }
+
+    /// The real proof sent directly, recorded as an aggregate and as a batch's public input. Both adapters read their
+    /// accepted chain hashes from storage. Forge counts a call from the test like a transaction: 21,000, its calldata
+    /// and its execution.
+    function test_gas_DirectVerifierCallRecordingAnAggregate() public {
+        bytes32[3] memory none;
+        uint256 aggregated = _directCallGas(
+            new EraAirbenderV3AggregatingHarness(
+                _verifierCreationCode(),
+                setupData,
+                setupRuntimeHash,
+                finalPc,
+                none,
+                _accepting(FIXTURE_CHAIN_HASH)
+            )
+        );
+        uint256 single = _directCallGas(
+            new EraAirbenderV3AggregatingHarness(
+                _verifierCreationCode(),
+                setupData,
+                setupRuntimeHash,
+                finalPc,
+                _accepting(FIXTURE_CHAIN_HASH),
+                _accepting(keccak256("an aggregator program"))
+            )
+        );
+        emit log_named_uint("GkrWhirVerifier direct call, recorded as an aggregate", aggregated);
+        emit log_named_uint("GkrWhirVerifier direct call, recorded as a batch's public input", single);
+        // The aggregated path checks the single-batch hashes first, then records the same one slot and one event. The
+        // harness reads that second set from storage, three cold SLOADs (6,300) that the production constants do not cost.
+        assertLt(aggregated > single ? aggregated - single : single - aggregated, 8_000);
+    }
+
     // --- Verification key hash ---
 
     function test_VerificationKeyHashIsTheDocumentedPreimage() public {
+        // The harness keeps the production aggregated chain hashes.
         bytes memory preimage = abi.encodePacked(
             CREATION_CODE_KECCAK256,
             SETUP_RUNTIME_KECCAK256,
             uint32(FINAL_PC),
-            _accepting(FIXTURE_CHAIN_HASH)
+            _accepting(FIXTURE_CHAIN_HASH),
+            _productionAggregatedChainHashes()
         );
-        assertEq(preimage.length, 164);
+        assertEq(preimage.length, 260);
         assertEq(adapter.verificationKeyHash(), keccak256(preimage));
 
         EraAirbenderV3Verifier production = _production();
@@ -342,7 +444,8 @@ contract EraAirbenderV3VerifierTest is Test {
                     CREATION_CODE_KECCAK256,
                     SETUP_RUNTIME_KECCAK256,
                     uint32(FINAL_PC),
-                    productionChainHashes
+                    productionChainHashes,
+                    _productionAggregatedChainHashes()
                 )
             )
         );
@@ -370,7 +473,10 @@ contract EraAirbenderV3VerifierTest is Test {
         uint32 pc = 1234;
         bytes32[3] memory chains = [keccak256("0"), keccak256("1"), keccak256("2+")];
         bytes32 base = _harnessOver(code, hash, pc, chains).verificationKeyHash();
-        assertEq(base, keccak256(abi.encodePacked(keccak256(code), hash, pc, chains)));
+        assertEq(
+            base,
+            keccak256(abi.encodePacked(keccak256(code), hash, pc, chains, _productionAggregatedChainHashes()))
+        );
 
         assertTrue(_harnessOver(type(StandInVerifierB).creationCode, hash, pc, chains).verificationKeyHash() != base);
         assertTrue(_harnessOver(code, keccak256("another setup"), pc, chains).verificationKeyHash() != base);
@@ -435,5 +541,24 @@ contract EraAirbenderV3VerifierTest is Test {
 
     function _accepting(bytes32 _chainHash) internal pure returns (bytes32[3] memory accepted) {
         accepted[0] = _chainHash;
+    }
+
+    function _productionAggregatedChainHashes() internal pure returns (bytes32[3] memory) {
+        return
+            [
+                ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0,
+                ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1,
+                ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2
+            ];
+    }
+
+    function _directCallGas(EraAirbenderV3Verifier _adapter) internal returns (uint256) {
+        address verifier = _adapter.GKR_WHIR_VERIFIER();
+        vm.cool(address(_adapter));
+        vm.cool(verifier);
+        vm.cool(setupData);
+        (bool success, ) = verifier.call(proofBytes);
+        assertTrue(success);
+        return vm.lastCallGas().gasTotalUsed;
     }
 }

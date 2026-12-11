@@ -4,16 +4,16 @@
     "minor": 34,
     "patch": 2
   },
-  "genesis_root": "0x45b9d9fd9b6b16a31c117a8688cab0b978ff7fe0a86ad3adb765bd38dc5fa9ca",
+  "genesis_root": "0x4174f9219531ebae070144b24723b395a8a748f0eb1439f591359391cf05920b",
   "genesis_rollup_leaf_index": 102,
-  "genesis_batch_commitment": "0x52787f19597dbfea34f84dc4e456711da6251c5fc5122ded17f3981b50c6ae1a",
-  "genesis_airbender_batch_commitment": "0x52787f19597dbfea34f84dc4e456711da6251c5fc5122ded17f3981b50c6ae1a",
+  "genesis_batch_commitment": "0xfd4f41601bd25839b4295487f2e01a1780cca587f75a997f44b808d50b654eea",
+  "genesis_airbender_batch_commitment": "0xfd4f41601bd25839b4295487f2e01a1780cca587f75a997f44b808d50b654eea",
   "bootloader_hash": "0x010009873ba868c774ea7ec5261e5e885a6c2d8e2b9acd8dc75c77323958c1f2",
   "default_aa_hash": "0x010005d9ae0fb8ab4bc73a1b9934c344139a2ea02894394fe79633cdd0463f29",
   "evm_emulator_hash": "0x01000c21fdf0cd6c3ef0469a9f5f6e1ef9dbebbbeefef82551536da52dc83252",
   "prover": {
     "recursion_scheduler_level_vk_hash": "0x3a253a09bfc88b33995343187902b2718281457dfb65a11f1e1d274e131f21f4",
     "fflonk_snark_wrapper_vk_hash": "0x1249034b17ca9e88509ad078b8e7b507a6643c134adaf0770f4d1d023e3baff0",
-    "airbender_snark_wrapper_vk_hash": "0xf4c2d706cfa65274bfe63f3718df933b3bbc05962fcd3223c195039ec66da5c3"
+    "airbender_snark_wrapper_vk_hash": "0x17193836aca21d22818f42e7e141dde0fbd7d91bf4e3913b6d8a28a0d2d8319f"
   }
 }
