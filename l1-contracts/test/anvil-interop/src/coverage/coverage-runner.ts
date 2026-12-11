@@ -11,7 +11,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { providers } from "ethers";
 import { assertTracesUsable, collectChainTraces, mergeTraces } from "./trace-collector";
-import { resolveContracts, resolveByBytecode } from "./artifact-resolver";
+import { createBytecodeResolver, resolveContracts } from "./artifact-resolver";
 import {
   allSourcePaths,
   loadBuildInfos,
@@ -127,13 +127,14 @@ export async function collectCoverage(options: CoverageOptions): Promise<{
 
   // Build a set of already-resolved addresses
   const resolvedAddrs = new Set(resolvedContracts.map((c) => c.address));
+  const resolveByBytecode = createBytecodeResolver(outDir);
 
   for (const [addr] of allTraces) {
     if (resolvedAddrs.has(addr)) continue;
 
     // Try to resolve via bytecode matching from L1 first, then L2s
     for (const [, provider] of allProviders) {
-      const resolved = await resolveByBytecode(addr, provider, outDir);
+      const resolved = await resolveByBytecode(addr, provider);
       if (resolved) {
         resolvedContracts.push(resolved);
         resolvedAddrs.add(addr);

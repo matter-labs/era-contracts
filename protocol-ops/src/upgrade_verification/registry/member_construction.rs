@@ -141,8 +141,9 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ),
     (
         "ZiskVerifier",
-        &[("_plonkVerifier", SubVerifier(SubVerifierGetter::Plonk))],
+        &[("_snarkVerifier", SubVerifier(SubVerifierGetter::Snark))],
     ),
+    ("PilfflonkVerifier", &[]),
     ("DefaultUpgrade", &[]),
     ("DefaultProxyUpgradeEngine", &[]),
     ("L2DefaultDelegateCalldataComposer", &[]),

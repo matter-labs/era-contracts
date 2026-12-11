@@ -28,7 +28,7 @@ import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 
 /// @title L2InteropFeesTestAbstract
 /// @notice Covers InteropCenter fee configuration and fee collection/claiming (base-token and fixed ZK fees)
-/// during sendBundle. See {protocol-docs/interop.md#fee-model}.
+/// during sendBundle. See {docs/interop.md#fee-model}.
 abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
     using stdStorage for StdStorage;
 
@@ -802,7 +802,7 @@ abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
 
     /// @notice Regression test: on a chain whose base token is ZK, the NTV resolves the ZK asset to the base
     /// token system contract, which has no `transferFrom`, so every fixed-fee send used to revert. The fee is
-    /// charged in the wrapped base token there; see {protocol-docs/interop.md#fee-model}.
+    /// charged in the wrapped base token there; see {docs/interop.md#fee-model}.
     function test_sendBundle_fixedFeeUsesWrappedBaseTokenWhenBaseTokenIsZK() public {
         _setupGatewayMode();
 

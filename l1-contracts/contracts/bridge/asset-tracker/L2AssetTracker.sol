@@ -28,7 +28,7 @@ import {IL2AssetTracker, SavedTotalSupply} from "./IL2AssetTracker.sol";
 import {MAX_TOKEN_BALANCE} from "../../common/Config.sol";
 
 /// @notice Chain-local, write-mostly token bookkeeping; correctness of transfers is guaranteed by ZK
-/// proofs, not by these balances. See {protocol-docs/bridging.md#l2-asset-tracker}.
+/// proofs, not by these balances. See {docs/bridging.md#l2-asset-tracker}.
 /// @dev Inherits Ownable2StepUpgradeable and PausableUpgradeable (unused on L2) purely to preserve the
 /// storage layout of the already-deployed L2AssetTracker: they occupy slots 0-200 via the former shared
 /// AssetTrackerBase, so the tracker state below must stay at slots 201+.
@@ -55,7 +55,7 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
     mapping(bytes32 assetId => InteropL2Info info) public interopInfo;
 
     /// @notice Token total-supply snapshot captured before the token's first post-v31 bridge operation.
-    /// See {protocol-docs/bridging.md#l2-asset-tracker}.
+    /// See {docs/bridging.md#l2-asset-tracker}.
     mapping(bytes32 assetId => SavedTotalSupply snapshot) public totalPreV31TotalSupply;
 
     /// @dev Slot previously holding `needBaseTokenTotalSupplyBackfill`. The ZKsync OS base-token
@@ -175,7 +175,7 @@ contract L2AssetTracker is IL2AssetTracker, Ownable2StepUpgradeable, PausableUpg
     /// @inheritdoc IL2AssetTracker
     function assertRecoveryIsAccountingNeutral(bytes32 _assetId, uint256 _toChainId) public view override {
         // L2->L1 withdrawals are never revertable: `totalWithdrawalsToL1` must stay append-only.
-        // See {protocol-docs/bridging.md#l2-asset-tracker}.
+        // See {docs/bridging.md#l2-asset-tracker}.
         require(_toChainId != L1_CHAIN_ID, RecoverToL1NotSupported());
         // The base token never originates from this chain, so there is no chainBalance to re-credit;
         // for every other asset the re-credit happens through `handleFinalizeBridgingOnL2`.

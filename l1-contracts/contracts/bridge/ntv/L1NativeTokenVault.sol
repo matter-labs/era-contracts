@@ -53,7 +53,7 @@ import {IProxyUpgradeInitializable} from "../../upgrades/registry/IUpgradeInit.s
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The L1 vault holding native ETH and ERC20 tokens bridged into the ZK chains.
-/// See {protocol-docs/bridging.md#native-token-vault}.
+/// See {docs/bridging.md#native-token-vault}.
 /// @dev Designed for use with a proxy for upgradability.
 contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgradeInitializable, NativeTokenVaultBase {
     using SafeERC20 for IERC20;
@@ -105,7 +105,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
 
     /// @dev v0.35.0's pending-backfill flags, which the vault no longer reads: governance must finish every v0.35.0
     /// backfill before the v0.36.0 core upgrade, whose prepare reads this slot to check it. See
-    /// {protocol-docs/interop-gating.md#backfill}.
+    /// {docs/interop-gating.md#backfill}.
     // slither-disable-next-line uninitialized-state
     mapping(uint256 chainId => bool pending) internal __DEPRECATED_chainBalanceBackfillPending;
 
@@ -175,7 +175,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         // has written these entries since, so chains registered later hold nothing either.
         // Neither function is in the tree any more — they went away with the trackers in `1df271ef2`, so
         // the argument above is checked against `1df271ef2^`; the accounting itself is described in
-        // {protocol-docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}.
+        // {docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}.
         if (legacyTracker != address(0) && ILegacyL1AssetTracker(legacyTracker).isAssetRegistered(_assetId)) {
             return MAX_TOKEN_BALANCE - ILegacyL1AssetTracker(legacyTracker).chainBalance(L1_CHAIN_ID, _assetId);
         }
@@ -282,7 +282,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     }
 
     /// @inheritdoc IProxyUpgradeInitializable
-    /// @dev Stores the Bridgehub's current chain registration sender. See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    /// @dev Stores the Bridgehub's current chain registration sender. See {docs/chain-features.md#upgrading-to-v0360}.
     /// @dev Only the proxy admin, i.e. through `upgradeToAndCall`. It has no reinitializer version: it only re-reads the
     /// Bridgehub, so every patch that swaps the vault rebinds it.
     function initializeUpgrade() external {
@@ -456,7 +456,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     }
 
     /// @notice Returns the chain ID whose totals bound what leaves `_chainId`: `INTEROP_POOL_CHAIN_ID` if the chain
-    /// has interop, and `_chainId` otherwise. See {protocol-docs/interop-gating.md#per-chain-balance-cap}.
+    /// has interop, and `_chainId` otherwise. See {docs/interop-gating.md#per-chain-balance-cap}.
     /// @param _chainId The chain.
     /// @param _assetOriginChainId The origin chain of the asset.
     /// @return tracked Whether the asset is tracked at all: it is not if it is native to the chain, or if both the
@@ -474,7 +474,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
     }
 
     /// @notice Returns what `_chainId` holds in `_assetId` by its own totals and the given backfill, zero if it
-    /// withdrew more. See {protocol-docs/interop-gating.md#interop-pool}.
+    /// withdrew more. See {docs/interop-gating.md#interop-pool}.
     /// @param _chainId The chain.
     /// @param _assetId The asset.
     /// @param _backfill The backfill to count.

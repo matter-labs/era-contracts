@@ -371,7 +371,7 @@ contract DefaultUpgradeTest is BaseUpgrade, RegistryObjectsFixture {
     // ─────────────────────────── second proof system requirement ───────────────────────────
 
     /// @notice A chain that requires its second proof system can't take a verifier patch to a verifier without it.
-    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// See {docs/interop-gating.md#second-proof-system-requirement}.
     function test_revertWhen_RequiringChainPatchesToSingleProofVerifier() public {
         address singleProofVerifier = address(new ZKsyncOSVerifier(IVerifier(makeAddr("airbenderPlonk"))));
         CTMTransition patch = _verifierPatch(singleProofVerifier);

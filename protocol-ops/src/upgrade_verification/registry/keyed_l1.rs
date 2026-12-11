@@ -21,7 +21,7 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 #[derive(Clone, Default)]
-pub(super) struct KeyedL1(Arc<Mutex<State>>);
+pub(crate) struct KeyedL1(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
@@ -33,12 +33,12 @@ struct State {
 
 impl KeyedL1 {
     /// A provider over this L1.
-    pub(super) fn provider(&self) -> impl Provider {
+    pub(crate) fn provider(&self) -> impl Provider {
         ProviderBuilder::new().connect_client(RpcClient::new(self.clone(), true))
     }
 
     /// `target` answers `call` with `returns`.
-    pub(super) fn answer<C: SolCall>(&self, target: Address, call: C, returns: impl SolValue) {
+    pub(crate) fn answer<C: SolCall>(&self, target: Address, call: C, returns: impl SolValue) {
         self.state().calls.insert(
             (target, Bytes::from(call.abi_encode())),
             Bytes::from(returns.abi_encode()),
@@ -46,19 +46,19 @@ impl KeyedL1 {
     }
 
     /// Code at `address`.
-    pub(super) fn code(&self, address: Address, code: &[u8]) {
+    pub(crate) fn code(&self, address: Address, code: &[u8]) {
         self.state()
             .code
             .insert(address, Bytes::copy_from_slice(code));
     }
 
     /// `address`'s storage `slot` holds `value`.
-    pub(super) fn storage(&self, address: Address, slot: B256, value: B256) {
+    pub(crate) fn storage(&self, address: Address, slot: B256, value: B256) {
         self.state().storage.insert((address, slot), value);
     }
 
     /// Whether some `eth_call` to `target` called `C`.
-    pub(super) fn called<C: SolCall>(&self, target: Address) -> bool {
+    pub(crate) fn called<C: SolCall>(&self, target: Address) -> bool {
         self.state()
             .log
             .iter()
@@ -66,7 +66,7 @@ impl KeyedL1 {
     }
 
     /// The selector of every `eth_call` to `target`, in call order.
-    pub(super) fn selectors_called_on(&self, target: Address) -> Vec<[u8; 4]> {
+    pub(crate) fn selectors_called_on(&self, target: Address) -> Vec<[u8; 4]> {
         self.state()
             .log
             .iter()

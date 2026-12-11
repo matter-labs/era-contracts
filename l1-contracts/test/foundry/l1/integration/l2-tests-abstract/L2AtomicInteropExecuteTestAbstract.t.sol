@@ -532,7 +532,7 @@ abstract contract L2AtomicInteropExecuteTestAbstract is L2InteropTestUtils, Atom
     }
 
     // Accepted flows: the destination accepts the leg before execution
-    // ({protocol-docs/atomicity/acceptance.md}). Source and destination share this EVM, so the canonical
+    // ({docs/atomicity/acceptance.md}). Source and destination share this EVM, so the canonical
     // tree holds the source's participation in the flow the bundle was sent under (leaf 1) and, after
     // `acceptAtomicBundle`, the destination's in the flow under test (leaf 2).
 

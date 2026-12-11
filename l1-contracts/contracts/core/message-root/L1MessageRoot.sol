@@ -25,7 +25,7 @@ contract L1MessageRoot is MessageRootBase, IL1MessageRoot {
     /// @notice This is the first batch starting from which we store batch roots on L1.
     /// @notice Due to the definition above, this mapping will have the default value (0) for newly added chains, so all their batches are under v31 rules.
     /// Chains that existed at the moment of the upgrade recorded their value during their own v31 upgrade, which has to precede
-    /// this release; nothing writes it any more. See {protocol-docs/chain-lifecycle.md#upgrading-an-existing-ecosystem-onto-this-release}.
+    /// this release; nothing writes it any more. See {docs/chain-lifecycle.md#upgrading-an-existing-ecosystem-onto-this-release}.
     /// @dev A chain's v31 upgrade, run while it settled on L1, set its `currentChainBatchNumber` to the batch before this
     /// one, so `chainBatchRoots` only holds batches from this one on.
     /// @dev A completely malicious chain (i.e. with malicious DiamondProxy implementation) could have recorded a wrong value here during its v31 upgrade, e.g. too low or too high.

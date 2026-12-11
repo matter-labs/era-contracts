@@ -1502,6 +1502,7 @@ pub async fn run_forge_script_prepare(
     l1_rpc_url: &str,
     deployer: Address,
     out: &Path,
+    verification_logs: &Path,
 ) -> anyhow::Result<()> {
     let shared = crate::common::SharedRunArgs {
         l1_rpc_url: l1_rpc_url.to_string(),
@@ -1524,6 +1525,7 @@ pub async fn run_forge_script_prepare(
     runner
         .run(script)
         .with_context(|| format!("failed to execute {}", upgrade.script))?;
+    runner.write_extra_verification_logs(verification_logs)?;
     crate::common::output::write_output_if_requested(
         &format!("ecosystem.prepare.{upgrade_name}"),
         &shared,

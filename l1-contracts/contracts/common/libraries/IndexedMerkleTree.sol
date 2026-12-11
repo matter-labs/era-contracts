@@ -36,7 +36,7 @@ struct IMT {
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Append-only indexed Merkle tree supporting both membership and non-membership proofs
-/// via the low-nullifier technique. See {protocol-docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
+/// via the low-nullifier technique. See {docs/message-root.md#indexed-merkle-tree-indexedmerkletree}.
 library IndexedMerkleTree {
     using FullMerkle for FullMerkle.FullTree;
 
@@ -58,7 +58,7 @@ library IndexedMerkleTree {
     /// @param _lowLeafIndex The index of a leaf expected to precede `_value`.
     /// @dev If `_lowLeafIndex` is stale, the function traverses the linked list forward until it reaches
     /// the correct low leaf. The walk is deliberately unbounded — see
-    /// {protocol-docs/message-root.md#indexed-merkle-tree-indexedmerkletree} for why bounding it would
+    /// {docs/message-root.md#indexed-merkle-tree-indexedmerkletree} for why bounding it would
     /// make inserts grievable.
     /// @return newIndex The index of the inserted leaf.
     /// @return newRoot The root after insertion.

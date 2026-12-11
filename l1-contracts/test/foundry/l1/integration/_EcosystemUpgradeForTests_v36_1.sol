@@ -36,7 +36,7 @@ contract CTMUpgradeForTests_v36_1 is CTMUpgradeForTests_v36 {
 
     /// @dev The fixture's chains require their second proof system, so the fresh verifier must be a
     ///      multi-proof one like the live testnet verifier
-    ///      ({protocol-docs/interop-gating.md#second-proof-system-requirement}). An upgrade prepare
+    ///      ({docs/interop-gating.md#second-proof-system-requirement}). An upgrade prepare
     ///      takes no multi-proof config, so this one hands it the live ZiSK side to build over.
     function _useLiveZiskVerifier() internal {
         MultiProofVerifier liveMultiProof = MultiProofVerifier(
@@ -45,8 +45,6 @@ contract CTMUpgradeForTests_v36_1 is CTMUpgradeForTests_v36 {
         ZiskVerifier liveZisk = ZiskVerifier(
             address(ZiskTestnetVerifier(address(liveMultiProof.ZISK_RANGE_VERIFIER())).INNER_VERIFIER())
         );
-        config.multiProof.enabled = true;
         config.multiProof.ziskRangeVerifierAddr = address(liveZisk);
-        config.multiProof.ziskPlonkVerifierAddr = address(liveZisk.PLONK_VERIFIER());
     }
 }

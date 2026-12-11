@@ -13,7 +13,7 @@ import {ProtocolUpgradeHandlerFreezeDouble} from "./_EmergencyGovernanceDoubles.
 /// @notice The Security Council's chain freeze against the ecosystem the release edge leaves
 ///         behind: the CTM is owned by its `CTMUpgradeExecutor`, and the `ProtocolUpgradeHandler`
 ///         reaches its chains as the Bridgehub's owner
-///         ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
+///         ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}).
 /// @dev The handler is a double because zk-governance is not vendored here: it restates the
 ///      handler's per-chain freeze and unfreeze calls. The upgrade, the Bridgehub, the CTM and the
 ///      chains are real. As in production, the handler owns the CTM executor; whether it owns the

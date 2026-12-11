@@ -10,7 +10,7 @@ import {IZKChainBase} from "./IZKChainBase.sol";
 interface IChainConfig is IZKChainBase {
     /// @notice Reverts if `_changes` is not a valid update or a change in it fails its setter's checks, if the chain
     /// settles elsewhere, or in active Priority Mode. The ServerNotifier calls it when the update is scheduled. See
-    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// {docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _changes The `IAdmin` setter calls of the update.
     function validateChainConfigUpdate(bytes[] calldata _changes) external view;
 }

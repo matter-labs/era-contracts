@@ -66,6 +66,10 @@ const REQUIRED_CONTRACTS = [
   "L2InteropCommitmentTree.sol",
 ];
 
+// A test file named like a required contract can share its artifact directory with its production ABI.
+// Skip the dynamic-linking helpers, which Forge names with a source index or a 32-byte hex hash.
+const FORGE_TEST_HELPER = /^VmContractHelper(?:\d+|[0-9a-f]{64})\.json$/;
+
 async function copyContractAbi(src: string, dest: string): Promise<number> {
   await fs.mkdir(dest, { recursive: true });
   const entries = await fs.readdir(src, { withFileTypes: true });
@@ -77,6 +81,8 @@ async function copyContractAbi(src: string, dest: string): Promise<number> {
 
     if (entry.isDirectory()) {
       abiCount += await copyContractAbi(srcPath, destPath);
+    } else if (FORGE_TEST_HELPER.test(entry.name)) {
+      continue;
     } else if (entry.name.endsWith(".json")) {
       // Read the JSON file and reduce it to ABI-only JSON.
       const content = await fs.readFile(srcPath, "utf-8");

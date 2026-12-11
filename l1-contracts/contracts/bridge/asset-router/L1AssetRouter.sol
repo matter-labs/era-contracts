@@ -40,7 +40,7 @@ import {TxStatus} from "../../common/Messaging.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The L1 side of asset routing for L1 <-> ZK chain bridging, supporting both ETH and ERC20
-/// tokens. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
+/// tokens. See {docs/bridging.md#asset-routing-burn--mint}.
 /// @dev Designed for use with a proxy for upgradability.
 contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -278,7 +278,7 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
 
     /// @notice Reverts if the handler of `_assetId` may not move assets to or from `_chainId`: chains without
     /// interop may only use the native token vault and the chain asset handler. An unregistered asset is
-    /// routed to the native token vault. See {protocol-docs/interop-gating.md#asset-handler-restriction}.
+    /// routed to the native token vault. See {docs/interop-gating.md#asset-handler-restriction}.
     /// @param _chainId The chain the transfer goes to or comes from.
     /// @param _assetId The asset being transferred.
     function _checkAssetHandlerAllowed(uint256 _chainId, bytes32 _assetId) internal view {

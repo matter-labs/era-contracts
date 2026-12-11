@@ -34,7 +34,7 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
     function initL2() public reentrancyGuardInitializer onlyUpgrader {}
 
     /// @notice Clears the L1 chain id that mainnet v31's handler left outside the current storage layout.
-    /// @dev See {protocol-docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}.
+    /// @dev See {docs/interop/architecture.md#l2interophandler-storage-across-the-v31--v33-upgrade}.
     function updateL2() public onlyUpgrader {
         uint256 v31L1ChainIdSlot = V31_INTEROP_HANDLER_L1_CHAIN_ID_SLOT;
         assembly {

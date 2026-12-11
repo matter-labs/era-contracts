@@ -67,6 +67,9 @@ library SystemContractsProcessing {
     function _fillFixedAddressCoreContracts(L2EcosystemContract[] memory ids) private pure {
         // L2WrappedBaseToken must retain its implementation across the upgrade, so it is
         // intentionally NOT in this list: neither force-deployed nor published as a factory dep.
+        // Its release table row stays empty (`CTMRelease` refuses a filled one), so existing chains
+        // keep the implementation they have, while new chains get the one their genesis image
+        // builds: chains created at different releases can run different wrapper code.
         uint256 i = 0;
         ids[i++] = L2EcosystemContract.L2Bridgehub;
         ids[i++] = L2EcosystemContract.L2AssetRouter;
@@ -82,7 +85,7 @@ library SystemContractsProcessing {
         ids[i++] = L2EcosystemContract.InteropAttributeParser;
         ids[i++] = L2EcosystemContract.L2InteropHandler;
         // Atomic-interop built-ins, see
-        // {protocol-docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}.
+        // {docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}.
         ids[i++] = L2EcosystemContract.L2InteropCommitmentTree;
         ids[i++] = L2EcosystemContract.AtomicFlowManager;
         // Under-filling would silently leave `L2EcosystemContract(0)` entries; over-filling
@@ -101,7 +104,7 @@ library SystemContractsProcessing {
         ids[0] = L2SystemContract.L2BaseToken;
         ids[1] = L2SystemContract.L1Messenger;
         ids[2] = L2SystemContract.SystemContext;
-        // See {protocol-docs/chain-lifecycle.md} for the ComplexUpgrader transition.
+        // See {docs/chain-lifecycle.md} for the ComplexUpgrader transition.
         ids[3] = L2SystemContract.L2ComplexUpgrader;
     }
 

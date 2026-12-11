@@ -184,7 +184,7 @@ export function useFixedFeeAttr(useFixedFee: boolean): string {
 /**
  * Encode the ERC-7786 `atomicBundle(AtomicFlowPreimage flowPreimage, uint256 lowNullifierIndex)`
  * bundle attribute. All L2->L2 interop is atomic (public L1 publication was removed).
- * See {protocol-docs/atomicity/README.md#key-values}.
+ * See {docs/atomicity/README.md#key-values}.
  */
 export function atomicBundleAttr(flowPreimage: AtomicFlowPreimage, lowNullifierIndex: number): string {
   return erc7786Iface.encodeFunctionData("atomicBundle", [flowPreimageTuple(flowPreimage), lowNullifierIndex]);
@@ -285,7 +285,7 @@ function extractRevertData(_err: unknown): string | undefined {
  *
  * Two `eth_call` details make the assembly faithful:
  *  - `_value` is the real send's `msg.value`: an indirect leg's `indirectCallMessageValue` is spent during the
- *    preview too ({protocol-docs/interop.md#bundle-hash-preview}).
+ *    preview too ({docs/interop.md#bundle-hash-preview}).
  *  - `_from` MUST be the address that will submit the real send: the preview derives the bundle salt and each
  *    call's `from` from `msg.sender`, so a mismatch would predict a different hash.
  */

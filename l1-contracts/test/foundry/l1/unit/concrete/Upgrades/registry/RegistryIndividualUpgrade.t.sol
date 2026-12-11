@@ -183,7 +183,7 @@ contract RegistryIndividualUpgradeTest is ChainTypeManagerTest, RegistryDrivenUp
     /// @notice THE decoupling test: replacing an implementation behind a CTM-domain proxy is an
     ///         upgrade with NO transition at all, so it costs no chain-version edge. Nothing about
     ///         what any chain runs moves — see "Infrastructure-only upgrades" in
-    ///         {protocol-docs/ecosystem-upgrade-coordination.md}.
+    ///         {docs/ecosystem-upgrade-coordination.md}.
     function test_validatorTimelockOnlyUpgrade_movesNoProtocolVersion() public {
         // Two hops first, so there is a real committed transition, a real pending L2 upgrade and a
         // real old-version deadline for the infrastructure-only upgrade to leave alone.

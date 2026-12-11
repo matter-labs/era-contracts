@@ -36,6 +36,7 @@ contract ZKChainDeployer is L1ContractDeployer {
     }
 
     ChainConfig internal eraConfig;
+    bool internal enableZiskForTestChains;
 
     uint256 internal currentZKChainId = 10;
     uint256 internal eraZKChainId = 9;
@@ -176,6 +177,7 @@ contract ZKChainDeployer is L1ContractDeployer {
         }
 
         vm.serializeUint("chain", "validium_mode", validiumMode);
+        vm.serializeBool("chain", "enable_zisk", enableZiskForTestChains);
         vm.serializeAddress("chain", "validator_sender_operator_eth", description.validatorSenderOperatorEth);
         vm.serializeAddress(
             "chain",

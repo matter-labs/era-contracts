@@ -36,7 +36,7 @@ contract AtomicFlowManagerSourceOnlyLegHarness is AtomicFlowManager {
 }
 
 /// @notice Covers the refund path's guards in `AtomicFlowManager` — `authorizeRefund`'s proof and
-/// chain binding checks (the anti-double-mint, see {protocol-docs/atomicity/proofs.md#timeout})
+/// chain binding checks (the anti-double-mint, see {docs/atomicity/proofs.md#timeout})
 /// and `claimRefund`'s leg state machine.
 /// @dev Manager + commitment tree run at their canonical predeploys; the committed leg goes through
 /// the real `append` (pranked canonical InteropCenter). The MISSING leg comes from a remote chain
@@ -364,7 +364,7 @@ contract AtomicFlowManagerRefundTest is AtomicInteropProofBuilder {
     }
 
     /// @notice The receive filter: this chain refunds only on an absence proven on a chain it accepts
-    /// ({protocol-docs/interop-gating.md#receive-filter}). A genuine absence proof from a chain the chain
+    /// ({docs/interop-gating.md#receive-filter}). A genuine absence proof from a chain the chain
     /// doesn't allow leaves the committed leg `Committed`.
     function test_RevertWhen_AbsenceChainNotAllowed() public {
         ImtProof memory absence = _validAbsence();

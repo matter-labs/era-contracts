@@ -25,7 +25,7 @@ import {
 import {IMTLeafValueMismatch, IMTLowLeafNextTooSmall} from "contracts/common/L1ContractErrors.sol";
 
 /// @notice Covers the {AtomicInteropProof} library — cross-chain authentication and clock logic of the
-/// atomic finalize/timeout proofs. See {protocol-docs/atomicity/proofs.md}. Atomicity is deployed only on
+/// atomic finalize/timeout proofs. See {docs/atomicity/proofs.md}. Atomicity is deployed only on
 /// L1-settled ecosystems, so every fixture uses a single L1 settlement layer.
 /// @dev Every proof authenticates through the REAL {L2MessageVerification} against a root imported into the
 /// REAL {L2InteropRootStorage}. The happy paths aggregate the commit value into a REAL {L1MessageRoot} (the
@@ -262,7 +262,7 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
 
     /// @dev The batch whose genesis or upgrade transaction seeds the commitment tree snapshots its begin root
     /// as `bytes32(0)`. That unseeded tree holds no value, so absence is proven against the seeded empty tree.
-    /// See {protocol-docs/atomicity/proofs.md#unseeded-tree-snapshot}.
+    /// See {docs/atomicity/proofs.md#unseeded-tree-snapshot}.
     function test_verifyTimeoutAbsence_unseededBeginSnapshot() public {
         L2InteropCommitmentTree emptyTree = new L2InteropCommitmentTree();
         vm.prank(L2_COMPLEX_UPGRADER_ADDR);
@@ -638,7 +638,7 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     /// @dev Library-level anti-double-mint: a present value's predecessor leaf has `nextValue == value`,
     /// so the bracketing (absence) claim is rejected — a leg cannot be both finalizable and refundable.
     /// Binding an absence proof to the leg's own source chain is the caller's job
-    /// (`AtomicFlowManager.authorizeRefund`) and out of scope here. See {protocol-docs/atomicity/proofs.md#soundness}.
+    /// (`AtomicFlowManager.authorizeRefund`) and out of scope here. See {docs/atomicity/proofs.md#soundness}.
     /// The inclusion half runs end-to-end (real aggregation); the illegitimate absence half
     /// forward-computes a begin-root proof from the real tree's predecessor leaf and imports its root.
     function test_includedValueCannotBeProvenAbsent() public {
@@ -681,7 +681,7 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     }
 
     /// @dev The begin/end leaf binding the end branch's soundness rests on
-    /// ({protocol-docs/atomicity/proofs.md#soundness}): an in-time batch commits the value, so its begin
+    /// ({docs/atomicity/proofs.md#soundness}): an in-time batch commits the value, so its begin
     /// root excludes it, its end root includes it, and the leg is finalizable from that batch. Absence
     /// from the begin root then proves nothing: the begin branch is closed by the clock, and the end
     /// branch by the verifier, because the proof words authenticate the begin root as leaf 2 only.

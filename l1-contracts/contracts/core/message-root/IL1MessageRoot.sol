@@ -12,7 +12,7 @@ interface IL1MessageRoot {
 
     /// @notice Whether interop was enabled for the chain before v0.36.0, which moved the flag to the
     /// `ChainRegistrationSender`. Nothing writes it any more; the sender's v0.36.0 upgrade copies it.
-    /// See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    /// See {docs/chain-features.md#upgrading-to-v0360}.
     /// @param _chainId The chain to query.
     // solhint-disable-next-line func-name-mixedcase
     function __DEPRECATED_interopEnabled(uint256 _chainId) external view returns (bool);

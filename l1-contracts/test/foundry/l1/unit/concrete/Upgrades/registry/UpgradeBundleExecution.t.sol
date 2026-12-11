@@ -73,7 +73,7 @@ contract SelfRepointingImpl {
 /// @notice An upgrade as governance executes it: ONE `Governance` proposal whose calls are the
 ///         domain executors' entrypoints in canonical order — `applyL1Upgrade`,
 ///         `applyInfrastructureUpgrade`, `applyCTMUpgrade` — or any subsequence of them
-///         ({protocol-docs/ecosystem-upgrade-coordination.md}). Covers the happy path and its events
+///         ({docs/ecosystem-upgrade-coordination.md}). Covers the happy path and its events
 ///         and end state, each leg alone, all-or-nothing execution across legs (a failure in any
 ///         call reverts every earlier swap), domain separation of the proxy upgrade objects, stale
 ///         and undeployed objects, and that no migration pause is needed or touched.

@@ -1,7 +1,7 @@
 # Upgrade operations: operational policies
 
 Companion to [registry-driven-upgrades.md](registry-driven-upgrades.md). Execution is specified in
-[`protocol-docs/ecosystem-upgrade-coordination.md`](../protocol-docs/ecosystem-upgrade-coordination.md);
+[`docs/ecosystem-upgrade-coordination.md`](../docs/ecosystem-upgrade-coordination.md);
 the objects and executors are in the architecture document; the tooling is in
 [the runbook](../l1-contracts/deploy-scripts/upgrade/README.md). This document holds the
 operational policies none of those owns.
@@ -17,6 +17,47 @@ it to the CTM executor. No prepare emits an admin call for it.
 Pre-v35 deployments put the notifier under its own `ProxyAdmin`, owned by the CTM's `ChainAdmin`;
 the one-time handover into the CTM domain belonged to the v34 -> v35 bootstrap edge, which was
 removed in v36.
+
+## The CTM-domain ProxyAdmin split
+
+The v35 bootstrap handed the ecosystem `ProxyAdmin` (the Bridgehub's) to the core executor and the
+CTM-domain `ProxyAdmin` to the CTM executor, so the two must differ and every CTM-domain proxy must
+sit behind the second. These steps apply on the v35 release branch. CTMs deployed before the two-executor model keep the CTM, its
+`ValidatorTimelock`, `BytecodesSupplier` and `PermissionlessValidator` behind the ecosystem admin.
+
+The v35 CTM prepare splits them off (`CTMUpgrade_v35.ctmProxyAdminSplitCalls`):
+
+1. It binds the CTM-domain `ProxyAdmin`: the CTM's own admin, or, for a CTM behind the ecosystem
+   admin, a new `ProxyAdmin` it deploys through the CREATE2 factory under a salt keyed by the CTM,
+   owned by governance (the Bridgehub's owner). The CTM executor, the migration and the manifest
+   name that admin.
+2. It writes `[ctm_proxy_admin_split] calls`: one `changeProxyAdmin(proxy, ctmProxyAdmin)` on the
+   ecosystem admin per CTM-domain proxy still behind it.
+3. Governance executes those calls in an execution of its own, after the prepares and the
+   ServerNotifier handover and before the bootstrap bundle. On the emergency path they are an
+   emergency proposal of their own, ahead of the bundle's
+   ([emergency execution](../l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
+
+The ServerNotifier is not among them when it sits behind its own `ProxyAdmin`: that admin is the
+ChainAdmin's, so the [handover](#servernotifier-an-ordinary-ctm-domain-proxy)
+moves it. A notifier behind the ecosystem admin moves with the split instead, and the handover only
+nominates the CTM executor. The prepare refuses a CTM-domain proxy behind any other admin, and
+refuses to render the calls unless governance owns both admins.
+
+The calls are rendered from live state: a rerun reuses the admin it deployed, a partial split is
+finished towards the admin the CTM already has, and a split CTM yields none. Prepares address each
+proxy through the admin they read, so no other package prepared before the split may execute after
+it. Only a bootstrap package may carry a split: the replay, the simulator, the package review and the
+emergency scripts refuse one beside a bundle that runs no `migrate()`, since only `verify-bootstrap`
+reviews it.
+
+A package is checked against the state before its split: once the split has executed,
+`verify-bootstrap`, the governance replay and the emergency dry run of the same package fail on its
+calls. Run them before the split. To re-check afterwards, rerun the prepare under the same salts and
+verify that package: its split comes out empty, and its bundle must equal the one approved.
+
+Until the bootstrap, governance owns both admins, as it owned the one before. A cancelled bootstrap
+leaves the split in place: the shape a fresh deployment has.
 
 ## Executor succession
 
@@ -56,7 +97,7 @@ architecture document).
   reviewed code, run under that leg's event.
   The one exception is a chain's `Freeze` / `Unfreeze` without a `CallForwarded`: the Bridgehub's
   owner freezing directly, as the Security Council's freeze does
-  ([freezing a chain](../protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain)).
+  ([freezing a chain](./ecosystem-upgrade-coordination.md#freezing-a-chain)).
 - **Ownership changes** (`OwnershipTransferStarted` / `OwnershipTransferred`) on the executors, the
   CTM, both `ProxyAdmin`s, the ServerNotifier, the `RollupDAManager` (whose owner sets the allowed DA
   pairs) and the Bridgehub (whose owner can freeze the CTM's chains): expected only during executor
@@ -86,6 +127,12 @@ implementation (or already runs its `implNew`) and its transition still departs 
 release and version; otherwise its leg reverts (`ProxyUpgradeRowMismatch`, or the transition's edge
 check), the whole proposal with it, and the upgrade is prepared again against the fixed state.
 
+A proxy swapped by hand through `forward` (a raw `ProxyAdmin.upgrade`, outside any transition) must
+run its implementation's reinitializer in the same call (`upgradeAndCall` with
+`initializeUpgrade()`). A later transition whose row names the same `implNew` skips that proxy as
+already applied, reinitializer included: the skip is what lets a transition be applied again, and
+it cannot tell a swap whose reinitializer ran from one whose did not.
+
 ## Migration pauses are incident control
 
 `L1ChainAssetHandler` keeps two migration pauses: the ecosystem-wide `pauseMigration` /
@@ -93,7 +140,7 @@ check), the whole proposal with it, and the upgrade is prepared again against th
 `unpauseCTMMigration(ctm)` of that CTM's current owner — its `CTMUpgradeExecutor`, so governance
 reaches it through `forward`. No upgrade path sets or requires either. Where the release-level
 migrations ban applies
-([chain lifecycle](../protocol-docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled)),
+([chain lifecycle](./chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled)),
 a migration is refused before either pause is consulted.
 
 ## Deployer signing
@@ -101,8 +148,8 @@ a migration is refused before either pause is consulted.
 The deployer EOA signs the prepare's deployer Safe files (`upgrade-broadcast`). Neither the bundle's
 digests (`verify-bundle`) nor `verify-bootstrap`, which reads deployed objects, constrain that
 transaction list, so `protocol_ops ecosystem check-deployer-plan` holds it to the deploy checkout
-and to L1 before the key is used. Every call of a bundle whose signer is the deployer must send no
-value and be either
+(in the protocol-ops image, the image) and to L1 before the key is used. Every call of a bundle
+whose signer is the deployer must send no value and be either
 
 - a CREATE2 deployment through the env's `create2_factory_addr` (the deterministic deployment
   proxy), under the env's `[contracts] create2_factory_salt` or a `[create2_factory_salts]` entry,
@@ -141,16 +188,17 @@ upgrade kind. The env's `l1_chain_id` must equal the bundle's `l1.chain_id` and 
 A bundle in which the deployer signs nothing passes. A release input declaring
 `redeploy_zk_governance = true` is refused: the PUH/Guardians redeploy deploys under its own salt
 from zk-governance artifacts, which the check does not know yet. Signing (`replay-bundle --key`, and
-`check-deployer-plan --bundle`, which the deploy workflow runs) also requires this checkout to be
-the bundle's `contracts_commit` with no change to the contract sources and reviewed inputs the
-generation tracks, its `lib/` submodules at their pins, a bundle not marked
-`contracts_worktree_dirty`, and the build to be read from this checkout. `etherscan-verify` and
+`check-deployer-plan --bundle`, which the deploy workflow runs) also requires a bundle not marked
+`contracts_worktree_dirty` and the build to be read from the checkout. In the protocol-ops image the
+image must have been built from the bundle's `contracts_commit` (`PROTOCOL_OPS_CONTRACTS_COMMIT`);
+elsewhere the checkout must be at that commit with no change to the contract sources and reviewed
+inputs the generation tracks, and its `lib/` submodules at their pins. `etherscan-verify` and
 `etherscan-check` require the same.
 
 It runs in the generate workflow's `verify-bundle-handoff` job and in every `replay-bundle` except
-`--verify-only`; the deploy workflow runs it after selecting the L1 RPC and before the step that
-reads the deployer key, and refuses to run on a commit other than the bundle's `contracts_commit`.
-The anvil upgrade test runs it on every prepare it replays. `upgrade-broadcast` and
+`--verify-only`; the deploy workflow runs it in the bundle's image after selecting the L1 RPC and
+before the step that reads the deployer key. The anvil upgrade test runs it on every prepare it
+replays, and the release flow runs it in the image. `upgrade-broadcast` and
 `dev execute-safe` check nothing: sign a bundle with `replay-bundle --key`, or run the check first.
 
 **Proposal (not configured): a protected environment for the deploy job.** Anyone with write access

@@ -38,7 +38,7 @@ contract L2BaseTokenHarness is L2BaseToken {
 
 /// @title L2BaseTokenTest
 /// @notice Unit tests for L2BaseToken (init, totalSupply).
-/// See {protocol-docs/bridging.md#l2-asset-tracker}.
+/// See {docs/bridging.md#l2-asset-tracker}.
 contract L2BaseTokenTest is Test {
     L2BaseToken internal l2BaseToken;
 

@@ -2,7 +2,7 @@ import * as assert from "assert/strict";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { utils } from "ethers";
+import { constants, utils } from "ethers";
 import { compareChainState, compareStateDirectories, ctmVersionKeyedBlockSlots } from "../../compare-chain-states";
 import { createSuite } from "./harness";
 
@@ -11,6 +11,27 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "compare-chain-states-"));
 const DIAMOND = "0x00000000000000000000000000000000000000d1";
 const OTHER = "0x00000000000000000000000000000000000000e1";
 const word = (value: bigint | number) => `0x${BigInt(value).toString(16).padStart(64, "0")}`;
+
+test("accepts fee balance drift for Anvil's default beneficiary", () => {
+  const beneficiary = constants.AddressZero;
+  const committed = { block: { beneficiary }, accounts: { [beneficiary]: { balance: "0x2a8a0b8fa7a6d00" } } };
+  const generated = { block: { beneficiary }, accounts: { [beneficiary]: { balance: "0x325c10cb0ad6500" } } };
+  assert.deepEqual(compareChainState(committed, generated, "state.json", { skip: new Set(), diamonds: new Set() }), []);
+});
+
+test("checks the zero-address balance when the snapshots disagree on the beneficiary", () => {
+  const zero = constants.AddressZero;
+  const defaultBeneficiary = { block: { beneficiary: zero }, accounts: { [zero]: { balance: "0x2a8a0b8fa7a6d00" } } };
+  const otherBeneficiary = { block: { beneficiary: OTHER }, accounts: { [zero]: { balance: "0x325c10cb0ad6500" } } };
+  for (const [committed, generated] of [
+    [defaultBeneficiary, otherBeneficiary],
+    [otherBeneficiary, defaultBeneficiary],
+  ]) {
+    const diffs = compareChainState(committed, generated, "state.json", { skip: new Set(), diamonds: new Set() });
+    assert.match(diffs.join("\n"), /block\.beneficiary/);
+    assert.match(diffs.join("\n"), new RegExp(`account ${zero} balance differs significantly`));
+  }
+});
 
 type Storage = Record<string, string>;
 

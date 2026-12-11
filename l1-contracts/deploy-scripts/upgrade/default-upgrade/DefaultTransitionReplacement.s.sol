@@ -17,7 +17,7 @@ import {UpgradeKind} from "./UpgradeParams.sol";
 
 /// @notice Prepares the replacement of a transition already committed for a departed version —
 ///         `ChainTypeManager.replaceUpgradeTransition`, see
-///         {protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}. It deploys
+///         {docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}. It deploys
 ///         the replacement `CTMTransition` the way every prepare deploys a transition (this run's
 ///         engine and authored L2 side, published on the CTM's supplier) from the replaced one's source
 ///         release and pinned deadline onto the release a chain continues from, and declares ONE

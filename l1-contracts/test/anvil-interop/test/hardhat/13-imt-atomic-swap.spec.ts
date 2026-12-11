@@ -4,7 +4,7 @@
  * own-absence timeout/refund paths, the send-time flow/bundle coupling checks, and the timeout negatives. Every flow
  * is an accepted flow. Proofs are built off-chain by imt-engine-lib; on the harness the chain-batch-root
  * leaf authentication is mocked and settlement interop roots are added via bootloader impersonation. See
- * {protocol-docs/atomicity/flow.md} and {protocol-docs/atomicity/acceptance.md}.
+ * {docs/atomicity/flow.md} and {docs/atomicity/acceptance.md}.
  */
 
 import { expect } from "chai";
@@ -650,7 +650,7 @@ describe("13 - IMT atomic swap A <-> B (bundle model)", function () {
     const user = chainA.user.address;
     // Both legs are committed, so only B's missing acceptance keeps the flow from finalizing. B "halted"
     // before accepting AB: the absence proof uses the batch-END root of its last in-time batch
-    // (`t <= deadline`, pinned exactly AT the boundary). See {protocol-docs/atomicity/acceptance.md#liveness}.
+    // (`t <= deadline`, pinned exactly AT the boundary). See {docs/atomicity/acceptance.md#liveness}.
     // Deadline strictly above the late-batch test's imported root timestamp (1005): tests share chain
     // state, and `append` and `accept` reject a flow whose deadline predates an already-imported root. The
     // anchor root is imported after A's steps, as above.
@@ -753,7 +753,7 @@ describe("13 - IMT atomic swap A <-> B (bundle model)", function () {
   it("timeout path (own absence): A sends AB but never accepts BA; A proves its own participation absent and refunds", async () => {
     const user = chainA.user.address;
     // B completes its steps and participates; A commits AB but never accepts BA, so the missing participation
-    // is A's own, proven absent from A's own tree. See {protocol-docs/atomicity/acceptance.md#commitments}.
+    // is A's own, proven absent from A's own tree. See {docs/atomicity/acceptance.md#commitments}.
     // Deadline strictly above the halted-destination test's imported root timestamp (2005); the anchor root
     // is imported after the steps, as above.
     const deadline = 3_000;
@@ -863,7 +863,7 @@ describe("13 - IMT atomic swap A <-> B (bundle model)", function () {
 
   it("send-time coupling: an atomic send whose preimage does not contain the bundle is rejected", async () => {
     // Regression: committing a bundle under a flow whose preimage does not contain it would strand
-    // the burned funds; the send must revert before any burn. See {protocol-docs/atomicity/flow.md#1-atomic-send-append}.
+    // the burned funds; the send must revert before any burn. See {docs/atomicity/flow.md#1-atomic-send-append}.
     const user = chainA.user.address;
     const deadline = (await chainNow(chainA.provider)) + 3600;
     const amount = ethers.utils.parseUnits("1", TEST_TOKEN_DECIMALS);

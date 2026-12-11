@@ -17,15 +17,15 @@ interface IChainRegistrationSender {
     function initialize(address _owner) external;
 
     /// @notice Whether the admin of `_chainId` allowed interop with `_peerChainId`.
-    /// See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+    /// See {docs/interop-gating.md#interop-peer-whitelist}.
     function interopPeerAllowed(uint256 _chainId, uint256 _peerChainId) external view returns (bool);
 
     /// @notice Whether `_feature` is enabled for `_chainId`; `false` for a feature this contract does not know.
-    /// See {protocol-docs/chain-features.md}.
+    /// See {docs/chain-features.md}.
     function isChainFeatureEnabled(uint256 _chainId, bytes32 _feature) external view returns (bool);
 
     /// @notice Enables or disables `_feature` for `_chainId`. Callable by the Bridgehub owner.
-    /// See {protocol-docs/chain-features.md}.
+    /// See {docs/chain-features.md}.
     /// @param _chainId The chain.
     /// @param _feature The feature id.
     /// @param _enabled Whether the feature is enabled.
@@ -33,7 +33,7 @@ interface IChainRegistrationSender {
 
     /// @notice Allows interop between `_chainId` and `_peerChainId` on `_chainId`'s side, on L1 and on
     /// `_chainId`'s L2 Bridgehub. `deregisterInteropPairs` revokes it.
-    /// Callable by the admin of `_chainId`. See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+    /// Callable by the admin of `_chainId`. See {docs/interop-gating.md#interop-peer-whitelist}.
     /// @param _chainId The chain whose admin consents.
     /// @param _peerChainId The chain to allow.
     function allowInteropPeer(uint256 _chainId, uint256 _peerChainId) external;
@@ -41,7 +41,7 @@ interface IChainRegistrationSender {
     /// @notice Removes interop pairs from the L2 Bridgehub of `_chainRegisteredOn`: the pairs registered by the
     /// retired consent-free registration, and allowed pairs, which it also clears on L1. Callable by the owner and by
     /// the admin of `_chainRegisteredOn`. Removing an allowed pair may strand its flows.
-    /// See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+    /// See {docs/interop-gating.md#interop-peer-whitelist}.
     /// @param _chainRegisteredOn The chain whose L2 Bridgehub holds the registrations.
     /// @param _chainsToDeregister The registered chains to remove.
     function deregisterInteropPairs(uint256 _chainRegisteredOn, uint256[] calldata _chainsToDeregister) external;

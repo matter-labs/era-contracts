@@ -14,7 +14,7 @@ contract GatewayDeployer is L1ContractDeployer {
     GatewayPreparationForTests internal gatewayScript;
 
     /// @dev v33 disables chain migrations in production (`CHAIN_MIGRATIONS_ENABLED` in `Config.sol`;
-    /// see {protocol-docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled}), but the gateway tests exercise the migration machinery
+    /// see {docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled}), but the gateway tests exercise the migration machinery
     /// kept for future releases, so the chain asset handler proxy is upgraded to the Dev variant that
     /// re-enables them. Only the implementation is swapped; proxy state and immutable values stay
     /// identical to production.

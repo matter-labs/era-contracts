@@ -29,7 +29,7 @@ contract VerifierOverwrite is ZKChainBase {
 }
 
 /// @notice The permanent second proof system requirement and the ZiSK switch auth it changes. See
-/// {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+/// {docs/interop-gating.md#second-proof-system-requirement}.
 contract SecondProofSystemRequirementTest is InteropGatingDeployer {
     uint8 internal constant ZISK_DISABLED = uint8(1 << uint8(ProofSystem.Zisk));
 

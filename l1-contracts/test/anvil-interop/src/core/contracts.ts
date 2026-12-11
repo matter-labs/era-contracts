@@ -60,6 +60,7 @@ const ARTIFACTS = {
   IL1Bridgehub: "IL1Bridgehub.sol/IL1Bridgehub.json",
   IL1GenesisUpgrade: "IL1GenesisUpgrade.sol/IL1GenesisUpgrade.json",
   IL2AssetRouter: "IL2AssetRouter.sol/IL2AssetRouter.json",
+  IValidatorTimelock: "IValidatorTimelock.sol/IValidatorTimelock.json",
   IZKChain: "IZKChain.sol/IZKChain.json",
   InteropCenter: "InteropCenter.sol/InteropCenter.json",
   InteropAttributeParser: "InteropAttributeParser.sol/InteropAttributeParser.json",
@@ -103,7 +104,7 @@ const ARTIFACTS = {
   TestnetERC20Token: "TestnetERC20Token.sol/TestnetERC20Token.json",
   ValidatorTimelock: "ValidatorTimelock.sol/ValidatorTimelock.json",
   ValidiumL1DAValidator: "ValidiumL1DAValidator.sol/ValidiumL1DAValidator.json",
-  // Atomic interop (bundle model) — see {protocol-docs/atomicity/README.md#contracts}.
+  // Atomic interop (bundle model) — see {docs/atomicity/README.md#contracts}.
   L2InteropCommitmentTree: "L2InteropCommitmentTree.sol/L2InteropCommitmentTree.json",
   AtomicFlowManager: "AtomicFlowManager.sol/AtomicFlowManager.json",
   IAtomicFlowManager: "IAtomicFlowManager.sol/IAtomicFlowManager.json",

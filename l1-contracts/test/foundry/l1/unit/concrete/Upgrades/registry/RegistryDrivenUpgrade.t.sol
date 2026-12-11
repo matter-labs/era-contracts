@@ -64,7 +64,7 @@ import {
 ///      it pins here is real: live facet addresses/selectors, a real replacement `AdminFacet`,
 ///      the real `DefaultUpgrade`, real verifier contracts.
 /// @dev Each hop is committed by governance's `applyCTMUpgrade` on the CTM executor
-///      ({protocol-docs/ecosystem-upgrade-coordination.md}); `upgradeChain` then crosses the chain.
+///      ({docs/ecosystem-upgrade-coordination.md}); `upgradeChain` then crosses the chain.
 ///      No ecosystem leg is named (the hops are CTM-only). Multi-leg governance bundles are covered
 ///      in UpgradeBundleExecution.t.sol.
 abstract contract RegistryDrivenUpgradeTestBase is ChainTypeManagerTest {

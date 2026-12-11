@@ -79,7 +79,7 @@ contract L1TxFilteringTest is ChainConfigTest {
         admin.activatePriorityMode();
 
         // The chain config is frozen in Priority Mode, so the setter refuses before looking at the value.
-        // See {protocol-docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
+        // See {docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
         vm.prank(getters.getAdmin());
         vm.expectRevert(OnlyNormalMode.selector);
         admin.setZKsyncOSL1TxFiltering(true);

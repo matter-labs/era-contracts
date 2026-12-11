@@ -29,7 +29,7 @@ import {
 /// chain's IMT, with the claimed IMT root
 /// authenticated as a chain-batch-root leaf against an imported interop root. The finality/timeout
 /// conditions and their soundness/completeness arguments are specified canonically in
-/// {protocol-docs/atomicity/proofs.md}.
+/// {docs/atomicity/proofs.md}.
 library AtomicInteropProof {
     /// @notice The IMT value for a leg committed under the legacy source-only format.
     function commitValue(bytes32 _flowId, bytes32 _specHash) internal pure returns (uint256) {
@@ -120,7 +120,7 @@ library AtomicInteropProof {
         }
 
         // The tree is unseeded (snapshot `bytes32(0)`) at the begin of the batch that seeds it; it holds no value,
-        // like the seeded empty tree. See {protocol-docs/atomicity/proofs.md#unseeded-tree-snapshot}.
+        // like the seeded empty tree. See {docs/atomicity/proofs.md#unseeded-tree-snapshot}.
         bytes32 imtRoot = _absence.chainImtRoot == bytes32(0)
             ? ChainBatchRootTree.EMPTY_IMT_ROOT
             : _absence.chainImtRoot;

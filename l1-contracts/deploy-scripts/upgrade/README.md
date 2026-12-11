@@ -4,15 +4,19 @@ How a registry-driven upgrade is prepared, composed, verified, replayed and how 
 Why the pieces look the way they do is in
 [the architecture document](../../../docs/registry-driven-upgrades.md); what the executor calls
 governance makes do on-chain, and in which order, is in
-[the coordination spec](../../../protocol-docs/ecosystem-upgrade-coordination.md). The roles, the
+[the coordination spec](../../../docs/ecosystem-upgrade-coordination.md). The roles, the
 artifacts and the order of the phases are in
-[protocol-docs/ecosystem-upgrade.md](../../../protocol-docs/ecosystem-upgrade.md). Start a security
+[docs/ecosystem-upgrade.md](../../../docs/ecosystem-upgrade.md). Start a security
 review from the [root README review guide](../../../README.md#reviewing-registry-driven-upgrades).
 
 The Forge scripts in this directory are not run with `forge script` directly in a rollout:
 `protocol_ops` (see [protocol-ops/README.md](../../../protocol-ops/README.md)) invokes their entry
 points on an Anvil fork and turns the recorded broadcasts into Safe bundles. `chain upgrade` and
-`chain set-upgrade-timestamp` go through `AdminFunctions.s.sol`.
+`chain set-upgrade-timestamp` go through `AdminFunctions.s.sol`. In a rollout `protocol_ops` runs in
+the released image, from the root of a checkout of its commit (`./protocol-ops.sh --tag sha256:<digest>`,
+as below; [release flow](../../../.github/workflows/README.md#release-flow)). File arguments are then
+paths in the image: the image's own files, `l1-contracts/script-out/` and each upgrade's `output/`
+(the wrapper mounts those from the checkout), or what `EXTRA_MOUNTS` mounts.
 
 ## Layout
 
@@ -50,7 +54,7 @@ be carried forward from the previous prepare's output: `[contracts] eip7702_chec
 ## 2. Prepare and compose
 
 ```sh
-cargo run -p protocol_ops -- ecosystem upgrade-prepare-all \
+./protocol-ops.sh --tag sha256:<digest> ecosystem upgrade-prepare-all \
   --env <env> --l1-rpc-url <rpc> --deployer-address <EOA>
 ```
 
@@ -88,7 +92,9 @@ On one anvil fork of L1, in this order:
    replacement) → the CTM prepare's declared calls. The layout is documented on that
    function. The merge authors nothing else and refuses a prepare's `[governance_calls] calls`
    unless every call is a declared external action — matched by identity, target, value and
-   calldata alike, not by headcount (`check_bundle_provenance`).
+   calldata alike, not by headcount (`check_bundle_provenance`). The v35 CTM prepare's
+   `[ctm_proxy_admin_split] calls` stay out of the bundle: the merge carries them under
+   `[ctms.<key>]`, and the governance replay runs them as an execution of their own right before it.
 
 Every prepare deployment rides the CREATE2 factory; the deployer's Safe bundles and `manifest.json`
 land under `--out` (default `upgrade-envs/<version>/output/<env>/protocol-ops/prepare/`). Each
@@ -112,7 +118,7 @@ merger's extras.
 ## 4. Verify
 
 ```sh
-cargo run --release --bin protocol_ops -- ecosystem verify-bootstrap \
+./protocol-ops.sh --tag sha256:<digest> ecosystem verify-bootstrap \
   --ecosystem-toml <env-out>/ecosystem.toml --l1-rpc-url <rpc> --expected-governance-owner 0x... \
   --env <env> \
   --executor-record <the ecosystem/ctm init outputs, or the v35 bootstrap package, that deployed the executors> \
@@ -130,8 +136,8 @@ checks every object's construction (the write-once objects from their manifests 
 deployed them, without which an executor is unverified), that every object and every member it
 names runs the reviewed build's code for its role, that every member the package newly installs
 re-derives from its `[member_deployments]` record with each constructor argument equal to the live or
-env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s Plonk
-backend runs the pinned runtime, that every proxy row names its slot's proxy,
+env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s
+`SNARK_VERIFIER()` runs the reviewed `PilfflonkVerifier` build, that every proxy row names its slot's proxy,
 the bound authority and the owner the upgrade is driven by, every row's departing implementation,
 that chains crossing the edge keep the system-proxy logic new chains get, readiness, that no
 chain on the CTM is below v35 when the package lands the v36 CTM, by the edge into v36 or by an
@@ -149,7 +155,7 @@ after Glamsterdam single deploys exceed it on their own (their state gas is outs
 `upgrade-broadcast` accounts for:
 
 ```sh
-cargo run -p protocol_ops -- ecosystem upgrade-broadcast --manifest <out>/manifest.json --l1-rpc-url <rpc> --key 0x<addr>=0x<key>
+./protocol-ops.sh --tag sha256:<digest> ecosystem upgrade-broadcast --manifest <out>/manifest.json --l1-rpc-url <rpc> --key 0x<addr>=0x<key>
 ```
 
 `upgrade-broadcast` checks nothing it signs: run the deployer plan check first
@@ -176,12 +182,12 @@ chain below v35 has no upgrade path (step 7). Move each such chain to v35 first,
 still serves it; `verify-package` reports every chain still below v35 as an error.
 
 ```sh
-cargo run -p protocol_ops -- ecosystem upgrade-governance --env <env> --l1-rpc-url <rpc>
+./protocol-ops.sh --tag sha256:<digest> ecosystem upgrade-governance --env <env> --l1-rpc-url <rpc>
 ```
 
 replays the governance bundle of `<env-out>/ecosystem.toml` on a fork as governance, fails unless
 the fork is left in the state the package describes
-([where each check lives](../../../protocol-docs/ecosystem-upgrade.md#where-each-check-lives)), and
+([where each check lives](../../../docs/ecosystem-upgrade.md#where-each-check-lives)), and
 emits the governance Safe bundle; `ecosystem governance-toml-to-simulator` emits the transaction-simulator JSON.
 Monitoring and recovery: the [operations document](../../../docs/upgrade-operations.md).
 
@@ -190,7 +196,10 @@ Monitoring and recovery: the [operations document](../../../docs/upgrade-operati
 On a PUH-governed environment (`governance_kind = "puh"`) the package can run as an emergency
 upgrade instead of step 6: `EmergencyUpgradeBoard.executeEmergencyUpgrade` has the
 `ProtocolUpgradeHandler` execute the calls at once. The scripts make ONE emergency proposal of the
-governance bundle in `<env-out>/ecosystem.toml` (`[governance_calls] calls`).
+governance bundle in `<env-out>/ecosystem.toml` (`[governance_calls] calls`). A v35 package that
+splits a CTM-domain `ProxyAdmin` (`[ctms.<key>.ctm_proxy_admin_split] calls`) gets a second
+proposal of those calls, which executes first: the dry run executes both in order, and the calldata
+step prints the split's first.
 
 1. Dry run on a fork before any approval is collected. It impersonates the board, so only the
    signature check is skipped:
@@ -241,7 +250,7 @@ After the governance proposal, each chain crosses on its own: `protocol-ops chai
 (`UpgradeChainCall`) and refuses a chain below v35.
 Who may trigger the crossing and when is `CTMUpgradeExecutor.upgradeChain`'s policy (architecture
 document, "Flow: upgrading"). `chain set-upgrade-timestamp` schedules it on the ServerNotifier
-({protocol-docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
+({docs/upgrade-scheduling.md}); `chain set-da-validator-pair` restores the DA pair the
 upgrade resets.
 
 A chain below v35 cannot cross: its version has no committed transition, and v36 removed the
@@ -253,7 +262,7 @@ package installs those trimmed `ChainTypeManager`, `ValidatorTimelock` (`Multisi
 the commit.
 
 **Node pre-flight.** A node follows a registry-driven edge as
-[Node integration](../../../protocol-docs/node-upgrade-integration.md) requires; a zksync-os-server
+[Node integration](../../../docs/node-upgrade-integration.md) requires; a zksync-os-server
 release without it stops on the chain's first `UpgradeTimestampUpdated` of such an edge. Before any
 `chain set-upgrade-timestamp` of such an edge, confirm that every node of every chain that will
 cross runs a server release that meets that page, and schedule a chain only once all of its nodes
@@ -264,13 +273,13 @@ consumers must be updated and verified before rollout.
 
 **After a transition replacement.** `replaceUpgradeTransition` changes what a chain departing that
 version crosses
-([replacing a committed transition](../../../protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
+([replacing a committed transition](../../../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Before it executes, check that no chain still on that version has a schedule
 (`ServerNotifier.protocolVersionToUpgradeTimestamp(chainId, oldVersion)`) that has already passed:
 its nodes may have executed the replaced edge's L2 transaction, which is not the one its crossing
 would record. After it executes, the admin of every chain that had scheduled that departure re-runs
 `chain set-upgrade-timestamp`; nodes resolve the edge at execution
-([requirement 4](../../../protocol-docs/node-upgrade-integration.md#requirements)).
+([requirement 4](../../../docs/node-upgrade-integration.md#requirements)).
 
 **DA during a crossing.** `chain upgrade` leaves the chain's DA setup as it is unless
 `--da-mode <mode> --l1-da-validator <address>` names the one it moves to, set in the same multicall;
@@ -283,7 +292,9 @@ through an L1 DA validator that does not check its delivery; commits the log reg
 nothing L1 checks, unless `--acknowledge-unrecommended-noda` is passed; or commits full pubdata
 while priced as a validium. A blobs or calldata scheme is checked only through a pair the chain's
 `RollupDAManager` allows; `pubdata-keccak256` takes any external DA validator on trust, but not a
-rollup one or the no-DA validator the chain runs today.
+rollup one or the no-DA validator the chain runs today. The one exception is a chain already at or
+past v33 whose crossing sets no DA: with `--acknowledge-unrecommended-noda` it keeps the setup it
+runs today, whichever of these it is; a crossing that sets the DA is refused as above.
 
 ## Preparing the scripts for a new upgrade
 
