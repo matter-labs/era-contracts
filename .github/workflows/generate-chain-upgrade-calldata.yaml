@@ -102,7 +102,8 @@ jobs:
           echo "::add-mask::$rpc"
           echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
 
-      # The bundle lands under $WORK_DIR, which the container sees as /contracts/work.
+      # Not under $WORK_DIR: an earlier container run created that directory, so the runner's user
+      # cannot write to it. The bundle gets its own mount in the next step.
       - name: Check the ecosystem generation run id
         if: ${{ inputs.ecosystem_generate_run_id != '' }}
         env:
@@ -116,7 +117,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ecosystem-upgrade-deploy-inputs-${{ inputs.environment }}
-          path: ${{ env.WORK_DIR }}/ecosystem-bundle
+          path: ${{ github.workspace }}/ecosystem-bundle
           run-id: ${{ inputs.ecosystem_generate_run_id }}
           github-token: ${{ github.token }}
       # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
@@ -138,10 +139,12 @@ jobs:
           # With a run id: the bundle's directory as the container sees it, else blank (L1 as it is).
           ECOSYSTEM_BUNDLE=""
           if [ -n "$ECOSYSTEM_GENERATE_RUN_ID" ]; then
-            META="$(find "$WORK_DIR/ecosystem-bundle" -name bundle-metadata.json -print -quit)"
+            DOWNLOADED="$GITHUB_WORKSPACE/ecosystem-bundle"
+            META="$(find "$DOWNLOADED" -name bundle-metadata.json -print -quit)"
             [ -n "$META" ] || { echo "::error::no bundle-metadata.json in the deploy inputs of run $ECOSYSTEM_GENERATE_RUN_ID"; exit 1; }
             BUNDLE_DIR="$(dirname "$META")"
-            ECOSYSTEM_BUNDLE="/contracts/work${BUNDLE_DIR#"$WORK_DIR"}"
+            ECOSYSTEM_BUNDLE="/contracts/ecosystem-bundle${BUNDLE_DIR#"$DOWNLOADED"}"
+            export EXTRA_MOUNTS="$EXTRA_MOUNTS $DOWNLOADED:/contracts/ecosystem-bundle"
             echo "::notice::Bundles prepared on a fork with the ecosystem upgrade of run $ECOSYSTEM_GENERATE_RUN_ID replayed"
           fi
           bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
