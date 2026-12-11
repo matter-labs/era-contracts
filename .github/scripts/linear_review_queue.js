@@ -60,7 +60,7 @@ const WRITE_PERMISSIONS = new Set(["admin", "write"]);
 const permissionCache = new Map();
 
 const ISSUE_FIELDS = `id identifier team { key } state { type } project { name }
-  labels { nodes { name parent { name } } } attachments { nodes { url } }`;
+  labels { nodes { name parent { name } } } attachments { nodes { url sourceType } }`;
 const TEAM = `query ($key: String!, $label: String!, $group: String!) {
   teams(filter: { key: { eq: $key } }) {
     nodes {
@@ -95,7 +95,9 @@ const IN_STATE = `query ($team: ID!, $label: ID!, $state: ID!, $after: String) {
   }
 }`;
 const LABELS = `query ($id: String!) { issue(id: $id) { labels { nodes { id } } } }`;
-const LINK_PR = `mutation ($id: String!, $url: String!) { attachmentLinkGitHubPR(issueId: $id, url: $url) { success } }`;
+const LINK_PR = `mutation ($id: String!, $url: String!) {
+  attachmentLinkGitHubPR(issueId: $id, url: $url) { success attachment { sourceType } }
+}`;
 const ADD_LABEL = `mutation ($id: String!, $label: String!) { issueAddLabel(id: $id, labelId: $label) { success } }`;
 const SET_PROJECT = `mutation ($id: String!, $p: String!) { issueUpdate(id: $id, input: { projectId: $p }) { success } }`;
 const CREATE = `mutation ($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }`;
@@ -316,14 +318,27 @@ async function mutate(query, variables) {
 }
 
 async function linkPr(issueId, url) {
+  let result;
   try {
-    await mutate(LINK_PR, { id: issueId, url });
+    result = await mutate(LINK_PR, { id: issueId, url });
   } catch (error) {
     // A concurrent run may have linked it first.
-    if (!(error instanceof LinearError) || !(await attachedIssues(url)).some(({ id }) => id === issueId)) {
+    if (
+      !(error instanceof LinearError) ||
+      !(await attachedIssues(url)).some((issue) => issue.id === issueId && hasGitHubAttachment(issue, url))
+    ) {
       throw error;
     }
+    return;
   }
+  const { sourceType } = result.attachment;
+  if (sourceType !== "github") {
+    return `Expected a GitHub attachment for issue ${issueId}, but Linear returned source type ${inspect(sourceType)}`;
+  }
+}
+
+function hasGitHubAttachment(issue, url) {
+  return issue.attachments.nodes.some((attachment) => attachment.url === url && attachment.sourceType === "github");
 }
 
 async function endOfState(team, stateId) {
@@ -399,11 +414,13 @@ async function queue(pr, team, dryRun) {
     console.log(`  attached to issues of other teams, left alone: ${others.join(", ")}`);
   }
   const project = releaseProject(await release(pr), team);
+  // Report URL fallbacks after processing the other ticket updates for this PR.
+  const linkFallbacks = [];
   let prArea;
   for (const issue of ours) {
     const labels = issue.labels.nodes;
     const needsLabel = !labels.some(({ name }) => name === LABEL);
-    const needsLink = !issue.attachments.nodes.some(({ url }) => url === pr.url);
+    const needsLink = !hasGitHubAttachment(issue, pr.url);
     let areaLabel;
     if (!labels.some(({ parent }) => parent?.name === AREA_GROUP)) {
       if (prArea === undefined) {
@@ -426,7 +443,10 @@ async function queue(pr, team, dryRun) {
       await addLabel(issue.id, team.label);
     }
     if (needsLink) {
-      await linkPr(issue.id, pr.url);
+      const fallback = await linkPr(issue.id, pr.url);
+      if (fallback) {
+        linkFallbacks.push(`${issue.identifier}: ${fallback}`);
+      }
     }
     if (areaLabel) {
       await addLabel(issue.id, areaLabel);
@@ -434,6 +454,9 @@ async function queue(pr, team, dryRun) {
     if (newProject) {
       await mutate(SET_PROJECT, { id: issue.id, p: newProject.id });
     }
+  }
+  if (linkFallbacks.length) {
+    throw new Error(linkFallbacks.join("; "));
   }
   if (ours.length || others.length) {
     return;
@@ -493,7 +516,10 @@ async function queue(pr, team, dryRun) {
     console.log(`  created ${created.identifier}: ${created.url}`);
   }
   if (!dryRun) {
-    await linkPr(created.id, pr.url);
+    const fallback = await linkPr(created.id, pr.url);
+    if (fallback) {
+      throw new Error(fallback);
+    }
   }
 }
 
