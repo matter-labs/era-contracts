@@ -4,8 +4,8 @@ import * as path from "path";
 import { ethers } from "ethers";
 import * as https from "https";
 
-// Constant arrays
-const CONTRACTS_DIRECTORIES: Record<string, string[]> = {
+// Constant arrays. `scripts/conventions-lint.ts` reads this list: an error declared in any other file fails it.
+export const CONTRACTS_DIRECTORIES: Record<string, string[]> = {
   contracts: [
     "common/L1ContractErrors.sol",
     "bridge/L1BridgeContractErrors.sol",
@@ -460,7 +460,9 @@ async function main() {
   if (options.fix) console.log("All files have been processed and fixed.");
 }
 
-main().catch((e) => {
-  console.error(e?.message ?? String(e));
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((e) => {
+    console.error(e?.message ?? String(e));
+    process.exit(1);
+  });
+}

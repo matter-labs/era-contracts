@@ -248,7 +248,11 @@ yarn lint:check            # Solidity, TypeScript, Markdown, prettier and docs-a
 ```
 
 Generated artifacts (`AllContractsHashes.json`, `l1-contracts/zkstack-out`, `l1-contracts/selectors`, the anvil
-chain states) are checked in CI against the sources; see `AGENTS.md` for how to regenerate them. The end-to-end
+chain states) are checked in CI against the sources. `yarn l1 regen` regenerates zkstack-out, chain states,
+registry manifests and selectors using the current genesis image; regenerate genesis first if its inputs changed.
+`yarn calculate-hashes:fix` can regenerate hashes locally after a clean build, but CI's Linux build is authoritative.
+The Update All Generated Artifacts workflow refreshes hashes, genesis, zkstack-out, selectors and chain states on a PR
+(see "CI tiers" in [`.github/workflows/README.md`](./.github/workflows/README.md)). The end-to-end
 upgrade and interop tests run on local Anvil chains from `l1-contracts/test/anvil-interop`.
 
 ## Contributing and security

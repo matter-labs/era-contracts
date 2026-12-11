@@ -20,7 +20,7 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # `configs/genesis/<flavor>/latest.json`, `AllContractsHashes.json`, and the env
 # config. If committed generated files are stale, refresh them with:
 #
-#   gh workflow run update-generated-artifacts.yaml --ref <branch> -f pr_number=<PR#>
+#   gh workflow run update-generated-artifacts.yaml --ref <base> -f pr_number=<PR#>
 #
 # It builds l1 on a clean runner, runs `calculate-hashes:fix`, refreshes the
 # selectors, zkstack-out and the ZKsync OS genesis, regenerates the anvil-interop

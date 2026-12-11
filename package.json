@@ -14,6 +14,7 @@
     "@matterlabs/eslint-config-typescript": "^1.1.2",
     "@matterlabs/prettier-config": "^1.0.3",
     "@matterlabs/zksync-js": "0.0.17",
+    "@solidity-parser/parser": "^0.20.2",
     "@types/lodash": "^4.14.199",
     "@typescript-eslint/eslint-plugin": "^6.7.4",
     "@typescript-eslint/parser": "^6.7.4",
@@ -26,7 +27,8 @@
     "prettier": "^3.8.1",
     "prettier-plugin-solidity": "^2.2.1",
     "solhint": "^6.0.3",
-    "viem": "2.48.4"
+    "viem": "2.48.4",
+    "yaml": "^2.7.0"
   },
   "scripts": {
     "build-all-contracts": "yarn install && yarn --cwd l1-contracts build:foundry",
@@ -35,8 +37,9 @@
     "calculate-hashes:rebuild-and-fix": "./recompute_hashes.sh",
     "new-release": "ts-node scripts/new-release.ts",
     "docs-anchor-lint": "ts-node scripts/docs-anchor-lint.ts --selftest && ts-node scripts/docs-anchor-lint.ts",
+    "conventions-lint": "ts-node scripts/conventions-lint.ts --selftest && ts-node scripts/conventions-lint.ts",
     "l1": "yarn workspace l1-contracts",
-    "lint:check": "yarn lint:md && yarn lint:sol && yarn lint:ts && yarn typecheck:ci-scripts && yarn prettier:check && yarn docs-anchor-lint && yarn solc-warnings:selftest",
+    "lint:check": "yarn lint:md && yarn lint:sol && yarn lint:ts && yarn typecheck:ci-scripts && yarn prettier:check && yarn docs-anchor-lint && yarn conventions-lint && yarn solc-warnings:selftest",
     "lint:fix": "yarn lint:md --fix && yarn lint:sol --fix --noPrompt && yarn lint:ts --fix && yarn prettier:fix",
     "lint:md": "markdownlint \"**/*.md\"",
     "lint:sol": "solhint --noPoster --disc --max-warnings 0 \"**/*.sol\"",

@@ -165,3 +165,34 @@ the generation commit, the generation has to run from a protected branch too. Th
 off `execute-deployer-safe-bundles.yaml`, which reads `DEPLOYER_PRIVATE_KEY_SEPOLIA` and
 `DEPLOYER_PRIVATE_KEY_MAINNET` for any run's artifact with no plan, provenance or commit check;
 until then it must not sign upgrade bundles.
+
+## Executing stage and testnet upgrades
+
+- **Order.** Use the exact reviewed contracts commit and its generated outputs:
+  1. the deployments and factory-dependency publication, verified on chain;
+  2. the ecosystem governance transactions;
+  3. each chain's upgrade (and its timestamp operation where needed), once the environment runs a node and prover for
+     the new version.
+
+  The upgrade's own README lists its prerequisites.
+
+- **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
+  the intended transactions. The generate pipeline writes it for prepare-all upgrades and for forge-script upgrades that
+  configure `[execution]` in `upgrade.toml`; the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
+  into `--out`, but only warn if rendering fails. By hand:
+  `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
+  must already contain the prerequisite deployments. Don't hand-assemble transactions.
+- **Sending.** Send from the owning EOA in MetaMask, with the key from a restricted 1Password vault; never paste keys
+  into a terminal. Before signing, check the network and that the runbook's sender still holds the authority on chain.
+  Require a successful receipt before the next tx. Afterwards verify the ecosystem state (e.g. the CTM's
+  `protocolVersion()`), each chain's protocol version after its upgrade, and that batches keep being produced and proven.
+- **Owners** (reference values from 2026-09; check before use):
+  - stage: `0xd669494442609879b209CcA8eba2BdC904D2E69D`, owner of the 12 member Safes behind the Emergency Upgrade Board
+    (`approveHash` on each, then `executeEmergencyUpgrade`);
+  - testnet2 (the customer ZKsync OS testnets): `0xD64e136566a9E04eb05B30184fF577F52682D182`, same emergency path;
+  - testnet3 (EraVM) and stage3: `0xeC6A5c568A59C0858ed6680A6862d64aA2DA8D4b` and
+    `0xd2d5391421f98A0086F4143D2EA0337a31Ca89E5`, through a legacy `Governance` (`scheduleTransparent` + `execute`);
+  - chain upgrades are a ChainAdmin `multicall` from that ChainAdmin's owner.
+- **Parked.** A two-person-approval executor for these governance/owner transactions, keeping keys in GitHub secrets,
+  exists but is parked (era-contracts #2540, Linear EVM-1731): security vetoed GitHub-held keys for customer testnets.
+  The deployer workflow (`deploy-ecosystem-upgrade.yaml`) is separate and still used.
