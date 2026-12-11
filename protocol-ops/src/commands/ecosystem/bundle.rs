@@ -1570,16 +1570,13 @@ async fn apply_upgrade_on_fork(
     Ok(())
 }
 
-/// Refuse a caller's fork whose next block would reject the bundles' transactions: the unlocked
-/// replay sends them at a fixed gas price, whatever the fork asks. [`fork_with_upgrade`] pins its
-/// own fork's base fee instead.
+/// The caller's fork needs a zero base fee so a busy block cannot push fees above the fixed
+/// replay gas price. [`fork_with_upgrade`] pins its own fork's base fee.
 fn ensure_replayable_base_fee(next_base_fee: u128) -> anyhow::Result<()> {
-    use crate::commands::dev::execute_safe::GAS_PRICE_FLOOR_WEI;
     anyhow::ensure!(
-        next_base_fee <= GAS_PRICE_FLOOR_WEI,
-        "the fork's next block has a base fee of {next_base_fee} wei, but the bundles' transactions \
-         are sent at {GAS_PRICE_FLOOR_WEI} wei and would be rejected: start anvil with \
-         `--block-base-fee-per-gas 0`, which keeps the base fee at zero"
+        next_base_fee == 0,
+        "the fork's next block has a base fee of {next_base_fee} wei. Start anvil with \
+         `--block-base-fee-per-gas 0` so the base fee stays below the replay's fixed gas price"
     );
     Ok(())
 }
@@ -1588,8 +1585,8 @@ fn ensure_replayable_base_fee(next_base_fee: u128) -> anyhow::Result<()> {
 #[derive(Debug, Clone, Parser)]
 pub struct ApplyUpgradeOnForkArgs {
     /// The anvil fork to run the upgrade on, started with `--auto-impersonate` and
-    /// `--block-base-fee-per-gas 0`: the bundles' transactions are sent at 1 gwei, so a higher
-    /// base fee is refused. Its fees and clock stay the caller's: only the timer's deadline
+    /// `--block-base-fee-per-gas 0`: the bundles' transactions are sent at a fixed gas price.
+    /// Its fees and clock stay the caller's: only the timer's deadline
     /// moves the clock.
     #[clap(long)]
     pub l1_rpc_url: String,
@@ -1793,17 +1790,16 @@ pub fn run_verify_bundle(args: VerifyBundleArgs) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// The replay's transactions pay 1 gwei: a fork asking for more is refused before anything is sent.
     #[test]
-    fn a_fork_base_fee_above_the_replay_gas_price_is_refused() {
-        for accepted in [0, 1, 1_000_000_000] {
-            ensure_replayable_base_fee(accepted).unwrap();
+    fn replay_requires_a_zero_base_fee() {
+        ensure_replayable_base_fee(0).unwrap();
+        for base_fee in [1, 1_000_000_000, 2_000_000_000] {
+            let refused = ensure_replayable_base_fee(base_fee)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains(&format!("{base_fee} wei")), "{refused}");
+            assert!(refused.contains("--block-base-fee-per-gas 0"), "{refused}");
         }
-        let refused = ensure_replayable_base_fee(2_000_000_000)
-            .unwrap_err()
-            .to_string();
-        assert!(refused.contains("2000000000 wei"), "{refused}");
-        assert!(refused.contains("--block-base-fee-per-gas 0"), "{refused}");
     }
 
     #[test]
