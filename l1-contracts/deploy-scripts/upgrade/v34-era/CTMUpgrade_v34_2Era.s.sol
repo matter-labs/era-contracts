@@ -238,6 +238,14 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
             address(IValidatorTimelock(timelock).BRIDGE_HUB()) == address(bridgehub),
             "v34.2: ValidatorTimelock bridgehub"
         );
+        // The adapter takes v3 proofs from this timelock only.
+        uint256 chainCount = patchInput.chainIds.length;
+        for (uint256 i = 0; i < chainCount; ++i) {
+            require(
+                IGetters(IChainTypeManager(patchInput.ctm).getZKChain(patchInput.chainIds[i])).isValidator(timelock),
+                "v34.2: chain does not take the CTM's ValidatorTimelock as validator"
+            );
+        }
         oldValidatorTimelockImplementation = Utils.getImplementation(timelock);
 
         uint256 multisigCount = patchInput.eraMultisigValidators.length;

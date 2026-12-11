@@ -77,12 +77,15 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 1. **Prerequisites.**
    - The contracts commit: #2760 and the genesis merged, or a commit agreed with their owners.
    - The server and provers send v3 proofs (zksync-era-private#303): `submitAirbenderV3Proof`, then type-10
-     `proveBatches`, both to the multisig validator on stage; the Airbender prover's key is `0xf4c2d706…`.
+     `proveBatches`, both to the multisig validator on stage; the Airbender prover's key is `0xf4c2d706…`. The submit
+     transaction's 109 KB of calldata alone needs about 7.02M gas on Sepolia (its calldata floor): stage's node sends
+     with a fixed 11M limit, but #303's calculated gas mode gives 6.9M, which Sepolia rejects.
    - The validator changes above are reviewed: they apply to every chain behind the timelock, at stage 1, whatever the
      chain's version.
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
-     v0.34.1, then set the timestamp and upgrade; or have v3 records in place for every committed batch before the
-     upgrade.
+     v0.34.1, then set the timestamp and upgrade; or have v3 proofs ready for every committed, unproven batch, for
+     the node to submit after the upgrade. Before it, `submitAirbenderV3Proof` reverts: the chain's verifier is still
+     v0.34.1's.
    - **Fallback:** if v3 proving fails after the upgrade, the ChainAdmin's owner can disable Airbender
      (`setProofSystemStatus(Airbender, false)`), after which only the Boojum part of a type-10 proof is checked. Check
      that the server can send such proofs.
@@ -95,7 +98,9 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
    - the setup data contract is raw init code with no source and can't be verified; `verify_chain` checks its runtime
      hash.
 3. **Governance:** `output/stage/EXECUTE.md` (`approveHash` on each Board member Safe, then `executeEmergencyUpgrade`),
-   in one sitting once step 1 holds. Then require `CTM.protocolVersion() = 146028888066`,
+   in one sitting once step 1 holds. Just before `executeEmergencyUpgrade`, check that both proxies still point at
+   the output's `old_validator_timelock_implementation` and `old_era_multisig_validator_implementations`
+   (`ProxyAdmin.upgrade` replaces whatever is there). Then require `CTM.protocolVersion() = 146028888066`,
    `protocolVersionVerifier(146028888066)` = the output's `verifier`, `upgradeCutHash(146028888065)` =
    `upgrade_cut_hash`, migrations unpaused, and the timelock and multisig validator on the output's
    `validator_timelock_implementation_addr` and `era_multisig_validator_implementation_addr`.
@@ -129,8 +134,9 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   transaction from a live estimate, below the 200M block limit. The rehearsal's per-transaction cap check holds only
   where the old pricing and the cap still apply.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
-- 2FA execution through the upgraded multisig validator (`approveHash`, then `executeBatches`): only its owner,
-  threshold and role members are checked unchanged.
+- 2FA execution through the upgraded multisig validator (`approveHash`, then `executeBatches`) isn't run. The checks
+  compare, before and after its upgrade, its owner, timelock, threshold, role members, `approvalDigest`, and for its
+  latest `HashApproved` the member, used key, approval and approval count.
 - The Board path itself; `rehearse.sh` sends the stages as the PUH.
 
 ## testnet3 and mainnet

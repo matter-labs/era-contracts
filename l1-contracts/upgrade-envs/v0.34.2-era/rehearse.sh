@@ -8,17 +8,19 @@
 #      a temp dir), never out/. Writes output/$UPGRADE_ENV/ecosystem.toml
 #   2. CREATE2 provenance of the deployer transactions (five, six with a multisig validator), and of the
 #      GkrWhirVerifier the adapter deploys
-#   3. deployed code and keys; the new validator implementations keep every function of the live ones; upstream's v3
-#      fixture proof: sent to GkrWhirVerifier directly, verified and its statement returned; submitted through the
-#      adapter, verified and then rejected for its chain hash
+#   3. deployed code and keys; each validator proxy still on the output's old implementation (or already on the new
+#      one), and the new implementations keep every function of the live ones; upstream's v3 fixture proof: sent to
+#      GkrWhirVerifier directly, verified and its statement returned; submitted through the adapter, verified and
+#      then rejected for its chain hash
 #   4. the output decoded, only what step 5 can't show: the cut, the exact governance calls, the test calls'
 #      arguments, the keys people read; and each chain's calls, built as protocol_ops' chain commands build them
 #   5. on the fork, as the real senders (impersonated): what must revert before governance, stages 0/1/2 with an
-#      unpause by anyone between 0 and 1, the validators and the CTM after them, each chain's timestamp, its upgrade
-#      through the ValidatorTimelock and, from the same state, through its ChainAdmin; nothing recorded by the fixture
-#      sent to GkrWhirVerifier or by markVerified with Era's chain hash; then on the upgraded chain the fixture from
-#      every PROVER_ROLE holder on the timelock (at least one an EOA) and each multisig validator, an unrecorded input
-#      refused by the new verifier with Boojum disabled, and the fallback of disabling Airbender; and a test chain
+#      unpause by anyone between 0 and 1, the validators (with each multisig validator's roles and latest approval)
+#      and the CTM after them, each chain's timestamp, its upgrade through the ValidatorTimelock, each multisig
+#      validator and, from the same state, its ChainAdmin; nothing recorded by the fixture sent to GkrWhirVerifier or
+#      by markVerified with Era's chain hash; then on the upgraded chain the fixture from every PROVER_ROLE holder on
+#      the timelock and each multisig validator (at least one EOA able to submit), an unrecorded input refused by the
+#      new verifier with Boojum disabled, and the fallback of disabling Airbender; and a test chain
 #
 # Usage:
 #   UPGRADE_ENV=<env> DEPLOYER=<eoa> L1_FORK_URL=<rpc> [FORK_BLOCK=<n>] [PORT=<p>] ./rehearse.sh
@@ -66,6 +68,9 @@ BOOJUM=0 AIRBENDER=1
 BOOJUM_MASK=1 AIRBENDER_MASK=2
 # EIP-7825's per-transaction gas cap.
 TX_GAS_CAP=16777216
+# EIP-1967's implementation and admin slots.
+IMPLEMENTATION_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+ADMIN_SLOT=0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103
 export PIN_GKR_CREATION_KECCAK PIN_SETUP_INIT_KECCAK PIN_SETUP_RUNTIME_HASH PIN_FINAL_PC PIN_GKR_ZEROED_KECCAK TX_GAS_CAP
 
 die() { echo "REHEARSAL FAILED: $*"; DONE=1; exit 1; }
@@ -619,6 +624,16 @@ if not old or not new:
 print(" ".join(sorted(old - new)) or "none")
 PYDROPPED
 while read -r name proxy old new <&3; do
+  # ProxyAdmin.upgrade replaces whatever is there: before governance the proxy must still be on the output's old one.
+  cur=$(cast storage "$proxy" "$IMPLEMENTATION_SLOT" --rpc-url "$RPC" 2> /dev/null) || cur=
+  cur=$(lc "0x${cur: -40}")
+  if [ "$cur" = "$(lc "$old")" ]; then
+    echo "  OK   $name $proxy: still on the output's old implementation $old"
+  elif [ "$cur" = "$(lc "$new")" ]; then
+    echo "  OK   $name $proxy: already on the new implementation (governance executed)"
+  else
+    fail "$name $proxy: implementation $cur is neither the output's old $old nor its new $new: regenerate"
+  fi
   chk "$name $proxy: new implementation $new: BRIDGE_HUB = the bridgehub" "$(call "$new" 'BRIDGE_HUB()(address)')" "$BRIDGEHUB"
   differs "$name $proxy: the new implementation is not the live one" "$new" "$old"
   cast code "$old" --rpc-url "$RPC" > "$S/old_code.hex" 2> /dev/null || : > "$S/old_code.hex"
@@ -764,8 +779,6 @@ slot_address() {
   [ "$a" != "$ZERO" ] || die "$1 is zero: slot $3 of $2"
   export "$1=$a"
 }
-IMPLEMENTATION_SLOT=0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
-ADMIN_SLOT=0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103
 slot_address PROXY_ADMIN "$VT" "$ADMIN_SLOT"
 fact PROXY_ADMIN_OWNER "$PROXY_ADMIN" 'owner()(address)'
 slot_address LIVE_VT_IMPL "$VT" "$IMPLEMENTATION_SLOT"
@@ -1030,28 +1043,78 @@ B_ADMIN=$(call "$CTM" 'admin()(address)')
 B_GENESIS_UPGRADE=$(call "$CTM" 'l1GenesisUpgrade()(address)')
 B_PARAMS_BLOCK=$(call "$CTM" 'newChainCreationParamsBlock(uint256)(uint256)' "$OLD" | first)
 echo "     CTM newChainCreationParamsBlock(old) = $B_PARAMS_BLOCK"
+# Each multisig validator's latest HashApproved in the last APPROVAL_WINDOW blocks (root, key, hash): its 2FA state is
+# compared across the upgrade. None is a skip; an unreadable answer a failure.
+APPROVAL_WINDOW=1000
+TOPIC_HASH_APPROVED=$(cast keccak 'HashApproved(bytes32,address,bytes32)')
+: > "$S/approvals.txt"
+for m in $MULTISIGS; do
+  tip=$(cast block-number --rpc-url "$RPC" 2> /dev/null) || tip=
+  if [[ ! $tip =~ ^[0-9]+$ ]]; then fail "multisig validator $m: block number unreadable"; continue; fi
+  from=$((tip > APPROVAL_WINDOW ? tip - APPROVAL_WINDOW : 0))
+  printf '{"jsonrpc":"2.0","id":1,"method":"eth_getLogs","params":[{"address":"%s","topics":["%s"],"fromBlock":"0x%x","toBlock":"latest"}]}' \
+    "$m" "$TOPIC_HASH_APPROVED" "$from" > "$S/approvals_request.json"
+  curl -sS --max-time 60 -H 'Content-Type: application/json' --data-binary "@$S/approvals_request.json" "$RPC" \
+    > "$S/approvals.json" 2> "$S/approvals.err" || : > "$S/approvals.json"
+  if ! latest=$(python3 - "$S/approvals.json" 2>&1 <<'PYAPPROVALS'
+import json, sys
+d = json.load(open(sys.argv[1]))
+if "result" not in d:
+    sys.exit(f"eth_getLogs: {d.get('error')}")
+if d["result"]:
+    t = d["result"][-1]["topics"]
+    print(t[1], "0x" + t[2][-40:], t[3])
+PYAPPROVALS
+  ); then
+    fail "multisig validator $m: HashApproved logs unreadable: ${latest:0:200} $(head -c 200 "$S/approvals.err")"
+  elif [ -z "$latest" ]; then
+    skip "multisig validator $m: no HashApproved in the last $APPROVAL_WINDOW blocks, so no 2FA state to compare"
+  else
+    echo "$m $latest" >> "$S/approvals.txt"
+  fi
+done
 # validators_state — what the validator upgrades must keep: the timelock's owner and delay, every chain's role members
-# on it, and each multisig validator's owner, timelock and threshold. A failed read prints UNREADABLE.
-validators_state() {
+# on it; each multisig validator's owner, timelock, threshold, role members, approval digest and latest approval's
+# state. A failed read prints UNREADABLE.
+read_or_flag() { call "$@" 2> /dev/null || echo UNREADABLE; }
+# roles_of TARGET LABEL — every chain's role members on TARGET.
+roles_of() {
   local id diamond role n i
-  read_or_flag() { call "$@" 2> /dev/null || echo UNREADABLE; }
-  echo "timelock owner $(read_or_flag "$VT" 'owner()(address)') delay $(read_or_flag "$VT" 'executionDelay()(uint32)')"
   while read -r id diamond _ <&4; do
     for role in COMMITTER_ROLE PROVER_ROLE EXECUTOR_ROLE REVERTER_ROLE UPGRADER_ROLE; do
-      n=$(read_or_flag "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$(cast keccak "$role")" | first)
-      echo "chain $id $role $n"
+      n=$(read_or_flag "$1" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$(cast keccak "$role")" | first)
+      echo "$2 chain $id $role $n"
       [[ $n =~ ^[0-9]+$ ]] || continue
       for ((i = 0; i < n; i++)); do
-        echo "  $(read_or_flag "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$(cast keccak "$role")" "$i")"
+        echo "  $(read_or_flag "$1" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$(cast keccak "$role")" "$i")"
       done
     done
   done 4< "$S/chains.txt"
+}
+validators_state() {
+  local m root key hash
+  echo "timelock owner $(read_or_flag "$VT" 'owner()(address)') delay $(read_or_flag "$VT" 'executionDelay()(uint32)')"
+  roles_of "$VT" timelock
   for m in $MULTISIGS; do
     echo "multisig $m owner $(read_or_flag "$m" 'owner()(address)') timelock $(read_or_flag "$m" 'validatorTimelock()(address)')" \
-      "threshold $(read_or_flag "$m" 'threshold()(uint256)')"
+      "threshold $(read_or_flag "$m" 'threshold()(uint256)')" \
+      "approvalDigest(1, 2) $(read_or_flag "$m" 'approvalDigest(bytes32,bytes32)(bytes32)' "$(cast to-uint256 1)" "$(cast to-uint256 2)")"
+    roles_of "$m" "multisig $m"
+    while read -r _ root key hash; do
+      echo "multisig $m root $root member $(read_or_flag "$m" 'executionMultisigMember(bytes32)(bool)' "$root")" \
+        "key $key used $(read_or_flag "$m" 'usedKeys(address)(bool)' "$key")" \
+        "approved $(read_or_flag "$m" 'individualApprovals(bytes32,bytes32)(bool)' "$root" "$hash")" \
+        "approvals $(read_or_flag "$m" 'getApprovals(bytes32)(uint256)' "$hash" | first)"
+    done < <(grep -i "^$m " "$S/approvals.txt" || true)
   done
 }
 validators_state > "$S/validators_before.txt"
+# A key and an approval are never cleared, so the latest approval's must read true: the comparison isn't vacuous.
+while read -r m root key hash; do
+  chk "multisig validator $m: the latest HashApproved's key is used and its approval recorded" \
+    "$(read_or_flag "$m" 'usedKeys(address)(bool)' "$key"),$(read_or_flag "$m" 'individualApprovals(bytes32,bytes32)(bool)' "$root" "$hash")" \
+    true,true
+done < "$S/approvals.txt"
 
 for n in 0 1 2; do [ -f "$S/stage$n.txt" ] || die "no stage $n calls from step 4 (see above)"; done
 echo "== Before governance"
@@ -1124,8 +1187,9 @@ validators_state > "$S/validators_after.txt"
 if grep -q UNREADABLE "$S/validators_before.txt" "$S/validators_after.txt"; then
   fail "validator state unreadable: $(grep -h UNREADABLE "$S/validators_before.txt" "$S/validators_after.txt" | head -3)"
 elif diff "$S/validators_before.txt" "$S/validators_after.txt" > "$S/validators.diff"; then
-  echo "  OK   the timelock's owner, delay and role members, and each multisig validator's owner, timelock and" \
-    "threshold, unchanged ($(grep -c '^  ' "$S/validators_before.txt") role members)"
+  echo "  OK   the timelock's owner, delay and role members, and each multisig validator's owner, timelock," \
+    "threshold, role members, approval digest and latest approval, unchanged" \
+    "($(grep -c '^  ' "$S/validators_before.txt") role members)"
 else
   fail "validator state changed: $(head -c 400 "$S/validators.diff")"
 fi
@@ -1196,11 +1260,6 @@ v3_flow() {
     fixture_call "chain $id: ValidatorTimelock.submitAirbenderV3Proof from PROVER_ROLE holder $prover" \
       "$prover" "$VT" vt "$diamond" "$EXPECTED_UNACCEPTED"
   done
-  if [ "$eoas" -gt 0 ]; then
-    echo "  OK   chain $id: $eoas of the $n PROVER_ROLE holders on the ValidatorTimelock are EOAs"
-  else
-    fail "chain $id: no EOA holds PROVER_ROLE on the ValidatorTimelock, so no node can submit v3 proofs"
-  fi
   reverts "chain $id: ValidatorTimelock.submitAirbenderV3Proof from anyone else reverts with RoleAccessDenied" \
     "$ANYONE" "$VT" "$(cast calldata "$SIG_VT_SUBMIT" "$diamond" 0x)" 'RoleAccessDenied(address,bytes32,address)'
   for m in $MULTISIGS; do
@@ -1211,7 +1270,22 @@ v3_flow() {
       fixture_call "chain $id: multisig validator $m.submitAirbenderV3Proof from its prover $prover" \
         "$prover" "$m" vt "$diamond" "$EXPECTED_UNACCEPTED"
     fi
+    # Its provers reach the adapter only if the timelock takes it as a prover.
+    [ "$(call "$VT" 'hasRole(address,bytes32,address)(bool)' "$diamond" "$PROVER_ROLE" "$m")" = true ] || continue
+    n=$(call "$m" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$PROVER_ROLE" | first) || n=
+    case "$n" in '' | *[!0-9]*) fail "chain $id: PROVER_ROLE member count on multisig validator $m unreadable"; n=0 ;; esac
+    for ((i = 0; i < n; i++)); do
+      prover=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$PROVER_ROLE" "$i") || prover=
+      if [ -z "$prover" ]; then fail "chain $id: PROVER_ROLE member $i on multisig validator $m unreadable"; continue; fi
+      code=$(code_of "$prover")
+      [ "${#code}" -gt 2 ] || eoas=$((eoas + 1))
+    done
   done
+  if [ "$eoas" -gt 0 ]; then
+    echo "  OK   chain $id: $eoas EOA provers can submit v3 proofs, on the ValidatorTimelock or through a multisig validator"
+  else
+    fail "chain $id: no EOA can submit v3 proofs, on the ValidatorTimelock or through a listed multisig validator"
+  fi
 
   echo "== Chain $id: an unrecorded Airbender v3 input through the new verifier, Boojum disabled"
   chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
@@ -1307,6 +1381,19 @@ while read -r id diamond admin owner upgrader <&3; do
   fi
   [ "$(cast rpc evm_revert "$SNAPSHOT" --rpc-url "$RPC" | python3 "$S/unwrap.py")" = "true" ] || die "evm_revert($SNAPSHOT) failed"
   chk "chain $id: back on old after evm_revert" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
+  for m in $MULTISIGS; do
+    echo "== Chain $id: upgrade through multisig validator $m, from its UPGRADER_ROLE holder (the node's path there)"
+    m_upgrader=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" 0 2> /dev/null) || m_upgrader=
+    if [ -z "$m_upgrader" ]; then
+      skip "chain $id: no UPGRADER_ROLE holder on multisig validator $m; the node can't upgrade through it"
+      continue
+    fi
+    SNAPSHOT=$(cast rpc evm_snapshot --rpc-url "$RPC" | python3 "$S/unwrap.py")
+    send "$m_upgrader" "$m" "$VT_CALLDATA" "chain $id: multisig validator $m.upgradeChainFromVersion from $m_upgrader"
+    after_upgrade "chain $id (multisig validator $m)" "$id" "$diamond" "$S/before_$id.txt"
+    [ "$(cast rpc evm_revert "$SNAPSHOT" --rpc-url "$RPC" | python3 "$S/unwrap.py")" = "true" ] || die "evm_revert($SNAPSHOT) failed"
+    chk "chain $id: back on old after evm_revert" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
+  done
 
   echo "== Chain $id: upgrade as protocol_ops chain upgrade's bundle, from the ChainAdmin's owner"
   send "$owner" "$admin" "$CA_CALLDATA" "chain $id: ChainAdmin multicall(upgradeChainFromVersion)"
