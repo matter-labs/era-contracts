@@ -1091,13 +1091,13 @@
   },
   {
     "contractName": "l1-contracts/EraAirbenderV3Verifier",
-    "zkBytecodeHash": "0x01000119240692df70079c0d276154d30e9674535d447bdf9a14b2f34407b708",
+    "zkBytecodeHash": "0x0100012d16e37c71791c17929854cb3e148ec53029d82d75630573b959b79bc7",
     "zkBytecodePath": "/l1-contracts/zkout/EraAirbenderV3Verifier.sol/EraAirbenderV3Verifier.json",
-    "evmBytecodeHash": "0xdb8b77d37612390f32d4dae3c7976ca7d4e1f3a729ac1f5b42b6abf20e7d39d5",
+    "evmBytecodeHash": "0x68ddca9362e10024f21baed8a2a2304cfee68aaefd69d456feb0ae108b47a02d",
     "evmBytecodePath": "/l1-contracts/out/EraAirbenderV3Verifier.sol/EraAirbenderV3Verifier.json",
-    "evmDeployedBytecodeHash": "0xddc6e83d888d7667904be0478c41b81f1c7b3b625cbfe4c3fe6d9d43ff577332",
-    "evmDeployedBytecodeBlakeHash": "0x5209b1932be78ea17629994a3583872a32390e4060eceead5dd09f2a651e6e77",
-    "evmDeployedBytecodeLength": 2033
+    "evmDeployedBytecodeHash": "0xddd72c66805452a375b667727b8f854b034ea118999a50eb241920c7792b4e00",
+    "evmDeployedBytecodeBlakeHash": "0x7f1d21d0f1366167579ea72665280d7e83a6709c6cb1673d3a2535ef24763e0d",
+    "evmDeployedBytecodeLength": 2238
   },
   {
     "contractName": "l1-contracts/EraChainTypeManager",
