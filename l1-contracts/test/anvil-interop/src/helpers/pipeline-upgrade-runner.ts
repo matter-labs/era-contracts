@@ -215,7 +215,7 @@ export async function runPipelineUpgradeScenario(scenario: PipelineUpgradeScenar
 }
 
 /** The CREATE2 salt the anvil deployment ran with (`DeployL1CoreContracts`, `DeployCTM`). */
-function readFixtureDeploymentSalt(): string {
+export function readFixtureDeploymentSalt(): string {
   const permanentValues = parseToml(
     fs.readFileSync(path.join(anvilInteropDir, "config", "permanent-values.toml"), "utf8")
   ) as { permanent_contracts: { create2_factory_salt: string } };
@@ -227,7 +227,7 @@ function readFixtureDeploymentSalt(): string {
  * constructed for the deployer under the deployment's salt, over the immutables each executor serves.
  * `verify-package` re-derives each executor from it, so a wrong record fails the review.
  */
-async function writeFixtureExecutorRecords(
+export async function writeFixtureExecutorRecords(
   provider: ethers.providers.JsonRpcProvider,
   outputPath: string,
   executors: { coreExecutor: string; ctmExecutor: string },
@@ -258,7 +258,7 @@ async function writeFixtureExecutorRecords(
  * release's creation code alone. That code is the release's build, frozen next to its states, not
  * this one: a later release may change the checker.
  */
-async function fixtureEip7702Checker(
+export async function fixtureEip7702Checker(
   provider: ethers.providers.JsonRpcProvider,
   salt: string,
   stateDir: string

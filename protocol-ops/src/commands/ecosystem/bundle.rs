@@ -38,14 +38,13 @@ use sha2::{Digest, Sha256};
 use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
 use crate::commands::ecosystem::deployer_plan;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
-use crate::commands::ecosystem::verifier_only_check;
 use crate::commands::ecosystem::verify_bootstrap::{self, VerifyBootstrapArgs};
 use crate::common::anvil::{send_impersonated_tx, set_balance};
 use crate::common::env_config::{default_upgrade, protocol_ops_out_dir, EnvConfig, GovernanceKind};
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::private_key::pk_to_address;
-use crate::common::upgrade_descriptor::{verifier_only_input, UpgradeDescriptor, EXECUTION_OUTPUT};
+use crate::common::upgrade_descriptor::{UpgradeDescriptor, EXECUTION_OUTPUT};
 use crate::common::{logger, paths};
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
@@ -766,17 +765,12 @@ async fn fund_signers(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckTarget {
     Fork,
-    /// `fork_block_pinned` as the bundle records it.
-    Chain {
-        fork_block_pinned: bool,
-    },
+    Chain,
 }
 
-/// Check the upgrade's effects: `verify-bootstrap` for `prepare-all`, the built-in checks of a
-/// verifier-only upgrade, the upgrade's declared command otherwise.
+/// Check the upgrade's effects using the registry verifier or the upgrade's declared command.
 async fn check_upgrade(
     descriptor: &UpgradeDescriptor,
-    upgrade_name: &str,
     target: CheckTarget,
     env_cfg: &EnvConfig,
     rpc_url: &str,
@@ -788,26 +782,12 @@ async fn check_upgrade(
             verify_package(env_cfg, rpc_url, paths, executor_records).await
         }
         UpgradeDescriptor::VerifierOnly => {
-            let input = verifier_only_input(upgrade_name, &env_cfg.env)?;
-            match target {
-                CheckTarget::Fork => {
-                    verifier_only_check::check_fork(rpc_url, &paths.ecosystem_toml, &input).await
-                }
-                CheckTarget::Chain { fork_block_pinned } => {
-                    verifier_only_check::check_chain(
-                        rpc_url,
-                        &paths.ecosystem_toml,
-                        &input,
-                        fork_block_pinned,
-                    )
-                    .await
-                }
-            }
+            anyhow::bail!("check verifier-only upgrades on their release branch")
         }
         UpgradeDescriptor::ForgeScript(upgrade) => {
             let command = match target {
                 CheckTarget::Fork => &upgrade.verify_fork,
-                CheckTarget::Chain { .. } => &upgrade.verify_chain,
+                CheckTarget::Chain => &upgrade.verify_chain,
             };
             run_upgrade_check(command, &env_cfg.env, rpc_url, &paths.ecosystem_toml)
         }
@@ -1021,13 +1001,8 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     )
     .await?;
     broadcast_impersonated(&rpc_url, &paths).await?;
-    let execution = match &descriptor {
-        UpgradeDescriptor::PrepareAll => None,
-        UpgradeDescriptor::VerifierOnly => None,
-        UpgradeDescriptor::ForgeScript(upgrade) => upgrade.execution.as_deref().cloned(),
-    };
-    if !matches!(descriptor, UpgradeDescriptor::PrepareAll) {
-        let source = match (env_cfg.governance_kind(), &execution) {
+    if let UpgradeDescriptor::ForgeScript(upgrade) = &descriptor {
+        let source = match (env_cfg.governance_kind(), upgrade.execution.as_deref()) {
             (GovernanceKind::Legacy, _) => {
                 write_governance_operations(&env_cfg, &rpc_url, &paths.ecosystem_toml, &output_dir)
                     .await?
@@ -1044,28 +1019,8 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
                 );
                 Some(source)
             }
-            (GovernanceKind::Puh, None) => {
-                // A verifier-only upgrade is executed as one emergency proposal per stage, which
-                // the release it belongs to writes with a script this branch does not have.
-                anyhow::ensure!(
-                    !matches!(descriptor, UpgradeDescriptor::VerifierOnly),
-                    "{} is a verifier-only upgrade on a ProtocolUpgradeHandler env, whose execution \
-                     transactions this branch cannot write: generate it from the branch of the \
-                     release it belongs to",
-                    upgrade_name
-                );
-                None
-            }
+            (GovernanceKind::Puh, None) => None,
         };
-        if matches!(descriptor, UpgradeDescriptor::VerifierOnly) {
-            let source = source.as_deref().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
-                     in its ecosystem toml, which its prepare writes when governance_kind is legacy"
-                )
-            })?;
-            verifier_only_check::check_execution_matches(source, &paths.ecosystem_toml)?;
-        }
         if let Some(source) = source {
             write_execution_runbook(
                 &upgrade_name,
@@ -1080,7 +1035,6 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     }
     check_upgrade(
         &descriptor,
-        &upgrade_name,
         CheckTarget::Fork,
         &env_cfg,
         &rpc_url,
@@ -1382,7 +1336,6 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
             broadcast_impersonated(&rpc_url, &paths).await?;
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
                 CheckTarget::Fork,
                 &env_cfg,
                 &rpc_url,
@@ -1410,10 +1363,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
             broadcast::run(UpgradeBroadcastArgs::try_parse_from(broadcast_args)?).await?;
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
-                CheckTarget::Chain {
-                    fork_block_pinned: metadata.l1.fork_block_pinned,
-                },
+                CheckTarget::Chain,
                 &env_cfg,
                 &rpc_url,
                 &paths,
@@ -1424,10 +1374,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
         ReplayMode::Verify { rpc_url } => {
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
-                CheckTarget::Chain {
-                    fork_block_pinned: metadata.l1.fork_block_pinned,
-                },
+                CheckTarget::Chain,
                 &env_cfg,
                 &rpc_url,
                 &paths,

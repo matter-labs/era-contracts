@@ -9,17 +9,22 @@ import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 
-import {MockChainLoupe} from "./AdminFunctionsShouldDisableZisk.t.sol";
+/// @notice Stands in for the diamond's live selector routing.
+contract MockChainLoupe {
+    mapping(bytes4 selector => address facet) public facetAddress;
 
-/// @notice Exposes the internal check, since `upgradeChainFromCTM` itself reads the cut through
-/// `eth_getLogs`, which needs a live RPC.
+    function setFacetAddress(bytes4 _selector, address _facet) external {
+        facetAddress[_selector] = _facet;
+    }
+}
+
 contract AdminFunctionsSelectorHarness is AdminFunctions {
     function hasSelectorAfterCut(
         IZKChain _chain,
         Diamond.DiamondCutData memory _diamondCut,
         bytes4 _selector
     ) external view returns (bool) {
-        return _hasSelectorAfterCut(_chain, _diamondCut, _selector);
+        return _hasSelectorAfterCut(_chain, _diamondCut.facetCuts, _selector);
     }
 }
 
@@ -112,6 +117,11 @@ contract AdminFunctionsHasSelectorAfterCutTest is Test {
             initCalldata: ""
         });
         assertFalse(_hasSetterAfterCut(cut));
+    }
+
+    function test_cutRemovingSetter_chainWithSetter_isFalse() public {
+        chain.setFacetAddress(SETTER, FACET);
+        assertFalse(_hasSetterAfterCut(_cut(_selectorsWithSetter(), _selectorsWithoutSetter())));
     }
 
     /// @dev Only an `Add` installs a selector: one listed under `Remove` or `Replace` does not count.

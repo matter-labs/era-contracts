@@ -23,7 +23,15 @@ import { ANVIL_DEFAULT_PRIVATE_KEY } from "../core/const";
 import { getAbi } from "../core/contracts";
 import type { DeploymentState } from "../core/types";
 import { createProvider, impersonateAndRun } from "../core/utils";
-import { deployChainAdmins, executeSafeBundles, runProtocolOps, transferL1Ownership } from "./pipeline-upgrade-runner";
+import {
+  deployChainAdmins,
+  executeSafeBundles,
+  fixtureEip7702Checker,
+  readFixtureDeploymentSalt,
+  runProtocolOps,
+  transferL1Ownership,
+  writeFixtureExecutorRecords,
+} from "./pipeline-upgrade-runner";
 import { discoverDomainExecutors, readProxyAdmin, selectUpgradeChains } from "./upgrade-test-utils";
 
 const ENV = "anvil-interop";
@@ -45,6 +53,7 @@ const words = (command: string) => command.trim().split(/\s+/);
 function envConfigs(
   upgrade: string,
   l1ChainId: number,
+  eip7702Checker: string,
   { l1Addresses, ctmAddresses, chainAddresses, zkToken }: Required<DeploymentState>
 ): Record<string, string> {
   const ctm = ctmAddresses.chainTypeManager;
@@ -65,6 +74,7 @@ function envConfigs(
       `era_chain_id = ${chainAddresses[0].chainId}`,
       `owner_address = "${l1Addresses.governance}"`,
       "[contracts]",
+      `eip7702_checker = "${eip7702Checker}"`,
       `create2_factory_salt = "${ethers.utils.id(`${ENV} release flow`)}"`,
       "[create2_factory_salts]",
       `"${ctm}" = "${ethers.utils.id(`${ENV} release flow ${ctm}`)}"`
@@ -92,11 +102,6 @@ export async function runReleaseFlow(): Promise<void> {
   const [upgrade] = releases;
   // Relative to the checkout: in the image, the upgrade's output directory is mounted at the same place.
   const out = `l1-contracts/upgrade-envs/${upgrade}/output/${ENV}`;
-  const configs = envConfigs(upgrade, l1Config.chainId, state);
-  const configMounts = Object.keys(configs).map(
-    (file) => `${path.join(upgradeEnvsDir, file)}:/contracts/l1-contracts/upgrade-envs/${file}:ro`
-  );
-
   const anvilManager = new AnvilManager();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "release-flow-"));
   // The deploy workflow's downloaded bundle, mounted read-only, and its results.
@@ -104,16 +109,8 @@ export async function runReleaseFlow(): Promise<void> {
   const result = path.join(work, "result");
   fs.mkdirSync(bundle);
   fs.mkdirSync(result);
-  // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
-  // env's configs over the image's.
-  const po = (command: string) =>
-    runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
-      EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
-    });
+  const configFiles: string[] = [];
   try {
-    for (const [file, contents] of Object.entries(configs)) {
-      fs.writeFileSync(path.join(upgradeEnvsDir, file), contents);
-    }
     const l1StatePath = path.join(work, "l1-state.json");
     fs.writeFileSync(l1StatePath, zlib.gunzipSync(fs.readFileSync(path.join(fixture, `${l1Config.chainId}.json.gz`))));
     await anvilManager.startChain({ ...l1Config, loadStatePath: l1StatePath, blockTime: 0 });
@@ -134,16 +131,37 @@ export async function runReleaseFlow(): Promise<void> {
     await transferL1Ownership(provider, deployer, l1Addresses, executors, rollupDAManager);
     await deployChainAdmins(provider, deployer, [chain]);
 
+    const salt = readFixtureDeploymentSalt();
+    const checker = await fixtureEip7702Checker(provider, salt, fixture);
+    const configs = envConfigs(upgrade, l1Config.chainId, checker, state);
+    for (const [file, contents] of Object.entries(configs)) {
+      const config = path.join(upgradeEnvsDir, file);
+      fs.writeFileSync(config, contents);
+      configFiles.push(config);
+    }
+    const configMounts = Object.keys(configs).map(
+      (file) => `${path.join(upgradeEnvsDir, file)}:/contracts/l1-contracts/upgrade-envs/${file}:ro`
+    );
+    const executorRecord = path.join(result, "fixture-executor-records.toml");
+    await writeFixtureExecutorRecords(provider, executorRecord, executors, salt);
+
+    // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
+    // env's configs over the image's.
+    const po = (command: string) =>
+      runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
+        EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
+      });
+
     console.log(`\n── generate: ${upgrade} ──`);
     po(`ecosystem rehearse-upgrade --upgrade ${upgrade} --env ${ENV} --fork-url ${l1}
-        --deployer-address ${deployer.address}`);
+        --deployer-address ${deployer.address} --executor-record ${executorRecord}`);
     po(`ecosystem governance-toml-to-simulator --env ${ENV} --include-manifest ${out}/prepare/manifest.json
         --camp-a-signers ${deployer.address} --emit-sim-inputs ${out}/sim-inputs`);
     po(`ecosystem governance-toml-to-simulator --env ${ENV} --out ${out}/transaction-simulator.json`);
 
     console.log("\n── handoff ──");
     fs.cpSync(path.join(contractsRootDir, out, "deploy-bundle"), bundle, { recursive: true });
-    po(`ecosystem replay-bundle --bundle ${bundle} --fork-url ${l1}`);
+    po(`ecosystem replay-bundle --bundle ${bundle} --fork-url ${l1} --executor-record ${executorRecord}`);
     if (tag) {
       const metadata = JSON.parse(fs.readFileSync(path.join(bundle, "bundle-metadata.json"), "utf8"));
       const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: contractsRootDir, encoding: "utf8" }).stdout.trim();
@@ -166,7 +184,7 @@ export async function runReleaseFlow(): Promise<void> {
     }
     po(`ecosystem upgrade-broadcast --manifest ${bundle}/prepare/manifest.json --l1-rpc-url ${l1} --skip-unkeyed
         --key ${deployer.address}=${deployer.privateKey} --max-gas-price-gwei 500 --out ${result}/deploy-executed.json`);
-    po(`ecosystem replay-bundle --bundle ${bundle} --rpc ${l1} --verify-only`);
+    po(`ecosystem replay-bundle --bundle ${bundle} --rpc ${l1} --verify-only --executor-record ${executorRecord}`);
 
     console.log("\n── govern ──");
     const calls = JSON.parse(
@@ -223,8 +241,8 @@ export async function runReleaseFlow(): Promise<void> {
   } finally {
     await anvilManager.stopAll();
     fs.rmSync(work, { recursive: true, force: true });
-    for (const file of Object.keys(configs)) {
-      fs.rmSync(path.join(upgradeEnvsDir, file), { force: true });
+    for (const file of configFiles) {
+      fs.rmSync(file, { force: true });
     }
   }
 }

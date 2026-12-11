@@ -1,11 +1,10 @@
-use std::path::Path;
+use std::{fs, path::Path};
 
 use alloy::primitives::{Address, U256};
 use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 
-use crate::commands::ecosystem::verifier_only_check::{address, read_toml, uint};
 use crate::common::abi::{BridgehubAbi, IChainTypeManagerAbi, ZkChainAbi};
 use crate::common::calldata::protocol_version;
 use crate::common::ecosystem::EcosystemArgs;
@@ -33,7 +32,7 @@ pub struct ChainEligibleChainsArgs {
     #[clap(long)]
     pub l1_rpc_url: String,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.33.2-verifier`. Needs `--env`.
+    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.36.0-v36`. Needs `--env`.
     #[clap(long)]
     pub upgrade: Option<String>,
 }
@@ -87,6 +86,31 @@ fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requ
         old: uint(&table, "old_protocol_version")?,
         ctms,
     })
+}
+
+fn read_toml(path: &Path) -> anyhow::Result<toml::Table> {
+    let raw = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))
+}
+
+fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {
+    table
+        .get(path)
+        .with_context(|| format!("{path} missing"))?
+        .as_str()
+        .with_context(|| format!("{path} is not a string"))?
+        .parse()
+        .with_context(|| format!("{path} is not an address"))
+}
+
+fn uint(table: &toml::Table, path: &str) -> anyhow::Result<U256> {
+    match table.get(path).with_context(|| format!("{path} missing"))? {
+        toml::Value::Integer(n) => Ok(U256::from(
+            u64::try_from(*n).with_context(|| format!("{path} is negative"))?,
+        )),
+        toml::Value::String(s) => s.parse().with_context(|| format!("{path} is not a number")),
+        _ => anyhow::bail!("{path} is not a number"),
+    }
 }
 
 /// Whether a chain of `chain_ctm` on `version` is one an upgrade from `old` on `ctms` applies to.
@@ -389,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_2_upgrades_chains_on_v0_33_0() {
+    fn v0_33_2_descriptor_records_its_departure_version_and_ctm() {
         if crate::common::paths::resolve_l1_contracts_path().is_err() {
             return; // no checkout around the test binary
         }

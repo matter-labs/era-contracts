@@ -36,7 +36,7 @@ The v35 CTM prepare splits them off (`CTMUpgrade_v35.ctmProxyAdminSplitCalls`):
 3. Governance executes those calls in an execution of its own, after the prepares and the
    ServerNotifier handover and before the bootstrap bundle. On the emergency path they are an
    emergency proposal of their own, ahead of the bundle's
-   ([emergency execution](../l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
+   ([v35 emergency execution](https://github.com/matter-labs/era-contracts/blob/1670ac9f0d68a1088601a895bfcdca0146da0b13/l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
 
 The ServerNotifier is not among them when it sits behind its own `ProxyAdmin`: that admin is the
 ChainAdmin's, so the [handover](#servernotifier-an-ordinary-ctm-domain-proxy)
