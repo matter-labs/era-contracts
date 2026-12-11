@@ -17,35 +17,27 @@ builds. This repository imports its build instead of compiling it (see [Provenan
   `contract.initcode`.
 - `EraAirbenderV3Verifier` (the adapter): `GkrWhirVerifier`'s registry, implementing the vendored
   `IVerificationRegistry`. Its constructor CREATE2s `GkrWhirVerifier` with a zero salt and itself as the registry;
-  `GKR_WHIR_VERIFIER()` returns it. `submitProof(chain, proof)` accepts calls from the CTM's `ValidatorTimelock` only
-  (`VALIDATOR_TIMELOCK`, a constructor argument). It calls `GKR_WHIR_VERIFIER` with the raw proof, reverts with
-  `UnacceptedChainHash` unless the returned chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
-  the returned `publicInput` for `chain`. `markVerified` refuses any caller but `GKR_WHIR_VERIFIER` and records nothing
-  for a chain: it keeps a statement under an aggregated chain hash as a verified aggregate (see
-  [Aggregated proofs](#aggregated-proofs)) and ignores any other, so a single-batch proof sent to `GkrWhirVerifier`
-  directly verifies but records nothing.
+  `GKR_WHIR_VERIFIER()` returns it. `markVerified` accepts calls from `GKR_WHIR_VERIFIER` only, reverts with
+  `UnacceptedChainHash` unless the chain hash is one of the [accepted ones](#accepted-chain-hashes), and records
+  `publicInput`: as a batch's public input under `CHAIN_HASH_0..2`, as a verified aggregate under
+  `AGGREGATED_CHAIN_HASH_0..2` (see [Aggregated proofs](#aggregated-proofs)).
 
-Records are per chain. `EraMultiProofVerifier` accepts the Airbender v3 word `publicInput` if
-`uint256(publicInput) >> PUBLIC_INPUT_SHIFT` equals the Airbender public input and
-`isVerified(msg.sender, publicInput)`, `msg.sender` being the proving chain. So only a chain's own `PROVER_ROLE` can
-record a proof for it: the timelock is shared by every chain of the CTM, and each chain's admin grants that role for its
-own chain.
+`EraMultiProofVerifier` accepts the Airbender v3 word `publicInput` if `uint256(publicInput) >> PUBLIC_INPUT_SHIFT`
+equals the Airbender public input and `isVerified(publicInput)`. A record is not tied to a chain: it proves the batch
+transition `publicInput` commits to, for whichever chain has that transition.
 
 The EraVM guest proves `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)` as its public input, and
 `Executor` passes the same value shifted by `PUBLIC_INPUT_SHIFT` as the Airbender public input.
 
 ## Submitting a proof
 
-Both transactions go to the chain's `ValidatorTimelock` (or the `EraMultisigValidator` in front of it), from an
-address with `PROVER_ROLE` for the chain:
-
-1. `submitAirbenderV3Proof(chain, proof)` calls `submitProof(chain, proof)` on the chain's
-   `getVerifier().AIRBENDER_VERIFIER()`. A rejected proof, or one under a chain hash the adapter does not accept,
-   reverts with the verifier's or the adapter's error and records nothing. It reverts with `AirbenderV3VerifierNotSet`
-   if the chain's verifier has no Airbender verifier.
-2. `proveBatchesSharedBridge` carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
+1. The prover's L1 sender calls `GkrWhirVerifier` directly, with the raw proof as calldata (no selector), not through
+   the `ValidatorTimelock`. It finds it as `getVerifier().AIRBENDER_VERIFIER().GKR_WHIR_VERIFIER()`. A rejected proof,
+   or one under a chain hash the adapter does not accept, reverts and records nothing. Anyone can send a proof; only a
+   valid one is recorded.
+2. `proveBatchesSharedBridge`, through the `ValidatorTimelock` as for every proof system, carries `[ERA_MULTI_PROOF_TYPE, boojumProof (24 words), publicInput (1 word)]` with
    `ERA_MULTI_PROOF_TYPE = 10`. `publicInput` is `keccak256(prevBatch.airbenderCommitment || batch.airbenderCommitment)`,
-   unshifted, which the adapter's `MarkedVerified(chainAddress, publicInput, chainHash)` event also reports.
+   unshifted, which the adapter's `MarkedVerified(publicInput, chainHash)` event also reports.
 
 It takes two transactions so that the `view` `verify` path needs no raw call to `GkrWhirVerifier`, and the ~110 KB
 proof is copied once instead of through `Executor` and both verifiers. The server
@@ -67,49 +59,39 @@ is the 32-byte statement a single-batch proof of that batch would prove,
 proof like any other; its chain hash is one of `AGGREGATED_CHAIN_HASH_0..2`, the aggregator's chains with zero, one, or
 two or more unrolled recursion layers.
 
-1. The prover sends the aggregated proof to `GKR_WHIR_VERIFIER` directly, as raw calldata, from any address. Before
-   returning, `GkrWhirVerifier` reports `(publicInput, chainHash)` to the adapter's `markVerified`, which records
-   `publicInput` as a verified aggregate if `chainHash` is one of `AGGREGATED_CHAIN_HASH_0..2` (zero never is) and
-   emits `MarkedVerifiedAggregate(publicInput, chainHash)`; `isAggregateVerified(publicInput)` reads it. The record is
-   not per chain: the report names none.
-2. `recordAirbenderV3AggregatedBatches(chain, batchPublicInputs)` on the chain's `ValidatorTimelock` (or the
-   `EraMultisigValidator` in front of it), `PROVER_ROLE`, calls `recordAggregatedBatches(chain, batchPublicInputs)` on
-   the chain's adapter. It reverts with `TooFewAggregatedBatches` for fewer than two inputs and with
-   `AggregateNotVerified` unless `keccak256(abi.encodePacked(batchPublicInputs))` is a verified aggregate, then records
-   each input for `chain`, in the records `submitProof` writes, and emits
-   `MarkedVerifiedAggregatedBatches(chain, aggregatePublicInput, count)`.
+1. The prover sends the aggregated proof to `GkrWhirVerifier` directly, as for a single-batch proof. Its report to
+   `markVerified` records `publicInput` as a verified aggregate and emits `MarkedVerifiedAggregate`;
+   `isAggregateVerified(publicInput)` reads it. It records no batch yet.
+2. Anyone calls the adapter's `recordAggregatedBatches(batchPublicInputs)`. It reverts with `TooFewAggregatedBatches`
+   for fewer than two inputs and with `AggregateNotVerified` unless `keccak256(abi.encodePacked(batchPublicInputs))` is
+   a verified aggregate, then records each input as `markVerified` records a single-batch proof's, and emits
+   `MarkedVerifiedAggregatedBatches(aggregatePublicInput, count)`. It needs no permission: it only records statements
+   the aggregated proof proved.
 3. `proveBatchesSharedBridge` proves each of those batches as before, one per call, with its `pi_i` as the Airbender
    word.
 
-Sending the aggregated proof to `GkrWhirVerifier` directly avoids copying it through the timelock and the adapter, and
-`proveBatches`, `EraMultiProofVerifier`, `Executor` and the proof layout stay as they are. Only the second transaction
-names a chain, so only a chain's own prover records for it. Any chain's prover can expand any verified aggregate for
-its own chain, as it can submit any valid single-batch proof: either way it records statements the Airbender proofs
-proved.
-
-Single-batch and aggregated proofs mix freely: records only accumulate, so Boojum's one batch per `proveBatches` and
-the Airbender aggregates need not line up, aggregates may overlap, and a batch may also be covered by a single-batch
-proof. The server must wait for the first transaction to land before sending the second, and for the second before
-`proveBatches`, and resend from the first dropped or reorged-out one.
+The proof goes to `GkrWhirVerifier` directly, so it is copied once, and the second transaction carries only the batch
+public inputs. `proveBatches`, `EraMultiProofVerifier`, `Executor` and the proof layout stay as they are. Records only
+accumulate, so Boojum's one batch per `proveBatches` and the Airbender aggregates need not line up: aggregates may
+overlap each other and single-batch proofs. The server must wait for each transaction to land before sending the next,
+and resend from the first dropped or reorged-out one.
 
 ### Gas
 
 Forge's count of each call as a transaction (21,000, calldata and execution), with cold accounts and slots
-(`RecordAirbenderV3AggregatedBatchesTest`, `EraAirbenderV3VerifierTest`). The aggregator's proof does not exist yet;
-the rc.1 single-batch fixture (109,268 bytes) stands in for it. The test adapters read their accepted chain hashes from
-storage, a few thousand gas more than the production constants.
+(`EraAirbenderV3VerifierAggregatedTest`, `EraAirbenderV3VerifierTest`). The aggregator's proof does not exist yet;
+upstream's rc.1 single-batch proof (109,268 bytes) stands in for it.
 
-| Transaction                                                    | Gas                                        |
-| -------------------------------------------------------------- | ------------------------------------------ |
-| 1: the proof sent to `GkrWhirVerifier` directly                | 5,334,671                                  |
-| the same proof through `submitAirbenderV3Proof`                | 5,582,876 (+248,205)                       |
-| 1: recording the aggregate, over a report that records nothing | +23,395 (a cold SSTORE and the event)      |
-| 2: through `ValidatorTimelock`, 2 / 10 / 100 batches           | 91,687 / 274,519 / 2,331,618               |
-| 2: through `EraMultisigValidator`, 2 / 10 / 100 batches        | 106,772 / 289,712 / 2,347,897              |
-| 2: each further batch                                          | ~22,850 (a cold SSTORE, 32 calldata bytes) |
+| Transaction                                             | Gas                                        |
+| ------------------------------------------------------- | ------------------------------------------ |
+| 1: the proof to `GkrWhirVerifier`, recorded for a batch | 5,334,692                                  |
+| 1: the same proof, recorded as an aggregate             | 5,341,778                                  |
+| 2: `recordAggregatedBatches`, 2 / 10 / 100 batches      | 71,404 / 254,132 / 2,310,017               |
+| 2: each further batch                                   | ~22,850 (a cold SSTORE, 32 calldata bytes) |
 
-So `n` batches cost one aggregated proof sent directly, plus ~46k and ~22.9k per batch, against `n` single-batch proofs
-through the timelock.
+Recording an aggregate costs what recording a batch does: one slot and one event. The ~7k difference is the test
+adapter reading its aggregated chain hashes from storage; the production adapter's are constants. So `n` batches cost
+one aggregated proof plus ~25k and ~22.9k per batch, against `n` single-batch proofs.
 
 ## Accepted chain hashes
 
@@ -117,9 +99,9 @@ The chain hash commits to the proven EraVM program and every recursion program a
 two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
 constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.3` with the
 zero-knowledge compression exit; a zero hash accepts nothing. The aggregator program's three chains are
-`AGGREGATED_CHAIN_HASH_0..2`, zero until the aggregator is released. The two sets must be disjoint: `submitProof`
-accepts the first only and `markVerified` records under the second only. A new set of hashes needs a new adapter,
-whose records and verified aggregates start empty.
+`AGGREGATED_CHAIN_HASH_0..2`, zero until the aggregator is released. The two sets must be disjoint: a hash in the first
+records a batch's public input, one in the second a verified aggregate. A new set of hashes needs a new adapter, whose
+records and verified aggregates start empty.
 
 `verificationKeyHash()` is computed once by the constructor from deployment-independent inputs:
 
@@ -171,8 +153,8 @@ CI (`check-verifier-generator-l1`) regenerates the file and diffs it against the
 
 ## Deployment
 
-`DeployCTM` (with `airbender_verifier = true`) deploys, through the deterministic CREATE2 factory and after the
-`ValidatorTimelock` proxy: the setup data contract, the adapter (which deploys `GkrWhirVerifier`), then
+`DeployCTM` (with `airbender_verifier = true`) deploys, through the deterministic CREATE2 factory: the setup data
+contract, the adapter (which deploys `GkrWhirVerifier`), then
 `EraMultiProofVerifier` over `EraVerifierFflonk` and the adapter. The CTM output's `state_transition` table records them as `airbender_verifier_addr` (the adapter),
 `gkr_whir_verifier_addr` and `gkr_whir_verifier_setup_data_addr`.
 
@@ -205,5 +187,5 @@ runtime. `AIRBENDER_DIR` points it at a local zksync-airbender clone.
 the imported artifacts and verifies upstream's proof fixture with the deployed verifier. protocol-ops' built-in
 forge-script checks accept a deployment of the vendored setup data contract, hold an `EraAirbenderV3Verifier`'s
 constructor arguments to the pinned creation code, setup runtime hash and final PC and to the output's
-`gkr_whir_verifier_setup_data_addr` and `validator_timelock_addr`, and require `gkr_whir_verifier_addr` to be where
+`gkr_whir_verifier_setup_data_addr`, and require `gkr_whir_verifier_addr` to be where
 the adapter deploys `GkrWhirVerifier`.

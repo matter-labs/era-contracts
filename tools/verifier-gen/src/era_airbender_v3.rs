@@ -18,10 +18,10 @@ const AGGREGATED_PLACEHOLDER_PREFIX: &str = "aggregated_";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChainHashesFile {
-    /// The EraVM program's, accepted by `submitProof`.
+    /// The EraVM program's, for single-batch proofs.
     provenance: Provenance,
     chain_hashes: ChainHashes,
-    /// The aggregator program's, accepted by `markVerified`.
+    /// The aggregator program's, for aggregated proofs.
     aggregated_provenance: Provenance,
     aggregated_chain_hashes: AggregatedChainHashes,
 }
@@ -270,21 +270,21 @@ pub fn generate_era_airbender_v3_chain_hashes(
     fs::write(output_path, &contract)?;
     println!("Generated the Era Airbender v3 chain hashes at: {output_path}");
     print_set(
-        "EraVM program (submitProof)",
+        "EraVM program (single-batch proofs)",
         &data.provenance,
         &chain_hashes,
     );
     print_set(
-        "aggregator program (markVerified)",
+        "aggregator program (aggregated proofs)",
         &data.aggregated_provenance,
         &aggregated_chain_hashes,
     );
     if !any_set {
-        println!("  WARNING: every chain hash is zero, so submitProof accepts no proof");
+        println!("  WARNING: every chain hash is zero, so no single-batch proof is accepted");
     }
     if !any_aggregated_set {
         println!(
-            "  WARNING: every aggregated chain hash is zero, so markVerified records no aggregated proof"
+            "  WARNING: every aggregated chain hash is zero, so no aggregated proof is accepted"
         );
     }
     Ok(())

@@ -194,22 +194,6 @@ contract EraMultisigValidator is IEraMultisigValidator, ValidatorTimelock, EIP71
     }
 
     /// @inheritdoc IValidatorTimelock
-    function submitAirbenderV3Proof(
-        address _chainAddress,
-        bytes calldata
-    ) public override(ValidatorTimelock, IValidatorTimelock) onlyRole(_chainAddress, PROVER_ROLE) {
-        _propagateToAddress(_getPropagationAddress(_chainAddress));
-    }
-
-    /// @inheritdoc IValidatorTimelock
-    function recordAirbenderV3AggregatedBatches(
-        address _chainAddress,
-        bytes32[] calldata
-    ) public override(ValidatorTimelock, IValidatorTimelock) onlyRole(_chainAddress, PROVER_ROLE) {
-        _propagateToAddress(_getPropagationAddress(_chainAddress));
-    }
-
-    /// @inheritdoc IValidatorTimelock
     /// @dev In addition to the base role check, this override requires that the execution parameters
     /// have been approved by at least `threshold` multisig members before forwarding.
     function executeBatchesSharedBridge(

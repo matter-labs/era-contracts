@@ -6,10 +6,7 @@ import {AccessControlEnumerablePerChainAddressUpgradeable} from "../AccessContro
 import {LibMap} from "../libraries/LibMap.sol";
 import {Diamond} from "../libraries/Diamond.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
-import {IEraMultiProofVerifier} from "../chain-interfaces/IEraMultiProofVerifier.sol";
-import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {
-    AirbenderV3VerifierNotSet,
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
@@ -331,22 +328,6 @@ contract ValidatorTimelock is
     }
 
     /// @inheritdoc IValidatorTimelock
-    function submitAirbenderV3Proof(
-        address _chainAddress,
-        bytes calldata _proof
-    ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
-        _getAirbenderV3Verifier(_chainAddress).submitProof(_chainAddress, _proof);
-    }
-
-    /// @inheritdoc IValidatorTimelock
-    function recordAirbenderV3AggregatedBatches(
-        address _chainAddress,
-        bytes32[] calldata _batchPublicInputs
-    ) public virtual onlyRole(_chainAddress, PROVER_ROLE) {
-        _getAirbenderV3Verifier(_chainAddress).recordAggregatedBatches(_chainAddress, _batchPublicInputs);
-    }
-
-    /// @inheritdoc IValidatorTimelock
     function executeBatchesSharedBridge(
         address _chainAddress,
         uint256 _processBatchFrom,
@@ -378,14 +359,6 @@ contract ValidatorTimelock is
         Diamond.DiamondCutData calldata // _diamondCut (unused in this specific implementation)
     ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
         _propagateToAddress(_getPropagationAddress(_chainAddress));
-    }
-
-    /// @dev The Airbender v3 verifier of the chain's `EraMultiProofVerifier`.
-    function _getAirbenderV3Verifier(address _chainAddress) internal view returns (IEraAirbenderV3Verifier verifier) {
-        verifier = IEraMultiProofVerifier(IZKChain(_chainAddress).getVerifier()).AIRBENDER_VERIFIER();
-        if (address(verifier) == address(0)) {
-            revert AirbenderV3VerifierNotSet(_chainAddress);
-        }
     }
 
     /// @dev Returns the address to which calldata should be forwarded.

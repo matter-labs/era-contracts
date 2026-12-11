@@ -534,24 +534,6 @@
   },
   {
     "type": "function",
-    "name": "recordAirbenderV3AggregatedBatches",
-    "inputs": [
-      {
-        "name": "_chainAddress",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "_batchPublicInputs",
-        "type": "bytes32[]",
-        "internalType": "bytes32[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "removeValidator",
     "inputs": [
       {
@@ -685,24 +667,6 @@
         "name": "_executionDelay",
         "type": "uint32",
         "internalType": "uint32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "submitAirbenderV3Proof",
-    "inputs": [
-      {
-        "name": "_chainAddress",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "_proof",
-        "type": "bytes",
-        "internalType": "bytes"
       }
     ],
     "outputs": [],

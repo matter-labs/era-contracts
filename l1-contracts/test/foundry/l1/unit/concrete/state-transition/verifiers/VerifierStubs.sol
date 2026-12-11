@@ -91,20 +91,13 @@ contract StubAirbenderV3Verifier is IEraAirbenderV3Verifier {
         return address(0);
     }
 
-    // solhint-disable-next-line func-name-mixedcase
-    function VALIDATOR_TIMELOCK() external pure returns (address) {
-        return address(0);
-    }
-
-    function submitProof(address, bytes calldata) external pure {}
-
-    function recordAggregatedBatches(address, bytes32[] calldata) external pure {}
+    function recordAggregatedBatches(bytes32[] calldata) external pure {}
 
     function isAggregateVerified(bytes32) external pure returns (bool) {
         return false;
     }
 
-    function isVerified(address, bytes32) external view virtual returns (bool) {
+    function isVerified(bytes32) external view virtual returns (bool) {
         return RECORDED;
     }
 
@@ -115,10 +108,10 @@ contract StubAirbenderV3Verifier is IEraAirbenderV3Verifier {
 
 /// @notice Reveals which record it was asked for by reverting (`isVerified` is view).
 contract RevealingAirbenderV3Verifier is StubAirbenderV3Verifier(false, bytes32(0)) {
-    error Revealed(address chainAddress, bytes32 publicInput);
+    error Revealed(bytes32 publicInput);
 
-    function isVerified(address _chainAddress, bytes32 _publicInput) external pure override returns (bool) {
-        revert Revealed(_chainAddress, _publicInput);
+    function isVerified(bytes32 _publicInput) external pure override returns (bool) {
+        revert Revealed(_publicInput);
     }
 }
 

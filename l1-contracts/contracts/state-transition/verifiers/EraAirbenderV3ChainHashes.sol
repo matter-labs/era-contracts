@@ -8,14 +8,14 @@ pragma solidity 0.8.28;
 // The recursion chain hashes `EraAirbenderV3Verifier` accepts. A zero hash accepts no proof. Computed with
 // zksync-airbender's `cli l1-chain-hashes`.
 //
-// `CHAIN_HASH_0..2`, single-batch proofs (`submitProof`), on the EraVM program:
+// `CHAIN_HASH_0..2`, single-batch proofs, on the EraVM program:
 // - eravm-airbender-verifier release: eravm-airbender-verifier-v31.7.0-alpha.3
 // - program sha256: 2e74fc6692a4fa3c375f7596c32f97e50f2cf7bf914f476a1025d2a2b51e1bcc
 // - zksync-airbender commit: b18faac88d4e50c3badb10bd98eab1dc9d50f3a7
 // - soundness mode: ethproofs-soundcalc
 // - --zk-compression-exit: true
 //
-// `AGGREGATED_CHAIN_HASH_0..2`, aggregated proofs (`markVerified`), on the aggregator program:
+// `AGGREGATED_CHAIN_HASH_0..2`, aggregated proofs, on the aggregator program:
 // - eravm-airbender-verifier release: unset
 // - program sha256: unset
 // - zksync-airbender commit: unset
