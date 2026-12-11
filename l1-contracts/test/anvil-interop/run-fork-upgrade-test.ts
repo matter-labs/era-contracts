@@ -24,6 +24,8 @@
  * Optional env vars:
  *   L1_FORK_BLOCK                     — pin L1 fork to a specific block
  *   FORK_CHAIN_IDS                    — comma-separated chain IDs to test (e.g. "270,271")
+ *   FORK_DEPLOYER_ADDRESS             — FORK_ENV_PRESET only: `upgrade-prepare-all --deployer-address`
+ *                                       (default: the harness's anvil account)
  *   L2_FORK_URL_<chainId>             — per-chain L2 RPC override
  *
  * Per-chain L2 RPCs can also live in `config/fork-l2-rpcs.json` (gitignored):
@@ -40,10 +42,8 @@ import { runtimeConfig } from "./src/core/runtime-config";
 import { loadForkConfig } from "./src/core/fork-config";
 import { discoverForkChains } from "./src/deployers/fork-chain-discovery";
 import {
-  decodeGovernanceCalls,
-  executeGovernanceCalls,
+  applyEcosystemUpgradeOnFork,
   prepareUpgradeHarnessInputs,
-  readEcosystemOutput,
   readGenesisProtocolVersion,
   runChainUpgradesAndRelayL2,
   runChainUpgradesPerCtm,
@@ -53,7 +53,6 @@ import {
 } from "./src/helpers/upgrade-test-runner";
 
 import type { UpgradeScenario } from "./src/helpers/upgrade-test-runner";
-import { advanceL1TimePastUpgradeDeadline } from "./src/helpers/harness-shims";
 
 const anvilInteropDir = __dirname;
 const totalStart = Date.now();
@@ -241,7 +240,9 @@ async function main(): Promise<void> {
         rpcUrl: l1Chain.rpcUrl,
         bridgehubAddress: cfg.bridgehubAddress,
         outBaseDir,
-        executeBundles: true,
+        // Part of some deployments' init code. To reproduce an ecosystem generation run, pass its
+        // deployer (and fork at its block with L1_FORK_BLOCK).
+        deployerAddress: process.env.FORK_DEPLOYER_ADDRESS?.trim() || undefined,
       });
       prepareDir = result.prepareOutDir;
     } else {
@@ -259,18 +260,16 @@ async function main(): Promise<void> {
       await runEcosystemUpgradeScripts({
         rpcUrl: l1Chain.rpcUrl,
         upgradeHarnessInputs,
-        executeBundles: true,
       });
       prepareDir = path.join(upgradeHarnessInputs.protocolOpsOutDir, "prepare");
     }
 
-    // ── Step 6: Execute governance stages 0/1/2 ──────────────────
-    // Direct-impersonate path: `bridgehub.owner()` on stage / mainnet is a
-    // ProtocolUpgradeHandler proxy (no `Ownable.owner()`), so `anvil
-    // --auto-impersonate` lets us send the governance txs *as* the handler.
-    // After folding gov-upgrade.toml into governance.toml (#0dd085d53), this
-    // is one TOML, not two.
-    console.log(`\n=== Step 6: Executing governance calls (${elapsed()}) ===\n`);
+    // ── Step 6: Run the prepared upgrade on the fork ─────────────
+    // protocol-ops sends every prepared bundle under impersonation, then governance stages
+    // 0, 1 and 2 as the Bridgehub's owner (on stage / mainnet a ProtocolUpgradeHandler, which
+    // has no key), moving the clock to the upgrade timer's deadline before stage 1. It is the
+    // replay `chain upgrade-bundles --ecosystem-bundle` runs on its own fork.
+    console.log(`\n=== Step 6: Executing the prepared bundles and governance calls (${elapsed()}) ===\n`);
     // env-preset mode emits a merged `ecosystem.toml` at the canonical
     // tracked path (`<env-out>/ecosystem.toml`, one level above `prepare/`).
     // The synthetic harness still writes `governance.toml` inside
@@ -284,19 +283,12 @@ async function main(): Promise<void> {
     if (!govTomlPath) {
       throw new Error(`No governance/ecosystem TOML emitted by upgrade-prepare-all under ${prepareDir}`);
     }
-    const calls = (readEcosystemOutput(govTomlPath).governance_calls ?? {}) as Record<string, string>;
-    if (!calls.stage0_calls) {
-      throw new Error(`${path.basename(govTomlPath)} missing governance_calls section: ${govTomlPath}`);
-    }
-    await executeGovernanceCalls(l1Provider, governance, decodeGovernanceCalls(calls.stage0_calls), "Stage 0");
-
-    // Stage 0 starts the GovernanceUpgradeTimer; stage 1's first call is
-    // `checkDeadline()` which reverts unless `block.timestamp >= deadline`.
-    // Fast-forward anvil time so stage 1 can proceed without waiting wall-clock.
-    await advanceL1TimePastUpgradeDeadline(l1Provider);
-
-    await executeGovernanceCalls(l1Provider, governance, decodeGovernanceCalls(calls.stage1_calls), "Stage 1");
-    await executeGovernanceCalls(l1Provider, governance, decodeGovernanceCalls(calls.stage2_calls), "Stage 2");
+    applyEcosystemUpgradeOnFork({
+      rpcUrl: l1Chain.rpcUrl,
+      bridgehubAddress: cfg.bridgehubAddress,
+      manifestPath: path.join(prepareDir, "manifest.json"),
+      governanceTomlPath: govTomlPath,
+    });
 
     // NOTE: skip clearGenesisUpgradeTxHash — real fork state already has the correct value.
 

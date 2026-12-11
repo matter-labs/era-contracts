@@ -9,7 +9,9 @@ use clap::Subcommand;
 
 use crate::{
     commands::ecosystem::broadcast::UpgradeBroadcastArgs,
-    commands::ecosystem::bundle::{RehearseUpgradeArgs, ReplayBundleArgs, VerifyBundleArgs},
+    commands::ecosystem::bundle::{
+        ApplyUpgradeOnForkArgs, RehearseUpgradeArgs, ReplayBundleArgs, VerifyBundleArgs,
+    },
     commands::ecosystem::init::EcosystemInitArgs,
     commands::ecosystem::simulator::GovernanceTomlToSimulatorArgs,
     commands::ecosystem::upgrade::{ListCtmsArgs, UpgradeGovernanceArgs, UpgradePrepareAllArgs},
@@ -66,6 +68,10 @@ pub enum EcosystemCommands {
     ReplayBundle(ReplayBundleArgs),
     /// Check a deploy bundle's files against the digests in its `bundle-metadata.json`.
     VerifyBundle(VerifyBundleArgs),
+    /// Run a prepared ecosystem upgrade on an anvil fork that is already running: every bundle
+    /// of its manifest under impersonation, then governance stages 0, 1 and 2 from the
+    /// Bridgehub's owner. What `chain upgrade-bundles --ecosystem-bundle` does on its own fork.
+    ApplyUpgradeOnFork(ApplyUpgradeOnForkArgs),
     /// Print a starter `--ctm-config` TOML by enumerating every CTM
     /// registered on the supplied bridgehub. Use this on stage / mainnet to
     /// discover the Atlas CTM address without having to look it up by hand.
@@ -98,6 +104,9 @@ pub async fn run(args: EcosystemCommands) -> anyhow::Result<()> {
         EcosystemCommands::RehearseUpgrade(args) => bundle::run_rehearse_upgrade(args).await,
         EcosystemCommands::ReplayBundle(args) => bundle::run_replay_bundle(args).await,
         EcosystemCommands::VerifyBundle(args) => bundle::run_verify_bundle(args),
+        EcosystemCommands::ApplyUpgradeOnFork(args) => {
+            bundle::run_apply_upgrade_on_fork(args).await
+        }
         EcosystemCommands::ListCtms(args) => upgrade::run_list_ctms(args).await,
         EcosystemCommands::GovernanceTomlToSimulator(args) => simulator::run(args).await,
         EcosystemCommands::ChainUpgradeScenarios(args) => chain_upgrade_scenarios::run(args).await,

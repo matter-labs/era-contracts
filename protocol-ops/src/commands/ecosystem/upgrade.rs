@@ -240,7 +240,10 @@ pub async fn replay_governance_stages(
     Ok(governance_addr)
 }
 
-fn read_governance_stage_calls(governance_toml: &Path, stage: u8) -> anyhow::Result<String> {
+pub(crate) fn read_governance_stage_calls(
+    governance_toml: &Path,
+    stage: u8,
+) -> anyhow::Result<String> {
     let toml_content = fs::read_to_string(governance_toml).with_context(|| {
         format!(
             "Failed to read governance TOML: {}",

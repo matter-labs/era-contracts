@@ -1,7 +1,6 @@
 import { execSync, spawnSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import { parse as parseToml } from "toml";
 import { ethers } from "ethers";
 import { AnvilManager } from "../daemons/anvil-manager";
 import { DeploymentRunner } from "../deployment-runner";
@@ -405,6 +404,8 @@ export async function runEcosystemUpgradeScriptsForEnv(params: {
   rpcUrl: string;
   bridgehubAddress: string;
   outBaseDir: string;
+  /// `upgrade-prepare-all --deployer-address`. Defaults to the harness's anvil account.
+  deployerAddress?: string;
   executeBundles?: boolean;
 }): Promise<{ prepareOutDir: string }> {
   const prepareOutDir = path.join(params.outBaseDir, "prepare");
@@ -421,6 +422,8 @@ export async function runEcosystemUpgradeScriptsForEnv(params: {
     params.rpcUrl,
     "--out",
     prepareOutDir,
+    "--deployer-address",
+    params.deployerAddress ?? ANVIL_DEFAULT_ACCOUNT_ADDR,
     "--additional-args=--memory-limit=536870912",
   ]);
 
@@ -428,6 +431,31 @@ export async function runEcosystemUpgradeScriptsForEnv(params: {
     await executeSafeBundles(prepareOutDir, params.rpcUrl);
   }
   return { prepareOutDir };
+}
+
+/**
+ * Run a prepared ecosystem upgrade on the fork at `rpcUrl` with protocol-ops' own replay
+ * (`ecosystem apply-upgrade-on-fork`): the bundles of `manifestPath` under impersonation, then
+ * governance stages 0, 1 and 2 of `governanceTomlPath` as the Bridgehub's owner.
+ */
+export function applyEcosystemUpgradeOnFork(params: {
+  rpcUrl: string;
+  bridgehubAddress: string;
+  manifestPath: string;
+  governanceTomlPath: string;
+}): void {
+  runProtocolOps([
+    "ecosystem",
+    "apply-upgrade-on-fork",
+    "--l1-rpc-url",
+    params.rpcUrl,
+    "--bridgehub",
+    params.bridgehubAddress,
+    "--manifest",
+    params.manifestPath,
+    "--governance-toml",
+    params.governanceTomlPath,
+  ]);
 }
 
 export async function runEcosystemUpgradeScripts(params: {
@@ -1165,45 +1193,6 @@ export async function verifyProtocolVersions(
   }
 }
 
-// ── Governance calls ─────────────────────────────────────────────────
-
-export function decodeGovernanceCalls(
-  hexBytes: string
-): Array<{ target: string; value: ethers.BigNumber; data: string }> {
-  const [calls] = ethers.utils.defaultAbiCoder.decode(["tuple(address,uint256,bytes)[]"], hexBytes);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return calls.map((call: any) => ({ target: call[0], value: call[1], data: call[2] }));
-}
-
-export async function executeGovernanceCalls(
-  provider: ethers.providers.JsonRpcProvider,
-  governanceAddr: string,
-  calls: Array<{ target: string; value: ethers.BigNumber; data: string }>,
-  stageName: string
-): Promise<void> {
-  if (calls.length === 0) return;
-
-  await provider.send("anvil_impersonateAccount", [governanceAddr]);
-  await provider.send("anvil_setBalance", [governanceAddr, "0x56BC75E2D63100000"]);
-  const signer = provider.getSigner(governanceAddr);
-
-  for (let i = 0; i < calls.length; i++) {
-    const tx = await signer.sendTransaction({
-      to: calls[i].target,
-      value: calls[i].value,
-      data: calls[i].data,
-      gasLimit: 30_000_000,
-    });
-    const receipt = await tx.wait();
-    if (receipt.status !== 1) {
-      const trace = await traceFailedTx(provider, receipt.transactionHash);
-      throw new Error(`${stageName} call ${i + 1}/${calls.length} reverted:\n${trace}`);
-    }
-  }
-
-  await provider.send("anvil_stopImpersonatingAccount", [governanceAddr]);
-}
-
 // ── Diamond state helpers ────────────────────────────────────────────
 
 async function clearGenesisUpgradeTxHash(
@@ -1302,11 +1291,4 @@ function selectUpgradeChains(
     if (!role) throw new Error(`Missing chain role for chain ${chain.chainId}`);
     return targetRoles.includes(role);
   });
-}
-
-export function readEcosystemOutput(outputPath: string): Record<string, unknown> {
-  if (!fs.existsSync(outputPath)) {
-    throw new Error(`Ecosystem output not found at ${outputPath}`);
-  }
-  return parseToml(fs.readFileSync(outputPath, "utf-8")) as Record<string, unknown>;
 }
