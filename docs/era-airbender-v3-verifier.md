@@ -99,7 +99,9 @@ The chain hash commits to the proven EraVM program and every recursion program a
 two or more unrolled recursion layers, so a proof carries one of three chains: `CHAIN_HASH_0`, `_1`, `_2`. They are
 constants of `EraAirbenderV3Verifier`, currently those of `eravm-airbender-verifier-v31.7.0-alpha.3` with the
 zero-knowledge compression exit; a zero hash accepts nothing. The aggregator program's three chains are
-`AGGREGATED_CHAIN_HASH_0..2`, zero until the aggregator is released. The two sets must be disjoint: a hash in the first
+`AGGREGATED_CHAIN_HASH_0..2`, currently those of an aggregator built for `eravm-airbender-verifier-v31.7.0-alpha.3`'s
+chains with the zero-knowledge compression exit, not released yet: its provenance in the data file must be re-pointed
+to the release that ships it. The two sets must be disjoint: a hash in the first
 records a batch's public input, one in the second a verified aggregate. A new set of hashes needs a new adapter, whose
 records and verified aggregates start empty.
 

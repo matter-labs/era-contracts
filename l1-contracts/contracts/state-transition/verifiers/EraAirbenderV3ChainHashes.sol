@@ -16,11 +16,11 @@ pragma solidity 0.8.28;
 // - --zk-compression-exit: true
 //
 // `AGGREGATED_CHAIN_HASH_0..2`, aggregated proofs, on the aggregator program:
-// - eravm-airbender-verifier release: unset
-// - program sha256: unset
-// - zksync-airbender commit: unset
-// - soundness mode: unset
-// - --zk-compression-exit: unset
+// - eravm-airbender-verifier release: unreleased-aggregator-for-eravm-airbender-verifier-v31.7.0-alpha.3
+// - program sha256: 24c73169fb932dce01b50040bd792a8307ede27f67b69a47b6eefe11f9fb9dc7
+// - zksync-airbender commit: b18faac88d4e50c3badb10bd98eab1dc9d50f3a7
+// - soundness mode: ethproofs-soundcalc
+// - --zk-compression-exit: true
 
 /// @dev `EraAirbenderV3Verifier.CHAIN_HASH_0`.
 bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_0 = 0x378fe8c6bd2f1e90ff0ff042274cb750a68e92cb143fae9669c96268e82b81a3;
@@ -30,8 +30,8 @@ bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_1 = 0x0a8bb0dafe77d5b93404119bd0e84
 bytes32 constant ERA_AIRBENDER_V3_CHAIN_HASH_2 = 0xbb92347f5020604a19f69265a7c3ff8e9bef415dfb9b12962c1c8e88d7ab605f;
 
 /// @dev `EraAirbenderV3Verifier.AGGREGATED_CHAIN_HASH_0`.
-bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0 = 0x0000000000000000000000000000000000000000000000000000000000000000;
+bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_0 = 0x40c77271d717337fcbf558ca7d37b2aee8fca9c8c297b9ad4112787b494e66f7;
 /// @dev `EraAirbenderV3Verifier.AGGREGATED_CHAIN_HASH_1`.
-bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1 = 0x0000000000000000000000000000000000000000000000000000000000000000;
+bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_1 = 0x2fee2ca734fd6f51b1f21f1c7e4997bcca6a633f9e5bc0675c16ae22d77b3ebf;
 /// @dev `EraAirbenderV3Verifier.AGGREGATED_CHAIN_HASH_2`.
-bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2 = 0x0000000000000000000000000000000000000000000000000000000000000000;
+bytes32 constant ERA_AIRBENDER_V3_AGGREGATED_CHAIN_HASH_2 = 0xf419eb621a3056b44248bc0fc445d8a67dc0d3199a65a76aedfb84b8ad80cf53;

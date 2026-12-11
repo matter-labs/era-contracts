@@ -12,15 +12,15 @@
     "CHAIN_HASH_2": "0xbb92347f5020604a19f69265a7c3ff8e9bef415dfb9b12962c1c8e88d7ab605f"
   },
   "aggregated_provenance": {
-    "eravm_airbender_verifier_tag": null,
-    "program_sha256": null,
-    "zksync_airbender_commit": null,
-    "soundness_mode": null,
-    "zk_compression_exit": null
+    "eravm_airbender_verifier_tag": "unreleased-aggregator-for-eravm-airbender-verifier-v31.7.0-alpha.3",
+    "program_sha256": "24c73169fb932dce01b50040bd792a8307ede27f67b69a47b6eefe11f9fb9dc7",
+    "zksync_airbender_commit": "b18faac88d4e50c3badb10bd98eab1dc9d50f3a7",
+    "soundness_mode": "ethproofs-soundcalc",
+    "zk_compression_exit": true
   },
   "aggregated_chain_hashes": {
-    "AGGREGATED_CHAIN_HASH_0": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "AGGREGATED_CHAIN_HASH_1": "0x0000000000000000000000000000000000000000000000000000000000000000",
-    "AGGREGATED_CHAIN_HASH_2": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    "AGGREGATED_CHAIN_HASH_0": "0x40c77271d717337fcbf558ca7d37b2aee8fca9c8c297b9ad4112787b494e66f7",
+    "AGGREGATED_CHAIN_HASH_1": "0x2fee2ca734fd6f51b1f21f1c7e4997bcca6a633f9e5bc0675c16ae22d77b3ebf",
+    "AGGREGATED_CHAIN_HASH_2": "0xf419eb621a3056b44248bc0fc445d8a67dc0d3199a65a76aedfb84b8ad80cf53"
   }
 }
