@@ -10,7 +10,10 @@ import {
   ETH_TOKEN_ADDRESS,
   INTEROP_CENTER_ADDR,
   L2_ASSET_ROUTER_ADDR,
+  L2_NATIVE_TOKEN_VAULT_ADDR,
+  TEST_TOKEN_DECIMALS,
 } from "../../src/core/const";
+import { expectTokenTransfer } from "../../src/helpers/token-transfer";
 import { runtimeConfig } from "../../src/core/runtime-config";
 import { encodeEvmChainAddress } from "../../src/helpers/erc7930";
 import {
@@ -39,6 +42,7 @@ import {
   approveToken,
   approveTokenForNtv,
   expectNativeSpend,
+  expectEvent,
   expectBalanceDelta,
   randomBigNumber,
 } from "../../src/helpers/balance-helpers";
@@ -80,8 +84,8 @@ describe("08 - Interop Messages (interop chains)", function () {
   // Randomized per-test amount ranges
   const BASE_TOKEN_MIN = ethers.utils.parseUnits("100", "gwei");
   const BASE_TOKEN_MAX = ethers.utils.parseUnits("10000", "gwei");
-  const ERC20_MIN = ethers.utils.parseUnits("1", 18);
-  const ERC20_MAX = ethers.utils.parseUnits("100", 18);
+  const ERC20_MIN = ethers.utils.parseUnits("1", TEST_TOKEN_DECIMALS);
+  const ERC20_MAX = ethers.utils.parseUnits("100", TEST_TOKEN_DECIMALS);
 
   // Chain with a custom (non-ETH) base token for cross-base-token tests
   let customBaseTokenChainId: number | undefined;
@@ -259,57 +263,45 @@ describe("08 - Interop Messages (interop chains)", function () {
     expectBalanceDelta(recipientBalBefore, recipientBalAfter, amount, "fixed-fee base token message: recipient native");
   });
 
-  it("can send and receive a native ERC20 token message (indirect call via AssetRouter)", async function () {
-    const erc20Amount = randomBigNumber(ERC20_MIN, ERC20_MAX);
-    const interopFee = await currentInteropFee();
-    const recipient = encodeEvmChainAddress(L2_ASSET_ROUTER_ADDR, destChainId);
-    const payload = getTokenTransferData(sourceAssetId, erc20Amount, getInteropRecipientAddress());
-    const attributes = [indirectCallAttr()];
-    const msgValue = interopFee;
-
-    // Approve NTV to spend tokens before sending
-    await approveTokenForNtv(sourceProvider, sourceTokenAddress, erc20Amount);
-
-    const balBefore = await captureBalance(sourceProvider, sourceTokenAddress);
-
+  async function expectErc20Message(_token: string, _assetId: string, _amount: BigNumber): Promise<void> {
+    const recipient = getInteropRecipientAddress();
+    const fee = await currentInteropFee();
+    await approveTokenForNtv(sourceProvider, _token, _amount);
+    const before = await captureBalance(sourceProvider, _token);
     const result = await sendInteropMessage({
       sourceProvider,
-      recipient,
-      payload,
-      attributes,
-      value: msgValue,
+      recipient: encodeEvmChainAddress(L2_ASSET_ROUTER_ADDR, destChainId),
+      payload: getTokenTransferData(_assetId, _amount, recipient),
+      attributes: [indirectCallAttr()],
+      value: fee,
     });
 
-    const balAfter = await captureBalance(sourceProvider, sourceTokenAddress);
+    const after = await captureBalance(sourceProvider, _token);
+    expectBalanceDelta(before.token!, after.token!, _amount.mul(-1), "ERC20 message sender");
+    expectNativeSpend(before, after, fee, result.receipt, "ERC20 message");
+    const burn = expectEvent(result.receipt, "L2NativeTokenVault", L2_NATIVE_TOKEN_VAULT_ADDR, "BridgeBurn");
+    expect(burn.chainId.toNumber()).to.equal(destChainId);
+    expect(burn.sender).to.equal(getInteropSourceAddress());
 
-    // Token balance should decrease by exactly erc20Amount
-    expect(
-      balAfter.token!.eq(balBefore.token!.sub(erc20Amount)),
-      "ERC20 message: sender token should decrease by erc20Amount"
-    ).to.be.true;
+    // A first deposit deploys the destination token during execution.
+    const tokenBefore = await getTokenAddressForAsset(destProvider, _assetId);
+    const balanceBefore = await getTokenBalance(destProvider, tokenBefore, recipient);
+    const receipt = await executeBundle(destProvider, result.bundleData, sourceChainId);
+    const tokenAfter = await getTokenAddressForAsset(destProvider, _assetId);
+    const balanceAfter = await getTokenBalance(destProvider, tokenAfter, recipient);
+    expectBalanceDelta(balanceBefore, balanceAfter, _amount, "ERC20 message recipient");
 
-    expectNativeSpend(balBefore, balAfter, msgValue, result.receipt, "ERC20 message");
+    const mint = expectEvent(receipt, "L2NativeTokenVault", L2_NATIVE_TOKEN_VAULT_ADDR, "BridgeMint");
+    expect(mint.chainId.toNumber()).to.equal(sourceChainId);
+    for (const event of [burn, mint]) {
+      expect(event.assetId).to.equal(_assetId);
+      expect(event.receiver).to.equal(ethers.utils.getAddress(recipient));
+      expect(event.amount.toString()).to.equal(_amount.toString());
+    }
+  }
 
-    console.log(`   Native ERC20 message sent: ${result.txHash}`);
-
-    // ── Execute on destination ──
-    // Resolve the token address on the destination chain for the source chain's token
-    let destTokenAddr = await getTokenAddressForAsset(destProvider, sourceAssetId);
-
-    const recipientBalBefore = await getTokenBalance(destProvider, destTokenAddr, getInteropRecipientAddress());
-
-    await executeBundle(destProvider, result.bundleData, sourceChainId);
-
-    // Re-resolve: NTV may have deployed the bridged token during executeBundle
-    destTokenAddr = await getTokenAddressForAsset(destProvider, sourceAssetId);
-
-    const recipientBalAfter = await getTokenBalance(destProvider, destTokenAddr, getInteropRecipientAddress());
-    expectBalanceDelta(recipientBalBefore, recipientBalAfter, erc20Amount, "ERC20 message: recipient token");
-
-    const balDelta = recipientBalAfter.sub(recipientBalBefore);
-    console.log(
-      `   Native ERC20 received on destination: +${ethers.utils.formatUnits(balDelta, 18)} tokens at ${destTokenAddr}`
-    );
+  it("can send and receive a native ERC20 token message (indirect call via AssetRouter)", async () => {
+    await expectErc20Message(sourceTokenAddress, sourceAssetId, randomBigNumber(ERC20_MIN, ERC20_MAX));
   });
 
   it("can send and receive base token to a chain with a different base token (indirect via AssetRouter)", async function () {
@@ -434,78 +426,32 @@ describe("08 - Interop Messages (interop chains)", function () {
   });
 
   it("can send and receive a bridged ERC20 token message (indirect call via AssetRouter)", async function () {
-    const destTestToken = state.testTokens![destChainId];
-    if (!destTestToken) {
-      console.log("   Destination test token not configured; skipping bridged ERC20 token message");
-      this.skip();
-      return;
+    const destToken = state.testTokens![destChainId];
+    const amount = ethers.utils.parseUnits("2", TEST_TOKEN_DECIMALS);
+    const live = isLiveInteropMode();
+    if (live) {
+      if (!destToken) {
+        console.warn("No destination test token configured for the live return transfer.");
+        this.skip();
+        return;
+      }
+      await registerL2NativeTokenIfNeeded(destProvider, destToken);
+    } else {
+      // Fresh Anvil states have no bridged balance. Transfer the destination's token to the sender first.
+      await expectTokenTransfer({ sourceChainId: destChainId, targetChainId: sourceChainId, amount });
     }
 
-    // The pre-generated chain states carry no NTV registrations, so register the
-    // destination chain's test token on demand.
-    await registerL2NativeTokenIfNeeded(destProvider, destTestToken);
-    const bridgedAssetId = await getAssetIdForToken(destProvider, destTestToken);
-
-    // Resolve the bridged token address on the source chain
-    const bridgedTokenOnSource = await getTokenAddressForAsset(sourceProvider, bridgedAssetId);
-
-    if (bridgedTokenOnSource === ethers.constants.AddressZero) {
-      console.log(
-        "   Bridged token not yet deployed on source chain; skipping" +
-          " (requires a prior reverse-direction transfer to deploy the bridged representation)"
-      );
-      this.skip();
-      return;
+    const assetId = await getAssetIdForToken(destProvider, destToken);
+    const bridgedToken = await getTokenAddressForAsset(sourceProvider, assetId);
+    if (live) {
+      const balance = await getTokenBalance(sourceProvider, bridgedToken, getInteropSourceAddress());
+      if (balance.lt(amount)) {
+        console.warn(`The live sender has ${balance} bridged tokens and needs ${amount} for the return transfer.`);
+        this.skip();
+        return;
+      }
     }
-
-    const bridgedAmount = ethers.utils.parseUnits("2", 18);
-    const bridgedBalance = await getTokenBalance(sourceProvider, bridgedTokenOnSource, getInteropSourceAddress());
-
-    if (bridgedBalance.lt(bridgedAmount)) {
-      console.log(`   Insufficient bridged token balance: have ${bridgedBalance}, need ${bridgedAmount}; skipping`);
-      this.skip();
-      return;
-    }
-
-    const recipient = encodeEvmChainAddress(L2_ASSET_ROUTER_ADDR, destChainId);
-    const payload = getTokenTransferData(bridgedAssetId, bridgedAmount, getInteropRecipientAddress());
-    const attributes = [indirectCallAttr()];
-    const interopFee = await currentInteropFee();
-    const msgValue = interopFee;
-
-    await approveTokenForNtv(sourceProvider, bridgedTokenOnSource, bridgedAmount);
-
-    const balBefore = await getTokenBalance(sourceProvider, bridgedTokenOnSource, getInteropSourceAddress());
-
-    const result = await sendInteropMessage({
-      sourceProvider,
-      recipient,
-      payload,
-      attributes,
-      value: msgValue,
-    });
-
-    const balAfter = await getTokenBalance(sourceProvider, bridgedTokenOnSource, getInteropSourceAddress());
-    expect(
-      balAfter.eq(balBefore.sub(bridgedAmount)),
-      "bridged ERC20 message: sender token should decrease by bridgedAmount"
-    ).to.be.true;
-
-    console.log(`   Bridged ERC20 message sent: ${result.txHash}`);
-
-    // ── Execute on destination ──
-    const destTokenAddr = await getTokenAddressForAsset(destProvider, bridgedAssetId);
-
-    const recipientBalBefore = await getTokenBalance(destProvider, destTokenAddr, getInteropRecipientAddress());
-
-    await executeBundle(destProvider, result.bundleData, sourceChainId);
-
-    const recipientBalAfter = await getTokenBalance(destProvider, destTokenAddr, getInteropRecipientAddress());
-    expectBalanceDelta(recipientBalBefore, recipientBalAfter, bridgedAmount, "bridged ERC20 message: recipient token");
-
-    const balDelta = recipientBalAfter.sub(recipientBalBefore);
-    console.log(
-      `   Bridged ERC20 received on destination: +${ethers.utils.formatUnits(balDelta, 18)} tokens at ${destTokenAddr}`
-    );
+    expect(bridgedToken, "bridged token on the sending chain").to.not.equal(ethers.constants.AddressZero);
+    await expectErc20Message(bridgedToken, assetId, amount);
   });
 });
