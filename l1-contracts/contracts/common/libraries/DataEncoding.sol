@@ -67,8 +67,9 @@ library DataEncoding {
     function decodeAssetRouterBridgehubDepositData(
         bytes calldata _dataWithVersion
     ) internal pure returns (bytes32 assetId, bytes memory transferData) {
-        require(_dataWithVersion.length >= 33, BadTransferDataLength());
+        // Preserve the routers' error order for an unknown version with a truncated payload.
         require(_dataWithVersion[0] == NEW_ENCODING_VERSION, UnsupportedEncodingVersion());
+        require(_dataWithVersion.length >= 33, BadTransferDataLength());
         (assetId, transferData) = abi.decode(_dataWithVersion[1:], (bytes32, bytes));
     }
 

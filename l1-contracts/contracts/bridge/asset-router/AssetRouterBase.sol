@@ -5,10 +5,7 @@ pragma solidity 0.8.28;
 import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/access/Ownable2StepUpgradeable.sol";
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/security/PausableUpgradeable.sol";
 
-import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
-
-import {IAssetRouterBase, NEW_ENCODING_VERSION} from "./IAssetRouterBase.sol";
+import {IAssetRouterBase} from "./IAssetRouterBase.sol";
 import {IAssetHandler} from "../interfaces/IAssetHandler.sol";
 import {DataEncoding} from "../../common/libraries/DataEncoding.sol";
 
@@ -22,8 +19,7 @@ import {
     InteropSenderChainIdMismatch,
     InvalidSelector,
     PayloadTooShort,
-    Unauthorized,
-    UnsupportedEncodingVersion
+    Unauthorized
 } from "../../common/L1ContractErrors.sol";
 import {INativeTokenVaultBase} from "../ntv/INativeTokenVaultBase.sol";
 import {IERC7786Recipient} from "../../interop/IERC7786Recipient.sol";
@@ -35,8 +31,6 @@ import {InteroperableAddress} from "../../vendor/draft-InteroperableAddress.sol"
 /// handlers. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
 /// @dev Designed for use with a proxy for upgradability.
 abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownable2StepUpgradeable, PausableUpgradeable {
-    using SafeERC20 for IERC20;
-
     /// @notice Maps asset ID to the asset handler where bridged funds are locked/minted for that asset.
     mapping(bytes32 assetId => address assetHandlerAddress) public assetHandlerAddress;
 
@@ -122,31 +116,8 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes calldata _data,
         address _nativeTokenVault
     ) internal virtual whenNotPaused returns (L2TransactionRequestTwoBridgesInner memory request) {
-        bytes1 encodingVersion = _data[0];
-        if (encodingVersion == NEW_ENCODING_VERSION) {
-            return
-                _bridgehubDepositNonBaseTokenAsset({
-                    _chainId: _chainId,
-                    _originalCaller: _originalCaller,
-                    _value: _value,
-                    _data: _data,
-                    _nativeTokenVault: _nativeTokenVault
-                });
-        } else {
-            revert UnsupportedEncodingVersion();
-        }
-    }
-
-    function _bridgehubDepositNonBaseTokenAsset(
-        uint256 _chainId,
-        address _originalCaller,
-        uint256 _value,
-        bytes calldata _data,
-        address _nativeTokenVault
-    ) internal returns (L2TransactionRequestTwoBridgesInner memory request) {
-        bytes1 encodingVersion = _data[0];
-
-        (bytes32 assetId, bytes memory transferData) = _getTransferData(encodingVersion, _data);
+        (bytes32 assetId, bytes memory transferData) = DataEncoding.decodeAssetRouterBridgehubDepositData(_data);
+        _checkAssetHandlerAllowed(_chainId, assetId);
         require(_getBridgehub().baseTokenAssetId(_chainId) != assetId, AssetIdNotSupported(assetId));
 
         bytes memory bridgeMintCalldata = _burn({
@@ -155,7 +126,6 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
             _assetId: assetId,
             _originalCaller: _originalCaller,
             _transferData: transferData,
-            _passValue: true,
             _nativeTokenVault: _nativeTokenVault
         });
 
@@ -182,13 +152,8 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         });
     }
 
-    function _getTransferData(
-        bytes1 /* _encodingVersion */,
-        bytes calldata _data
-    ) internal virtual returns (bytes32 assetId, bytes memory transferData) {
-        // slither-disable-next-line unused-return
-        return DataEncoding.decodeAssetRouterBridgehubDepositData(_data);
-    }
+    /// @notice Checks whether the asset handler may move this asset to or from the given chain.
+    function _checkAssetHandlerAllowed(uint256 _chainId, bytes32 _assetId) internal view virtual;
 
     /*//////////////////////////////////////////////////////////////
                             Receive transaction Functions
@@ -272,14 +237,12 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     ) internal {
         address assetHandler = assetHandlerAddress[_assetId];
 
-        if (assetHandler != address(0)) {
-            IAssetHandler(assetHandler).bridgeMint{value: msg.value}(_sourceChainId, _assetId, _transferData);
-        } else {
-            _setAssetHandler(_assetId, _nativeTokenVault);
-            // `msg.value` is forwarded (even though the NTV may not support non-zero value) so ETH cannot
-            // get stuck in the router; value support is decided at the asset handler layer.
-            IAssetHandler(_nativeTokenVault).bridgeMint{value: msg.value}(_sourceChainId, _assetId, _transferData); // ToDo: Maybe it's better to receive amount and receiver here? transferData may have different encoding
+        if (assetHandler == address(0)) {
+            assetHandler = _nativeTokenVault;
+            _setAssetHandler(_assetId, assetHandler);
         }
+
+        IAssetHandler(assetHandler).bridgeMint{value: msg.value}(_sourceChainId, _assetId, _transferData);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -297,7 +260,6 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     /// @param _assetId The deposited asset ID.
     /// @param _originalCaller The `msg.sender` address from the external call that initiated current one.
     /// @param _transferData The encoded data, which is used by the asset handler to determine L2 recipient and amount. Might include extra information.
-    /// @param _passValue Boolean indicating whether to pass msg.value in the call.
     /// @param _nativeTokenVault The address of the native token vault.
     /// @return bridgeMintCalldata The calldata used by remote asset handler to mint tokens for recipient.
     function _burn(
@@ -306,7 +268,6 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes32 _assetId,
         address _originalCaller,
         bytes memory _transferData,
-        bool _passValue,
         address _nativeTokenVault
     ) internal returns (bytes memory bridgeMintCalldata) {
         address assetHandler = assetHandlerAddress[_assetId];
@@ -320,8 +281,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
             assetHandler = _nativeTokenVault;
         }
 
-        uint256 msgValue = _passValue ? msg.value : 0;
-        bridgeMintCalldata = IAssetHandler(assetHandler).bridgeBurn{value: msgValue}({
+        bridgeMintCalldata = IAssetHandler(assetHandler).bridgeBurn{value: msg.value}({
             _chainId: _chainId,
             _msgValue: _nextMsgValue,
             _assetId: _assetId,
@@ -335,7 +295,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
     /// @param _originalCaller The `msg.sender` address from the external call that initiated current one.
     /// @param _assetId The deposited asset ID.
     /// @param _bridgeMintCalldata The calldata used by remote asset handler to mint tokens for recipient.
-    /// @param _txDataHash The keccak256 hash of 0x01 || abi.encode(bytes32, bytes) to identify bridge requests.
+    /// @param _txDataHash The deposit hash returned by `DataEncoding.encodeTxDataHash`.
     /// @return request The data used by the bridgehub to create L2 transaction request to specific ZK chain.
     function _requestToBridge(
         uint256 _chainId,

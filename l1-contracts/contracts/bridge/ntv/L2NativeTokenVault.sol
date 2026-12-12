@@ -3,7 +3,6 @@
 pragma solidity 0.8.28;
 
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
-import {Create2} from "@openzeppelin/contracts-v4/utils/Create2.sol";
 import {IBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/IBeacon.sol";
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
@@ -178,21 +177,6 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
         L2_ASSET_TRACKER.registerNewTokenIfNeeded(_assetId, _originChainId);
     }
 
-    /// @notice Deploys the beacon proxy for the L2 token using the EVM CREATE2 opcode.
-    /// @param _salt The salt used for beacon proxy deployment of L2 bridged token.
-    /// @return proxy The beacon proxy, i.e. L2 bridged token.
-    function _deployBeaconProxy(
-        bytes32 _salt,
-        uint256 /* _tokenOriginChainId */
-    ) internal virtual override returns (BeaconProxy proxy) {
-        address proxyAddress = Create2.deploy(
-            0,
-            _salt,
-            abi.encodePacked(type(BeaconProxy).creationCode, abi.encode(bridgedTokenBeacon, ""))
-        );
-        return BeaconProxy(payable(proxyAddress));
-    }
-
     function _withdrawFunds(bytes32 _assetId, address _to, address _token, uint256 _amount) internal override {
         require(_assetId != BASE_TOKEN_ASSET_ID, AssetIdNotSupported(BASE_TOKEN_ASSET_ID));
         IERC20(_token).safeTransfer(_to, _amount);
@@ -251,29 +235,20 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
     }
 
     /// @inheritdoc NativeTokenVaultBase
-    /// @dev EVM CREATE2 derivation over the BeaconProxy creation code and the current beacon.
     function calculateCreate2TokenAddress(
         uint256 _tokenOriginChainId,
         address _nonNativeToken
     ) public view virtual override returns (address) {
-        bytes32 salt = _getCreate2Salt(_tokenOriginChainId, _nonNativeToken);
-        return
-            Create2.computeAddress(
-                salt,
-                keccak256(abi.encodePacked(type(BeaconProxy).creationCode, abi.encode(bridgedTokenBeacon, "")))
-            );
+        return _predictBridgedTokenAddress(_tokenOriginChainId, _nonNativeToken);
     }
 
-    /// @notice Calculates the salt for the Create2 deployment of the L2 token.
-    /// @dev For L1-origin tokens the salt is the plain L1 token address, keeping legacy bridged-token
-    /// addresses stable.
-    function _getCreate2Salt(
-        uint256 _tokenOriginChainId,
-        address _l1Token
-    ) internal view override returns (bytes32 salt) {
-        salt = _tokenOriginChainId == L1_CHAIN_ID
-            ? bytes32(uint256(uint160(_l1Token)))
-            : keccak256(abi.encode(_tokenOriginChainId, _l1Token));
+    /// @inheritdoc NativeTokenVaultBase
+    /// @dev Preserve legacy addresses for L1 tokens, whose salt is the token address alone.
+    function _getCreate2Salt(uint256 _originChainId, address _originToken) internal view override returns (bytes32) {
+        if (_originChainId == L1_CHAIN_ID) {
+            return bytes32(uint256(uint160(_originToken)));
+        }
+        return super._getCreate2Salt(_originChainId, _originToken);
     }
 
     function _handleBridgeToChain(uint256 _chainid, bytes32 _assetId, uint256 _amount) internal virtual override {

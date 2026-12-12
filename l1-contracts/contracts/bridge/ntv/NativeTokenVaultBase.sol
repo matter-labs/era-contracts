@@ -6,6 +6,7 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/security/PausableUpgradeable.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {IBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/IBeacon.sol";
+import {Create2} from "@openzeppelin/contracts-v4/utils/Create2.sol";
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
@@ -517,25 +518,19 @@ abstract contract NativeTokenVaultBase is
         address _originToken,
         bytes memory _erc20Data
     ) internal virtual returns (address expectedToken) {
-        uint256 tokenOriginChainId;
-        (expectedToken, tokenOriginChainId) = _calculateExpectedTokenAddress(_originToken, _erc20Data);
-        _ensureAndSaveTokenDeployedInner({
-            _tokenOriginChainId: tokenOriginChainId,
-            _assetId: _assetId,
-            _originToken: _originToken,
-            _erc20Data: _erc20Data,
-            _expectedToken: expectedToken
-        });
-    }
-
-    /// @notice Calculates the bridged token address corresponding to native token counterpart.
-    function _calculateExpectedTokenAddress(
-        address _originToken,
-        bytes memory _erc20Data
-    ) internal view returns (address expectedToken, uint256 tokenOriginChainId) {
-        /// @dev calling externally to convert from memory to calldata
-        tokenOriginChainId = this.tokenDataOriginChainId(_erc20Data);
+        // The external call converts the in-memory metadata to calldata for the versioned decoder.
+        uint256 tokenOriginChainId = this.tokenDataOriginChainId(_erc20Data);
         expectedToken = calculateCreate2TokenAddress(tokenOriginChainId, _originToken);
+
+        DataEncoding.assetIdCheck(tokenOriginChainId, _assetId, _originToken);
+        require(tokenOriginChainId != block.chainid, DeployingBridgedTokenForNativeToken());
+
+        bytes32 salt = _getCreate2Salt(tokenOriginChainId, _originToken);
+        address deployedToken = Create2.deploy(0, salt, _beaconProxyCreationCode());
+        BridgedStandardERC20(deployedToken).bridgeInitialize(_assetId, _originToken, _erc20Data);
+        require(deployedToken == expectedToken, AddressMismatch(expectedToken, deployedToken));
+
+        _setNewTokenStorage(_assetId, expectedToken, tokenOriginChainId);
     }
 
     /// @notice Returns the origin chain id from the token data.
@@ -545,21 +540,6 @@ abstract contract NativeTokenVaultBase is
         if (tokenOriginChainId == 0) {
             tokenOriginChainId = _getL1ChainId();
         }
-    }
-
-    function _ensureAndSaveTokenDeployedInner(
-        uint256 _tokenOriginChainId,
-        bytes32 _assetId,
-        address _originToken,
-        bytes memory _erc20Data,
-        address _expectedToken
-    ) internal {
-        DataEncoding.assetIdCheck(_tokenOriginChainId, _assetId, _originToken);
-
-        address deployedToken = _deployBridgedToken(_tokenOriginChainId, _assetId, _originToken, _erc20Data);
-        require(deployedToken == _expectedToken, AddressMismatch(_expectedToken, deployedToken));
-
-        _setNewTokenStorage(_assetId, _expectedToken, _tokenOriginChainId);
     }
 
     function _setNewTokenStorage(bytes32 _assetId, address _tokenAddress, uint256 _originChainId) internal {
@@ -589,41 +569,19 @@ abstract contract NativeTokenVaultBase is
         address _bridgeToken
     ) public view virtual returns (address);
 
-    /// @notice Deploys and initializes the bridged token for the native counterpart.
-    /// @param _tokenOriginChainId The chain id of the origin token.
-    /// @param _originToken The address of origin token.
-    /// @param _erc20Data The ERC20 metadata of the token deployed.
-    /// @return The address of the beacon proxy (bridged token).
-    function _deployBridgedToken(
-        uint256 _tokenOriginChainId,
-        bytes32 _assetId,
-        address _originToken,
-        bytes memory _erc20Data
-    ) internal returns (address) {
-        require(_tokenOriginChainId != block.chainid, DeployingBridgedTokenForNativeToken());
-        bytes32 salt = _getCreate2Salt(_tokenOriginChainId, _originToken);
-
-        BeaconProxy l2Token = _deployBeaconProxy(salt, _tokenOriginChainId);
-        BridgedStandardERC20(address(l2Token)).bridgeInitialize(_assetId, _originToken, _erc20Data);
-
-        return address(l2Token);
+    function _predictBridgedTokenAddress(uint256 _originChainId, address _originToken) internal view returns (address) {
+        bytes32 salt = _getCreate2Salt(_originChainId, _originToken);
+        return Create2.computeAddress(salt, keccak256(_beaconProxyCreationCode()));
     }
 
-    /// @notice Converts the L1 token address to the create2 salt of deployed L2 token.
-    /// @param _l1Token The address of token on L1.
-    /// @return salt The salt used to compute address of bridged token on L2 and for beacon proxy deployment.
-    function _getCreate2Salt(uint256 _originChainId, address _l1Token) internal view virtual returns (bytes32 salt) {
-        salt = keccak256(abi.encode(_originChainId, _l1Token));
+    function _beaconProxyCreationCode() private view returns (bytes memory) {
+        return abi.encodePacked(type(BeaconProxy).creationCode, abi.encode(bridgedTokenBeacon, ""));
     }
 
-    /// @notice Deploys the beacon proxy for the bridged token.
-    /// @dev Implementations choose the chain-appropriate deterministic deployment mechanism.
-    /// @param _salt The salt used for beacon proxy deployment of the bridged token (we pass the native token address).
-    /// @return proxy The beacon proxy, i.e. bridged token.
-    function _deployBeaconProxy(
-        bytes32 _salt,
-        uint256 _tokenOriginChainId
-    ) internal virtual returns (BeaconProxy proxy);
+    /// @notice Derives the CREATE2 salt from the token's origin chain and address.
+    function _getCreate2Salt(uint256 _originChainId, address _originToken) internal view virtual returns (bytes32) {
+        return keccak256(abi.encode(_originChainId, _originToken));
+    }
 
     /*//////////////////////////////////////////////////////////////
                             PAUSE

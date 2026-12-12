@@ -75,6 +75,10 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
         return IBridgehubBase(L2_BRIDGEHUB_ADDR);
     }
 
+    /// @inheritdoc AssetRouterBase
+    /// @dev The per-chain asset handler restriction only applies on L1.
+    function _checkAssetHandlerAllowed(uint256, bytes32) internal pure override {}
+
     /// @notice Returns the native token vault address. Virtual for private interop override.
     function _getNativeTokenVaultAddr() internal view virtual returns (address) {
         return L2_NATIVE_TOKEN_VAULT_ADDR;

@@ -3,12 +3,10 @@
 pragma solidity 0.8.28;
 
 import {UpgradeAuthorityLib} from "../../common/libraries/UpgradeAuthorityLib.sol";
-import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
 import {IL1AssetRouter} from "./IL1AssetRouter.sol";
 import {IL2AssetRouter} from "./IL2AssetRouter.sol";
-import {NEW_ENCODING_VERSION, SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION} from "./IAssetRouterBase.sol";
+import {SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION} from "./IAssetRouterBase.sol";
 import {AssetRouterBase} from "./AssetRouterBase.sol";
 
 import {IL1AssetHandler} from "../interfaces/IL1AssetHandler.sol";
@@ -43,8 +41,6 @@ import {TxStatus} from "../../common/Messaging.sol";
 /// tokens. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
 /// @dev Designed for use with a proxy for upgradability.
 contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
-    using SafeERC20 for IERC20;
-
     /// @dev Bridgehub smart contract used for asynchronous cross-chain requests, including deposits and interop-related routing.
     IL1Bridgehub public immutable BRIDGE_HUB;
 
@@ -220,8 +216,7 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         whenNotPaused
         returns (L2TransactionRequestTwoBridgesInner memory request)
     {
-        bytes1 encodingVersion = _data[0];
-        if (encodingVersion == SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION) {
+        if (_data[0] == SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION) {
             require(msg.value == 0 && _value == 0, NonEmptyMsgValue());
 
             (bytes32 _assetId, address _assetHandlerAddressOnCounterpart) = abi.decode(_data[1:], (bytes32, address));
@@ -232,11 +227,6 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
                     _assetId,
                     _assetHandlerAddressOnCounterpart
                 );
-        }
-        if (encodingVersion == NEW_ENCODING_VERSION) {
-            // slither-disable-next-line unused-return
-            (bytes32 assetId, ) = DataEncoding.decodeAssetRouterBridgehubDepositData(_data);
-            _checkAssetHandlerAllowed(_chainId, assetId);
         }
         return
             _bridgehubDeposit({
@@ -276,12 +266,9 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         return _senderChainId != block.chainid && _senderAddress == L2_ASSET_ROUTER_ADDR;
     }
 
-    /// @notice Reverts if the handler of `_assetId` may not move assets to or from `_chainId`: chains without
-    /// interop may only use the native token vault and the chain asset handler. An unregistered asset is
-    /// routed to the native token vault. See {protocol-docs/interop-gating.md#asset-handler-restriction}.
-    /// @param _chainId The chain the transfer goes to or comes from.
-    /// @param _assetId The asset being transferred.
-    function _checkAssetHandlerAllowed(uint256 _chainId, bytes32 _assetId) internal view {
+    /// @inheritdoc AssetRouterBase
+    /// @dev See {protocol-docs/interop-gating.md#asset-handler-restriction}.
+    function _checkAssetHandlerAllowed(uint256 _chainId, bytes32 _assetId) internal view override {
         address assetHandler = assetHandlerAddress[_assetId];
         if (
             assetHandler == address(0) ||
