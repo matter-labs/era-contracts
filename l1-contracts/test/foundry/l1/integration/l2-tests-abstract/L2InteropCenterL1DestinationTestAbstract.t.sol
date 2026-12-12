@@ -162,8 +162,21 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
     /// @notice A `sendMessage` recipient must carry a concrete address: a chain-only ERC-7930 encoding parses
     /// to address(0) and would lock value in a message that can never execute.
     function test_sendMessage_RevertWhen_RecipientAddressEmpty() public {
+        bytes memory chainOnly = InteroperableAddress.formatEvmV1(destinationChainId);
         vm.expectRevert(ZeroAddress.selector);
-        l2InteropCenter.sendMessage(InteroperableAddress.formatEvmV1(destinationChainId), hex"", new bytes[](0));
+        l2InteropCenter.sendMessage(chainOnly, hex"", new bytes[](0));
+        vm.expectRevert(ZeroAddress.selector);
+        l2InteropCenter.previewMessageHash(chainOnly, hex"", new bytes[](0));
+    }
+
+    /// @dev With both fields invalid, the send checks the recipient first and the preview checks the chain first.
+    function test_messageAndPreview_preserveValidationOrder() public {
+        bytes memory emptySelf = InteroperableAddress.formatEvmV1(block.chainid);
+
+        vm.expectRevert(ZeroAddress.selector);
+        l2InteropCenter.sendMessage(emptySelf, hex"", new bytes[](0));
+        vm.expectRevert(InteropToSelfNotSupported.selector);
+        l2InteropCenter.previewMessageHash(emptySelf, hex"", new bytes[](0));
     }
 
     /// @notice A call starter with empty chain-reference AND address fields passes `_ensureEmptyChainReference`
