@@ -538,10 +538,10 @@
   {
     "contractName": "l1-contracts/InteropCenter",
     "evmBytecodePath": "/l1-contracts/out/InteropCenter.sol/InteropCenter.json",
-    "evmBytecodeHash": "0xe5aa5fe2a31f0ab7f68c927bd29d360f852808f6bb3745fe235be86900fd215b",
-    "evmDeployedBytecodeHash": "0x87ca66eebd16295029f4b2db2c995d2450c76e1183ee179f222f6ffe1f466449",
-    "evmDeployedBytecodeBlakeHash": "0x36834bc8867954416a6301cd3a019451001dc455b9072553133acd2d1ea64e3d",
-    "evmDeployedBytecodeLength": 22892
+    "evmBytecodeHash": "0x6a9d9af74ca40ce426a7f4ecc642b16e3bf5cdc285c914237ebad0b070757345",
+    "evmDeployedBytecodeHash": "0xbaa7a218271d083d22ac404296b839e0d7887a79dbb1df4223e1d97dccebd7a2",
+    "evmDeployedBytecodeBlakeHash": "0x64694ac0d56f6e47e1cbd533958737c666ed6cd754e2965e31175c7133c35fda",
+    "evmDeployedBytecodeLength": 22670
   },
   {
     "contractName": "l1-contracts/InteropDataEncoding",
