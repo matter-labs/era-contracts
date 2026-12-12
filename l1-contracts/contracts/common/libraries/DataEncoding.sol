@@ -4,7 +4,6 @@ pragma solidity 0.8.28;
 
 import {L2_NATIVE_TOKEN_VAULT_ADDR, L2_ASSET_ROUTER_ADDR} from "../l2-helpers/L2ContractAddresses.sol";
 import {NEW_ENCODING_VERSION} from "../../bridge/asset-router/IAssetRouterBase.sol";
-import {IAssetRouterShared} from "../../bridge/asset-router/IAssetRouterShared.sol";
 import {IERC7786Attributes} from "../../interop/IERC7786Attributes.sol";
 import {InteroperableAddress} from "../../vendor/draft-InteroperableAddress.sol";
 import {
@@ -14,7 +13,6 @@ import {
     BadTransferDataLength,
     EmptyData
 } from "../L1ContractErrors.sol";
-import {WrongMsgLength} from "../../bridge/L1BridgeContractErrors.sol";
 import {UnsafeBytes} from "./UnsafeBytes.sol";
 import {InteropCallStarter} from "../../common/Messaging.sol";
 
@@ -210,38 +208,6 @@ library DataEncoding {
             // Make sure that a NativeTokenVault sent the message
             revert AssetIdMismatch(expectedAssetId, _assetId);
         }
-    }
-
-    function encodeAssetRouterFinalizeDepositData(
-        uint256 _messageSourceChainId,
-        bytes32 _assetId,
-        bytes memory _transferData
-    ) internal pure returns (bytes memory) {
-        return
-            abi.encodePacked(
-                IAssetRouterShared.finalizeDeposit.selector,
-                _messageSourceChainId,
-                _assetId,
-                _transferData
-            );
-    }
-
-    function decodeAssetRouterFinalizeDepositData(
-        bytes memory _l2ToL1message
-    )
-        internal
-        pure
-        returns (bytes4 functionSignature, uint256 _messageSourceChainId, bytes32 assetId, bytes memory transferData)
-    {
-        (uint32 functionSignatureUint, uint256 offset) = UnsafeBytes.readUint32(_l2ToL1message, 0);
-        functionSignature = bytes4(functionSignatureUint);
-
-        // The data is expected to be at least 68 bytes long to contain assetId.
-        require(_l2ToL1message.length >= 68, WrongMsgLength(68, _l2ToL1message.length));
-        // slither-disable-next-line unused-return
-        (_messageSourceChainId, offset) = UnsafeBytes.readUint256(_l2ToL1message, offset); // originChainId, not used for L2->L1 txs
-        (assetId, offset) = UnsafeBytes.readBytes32(_l2ToL1message, offset);
-        transferData = UnsafeBytes.readRemainingBytes(_l2ToL1message, offset);
     }
 
     /// @notice Builds the single indirect-call `InteropCallStarter` for an L2->L1 withdrawal of a registered,

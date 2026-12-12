@@ -22,7 +22,6 @@ struct PriorityOpsBatchInfo {
 bytes32 constant ZERO_LEAF_HASH = keccak256("");
 
 library PriorityTree {
-    using PriorityTree for Tree;
     using DynamicIncrementalMerkle for DynamicIncrementalMerkle.Bytes32PushTree;
 
     struct Tree {

@@ -3,7 +3,6 @@
 pragma solidity ^0.8.21;
 
 import {SafeCast} from "@openzeppelin/contracts-v4/utils/math/SafeCast.sol";
-import {UncheckedMath} from "../../common/libraries/UncheckedMath.sol";
 import {
     AddressHasNoCode,
     DelegateCallFailed,
@@ -21,7 +20,6 @@ import {
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The helper library for managing the EIP-2535 diamond proxy.
 library Diamond {
-    using UncheckedMath for uint256;
     using SafeCast for uint256;
 
     /// @dev Magic value that should be returned by diamond cut initialize contracts.

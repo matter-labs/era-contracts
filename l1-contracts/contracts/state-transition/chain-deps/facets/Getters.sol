@@ -11,7 +11,6 @@ import {VerifierParams} from "../../../state-transition/chain-interfaces/IVerifi
 import {Diamond} from "../../libraries/Diamond.sol";
 import {PriorityTree} from "../../../state-transition/libraries/PriorityTree.sol";
 import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
-import {UncheckedMath} from "../../../common/libraries/UncheckedMath.sol";
 import {IGetters} from "../../chain-interfaces/IGetters.sol";
 import {ILegacyGetters} from "../../chain-interfaces/ILegacyGetters.sol";
 import {SemVer} from "../../../common/libraries/SemVer.sol";
@@ -24,7 +23,6 @@ import {IZKChainBase} from "../../chain-interfaces/IZKChainBase.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 contract GettersFacet is ZKChainBase, IGetters, ILegacyGetters, ISelfDescribingFacet {
-    using UncheckedMath for uint256;
     using PriorityTree for PriorityTree.Tree;
 
     /// @inheritdoc IZKChainBase

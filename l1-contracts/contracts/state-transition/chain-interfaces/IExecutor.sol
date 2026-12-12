@@ -3,12 +3,8 @@
 pragma solidity ^0.8.21;
 
 import {IZKChainBase} from "./IZKChainBase.sol";
-// solhint-disable-next-line no-unused-import
-import {MAX_NUMBER_OF_BLOBS} from "../../common/Config.sol";
 
-/// @dev The number of blobs that must be present in the commitment to a batch.
-/// It represents the maximal number of blobs that circuits can support and can be larger
-/// than the maximal number of blobs supported by the contract (`MAX_NUMBER_OF_BLOBS`).
+/// @dev Number of blob slots in the batch commitment.
 uint256 constant TOTAL_BLOBS_IN_COMMITMENT = 16;
 
 /// @title The interface of the ZKsync Executor contract capable of processing events emitted in the ZKsync protocol.
