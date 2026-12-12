@@ -1,25 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {StdStorage, Test, stdStorage} from "forge-std/Test.sol";
+import {Test} from "forge-std/Test.sol";
 
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
 
-import {L2_NATIVE_TOKEN_VAULT_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {ZeroAddress} from "contracts/common/L1ContractErrors.sol";
-
-contract MockNTVForAdditional {
-    function L1_CHAIN_ID() external view returns (uint256) {
-        return block.chainid;
-    }
-}
 
 /// @notice Additional unit tests for BridgedStandardERC20 contract
 contract BridgedStandardERC20AdditionalTest is Test {
-    using stdStorage for StdStorage;
-
     BridgedStandardERC20 internal implementation;
     address internal originToken = address(0xBEEF);
     bytes32 internal assetId = keccak256(abi.encode("assetId"));
@@ -41,12 +32,6 @@ contract BridgedStandardERC20AdditionalTest is Test {
             _decimals: abi.encode(uint8(18))
         });
         token.bridgeInitialize(assetId, originToken, data);
-    }
-
-    function _installMockNTV() internal {
-        MockNTVForAdditional mock = new MockNTVForAdditional();
-        bytes memory code = address(mock).code;
-        vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, code);
     }
 
     // ============ bridgeInitialize Tests ============
