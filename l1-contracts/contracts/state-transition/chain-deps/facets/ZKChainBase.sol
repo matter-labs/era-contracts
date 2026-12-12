@@ -162,13 +162,6 @@ contract ZKChainBase is ReentrancyGuard {
         _;
     }
 
-    modifier onlySelf() {
-        if (msg.sender != address(this)) {
-            revert Unauthorized(msg.sender);
-        }
-        _;
-    }
-
     modifier onlyServiceTransaction() {
         IBridgehubBase bridgehub = IBridgehubBase(s.bridgehub);
         if (

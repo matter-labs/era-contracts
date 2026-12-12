@@ -16,7 +16,6 @@ import {
     L2CanonicalTransaction,
     WritePriorityOpParams
 } from "../../../common/Messaging.sol";
-import {UncheckedMath} from "../../../common/libraries/UncheckedMath.sol";
 import {AddressAliasHelper} from "../../../vendor/AddressAliasHelper.sol";
 import {ZKChainBase} from "./ZKChainBase.sol";
 import {
@@ -47,7 +46,6 @@ import {IL1ChainAssetHandler} from "../../../core/chain-asset-handler/IL1ChainAs
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 contract MailboxFacet is ZKChainBase, IMailbox, ISelfDescribingFacet {
-    using UncheckedMath for uint256;
     using PriorityTree for PriorityTree.Tree;
 
     /// @inheritdoc IZKChainBase
@@ -232,7 +230,7 @@ contract MailboxFacet is ZKChainBase, IMailbox, ISelfDescribingFacet {
     function _requestL2Transaction(WritePriorityOpParams memory _params) internal returns (bytes32 canonicalTxHash) {
         BridgehubL2TransactionRequest memory request = _params.request;
 
-        _params.txId = _nextPriorityTxId();
+        _params.txId = _getTotalPriorityTxs();
 
         // Checking that the user provided enough ether to pay for the transaction.
         _params.l2GasPrice = _deriveL2GasPrice(tx.gasprice, request.l2GasPerPubdataByteLimit);
@@ -284,16 +282,12 @@ contract MailboxFacet is ZKChainBase, IMailbox, ISelfDescribingFacet {
         }
     }
 
-    function _nextPriorityTxId() internal view returns (uint256) {
-        return s.priorityTree.getTotalPriorityTxs();
-    }
-
     function _requestL2TransactionFree(
         BridgehubL2TransactionRequest memory _request
     ) internal nonReentrant returns (bytes32 canonicalTxHash) {
         WritePriorityOpParams memory params = WritePriorityOpParams({
             request: _request,
-            txId: _nextPriorityTxId(),
+            txId: _getTotalPriorityTxs(),
             l2GasPrice: 0
         });
 

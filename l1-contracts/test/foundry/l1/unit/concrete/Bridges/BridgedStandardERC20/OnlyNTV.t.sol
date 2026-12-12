@@ -1,90 +1,87 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {StdStorage, Test, stdStorage} from "forge-std/Test.sol";
-
+import {Test} from "forge-std/Test.sol";
+import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
+import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
+import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
+import {L2NativeTokenVault} from "contracts/bridge/ntv/L2NativeTokenVault.sol";
+import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
-import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
 import {L2_NATIVE_TOKEN_VAULT_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {TEST_CHAIN_ID} from "test/foundry/TestConstants.sol";
 
-contract MockNTV {
-    function L1_CHAIN_ID() external view returns (uint256) {
-        return block.chainid;
+/// @dev Model the old bridge initializer, which recorded the origin token and minted before vaults existed.
+contract PreVaultBridgedToken is BridgedStandardERC20 {
+    function initializeLegacy(address _originToken, uint256 _amount) external initializer {
+        __ERC20_init("Legacy Token", "OLD");
+        l2Bridge = msg.sender;
+        originToken = _originToken;
+        _mint(msg.sender, _amount);
     }
 }
 
 contract BridgedStandardERC20OnlyNTVTest is Test {
-    using stdStorage for StdStorage;
-
-    BridgedStandardERC20 internal implementation;
-    address internal originToken = address(0xBEEF);
-    bytes32 internal assetId = keccak256(abi.encode("assetId"));
+    BridgedStandardERC20 internal token;
+    address internal originToken;
 
     function setUp() public {
-        implementation = new BridgedStandardERC20();
-    }
+        originToken = makeAddr("origin token");
+        UpgradeableBeacon beacon = new UpgradeableBeacon(address(new PreVaultBridgedToken()));
+        bytes memory init = abi.encodeCall(PreVaultBridgedToken.initializeLegacy, (originToken, 1 ether));
+        token = BridgedStandardERC20(address(new BeaconProxy(address(beacon), init)));
+        beacon.upgradeTo(address(new BridgedStandardERC20()));
 
-    function _deployProxy() internal returns (BridgedStandardERC20 token) {
-        ERC1967Proxy proxy = new ERC1967Proxy(address(implementation), bytes(""));
-        token = BridgedStandardERC20(address(proxy));
-    }
-
-    function _init(BridgedStandardERC20 token) internal {
-        bytes memory data = DataEncoding.encodeTokenData({
-            _chainId: 1,
-            _name: abi.encode("N"),
-            _symbol: abi.encode("S"),
-            _decimals: abi.encode(uint8(18))
-        });
-        token.bridgeInitialize(assetId, originToken, data);
-    }
-
-    function _installMockNTV() internal {
-        MockNTV mock = new MockNTV();
-        bytes memory code = address(mock).code;
-        vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, code);
-    }
-
-    function _zeroOutNTVAndAssetId(BridgedStandardERC20 token) internal {
-        // discover slots by getter selectors and zero them
-        uint256 ntvSlot = stdstore.target(address(token)).sig("nativeTokenVault()").find();
-        vm.store(address(token), bytes32(ntvSlot), bytes32(uint256(0)));
-        uint256 assetSlot = stdstore.target(address(token)).sig("assetId()").find();
-        vm.store(address(token), bytes32(assetSlot), bytes32(0));
-    }
-
-    function test_LazyInitSetsDefaultNTVAndAssetId_OnFirstMint() public {
-        BridgedStandardERC20 token = _deployProxy();
-        _init(token);
-        _installMockNTV();
-
-        // Force the lazy-init path
-        _zeroOutNTVAndAssetId(token);
+        // Isolate the token upgrade from the L2 system deployment. The vault supplies the origin chain.
+        L2NativeTokenVault vault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);
+        vm.mockCall(address(vault), abi.encodeWithSelector(vault.L1_CHAIN_ID.selector), abi.encode(TEST_CHAIN_ID));
+        assertEq(token.originToken(), originToken);
         assertEq(token.nativeTokenVault(), address(0));
         assertEq(token.assetId(), bytes32(0));
-
-        vm.prank(L2_NATIVE_TOKEN_VAULT_ADDR);
-        token.bridgeMint(address(0xCAFE), 123);
-
-        assertEq(token.nativeTokenVault(), L2_NATIVE_TOKEN_VAULT_ADDR);
-        bytes32 expected = DataEncoding.encodeNTVAssetId(block.chainid, originToken);
-        assertEq(token.assetId(), expected);
+        assertEq(token.balanceOf(address(this)), 1 ether);
     }
 
-    function test_UnauthorizedSenderReverts_OnMint() public {
-        BridgedStandardERC20 token = _deployProxy();
-        _init(token);
-        _installMockNTV();
-
-        _zeroOutNTVAndAssetId(token);
-
-        // correct sender sets NTV
+    function test_firstMintBindsLegacyTokenToVault() public {
+        vm.expectEmit(address(token));
+        emit IERC20.Transfer(address(0), address(this), 1 ether);
+        vm.expectEmit(address(token));
+        emit IBridgedStandardToken.BridgeMint(address(this), 1 ether);
         vm.prank(L2_NATIVE_TOKEN_VAULT_ADDR);
-        token.bridgeMint(address(this), 1);
+        token.bridgeMint(address(this), 1 ether);
 
-        // now unauthorized sender
-        vm.expectRevert();
-        token.bridgeMint(address(this), 1);
+        _assertMigrated(2 ether);
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(this)));
+        token.bridgeMint(address(this), 1 ether);
+        _assertMigrated(2 ether);
+    }
+
+    function test_firstBurnBindsLegacyTokenToVault() public {
+        vm.expectEmit(address(token));
+        emit IERC20.Transfer(address(this), address(0), 1 ether);
+        vm.expectEmit(address(token));
+        emit IBridgedStandardToken.BridgeBurn(address(this), 1 ether);
+        vm.prank(L2_NATIVE_TOKEN_VAULT_ADDR);
+        token.bridgeBurn(address(this), 1 ether);
+
+        _assertMigrated(0);
+    }
+
+    function test_unauthorizedFirstMintRollsBackMigration() public {
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(this)));
+        token.bridgeMint(address(this), 1 ether);
+        assertEq(token.nativeTokenVault(), address(0));
+        assertEq(token.assetId(), bytes32(0));
+        assertEq(token.totalSupply(), 1 ether);
+        assertEq(token.balanceOf(address(this)), 1 ether);
+    }
+
+    function _assertMigrated(uint256 _supply) private view {
+        assertEq(token.nativeTokenVault(), L2_NATIVE_TOKEN_VAULT_ADDR);
+        assertEq(token.assetId(), DataEncoding.encodeNTVAssetId(TEST_CHAIN_ID, originToken));
+        assertEq(token.originToken(), originToken);
+        assertEq(token.totalSupply(), _supply);
+        assertEq(token.balanceOf(address(this)), _supply);
     }
 }

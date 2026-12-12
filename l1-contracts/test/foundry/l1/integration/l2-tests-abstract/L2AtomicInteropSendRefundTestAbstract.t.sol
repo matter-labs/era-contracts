@@ -18,6 +18,7 @@ import {
     ManagerLegNotRevertable,
     ManagerLegChainNotAllowed
 } from "contracts/atomic-interop/AtomicInteropErrors.sol";
+import {IERC7786GatewaySource} from "contracts/interop/IERC7786GatewaySource.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropBundle, InteropCallStarter} from "contracts/common/Messaging.sol";
 import {InteropPreviewHash, PreviewHashFromIndirectCall} from "contracts/interop/InteropErrors.sol";
@@ -844,11 +845,50 @@ abstract contract L2AtomicInteropSendRefundTestAbstract is L2InteropTestUtils, A
         );
     }
 
-    /// @notice The single-message atomic entry point `sendMessage` (distinct from `sendBundle`): it
-    /// independently parses attributes, defaults the unbundler, builds the one-call bundle, parses the
-    /// `atomicBundle` attribute and commits the leg. Exercised for REAL end to end — predicted hash via
-    /// `previewMessageHash`, then `sendMessage` — asserting the returned send id, the `FlowLegCommitted` and
-    /// `FlowParticipated` events, the committed leg state, the canonical IMT leaf, and the emitted bundle payload.
+    /// @notice A single message and its one-call bundle must commit to the same payload, value and unbundler.
+    function testFuzz_previewMessageHash_matchesSingleCallBundle(
+        bytes calldata _payload,
+        bytes32 _salt,
+        uint256 _value
+    ) public {
+        bytes[] memory callAttrs = new bytes[](1);
+        callAttrs[0] = abi.encodeCall(IERC7786Attributes.interopCallValue, (_value));
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = InteropCallStarter({
+            to: InteroperableAddress.formatEvmV1(interopTargetContract),
+            data: _payload,
+            callAttributes: callAttrs
+        });
+        bytes32 predicted = _predictBundleHash(calls, _salt);
+
+        // Single-message attributes mix call and bundle fields. Spell out the bundle's default unbundler.
+        bytes memory recipient = InteroperableAddress.formatEvmV1(destinationChainId, interopTargetContract);
+        bytes[] memory attrs = new bytes[](3);
+        attrs[0] = callAttrs[0];
+        attrs[1] = abi.encodeCall(IERC7786Attributes.interopBundleSalt, (_salt));
+        attrs[2] = abi.encodeCall(
+            IERC7786Attributes.unbundlerAddress,
+            (InteroperableAddress.formatEvmV1(block.chainid, address(this)))
+        );
+        bytes32 explicitSender = _decodePreviewHash(
+            address(this),
+            abi.encodeCall(l2InteropCenter.previewMessageHash, (recipient, _payload, attrs))
+        );
+        assertEq(predicted, explicitSender, "sender pinned to the source chain");
+
+        attrs[2] = abi.encodeCall(
+            IERC7786Attributes.unbundlerAddress,
+            (InteroperableAddress.formatEvmV1(block.chainid, UNBUNDLER_ADDRESS))
+        );
+        bytes32 otherUnbundler = _decodePreviewHash(
+            address(this),
+            abi.encodeCall(l2InteropCenter.previewMessageHash, (recipient, _payload, attrs))
+        );
+        assertNotEq(predicted, otherUnbundler, "an explicit unbundler must be preserved");
+        assertFalse(l2InteropCenter.isInteropBundleSaltUsed(address(this), _salt));
+    }
+
+    /// @notice The hash previewed for a single message identifies the leg committed by the real send.
     function test_atomicSendMessage_singleLeg_commitsLeg() public {
         _setUpAtomicStack();
         AtomicFlowManager manager = AtomicFlowManager(L2_ATOMIC_FLOW_MANAGER_ADDR);
@@ -858,27 +898,29 @@ abstract contract L2AtomicInteropSendRefundTestAbstract is L2InteropTestUtils, A
         bytes32 salt = keccak256("atomic sendMessage salt");
         bytes memory recipient7930 = InteroperableAddress.formatEvmV1(destinationChainId, recipient);
 
-        // Predict the bundle hash the message send will produce (atomic metadata is out-of-band, so the
-        // preview carries only the salt) via the previewMessageHash quoter.
         bytes32 predicted = _predictMessageHash(recipient7930, payload, salt);
-
-        // Single-leg flow whose only leg is this predicted message bundle: committing it is this chain's
-        // only step, so the send also inserts this chain's participation.
         AtomicFlowPreimage memory preimage = _singleLegPreimage(predicted);
         bytes32 flowId = AtomicFlowFixtures.flowId(preimage);
+        bytes[] memory attrs = _atomicAttributes(preimage, salt);
 
-        bytes[] memory attrs = new bytes[](2);
-        attrs[0] = abi.encodeCall(IERC7786Attributes.interopBundleSalt, (salt));
-        attrs[1] = abi.encodeCall(IERC7786Attributes.atomicBundle, (preimage, 0));
-
+        bytes32 expectedSendId = keccak256(abi.encodePacked(predicted, uint256(0)));
         vm.recordLogs();
         vm.expectEmit(true, true, true, true, address(manager));
         emit IAtomicFlowManager.FlowLegCommitted(flowId, predicted);
         vm.expectEmit(true, true, true, true, address(manager));
         emit IAtomicFlowManager.FlowParticipated(flowId, DEADLINE, 1);
+        vm.expectEmit(true, false, false, true, address(l2InteropCenter));
+        emit IERC7786GatewaySource.MessageSent({
+            sendId: expectedSendId,
+            sender: InteroperableAddress.formatEvmV1(block.chainid, address(this)),
+            recipient: recipient7930,
+            payload: payload,
+            value: 0,
+            attributes: attrs
+        });
         bytes32 sendId = l2InteropCenter.sendMessage(recipient7930, payload, attrs);
 
-        assertEq(sendId, keccak256(abi.encodePacked(predicted, uint256(0))), "sendId must be keccak(bundleHash, 0)");
+        assertEq(sendId, expectedSendId, "sendId must be keccak(bundleHash, 0)");
         assertEq(
             uint256(manager.legState(flowId, predicted)),
             uint256(LegState.Committed),
@@ -895,6 +937,12 @@ abstract contract L2AtomicInteropSendRefundTestAbstract is L2InteropTestUtils, A
             extractFirstBundleFromLogs(vm.getRecordedLogs()),
             (bytes32, bytes32, InteropBundle)
         );
+        assertEq(
+            sentBundle.bundleAttributes.unbundlerAddress,
+            InteroperableAddress.formatEvmV1(block.chainid, address(this))
+        );
+        assertEq(sentBundle.bundleAttributes.salt, salt);
+        assertTrue(l2InteropCenter.isInteropBundleSaltUsed(address(this), salt));
         assertEq(sentBundle.calls.length, 1, "single-message bundle has exactly one call");
         assertEq(sentBundle.calls[0].to, recipient, "the call targets the message recipient");
         assertEq(sentBundle.calls[0].data, payload, "the call carries the message payload");

@@ -6,14 +6,19 @@ import {Test} from "forge-std/Test.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
-import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
+import {IAssetHandler} from "contracts/bridge/interfaces/IAssetHandler.sol";
+import {IAssetRouterShared} from "contracts/bridge/asset-router/IAssetRouterShared.sol";
+import {IAssetRouterBase, NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {INativeTokenVaultBase} from "contracts/bridge/ntv/INativeTokenVaultBase.sol";
-import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
-import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
+import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
+import {ETH_TOKEN_ADDRESS, TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {TxStatus} from "contracts/common/Messaging.sol";
+import {AssetIdNotSupported} from "contracts/common/L1ContractErrors.sol";
 import {AssetHandlerNotAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
 
 /// @dev Counts the calls the router routes to it. Stands in for the native token vault, the chain asset handler
@@ -21,13 +26,21 @@ import {AssetHandlerNotAllowed} from "contracts/bridge/L1BridgeContractErrors.so
 /// what the handlers do.
 contract RecordingAssetHandler {
     uint256 public calls;
+    address public registeredHandlerAtMint;
 
-    function bridgeBurn(uint256, uint256, bytes32, address, bytes calldata) external payable returns (bytes memory) {
+    function bridgeBurn(
+        uint256,
+        uint256,
+        bytes32,
+        address,
+        bytes calldata _data
+    ) external payable returns (bytes memory) {
         ++calls;
-        return hex"";
+        return abi.encode(_data);
     }
 
-    function bridgeMint(uint256, bytes32, bytes calldata) external payable {
+    function bridgeMint(uint256, bytes32 _assetId, bytes calldata) external payable {
+        registeredHandlerAtMint = IAssetRouterBase(msg.sender).assetHandlerAddress(_assetId);
         ++calls;
     }
 
@@ -63,6 +76,7 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     address internal bridgehub = makeAddr("bridgehub");
     address internal nullifier = makeAddr("nullifier");
     address internal chainRegistrationSender = makeAddr("chainRegistrationSender");
+    address internal interopHandler = makeAddr("interopHandler");
     address internal depositor = makeAddr("depositor");
 
     bytes32 internal nativeTokenVaultAssetId;
@@ -83,6 +97,8 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
         customHandler = new RecordingAssetHandler();
 
         vm.prank(owner);
+        router.setL1InteropHandler(interopHandler);
+        vm.prank(owner);
         router.setNativeTokenVault(INativeTokenVaultBase(address(nativeTokenVault)));
         nativeTokenVaultAssetId = DataEncoding.encodeNTVAssetId(block.chainid, ETH_TOKEN_ADDRESS);
         chainAssetId = _registerAssetHandler("chainAsset", address(chainAssetHandler));
@@ -98,7 +114,7 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
             abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()),
             abi.encode(chainRegistrationSender)
         );
-        // None of the assets moved here is the chains' base token, which `bridgehubDeposit` rejects.
+        // Each chain has a separate base-token deposit route.
         vm.mockCall(
             bridgehub,
             abi.encodeWithSelector(IBridgehubBase.baseTokenAssetId.selector),
@@ -143,15 +159,92 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
         assertEq(chainAssetHandler.calls(), ENTRY_POINTS, "reached from every entry point");
     }
 
-    function test_unsetHandler_resolvesToNativeTokenVault() public {
-        // The entry points that route an asset without a handler: the base-token deposit and the failed-deposit
-        // claim require a registered one.
-        bytes32 unsetAssetId = keccak256("unsetAsset");
-        _call(EntryPoint.BridgehubDeposit, CHAIN_ID, unsetAssetId);
-        _call(EntryPoint.FinalizeDeposit, CHAIN_ID, unsetAssetId);
+    function test_unsetHandler_routesBurnToNativeTokenVault() public {
+        _call(EntryPoint.BridgehubDeposit, CHAIN_ID, keccak256("unsetAsset"));
+        assertEq(nativeTokenVault.calls(), 1);
+    }
 
-        assertEq(nativeTokenVault.calls(), 2, "routed to the native token vault");
-        assertEq(router.assetHandlerAddress(unsetAssetId), address(nativeTokenVault), "registered on finalization");
+    function test_depositChecksHandlerBeforeRejectingBaseToken() public {
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.baseTokenAssetId, (CHAIN_ID)), abi.encode(customAssetId));
+        _expectNotAllowed(EntryPoint.BridgehubDeposit, CHAIN_ID, customAssetId, address(customHandler));
+
+        _mockInteropEnabled(CHAIN_ID, true);
+        vm.expectRevert(abi.encodeWithSelector(AssetIdNotSupported.selector, customAssetId));
+        _call(EntryPoint.BridgehubDeposit, CHAIN_ID, customAssetId);
+        assertEq(customHandler.calls(), 0);
+    }
+
+    function testFuzz_depositForwardsValueAndBuildsRequest(bytes calldata _transferData, uint128 _value) public {
+        _mockInteropEnabled(CHAIN_ID, true);
+        bytes memory data = DataEncoding.encodeAssetRouterBridgehubDepositData(customAssetId, _transferData);
+        bytes memory mintData = abi.encode(_transferData);
+        bytes32 txDataHash = keccak256(
+            bytes.concat(NEW_ENCODING_VERSION, abi.encode(depositor, customAssetId, _transferData))
+        );
+        vm.deal(bridgehub, 1 ether);
+
+        vm.expectCall(
+            address(customHandler),
+            1 ether,
+            abi.encodeCall(IAssetHandler.bridgeBurn, (CHAIN_ID, _value, customAssetId, depositor, _transferData)),
+            1
+        );
+        vm.expectEmit(address(router));
+        emit IAssetRouterBase.BridgehubDepositInitiated(CHAIN_ID, txDataHash, depositor, customAssetId, mintData);
+        vm.prank(bridgehub);
+        L2TransactionRequestTwoBridgesInner memory request = router.bridgehubDeposit{value: 1 ether}(
+            CHAIN_ID,
+            depositor,
+            _value,
+            data
+        );
+
+        assertEq(address(customHandler).balance, 1 ether);
+        assertEq(request.magicValue, TWO_BRIDGES_MAGIC_VALUE);
+        assertEq(request.l2Contract, L2_ASSET_ROUTER_ADDR);
+        assertEq(
+            request.l2Calldata,
+            abi.encodeCall(IAssetRouterShared.finalizeDeposit, (block.chainid, customAssetId, mintData))
+        );
+        assertEq(request.factoryDeps.length, 0);
+        assertEq(request.txDataHash, txDataHash);
+    }
+
+    function test_finalizeDeposit_forwardsValueToRegisteredHandler() public {
+        _mockInteropEnabled(CHAIN_ID, true);
+        _finalizeWithValue(customAssetId, address(customHandler));
+        assertEq(nativeTokenVault.calls(), 0);
+    }
+
+    function test_finalizeDeposit_registersNativeTokenVaultBeforeMinting() public {
+        bytes32 assetId = keccak256("unsetAsset");
+        assertEq(router.assetHandlerAddress(assetId), address(0));
+        vm.expectEmit(address(router));
+        emit IAssetRouterBase.AssetHandlerRegistered(assetId, address(nativeTokenVault));
+        _finalizeWithValue(assetId, address(nativeTokenVault));
+    }
+
+    function _finalizeWithValue(bytes32 _assetId, address _handler) internal {
+        bytes memory transferData = abi.encode(depositor);
+        bytes memory payload = abi.encodeCall(IAssetRouterShared.finalizeDeposit, (CHAIN_ID, _assetId, transferData));
+        bytes memory sender = InteroperableAddress.formatEvmV1(CHAIN_ID, L2_ASSET_ROUTER_ADDR);
+        vm.deal(interopHandler, 1 ether);
+
+        vm.expectCall(
+            _handler,
+            1 ether,
+            abi.encodeCall(IAssetHandler.bridgeMint, (CHAIN_ID, _assetId, transferData)),
+            1
+        );
+        vm.expectEmit(address(router));
+        emit IAssetRouterBase.DepositFinalizedAssetRouter(CHAIN_ID, _assetId, transferData);
+        vm.prank(interopHandler);
+        router.receiveMessage{value: 1 ether}(bytes32(0), sender, payload);
+
+        assertEq(router.assetHandlerAddress(_assetId), _handler);
+        assertEq(_handler.balance, 1 ether);
+        assertEq(RecordingAssetHandler(_handler).registeredHandlerAtMint(), _handler);
+        assertEq(RecordingAssetHandler(_handler).calls(), 1);
     }
 
     function _registerAssetHandler(bytes32 _assetData, address _handler) internal returns (bytes32 assetId) {
@@ -189,7 +282,7 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
                 _chainId,
                 depositor,
                 0,
-                bytes.concat(NEW_ENCODING_VERSION, abi.encode(_assetId, transferData))
+                DataEncoding.encodeAssetRouterBridgehubDepositData(_assetId, transferData)
             );
         } else if (_entryPoint == EntryPoint.FinalizeDeposit) {
             vm.prank(address(router));

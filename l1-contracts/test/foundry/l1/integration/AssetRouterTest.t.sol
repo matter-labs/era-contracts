@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {StdStorage, stdStorage} from "forge-std/Test.sol";
 import {
     IBridgehubBase,
     L2TransactionRequestDirect,
@@ -19,11 +18,11 @@ import {TokenDeployer} from "./_SharedTokenDeployer.t.sol";
 import {ZKChainDeployer} from "./_SharedZKChainDeployer.t.sol";
 import {L2TxMocker} from "./_SharedL2TxMocker.t.sol";
 import {ETH_TOKEN_ADDRESS, REQUIRED_L2_GAS_PRICE_PER_PUBDATA} from "contracts/common/Config.sol";
-import {FactoryDepsNotSupported} from "contracts/common/L1ContractErrors.sol";
+import {FactoryDepsNotSupported, NonSequentialVersion, Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {L2CanonicalTransaction, L2Message} from "contracts/common/Messaging.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 
-import {L2_INTEROP_CENTER_ADDR, L2_NATIVE_TOKEN_VAULT_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {L2_INTEROP_CENTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
 
@@ -34,7 +33,8 @@ import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {InteropWithdrawalBundleEncoder} from "test-utils/InteropWithdrawalBundleEncoder.sol";
 import {ProofData} from "contracts/common/libraries/MessageHashing.sol";
 import {BridgeHelper} from "contracts/bridge/BridgeHelper.sol";
-import {BridgedStandardERC20, NonSequentialVersion} from "contracts/bridge/BridgedStandardERC20.sol";
+import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
+import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/access/Ownable2StepUpgradeable.sol";
 
@@ -45,7 +45,6 @@ import {LogFinder} from "test-utils/LogFinder.sol";
 import {NEW_PRIORITY_REQUEST_SIGNATURE} from "test/foundry/TestConstants.sol";
 
 contract AssetRouterIntegrationTest is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L2TxMocker {
-    using stdStorage for StdStorage;
     using LogFinder for Vm.Log[];
 
     struct NewPriorityRequest {
@@ -196,73 +195,60 @@ contract AssetRouterIntegrationTest is L1ContractDeployer, ZKChainDeployer, Toke
         assertEq(bridgedToken.decimals(), 18);
     }
 
-    function test_reinitBridgedToken_Success() public {
+    function test_reinitBridgedToken_OnlyBeaconOwner() public {
         depositToL1(ETH_TOKEN_ADDRESS);
-        BridgedStandardERC20 bridgedToken = BridgedStandardERC20(
-            addresses.l1NativeTokenVault.tokenAddress(l2TokenAssetId)
-        );
-        address beaconAddress = address(addresses.l1NativeTokenVault.bridgedTokenBeacon());
-        address beaconOwner = UpgradeableBeacon(beaconAddress).owner();
-        vm.prank(beaconOwner);
-        bridgedToken.reinitializeToken(
-            BridgedStandardERC20.ERC20Getters({ignoreName: false, ignoreSymbol: false, ignoreDecimals: false}),
-            "TestnetERC20Token",
-            "TST",
-            2
-        );
+        BridgedStandardERC20 token = BridgedStandardERC20(tokenL1Address);
+        address beaconOwner = UpgradeableBeacon(address(addresses.l1NativeTokenVault.bridgedTokenBeacon())).owner();
+        BridgedStandardERC20.ERC20Getters memory getters;
 
-        // Verify the token was reinitialized with new values
-        assertEq(bridgedToken.name(), "TestnetERC20Token", "Token name should be updated after reinit");
-        assertEq(bridgedToken.symbol(), "TST", "Token symbol should be updated after reinit");
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(this)));
+        token.reinitializeToken(getters, "New Name", "NEW", 2);
+        assertEq(token.name(), "Ether");
+
+        vm.expectEmit(tokenL1Address);
+        emit IBridgedStandardToken.BridgeInitialize(ETH_TOKEN_ADDRESS, "New Name", "NEW", 18);
+        vm.prank(beaconOwner);
+        token.reinitializeToken(getters, "New Name", "NEW", 2);
+        assertEq(token.name(), "New Name");
+        assertEq(token.symbol(), "NEW");
+        assertEq(token.decimals(), 18);
+        assertEq(token.assetId(), l2TokenAssetId);
     }
 
     function test_reinitBridgedToken_WrongVersion() public {
         depositToL1(ETH_TOKEN_ADDRESS);
-        BridgedStandardERC20 bridgedToken = BridgedStandardERC20(
-            addresses.l1NativeTokenVault.tokenAddress(l2TokenAssetId)
-        );
+        BridgedStandardERC20 token = BridgedStandardERC20(tokenL1Address);
+        address beaconOwner = UpgradeableBeacon(address(addresses.l1NativeTokenVault.bridgedTokenBeacon())).owner();
+        BridgedStandardERC20.ERC20Getters memory getters;
+
+        // The version check precedes authorization, even for a non-owner.
         vm.expectRevert(NonSequentialVersion.selector);
-        bridgedToken.reinitializeToken(
-            BridgedStandardERC20.ERC20Getters({ignoreName: false, ignoreSymbol: false, ignoreDecimals: false}),
-            "TestnetERC20Token",
-            "TST",
-            3
-        );
-    }
-
-    /// @dev We should not test this on the L1, but to get coverage we do.
-    function test_BridgeTokenBurn() public {
-        depositToL1(ETH_TOKEN_ADDRESS);
-        BridgedStandardERC20 bridgedToken = BridgedStandardERC20(
-            addresses.l1NativeTokenVault.tokenAddress(l2TokenAssetId)
-        );
-        // setting nativeTokenVault to zero address.
-        vm.store(address(bridgedToken), bytes32(uint256(207)), bytes32(0));
-        vm.mockCall(
-            address(L2_NATIVE_TOKEN_VAULT_ADDR),
-            abi.encodeWithSignature("L1_CHAIN_ID()"),
-            abi.encode(block.chainid)
-        );
-
-        vm.expectEmit(true, true, false, true, address(bridgedToken));
-        emit IERC20.Transfer(address(this), address(0), 100);
-        vm.broadcast(L2_NATIVE_TOKEN_VAULT_ADDR); // kl todo call ntv, or even assetRouter/bridgehub
-        bridgedToken.bridgeBurn(address(this), 100);
+        token.reinitializeToken(getters, "New Name", "NEW", 3);
+        vm.expectRevert(NonSequentialVersion.selector);
+        vm.prank(beaconOwner);
+        token.reinitializeToken(getters, "New Name", "NEW", 3);
+        assertEq(token.name(), "Ether");
+        assertEq(token.symbol(), "ETH");
     }
 
     function test_DepositToL1AndWithdraw() public {
         depositToL1(ETH_TOKEN_ADDRESS);
-
-        // Store balances before withdrawal
-        uint256 balanceBefore = IERC20(tokenL1Address).balanceOf(address(this));
+        IERC20 token = IERC20(tokenL1Address);
+        uint256 amount = token.balanceOf(address(this));
+        assertEq(amount, 100);
+        uint256 supplyBefore = token.totalSupply();
 
         bytes memory secondBridgeCalldata = bytes.concat(
             NEW_ENCODING_VERSION,
-            abi.encode(l2TokenAssetId, abi.encode(uint256(100), address(this), tokenL1Address))
+            abi.encode(l2TokenAssetId, abi.encode(amount, address(this), tokenL1Address))
         );
-        IERC20(tokenL1Address).approve(address(addresses.l1NativeTokenVault), 100);
+        token.approve(address(addresses.l1NativeTokenVault), amount);
 
         vm.recordLogs();
+        vm.expectEmit(tokenL1Address);
+        emit IERC20.Transfer(address(this), address(0), amount);
+        vm.expectEmit(tokenL1Address);
+        emit IBridgedStandardToken.BridgeBurn(address(this), amount);
         addresses.bridgehub.requestL2TransactionTwoBridges{value: 250000000000100}(
             L2TransactionRequestTwoBridgesOuter({
                 chainId: eraZKChainId,
@@ -277,17 +263,11 @@ contract AssetRouterIntegrationTest is L1ContractDeployer, ZKChainDeployer, Toke
             })
         );
 
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        // Verify transaction was recorded (logs were emitted)
-        assertTrue(logs.length > 0, "Transaction should emit logs");
-        NewPriorityRequest memory request = _getNewPriorityQueueFromLogs(logs);
+        NewPriorityRequest memory request = _getNewPriorityQueueFromLogs(vm.getRecordedLogs());
         assertEq(request.transaction.factoryDeps.length, 0);
         assertEq(request.factoryDeps.length, 0);
-
-        // Verify balance decreased after withdrawal request
-        uint256 balanceAfter = IERC20(tokenL1Address).balanceOf(address(this));
-        assertEq(balanceBefore - balanceAfter, 100, "Balance should decrease by withdrawal amount");
+        assertEq(token.balanceOf(address(this)), 0);
+        assertEq(token.totalSupply(), supplyBefore - amount);
     }
 
     function test_DepositDirect() public {

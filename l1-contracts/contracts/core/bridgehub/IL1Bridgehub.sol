@@ -31,15 +31,6 @@ interface IL1Bridgehub is IBridgehubBase {
     /// @notice Set settlement layer status
     function setSettlementLayerStatus(uint256 _settlementLayerChainId, bool _isWhitelisted) external;
 
-    /// @notice Set addresses (L1 specific)
-    // function setAddresses(
-    //     address _assetRouter,
-    //     ICTMDeploymentTracker _l1CtmDeployer,
-    //     IMessageRoot _messageRoot,
-    //     address _chainAssetHandler,
-    //     address _chainRegistrationSender
-    // ) external;
-
     /// @notice Register already deployed ZK chain
     function registerAlreadyDeployedZKChain(uint256 _chainId, address _zkChain) external;
 }

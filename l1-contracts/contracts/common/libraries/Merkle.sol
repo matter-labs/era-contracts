@@ -2,7 +2,6 @@
 // We use a floating point pragma here so it can be used within other projects that interact with the ZKsync ecosystem without using our exact pragma version.
 pragma solidity ^0.8.21;
 
-import {UncheckedMath} from "../../common/libraries/UncheckedMath.sol";
 import {
     MerkleIndexOrHeightMismatch,
     MerkleIndexOutOfBounds,
@@ -15,8 +14,6 @@ import {
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 library Merkle {
-    using UncheckedMath for uint256;
-
     /// @dev Calculate Merkle root by the provided Merkle proof.
     /// NOTE: When using this function, check that the _path length is equal to the tree height to prevent shorter/longer paths attack
     /// however, for chains settling on GW the proof includes the GW proof, so the path increases. See Mailbox for more details.

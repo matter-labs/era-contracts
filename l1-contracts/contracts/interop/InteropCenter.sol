@@ -216,24 +216,10 @@ contract InteropCenter is
 
         _ensureL2ToL2(recipientChainId);
 
-        (CallAttributes memory callAttributes, BundleAttributes memory bundleAttributes) = parseAttributes(
-            attributes,
-            AttributeParsingRestrictions.CallAndBundleAttributes
-        );
-
-        // Default the unbundler to the original sender pinned to this (source) chain — deliberately not
-        // a chain wildcard, which would let a same-address clone on another chain unbundle. See
-        // {protocol-docs/interop.md#bundle-attributes-bundleattributes}.
-        if (bundleAttributes.unbundlerAddress.length == 0) {
-            bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
-        }
-
-        InteropCallStarterInternal[] memory callStartersInternal = new InteropCallStarterInternal[](1);
-        callStartersInternal[0] = InteropCallStarterInternal({
-            to: recipientAddress,
-            data: payload,
-            callAttributes: callAttributes
-        });
+        (
+            InteropCallStarterInternal[] memory callStarters,
+            BundleAttributes memory bundleAttributes
+        ) = _parseMessageInputs(recipientAddress, payload, attributes);
 
         bytes[][] memory originalCallAttributes = new bytes[][](1);
         originalCallAttributes[0] = attributes;
@@ -244,7 +230,7 @@ contract InteropCenter is
 
         bytes32 bundleHash = _sendBundle({
             _destinationChainId: recipientChainId,
-            _callStarters: callStartersInternal,
+            _callStarters: callStarters,
             _bundleAttributes: bundleAttributes,
             _originalCallAttributes: originalCallAttributes,
             _atomicSend: atomicSend
@@ -319,29 +305,16 @@ contract InteropCenter is
         bytes calldata _payload,
         bytes[] calldata _attributes
     ) external payable {
-        // slither-disable-next-line unused-return
         (uint256 recipientChainId, address recipientAddress) = InteroperableAddress.parseEvmV1Calldata(_recipient);
         _ensureL2ToL2(recipientChainId);
-        // Mirror `sendMessage`'s guard so the preview rejects a chain-only (address(0)) recipient exactly as
-        // the real send would, keeping the previewed hash faithful to what `sendMessage` accepts.
         require(recipientAddress != address(0), ZeroAddress());
 
-        (CallAttributes memory callAttributes, BundleAttributes memory bundleAttributes) = parseAttributes(
-            _attributes,
-            AttributeParsingRestrictions.CallAndBundleAttributes
-        );
-        if (bundleAttributes.unbundlerAddress.length == 0) {
-            bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
-        }
+        (
+            InteropCallStarterInternal[] memory callStarters,
+            BundleAttributes memory bundleAttributes
+        ) = _parseMessageInputs(recipientAddress, _payload, _attributes);
 
-        InteropCallStarterInternal[] memory callStartersInternal = new InteropCallStarterInternal[](1);
-        callStartersInternal[0] = InteropCallStarterInternal({
-            to: recipientAddress,
-            data: _payload,
-            callAttributes: callAttributes
-        });
-
-        _previewBundleHashAndRevert(recipientChainId, callStartersInternal, bundleAttributes);
+        _previewBundleHashAndRevert(recipientChainId, callStarters, bundleAttributes);
     }
 
     /// @notice Shared tail of the preview quoters ({previewBundleHash}/{previewMessageHash}): assembles the
@@ -469,23 +442,42 @@ contract InteropCenter is
         }
     }
 
-    /// @notice Parses the raw `sendBundle`/`previewBundleHash` inputs into the internal representation shared
-    /// by the real send and the hash preview: resolves each call starter's recipient address and per-call
-    /// attributes, captures the original per-call attributes (for `MessageSent` events), parses the bundle
-    /// attributes and defaults the unbundler to the sender.
-    /// @dev Does NOT validate the destination — `sendBundle` allows L2->L1 withdrawals while the previews are
-    /// L2<->L2 only, so each caller runs its own destination check before calling this.
-    /// @param _callStarters Raw call starters (ERC-7930 recipient + calldata + ERC-7786 attributes).
-    /// @param _bundleAttributes Raw ERC-7786 bundle attributes.
-    /// @return callStartersInternal Resolved call starters ready for `_buildInteropBundle`.
-    /// @return bundleAttributes Parsed bundle attributes, with the unbundler defaulted to `msg.sender`.
-    /// @return originalCallAttributes Per-call original attributes, preserved for `MessageSent` emission.
+    /// @notice Builds the single call shared by `sendMessage` and `previewMessageHash`.
+    /// @param _recipient Resolved destination address.
+    /// @param _payload Message calldata.
+    /// @param _attributes Combined call and bundle attributes.
+    function _parseMessageInputs(
+        address _recipient,
+        bytes calldata _payload,
+        bytes[] calldata _attributes
+    )
+        private
+        pure
+        returns (InteropCallStarterInternal[] memory callStarters, BundleAttributes memory bundleAttributes)
+    {
+        callStarters = new InteropCallStarterInternal[](1);
+        InteropCallStarterInternal memory starter = callStarters[0];
+        (starter.callAttributes, bundleAttributes) = parseAttributes(
+            _attributes,
+            AttributeParsingRestrictions.CallAndBundleAttributes
+        );
+        starter.to = _recipient;
+        starter.data = _payload;
+    }
+
+    /// @notice Parses bundle and call attributes for both sending and previewing a bundle.
+    /// @dev Callers validate the destination first. Only `sendBundle` accepts withdrawals to L1.
+    /// @param _callStarters Raw recipients, calldata and per-call attributes.
+    /// @param _bundleAttributes Raw bundle attributes.
+    /// @return callStartersInternal Calls with resolved recipients and parsed attributes.
+    /// @return bundleAttributes Parsed bundle attributes.
+    /// @return originalCallAttributes Raw attributes emitted in each `MessageSent` event.
     function _parseBundleInputs(
         InteropCallStarter[] calldata _callStarters,
         bytes[] calldata _bundleAttributes
     )
         internal
-        view
+        pure
         returns (
             InteropCallStarterInternal[] memory callStartersInternal,
             BundleAttributes memory bundleAttributes,
@@ -522,14 +514,6 @@ contract InteropCenter is
         }
 
         (, bundleAttributes) = parseAttributes(_bundleAttributes, AttributeParsingRestrictions.OnlyBundleAttributes);
-
-        // If the unbundler was not set for a bundle, we set the unbundler to be equal to the original sender, so
-        // that it's still possible to unbundle the bundle. If the original sender is the contract, it'll still be
-        // able to unbundle the bundle either via direct call to `unbundleBundle`, or via `sendMessage` to
-        // `L2InteropHandler`, with specific payload. Refer to `L2InteropHandler` for details.
-        if (bundleAttributes.unbundlerAddress.length == 0) {
-            bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
-        }
     }
 
     /// @notice Constructs, funds and dispatches an InteropBundle (both entry points funnel here).
@@ -633,6 +617,11 @@ contract InteropCenter is
         InteropCallStarterInternal[] memory _callStarters,
         BundleAttributes memory _bundleAttributes
     ) internal returns (InteropBundle memory bundle, uint256 totalBurnedCallsValue, uint256 totalIndirectCallsValue) {
+        // Pin the default unbundler to the source chain. See {protocol-docs/interop.md#bundle-attributes-bundleattributes}.
+        if (_bundleAttributes.unbundlerAddress.length == 0) {
+            _bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
+        }
+
         // For an L2->L1 bundle the L1 chain is not registered as an interop destination in the L2 Bridgehub,
         // so its base-token asset id is the L1-native ETH asset id (which is NOT necessarily this L2's base
         // token — they only coincide on ETH-based chains). Otherwise resolve it from the Bridgehub registry.

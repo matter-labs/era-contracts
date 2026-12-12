@@ -2,9 +2,7 @@
 
 pragma solidity 0.8.28;
 
-import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {IBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/IBeacon.sol";
-import {Create2} from "@openzeppelin/contracts-v4/utils/Create2.sol";
 import {StorageSlot} from "@openzeppelin/contracts-v4/utils/StorageSlot.sol";
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
@@ -387,12 +385,7 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
         uint256 _originChainId,
         address _nonNativeToken
     ) public view override returns (address) {
-        bytes32 salt = _getCreate2Salt(_originChainId, _nonNativeToken);
-        return
-            Create2.computeAddress(
-                salt,
-                keccak256(abi.encodePacked(type(BeaconProxy).creationCode, abi.encode(bridgedTokenBeacon, "")))
-            );
+        return _predictBridgedTokenAddress(_originChainId, _nonNativeToken);
     }
 
     function _withdrawFunds(bytes32 _assetId, address _to, address _token, uint256 _amount) internal override {
@@ -407,15 +400,6 @@ contract L1NativeTokenVault is IL1NativeTokenVault, IL1AssetHandler, IProxyUpgra
             // Withdraw funds
             IERC20(_token).safeTransfer(_to, _amount);
         }
-    }
-
-    function _deployBeaconProxy(bytes32 _salt, uint256) internal override returns (BeaconProxy proxy) {
-        address proxyAddress = Create2.deploy(
-            0,
-            _salt,
-            abi.encodePacked(type(BeaconProxy).creationCode, abi.encode(bridgedTokenBeacon, ""))
-        );
-        return BeaconProxy(payable(proxyAddress));
     }
 
     /// @dev Records the outbound flow of L1-native tokens (see `bridgedOut`) and the deposit, if the chain's

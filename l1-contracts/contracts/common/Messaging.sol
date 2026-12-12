@@ -301,34 +301,6 @@ struct MessageInclusionProof {
     bytes32[] proof;
 }
 
-/// @dev Inclusion proof for a single L2 log entry passed to L1.
-/// @param chainId Source chain identifier.
-/// @param l1BatchNumber Batch number on L1 where the message root was committed.
-/// @param l2LogIndex Position in the L2 logs Merkle tree of this log.
-/// @param log The decoded `L2Log` entry.
-/// @param proof Merkle‐proof for verifying the log inclusion.
-struct LogInclusionProof {
-    uint256 chainId;
-    uint256 l1BatchNumber;
-    uint256 l2LogIndex;
-    L2Log log;
-    bytes32[] proof;
-}
-
-/// @dev Generic inclusion proof for an arbitrary 32‐byte leaf in the L2→L1 Merkle tree.
-/// @param chainId Source chain identifier.
-/// @param l1BatchNumber Batch number on L1 where the message root was committed.
-/// @param l2LeafProofMask Bitmask indicating this leaf’s position, given as integer.
-/// @param leaf The 32-byte leaf whose inclusion is being proven.
-/// @param proof Merkle‐proof for verifying the leaf inclusion.
-struct LeafInclusionProof {
-    uint256 chainId;
-    uint256 l1BatchNumber;
-    uint256 l2LeafProofMask;
-    bytes32 leaf;
-    bytes32[] proof;
-}
-
 struct ProofData {
     uint256 settlementLayerChainId;
     uint256 settlementLayerBatchNumber;

@@ -22,13 +22,7 @@ import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
 import {ZKChainBase} from "./ZKChainBase.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
 import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
-import {
-    NotL1,
-    PriorityModeAlreadyAllowed,
-    SecondProofSystemAlreadyRequired,
-    ExecutedIsNotConsistentWithVerified,
-    VerifiedIsNotConsistentWithCommitted
-} from "../../L1StateTransitionErrors.sol";
+import {NotL1, PriorityModeAlreadyAllowed, SecondProofSystemAlreadyRequired} from "../../L1StateTransitionErrors.sol";
 import {
     AlreadyPermanentRollup,
     DenominatorIsZero,
@@ -93,16 +87,6 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function _onlyL1() internal view {
         if (block.chainid != L1_CHAIN_ID) {
             revert NotL1(block.chainid);
-        }
-    }
-
-    /// @dev Validates batch count consistency: executed <= verified <= committed
-    function _validateBatchConsistency(uint256 _executed, uint256 _verified, uint256 _committed) internal pure {
-        if (_executed > _verified) {
-            revert ExecutedIsNotConsistentWithVerified(_executed, _verified);
-        }
-        if (_verified > _committed) {
-            revert VerifiedIsNotConsistentWithCommitted(_verified, _committed);
         }
     }
 

@@ -42,9 +42,6 @@ bytes32 constant ERC1967_ADMIN_SLOT = bytes32(uint256(keccak256("eip1967.proxy.a
 /// @dev Pubdata capacity of a blob: 4096 field elements with 31 bytes of data each.
 uint256 constant BLOB_SIZE_BYTES = 126_976;
 
-/// @dev Maximum supported blobs per batch.
-uint256 constant MAX_NUMBER_OF_BLOBS = 6;
-
 /// @notice Pubdata commitment mechanism. See {protocol-docs/atomicity/security.md#data-availability}.
 enum L2DACommitmentScheme {
     NONE,
@@ -207,13 +204,6 @@ bytes32 constant TWO_BRIDGES_MAGIC_VALUE = bytes32(uint256(keccak256("TWO_BRIDGE
 
 /// @dev https://eips.ethereum.org/EIPS/eip-1352
 address constant BRIDGEHUB_MIN_SECOND_BRIDGE_ADDRESS = address(uint160(type(uint16).max));
-
-/// @dev the maximum number of supported chains, this is an arbitrary limit.
-/// @dev Note, that in case of a malicious Bridgehub admin, the total number of chains
-/// can be up to 2 times higher. This may be possible, in case the old ChainTypeManager
-/// had `100` chains and these were migrated to the Bridgehub only after `MAX_NUMBER_OF_ZK_CHAINS`
-/// were added to the bridgehub via creation of new chains.
-uint256 constant MAX_NUMBER_OF_ZK_CHAINS = 100;
 
 /// @dev Used as the `msg.sender` for transactions that relayed via a settlement layer.
 address constant SETTLEMENT_LAYER_RELAY_SENDER = address(uint160(0x1111111111111111111111111111111111111111));
