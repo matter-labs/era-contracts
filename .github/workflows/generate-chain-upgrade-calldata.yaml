@@ -52,6 +52,11 @@ on:
         required: false
         type: string
         default: ""
+      ecosystem_generate_run_id:
+        description: "For chain bundles BEFORE the ecosystem upgrade has run on L1: the run id of its Ecosystem Upgrade Calldata run. That run's deploy bundle (artifact ecosystem-upgrade-deploy-inputs-<env>) and its governance calls are replayed on a fork of L1 first, and the bundles are prepared against that fork. The run must have succeeded, its verify-bundle-handoff job included. BLANK = L1 as it is, where a chain is only upgradable once its CTM has the new version."
+        required: false
+        type: string
+        default: ""
       upgrade:
         description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
         required: false
@@ -60,6 +65,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Download the deploy bundle of the ecosystem generation run.
 
 jobs:
   upgrade:
@@ -99,10 +105,72 @@ jobs:
           echo "::add-mask::$rpc"
           echo "L1_RPC_URL=$rpc" >> "$GITHUB_ENV"
 
+      # The generation workflow uploads its bundle with `if: always()`, so a failed run leaves one
+      # too, and the replay below does not rerun the generation checks. Only the bundle of a
+      # successful run whose handoff proof passed is replayed: the check the Deploy workflow makes
+      # before it broadcasts one.
+      - name: Require a successful ecosystem generation run
+        if: ${{ inputs.ecosystem_generate_run_id != '' }}
+        uses: actions/github-script@v7
+        env:
+          ECOSYSTEM_GENERATE_RUN_ID: ${{ inputs.ecosystem_generate_run_id }}
+        with:
+          script: |
+            const raw = process.env.ECOSYSTEM_GENERATE_RUN_ID;
+            const runId = Number(raw);
+            if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(runId) || runId <= 0) {
+              core.setFailed(`ecosystem_generate_run_id must be a run id, got ${raw}`);
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const { data: run } = await github.rest.actions.getWorkflowRun({
+              owner,
+              repo,
+              run_id: runId,
+            });
+            const expectedPath = ".github/workflows/generate-ecosystem-upgrade-calldata.yaml";
+            if (run.path !== expectedPath) {
+              core.setFailed(`run ${runId} used ${run.path}, expected ${expectedPath}`);
+              return;
+            }
+            if (run.event !== "workflow_dispatch" || run.conclusion !== "success") {
+              core.setFailed(
+                `generation run ${runId} must be a successful workflow_dispatch run; ` +
+                  `event=${run.event}, conclusion=${run.conclusion}`,
+              );
+              return;
+            }
+
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner,
+              repo,
+              run_id: runId,
+              filter: "latest",
+              per_page: 100,
+            });
+            const handoffJobs = jobs.filter((job) => job.name === "verify-bundle-handoff");
+            if (handoffJobs.length !== 1 || handoffJobs[0].conclusion !== "success") {
+              const found = handoffJobs.map((job) => `${job.id}:${job.conclusion}`).join(", ") || "none";
+              core.setFailed(`run ${runId} has no single successful verify-bundle-handoff job (found ${found})`);
+              return;
+            }
+            core.info(`Handoff proof passed: ${handoffJobs[0].html_url}`);
+      # Not under $WORK_DIR: an earlier container run created that directory, so the runner's user
+      # cannot write to it. The bundle gets its own mount in the next step.
+      - name: Download the deploy bundle of the ecosystem generation run
+        if: ${{ inputs.ecosystem_generate_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ecosystem-upgrade-deploy-inputs-${{ inputs.environment }}
+          path: ${{ github.workspace }}/ecosystem-bundle
+          run-id: ${{ inputs.ecosystem_generate_run_id }}
+          github-token: ${{ github.token }}
       # Writes $WORK_DIR/chain-upgrades/<id>/ (one manifest per chain) and $WORK_DIR/simulator/,
       # or nothing when no chain is eligible.
       - name: Prepare the bundles and their simulator scenarios
         env:
+          ECOSYSTEM_GENERATE_RUN_ID: ${{ inputs.ecosystem_generate_run_id }}
           CHAINS: ${{ inputs.chains }}
           UPGRADE: ${{ inputs.upgrade }}
           UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
@@ -115,8 +183,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK_DIR"
-          zisk=()
-          [ "$ENABLE_ZISK" != true ] || zisk=(--enable-zisk)
+          optional_args=()
+          [ "$ENABLE_ZISK" != true ] || optional_args+=(--enable-zisk)
+          # Only with a run id: the bundle's directory as the container sees it. Without one the
+          # flag is left out (L1 as it is), so an image from before the option still runs. The
+          # `[@]+` form expands an empty array to nothing under `set -u` on every bash.
+          if [ -n "$ECOSYSTEM_GENERATE_RUN_ID" ]; then
+            DOWNLOADED="$GITHUB_WORKSPACE/ecosystem-bundle"
+            META="$(find "$DOWNLOADED" -name bundle-metadata.json -print -quit)"
+            [ -n "$META" ] || { echo "::error::no bundle-metadata.json in the deploy inputs of run $ECOSYSTEM_GENERATE_RUN_ID"; exit 1; }
+            BUNDLE_DIR="$(dirname "$META")"
+            optional_args+=(--ecosystem-bundle "/contracts/ecosystem-bundle${BUNDLE_DIR#"$DOWNLOADED"}")
+            export EXTRA_MOUNTS="$EXTRA_MOUNTS $DOWNLOADED:/contracts/ecosystem-bundle:ro"
+            echo "::notice::Bundles prepared on a fork with the ecosystem upgrade of run $ECOSYSTEM_GENERATE_RUN_ID replayed"
+          fi
           bash protocol-ops.sh --tag "$TAG" chain upgrade-bundles \
             --env                            "$ENVIRONMENT" \
             --l1-rpc-url                     "$L1_RPC_URL" \
@@ -128,7 +208,7 @@ jobs:
             --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
             --l1-tx-filtering                "$L1_TX_FILTERING" \
             --out /contracts/work \
-            "${zisk[@]}"
+            ${optional_args[@]+"${optional_args[@]}"}
           [ -d "$WORK_DIR/chain-upgrades" ] || echo "::notice::No chain to upgrade on $ENVIRONMENT"
 
       - uses: actions/upload-artifact@v4
