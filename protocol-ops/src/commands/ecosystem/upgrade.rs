@@ -2261,7 +2261,8 @@ mod tests {
 
     /// After a replay, a governance TOML that is no registry package has no post-state to check
     /// and reads nothing; a registry package is held against the fork, so one whose state cannot
-    /// be read fails the command. The check reads the package `prepare` kept.
+    /// be read fails the command. The check reads the package `prepare` kept. The release flow
+    /// covers `execute`'s call to it (a bundle that executes without its core leg is refused).
     #[tokio::test]
     async fn the_post_replay_check_holds_only_registry_packages() {
         const UNREACHABLE: &str = "http://127.0.0.1:1";

@@ -9,7 +9,8 @@
  * and, in the image, mounts it over the same paths.
  * The chain's bundles are prepared as `generate-chain-upgrade-calldata.yaml` prepares them before the deploy: from
  * the downloaded bundle replayed on a fork (`--ecosystem-bundle`). The same package, in the older staged format,
- * also goes through `ecosystem apply-upgrade-on-fork` on a fork of its own.
+ * also goes through `ecosystem apply-upgrade-on-fork` on a fork of its own, and so does a copy of it whose bundle
+ * cannot land, which that command must refuse.
  */
 
 import { spawnSync } from "child_process";
@@ -28,7 +29,13 @@ import type { DeploymentState } from "../core/types";
 import { createProvider, impersonateAndRun } from "../core/utils";
 import { BatchSettler } from "./batch-settlement";
 import { decodeGovernanceCalls, encodeGovernanceCalls } from "./governance-bundle";
-import { deployChainAdmins, executeSafeBundles, runProtocolOps, transferL1Ownership } from "./pipeline-upgrade-runner";
+import {
+  deployChainAdmins,
+  executeSafeBundles,
+  runFailingProtocolOps,
+  runProtocolOps,
+  transferL1Ownership,
+} from "./pipeline-upgrade-runner";
 import { selectUpgradeChains } from "./upgrade-test-utils";
 
 const ENV = "anvil-interop";
@@ -79,7 +86,8 @@ function envConfigs(
 
 /**
  * A single-bundle package's governance in the staged format older deploy bundles carry: the CTM-domain
- * ProxyAdmin splits (in CTM-key order) as stage 0 and the bundle as stage 1, the order its replay runs them in.
+ * ProxyAdmin splits (in CTM-key order), then the bundle, the order its replay runs them in, cut into three
+ * nonempty stages, so a replay that skips a stage falls short of the bundle's end state.
  */
 function stagedGovernanceToml(ecosystemToml: string): string {
   const ecosystem = parseToml(ecosystemToml) as {
@@ -87,16 +95,36 @@ function stagedGovernanceToml(ecosystemToml: string): string {
     ctms?: Record<string, { ctm_proxy_admin_split?: { calls: string } }>;
   };
   const ctms = ecosystem.ctms ?? {};
-  const split = Object.keys(ctms)
-    .sort()
-    .flatMap((key) => decodeGovernanceCalls(ctms[key].ctm_proxy_admin_split?.calls ?? "0x"));
+  const calls = [
+    ...Object.keys(ctms)
+      .sort()
+      .flatMap((key) => decodeGovernanceCalls(ctms[key].ctm_proxy_admin_split?.calls ?? "0x")),
+    ...decodeGovernanceCalls(ecosystem.governance_calls.calls),
+  ];
+  if (calls.length < 3) {
+    throw new Error(`the package's governance has ${calls.length} calls, too few for three stages`);
+  }
+  const cuts = [0, Math.floor(calls.length / 3), Math.floor((2 * calls.length) / 3), calls.length];
   return [
     "[governance_calls]",
-    `stage0_calls = "${encodeGovernanceCalls(split)}"`,
-    `stage1_calls = "${ecosystem.governance_calls.calls}"`,
-    `stage2_calls = "${encodeGovernanceCalls([])}"`,
+    ...[0, 1, 2].map((i) => `stage${i}_calls = "${encodeGovernanceCalls(calls.slice(cuts[i], cuts[i + 1]))}"`),
     "",
   ].join("\n");
+}
+
+/**
+ * The package with its bundle's core leg (`applyL1Upgrade`) dropped: governance still executes the bundle,
+ * which leaves the ecosystem's proxies on their old implementations.
+ */
+function withoutCoreLeg(ecosystemToml: string): string {
+  const bundle = (parseToml(ecosystemToml) as { governance_calls: { calls: string } }).governance_calls.calls;
+  const applyL1Upgrade = new ethers.utils.Interface(getAbi("CoreUpgradeExecutor")).getSighash("applyL1Upgrade");
+  const calls = decodeGovernanceCalls(bundle);
+  const kept = calls.filter((call) => !call.data.startsWith(applyL1Upgrade));
+  if (kept.length !== calls.length - 1 || ecosystemToml.split(bundle).length !== 2) {
+    throw new Error("the package's bundle has no single core leg to drop");
+  }
+  return ecosystemToml.replace(bundle, encodeGovernanceCalls(kept));
 }
 
 export async function runReleaseFlow(): Promise<void> {
@@ -109,7 +137,7 @@ export async function runReleaseFlow(): Promise<void> {
   const l1Config = config.chains.find((chain) => chain.role === "l1")!;
   // The partner's chain: one that settles on L1, so its operations are L1 bundles.
   const [chain] = selectUpgradeChains(chainAddresses, config.chains, ["directSettled"]);
-  // The staged replay's L1 fork, on the port after L1's: the flow starts no other chain.
+  // The fork replays' L1 fork, on the port after L1's: the flow starts no other chain.
   const forkConfig = { ...l1Config, port: l1Config.port + 1 };
   const upgrade = fs
     .readdirSync(upgradeEnvsDir)
@@ -134,10 +162,11 @@ export async function runReleaseFlow(): Promise<void> {
   fs.mkdirSync(result);
   // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
   // env's configs over the image's.
-  const po = (command: string) =>
-    runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
-      EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
-    });
+  const poArgs = (command: string) => [...(tag ? ["--tag", tag] : []), ...words(command)];
+  const poEnv = { EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" ") };
+  const po = (command: string) => runProtocolOps(poArgs(command), poEnv);
+  // The same, for a command that must fail; returns what it printed.
+  const poFailing = (command: string) => runFailingProtocolOps(poArgs(command), poEnv);
   try {
     for (const [file, contents] of Object.entries(configs)) {
       fs.writeFileSync(path.join(upgradeEnvsDir, file), contents);
@@ -219,14 +248,33 @@ export async function runReleaseFlow(): Promise<void> {
     console.log("\n── staged governance on a fork ──");
     await forkManager.startChain({ ...forkConfig, forkUrl: l1, blockTime: 0 });
     const fork = forkManager.getL1Chain()!.rpcUrl;
+    const ecosystemToml = fs.readFileSync(path.join(bundle, "ecosystem.toml"), "utf8");
     const stagedToml = path.join(result, "staged-ecosystem.toml");
-    fs.writeFileSync(stagedToml, stagedGovernanceToml(fs.readFileSync(path.join(bundle, "ecosystem.toml"), "utf8")));
+    fs.writeFileSync(stagedToml, stagedGovernanceToml(ecosystemToml));
     po(`ecosystem apply-upgrade-on-fork --l1-rpc-url ${fork} --bridgehub ${l1Addresses.bridgehub}
         --manifest ${bundle}/prepare/manifest.json --governance-toml ${stagedToml} --out ${result}/staged-replay`);
     const stagedVersion: ethers.BigNumber = await ctm.connect(createProvider(fork)).protocolVersion();
     await forkManager.stopAll();
     if (stagedVersion.eq(oldVersion)) {
       throw new Error(`the staged replay left the fork's CTM at version ${oldVersion}`);
+    }
+
+    console.log("\n── a bundle that executes without landing, on a fork ──");
+    await forkManager.startChain({ ...forkConfig, forkUrl: l1, blockTime: 0 });
+    const unlandedFork = forkManager.getL1Chain()!.rpcUrl;
+    const unlandedToml = path.join(result, "unlanded-ecosystem.toml");
+    fs.writeFileSync(unlandedToml, withoutCoreLeg(ecosystemToml));
+    const refusal = poFailing(`ecosystem apply-upgrade-on-fork --env ${ENV} --l1-rpc-url ${unlandedFork}
+        --bridgehub ${l1Addresses.bridgehub} --manifest ${bundle}/prepare/manifest.json
+        --governance-toml ${unlandedToml} --out ${result}/unlanded-replay`);
+    const unlandedVersion: ethers.BigNumber = await ctm.connect(createProvider(unlandedFork)).protocolVersion();
+    await forkManager.stopAll();
+    if (!refusal.includes("did not leave the state its package describes")) {
+      throw new Error("the replay of the bundle without its core leg failed before its post-state check");
+    }
+    // The rest of the bundle ran.
+    if (!unlandedVersion.eq(stagedVersion)) {
+      throw new Error(`the bundle without its core leg left the fork's CTM at version ${unlandedVersion}`);
     }
 
     console.log("\n── deploy ──");
