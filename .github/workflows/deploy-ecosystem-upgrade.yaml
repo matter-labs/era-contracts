@@ -59,14 +59,22 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 # (`l1.chain_id`), NOT inferred from the `environment` input. This prevents a
 # mismatched name from selecting the wrong chain and key. So:
 #
-#   l1.chain_id = 1         → environment deploy-mainnet, L1_RPC_URL_MAINNET +
-#                             DEPLOYER_PRIVATE_KEY_MAINNET, Etherscan `--chain mainnet`
-#   l1.chain_id = 11155111  → environment deploy-sepolia, L1_RPC_URL_SEPOLIA +
-#                             DEPLOYER_PRIVATE_KEY_SEPOLIA, Etherscan `--chain sepolia`
+#   l1.chain_id = 1         → environment deploy-mainnet, L1_RPC_URL_MAINNET,
+#                             Etherscan `--chain mainnet`
+#   l1.chain_id = 11155111  → environment deploy-sepolia, L1_RPC_URL_SEPOLIA,
+#                             Etherscan `--chain sepolia`
 #
-# The deploy job reads only its own L1's key. protocol_ops refuses a key that
-# does not sign as the bundle's `deployer_address`, so `--skip-unkeyed` cannot
-# drop every bundle and "succeed" having deployed nothing.
+# The key is the environment secret DEPLOYER_PRIVATE_KEY, which each environment
+# holds for its own L1. No repository or organization secret may use that name.
+# Every secret is referenced by a fixed name: a computed one (`secrets[...]`)
+# hands the runner every secret. protocol_ops refuses a key that does not sign as
+# the bundle's `deployer_address`, so `--skip-unkeyed` cannot drop every bundle
+# and "succeed" having deployed nothing.
+#
+# Only the environments sit outside this file: the checks in `resolve` are the
+# dispatched branch's own code. `deploy-mainnet` admits only branches an admin
+# lists (protected ones), so its gate is reviewed code; `deploy-sepolia` admits
+# any branch and relies on its reviewers.
 #
 # Optional:
 #   ETHERSCAN_API_KEY                         — for the Etherscan verify job
@@ -187,6 +195,14 @@ jobs:
                 refuse(
                   `generation run ${generateRunId} must be a successful workflow_dispatch run; ` +
                     `event=${run.event}, conclusion=${run.conclusion}`,
+                );
+              }
+              // Same branch, not only the same commit: a run elsewhere builds with that
+              // branch's caches, and the environment's branch policy admits only this one.
+              if (run.head_branch !== env.GITHUB_REF_NAME) {
+                refuse(
+                  `generation run ${generateRunId} ran on '${run.head_branch}', this deploy on ` +
+                    `'${env.GITHUB_REF_NAME}'. Generate on the branch you deploy from.`,
                 );
               }
               const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
@@ -385,6 +401,105 @@ jobs:
             echo "deployer_address=$deployer"
           } >> "$GITHUB_OUTPUT"
 
+      # What a deploy-<net> reviewer approves: this run's summary page shows where the
+      # bundle came from and every call the deployer key will sign. Every field is
+      # checked against its expected shape before it is shown; one that does not fit
+      # stops the run, since the reviewer could not see it as it is.
+      - name: Summarize the bundle for the environment reviewer
+        env:
+          L1_NETWORK: ${{ steps.network.outputs.l1_network }}
+          DEPLOYER_ADDR: ${{ steps.network.outputs.deployer_address }}
+          BUNDLE_DIGEST: ${{ steps.bundle.outputs.bundle_digest }}
+          PROTOCOL_OPS_SHA256: ${{ steps.build.outputs.protocol_ops_sha256 }}
+          RESUME_RUN_ID: ${{ inputs.resume_deploy_run_id }}
+        run: |
+          set -euo pipefail
+          META="$DEPLOY_BUNDLE_DIR/bundle-metadata.json"
+          MANIFEST="$DEPLOY_BUNDLE_DIR/prepare/manifest.json"
+          fits() { # <regex> <what> <value>
+            [[ "$3" =~ $1 ]] || { echo "::error::$2 has an unexpected form; not showing it to the reviewer"; exit 1; }
+          }
+          word='^[A-Za-z0-9._+:/ ()-]{1,120}$'
+          field() { # <var> <jq path>: read a metadata field into <var>, checked
+            local v
+            v="$(jq -r "$2 | if . == null then \"none\" else tostring end" "$META")"
+            fits "$word" "bundle-metadata $2" "$v"
+            printf -v "$1" '%s' "$v"
+          }
+          field upgrade .upgrade
+          field env_name .env
+          field zk_gov .zk_governance_commit
+          field fork_block .l1.forked_at_block
+          field fork_pinned .l1.fork_block_pinned
+          field forge .toolchain.forge
+          field foundry_zksync .toolchain.foundry_zksync
+          field rustc .toolchain.rustc
+          fits '^https://github\.com/[A-Za-z0-9._/-]+$' "generation run URL" "$GENERATE_RUN_URL"
+          fits '^[0-9]*$' "resume run id" "$RESUME_RUN_ID"
+
+          # Each deployer call as `bundle, to, value, first 4 bytes, calldata bytes`, in the
+          # manifest's order, the order the broadcast sends them. No field is ever empty:
+          # `read` would merge two tabs and shift the fields after it.
+          rows="$RUNNER_TEMP/deployer-calls.tsv"
+          : > "$rows"
+          others=0
+          jq -r '.bundles[] | [.file, .target] | @tsv' "$MANIFEST" > "$RUNNER_TEMP/bundles.tsv"
+          deployer_lc="$(echo "$DEPLOYER_ADDR" | tr 'A-F' 'a-f')"
+          while IFS=$'\t' read -r file target; do
+            if [ "$(echo "$target" | tr 'A-F' 'a-f')" != "$deployer_lc" ]; then
+              others=$((others + 1)); continue
+            fi
+            fits '^[A-Za-z0-9._-]+\.json$' "bundle file name" "$file"
+            jq -r --arg file "$file" '.transactions[] | (.data // "" | ltrimstr("0x")) as $d
+              | if ($d | test("^([0-9a-fA-F]{2})*$")) then . else error("\($file): calldata is not hex") end
+              | [$file, .to, (.value | tostring), (if $d == "" then "none" else "0x" + $d[0:8] end),
+                 ($d | length / 2 | tostring)] | @tsv' "$(dirname "$MANIFEST")/$file" >> "$rows"
+          done < "$RUNNER_TEMP/bundles.tsv"
+
+          {
+            echo "## Deploy bundle for review"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| L1 | \`$L1_NETWORK\` (environment \`deploy-$L1_NETWORK\`) |"
+            echo "| Upgrade / env | \`$upgrade\` / \`$env_name\` |"
+            echo "| Generation run | $GENERATE_RUN_URL |"
+            echo "| Contracts commit | \`$GENERATE_HEAD_SHA\` |"
+            echo "| zk-governance commit | \`$zk_gov\` |"
+            echo "| Forked at L1 block | \`$fork_block\` (pinned: \`$fork_pinned\`) |"
+            echo "| Toolchain | forge \`$forge\`, foundry-zksync \`$foundry_zksync\`, rustc \`$rustc\` |"
+            echo "| Bundle digest | \`$BUNDLE_DIGEST\` |"
+            echo "| protocol_ops sha256 | \`$PROTOCOL_OPS_SHA256\` |"
+            echo "| Resumes deploy run | \`${RESUME_RUN_ID:-none}\` |"
+            echo
+            echo "### Calls the deployer key \`$DEPLOYER_ADDR\` signs, in order"
+            echo
+            echo "| Bundle | To | Value (wei) | First 4 bytes | Calldata bytes |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          calls=0
+          valued=0
+          while IFS=$'\t' read -r file to value head bytes; do
+            fits '^0x[0-9a-fA-F]{40}$' "call $calls target" "$to"
+            fits '^(0x[0-9a-fA-F]+|[0-9]+)$' "call $calls value" "$value"
+            fits '^(0x[0-9a-fA-F]{2,8}|none)$' "call $calls calldata" "$head"
+            fits '^[0-9]+$' "call $calls calldata length" "$bytes"
+            [[ "$value" =~ ^(0x0+|0+)$ ]] || valued=$((valued + 1))
+            echo "| \`$file\` | \`$to\` | \`$value\` | \`$head\` | $bytes |" >> "$GITHUB_STEP_SUMMARY"
+            calls=$((calls + 1))
+          done < "$rows"
+          {
+            echo
+            if [ "$calls" -eq 0 ]; then
+              echo "No calls for the deployer: every contract is already deployed, and this run sends nothing."
+            fi
+            echo "$calls call(s) from the deployer, $valued of them sending ETH. $others bundle(s) for other signers (governance) are not sent by this workflow."
+            echo "The first 4 bytes of a CREATE2 factory deployment are its salt, not a selector."
+            if [ -n "$RESUME_RUN_ID" ]; then
+              echo "This run resumes deploy run $RESUME_RUN_ID: calls its journal proves mined are skipped, not sent again."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Download the prior deploy receipt journal
         if: ${{ !inputs.verify_only && inputs.resume_deploy_run_id != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -480,6 +595,22 @@ jobs:
     timeout-minutes: 90
     environment: ${{ needs.resolve.outputs.l1_network == 'mainnet' && 'deploy-mainnet' || 'deploy-sepolia' }}
     steps:
+      # resolve's checks, again: "Re-run failed jobs" re-runs only this job, with
+      # resolve's outputs and the journal from before the failed broadcast, so calls
+      # that already mined would be sent again. A partial broadcast resumes in a new
+      # dispatch, which restores this run's journal.
+      - name: Refuse a re-run, or a run a bot started
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            echo "::error::Do not re-run a deployment in place. Dispatch a new deploy run with resume_deploy_run_id=$GITHUB_RUN_ID."; exit 1
+          fi
+          for actor in "$GITHUB_ACTOR" "${GITHUB_TRIGGERING_ACTOR:-}"; do
+            case "$actor" in
+              "" | *"[bot]") echo "::error::a person must start a deployment, not '$actor'"; exit 1 ;;
+            esac
+          done
+
       - name: Download protocol_ops
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -524,14 +655,22 @@ jobs:
             echo "DEPLOY_OUTDIR=$GITHUB_WORKSPACE/deploy-result"
           } >> "$GITHUB_ENV"
 
+      # Secrets are named, never computed: a computed name (`secrets[...]`) makes
+      # GitHub hand the runner every repository and organization secret.
       - name: Check the L1 RPC serves the bundle's chain
         env:
-          L1_RPC_URL: ${{ secrets[format('L1_RPC_URL_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}
+          L1_RPC_URL_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
+          L1_RPC_URL_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           L1_NETWORK: ${{ needs.resolve.outputs.l1_network }}
         run: |
           set -euo pipefail
+          case "$L1_NETWORK" in
+            mainnet) L1_RPC_URL="$L1_RPC_URL_MAINNET" ;;
+            sepolia) L1_RPC_URL="$L1_RPC_URL_SEPOLIA" ;;
+            *) echo "::error::no L1 RPC for '$L1_NETWORK'"; exit 1 ;;
+          esac
           if [ -z "$L1_RPC_URL" ]; then
-            echo "::error::Missing L1 RPC secret for $L1_NETWORK (L1_RPC_URL_$(echo "$L1_NETWORK" | tr a-z A-Z))"; exit 1
+            echo "::error::Missing the L1 RPC secret for $L1_NETWORK (L1_RPC_URL_MAINNET or L1_RPC_URL_SEPOLIA)"; exit 1
           fi
           want="$(jq -r '.l1.chain_id' "$DEPLOY_BUNDLE_DIR/bundle-metadata.json")"
           actual="$(curl -fsS -X POST -H 'content-type: application/json' \
@@ -546,15 +685,23 @@ jobs:
       # passed by variable name, so it is never on a command line.
       - name: Broadcast deployer bundles to L1
         env:
-          L1_RPC_URL: ${{ secrets[format('L1_RPC_URL_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}
+          L1_RPC_URL_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
+          L1_RPC_URL_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           L1_NETWORK: ${{ needs.resolve.outputs.l1_network }}
           DEPLOYER_ADDR: ${{ needs.resolve.outputs.deployer_address }}
-          DEPLOYER_KEY: ${{ secrets[format('DEPLOYER_PRIVATE_KEY_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}
+          # Each deploy environment holds its own L1's key under this one name, and
+          # nothing outside them does, so this job reads only its environment's key.
+          DEPLOYER_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           MAX_GAS_PRICE_GWEI: ${{ inputs.max_gas_price_gwei }}
         run: |
           set -euo pipefail
+          case "$L1_NETWORK" in
+            mainnet) L1_RPC_URL="$L1_RPC_URL_MAINNET" ;;
+            sepolia) L1_RPC_URL="$L1_RPC_URL_SEPOLIA" ;;
+            *) echo "::error::no L1 RPC for '$L1_NETWORK'"; exit 1 ;;
+          esac
           if [ -z "$DEPLOYER_KEY" ]; then
-            echo "::error::Missing deployer key secret for $L1_NETWORK (DEPLOYER_PRIVATE_KEY_$(echo "$L1_NETWORK" | tr a-z A-Z))"; exit 1
+            echo "::error::Missing DEPLOYER_PRIVATE_KEY in environment deploy-$L1_NETWORK"; exit 1
           fi
           MANIFEST="$DEPLOY_BUNDLE_DIR/prepare/manifest.json"
           echo "Manifest: $MANIFEST"
@@ -628,9 +775,17 @@ jobs:
           PROTOCOL_OPS_SHA256: ${{ needs.resolve.outputs.protocol_ops_sha256 }}
           BUNDLE_DIR: ${{ needs.resolve.outputs.bundle_dir }}
           BUNDLE_DIGEST: ${{ needs.resolve.outputs.bundle_digest }}
-          L1_RPC_URL: ${{ secrets[format('L1_RPC_URL_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}
+          L1_RPC_URL_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
+          L1_RPC_URL_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
+          L1_NETWORK: ${{ needs.resolve.outputs.l1_network }}
         run: |
           set -euo pipefail
+          case "$L1_NETWORK" in
+            mainnet) L1_RPC_URL="$L1_RPC_URL_MAINNET" ;;
+            sepolia) L1_RPC_URL="$L1_RPC_URL_SEPOLIA" ;;
+            *) echo "::error::no L1 RPC for '$L1_NETWORK'"; exit 1 ;;
+          esac
+          [ -n "$L1_RPC_URL" ] || { echo "::error::Missing L1 RPC secret for $L1_NETWORK"; exit 1; }
           tree_digest() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
           bin="$RUNNER_TEMP/bin/protocol_ops"
           echo "$PROTOCOL_OPS_SHA256  $bin" | sha256sum --check --strict

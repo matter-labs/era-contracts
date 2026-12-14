@@ -561,6 +561,17 @@ struct BundlePaths {
     work_dir: PathBuf,
 }
 
+/// Where `replay-bundle` keeps its journal and receipts. A rehearsal gets its own
+/// directory, so a real broadcast (and the `--verify-only` run after it) never
+/// reads fork transactions as its own.
+fn replay_work_dir(out_dir: &Path, rehearse: bool) -> PathBuf {
+    out_dir.join(if rehearse {
+        "replay-rehearsal"
+    } else {
+        "replay"
+    })
+}
+
 /// Replay the whole manifest under impersonation (fork only).
 async fn broadcast_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
     logger::step("upgrade-broadcast (impersonated)");
@@ -1298,11 +1309,21 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
         .or(metadata.zk_governance_commit.clone())
         .unwrap_or_else(|| DEFAULT_ZK_GOVERNANCE_COMMIT.to_string());
     // Replay state goes next to the env's other outputs, never into the bundle (the handoff artifact).
+    let rehearse = matches!(mode, ReplayMode::Rehearse { .. });
     let paths = BundlePaths {
         manifest: bundle_dir.join(MANIFEST_FILE),
         ecosystem_toml: bundle_dir.join("ecosystem.toml"),
-        work_dir: protocol_ops_out_dir(&metadata.upgrade, &env_cfg.env)?.join("replay"),
+        work_dir: replay_work_dir(
+            &protocol_ops_out_dir(&metadata.upgrade, &env_cfg.env)?,
+            rehearse,
+        ),
     };
+    // Every rehearsal forks the same block, so its transactions get the same hashes each
+    // time: a journal kept from an earlier fork would repeat them and prove nothing on this one.
+    if rehearse && paths.work_dir.exists() {
+        fs::remove_dir_all(&paths.work_dir)
+            .with_context(|| format!("clear {}", paths.work_dir.display()))?;
+    }
     logger::info(format!(
         "Env {} | bundle {} | deployer {deployer:#x}",
         env_cfg.env,
@@ -1833,5 +1854,14 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("deploy-result/transactions.txt"), "{msg}");
         assert!(msg.contains("--transactions-log"), "{msg}");
+    }
+
+    /// Rehearsals repeat their transaction hashes from fork to fork, so their journal
+    /// lives apart from the one a real broadcast resumes from and `--verify-only` reads.
+    #[test]
+    fn a_rehearsal_keeps_its_journal_apart_from_a_broadcast() {
+        let out = Path::new("out");
+        assert_eq!(replay_work_dir(out, false), out.join("replay"));
+        assert_ne!(replay_work_dir(out, true), replay_work_dir(out, false));
     }
 }

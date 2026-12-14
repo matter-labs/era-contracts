@@ -248,34 +248,50 @@ fn parse_keys(
     from_env: &[String],
     env: impl Fn(&str) -> Option<String>,
 ) -> anyhow::Result<HashMap<Address, String>> {
-    let mut entries: Vec<(&str, String)> = Vec::new();
-    for entry in raw {
+    // Errors name an entry by its flag and position, never by its text: an
+    // operator who expands the key into the flag (`--key-env "$ADDR=$KEY"`) or
+    // swaps its halves would otherwise see the key printed.
+    let mut entries: Vec<(String, &str, String)> = Vec::new();
+    for (i, entry) in raw.iter().enumerate() {
+        let label = format!("--key #{}", i + 1);
         let (addr_str, key_str) = entry
             .split_once('=')
-            .ok_or_else(|| anyhow::anyhow!("--key must be in form `0xADDR=0xHEX`"))?;
-        entries.push((addr_str, key_str.to_string()));
+            .ok_or_else(|| anyhow::anyhow!("{label} must be in form `0xADDR=0xHEX`"))?;
+        entries.push((label, addr_str, key_str.to_string()));
     }
-    for entry in from_env {
-        let (addr_str, var) = entry.split_once('=').ok_or_else(|| {
-            anyhow::anyhow!("--key-env must be in form `0xADDR=VAR`, got: {entry}")
-        })?;
+    for (i, entry) in from_env.iter().enumerate() {
+        let label = format!("--key-env #{}", i + 1);
+        let (addr_str, var) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("{label} must be in form `0xADDR=VAR`"))?;
+        // Checked before `var` appears in any message. A key, with or without
+        // `0x`, never passes for a name: it starts with a digit or is all hex.
+        let is_name = var
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !var.chars().all(|c| c.is_ascii_hexdigit());
+        anyhow::ensure!(
+            is_name,
+            "{label} takes a variable name after `=`, not a value"
+        );
         let key = env(var).filter(|key| !key.is_empty()).ok_or_else(|| {
-            anyhow::anyhow!(
-                "--key-env for {addr_str}: environment variable {var} is unset or empty"
-            )
+            anyhow::anyhow!("{label}: environment variable {var} is unset or empty")
         })?;
-        entries.push((addr_str, key));
+        entries.push((label, addr_str, key));
     }
     let mut map: HashMap<Address, String> = HashMap::new();
-    for (addr_str, key_str) in entries {
+    for (label, addr_str, key_str) in entries {
         let declared: Address = addr_str
             .parse()
-            .with_context(|| format!("--key address `{addr_str}` is not a valid address"))?;
-        let pk_b256: B256 = key_str
-            .parse()
-            .with_context(|| format!("--key for {declared:#x} is not a valid 32-byte hex"))?;
-        let wallet = PrivateKeySigner::from_bytes(&pk_b256)
-            .with_context(|| format!("--key for {declared:#x} is not a valid signer"))?;
+            .map_err(|_| anyhow::anyhow!("{label} does not start with a valid address"))?;
+        let pk_b256: B256 = key_str.parse().map_err(|_| {
+            anyhow::anyhow!("{label}: the key for {declared:#x} is not a valid 32-byte hex")
+        })?;
+        let wallet = PrivateKeySigner::from_bytes(&pk_b256).map_err(|_| {
+            anyhow::anyhow!("{label}: the key for {declared:#x} is not a valid signer")
+        })?;
         let derived = wallet.address();
         if derived != declared {
             anyhow::bail!(
@@ -351,6 +367,26 @@ mod tests {
             !err.to_string().contains(key.trim_start_matches("0x")),
             "{err}"
         );
+    }
+
+    /// The key expanded into `--key-env`, or either flag with its halves
+    /// swapped, is refused without printing it.
+    #[test]
+    fn a_misplaced_key_is_refused_without_repeating_it() {
+        let (addr, key) = signer();
+        let env = |_: &str| Some(key.clone());
+        let bare = key.trim_start_matches("0x");
+        let errors = [
+            parse_keys(&[], &[format!("{addr}={key}")], env).unwrap_err(),
+            parse_keys(&[], &[format!("{addr}={bare}")], env).unwrap_err(),
+            parse_keys(&[format!("{key}={addr}")], &[], no_env).unwrap_err(),
+            parse_keys(&[], &[format!("{key}=DEPLOYER_KEY")], env).unwrap_err(),
+        ];
+        for err in errors {
+            let err = format!("{err:#}");
+            assert!(err.contains("#1"), "{err}");
+            assert!(!err.contains(bare), "{err}");
+        }
     }
 
     #[test]

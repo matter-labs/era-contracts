@@ -206,13 +206,18 @@ grep 'forge verify-contract' \
 the deploy bundle from. It uploads `transactions.txt` as
 `ecosystem-upgrade-deploy-result-<env>`.
 
-- **Dispatch it on the commit step 1 ran**, or on that commit plus the outputs
-  step 1's `commit_outputs` committed. Any other change since the generation is
-  refused: regenerate on the new commit.
+- **Dispatch it on the branch and commit step 1 ran**, or on that commit plus
+  commits that change only `l1-contracts/upgrade-envs/*/output/` (what step 1's
+  `commit_outputs` commits). Any other change since the generation, or another
+  branch, is refused: regenerate on the new commit.
 - **A person dispatches it, and a second person approves it.** Only the `deploy`
   job reads a deployer key, and it runs in the `deploy-mainnet` or
   `deploy-sepolia` GitHub environment, which waits for a reviewer other than the
-  dispatcher. A run dispatched by a bot is refused.
+  dispatcher. A run dispatched or re-run by a bot is refused, and so is a re-run
+  of the same run (resume instead, below). The reviewer approves what the
+  `resolve` job's summary shows: where the bundle came from (generation run,
+  commits, toolchain, fork block, digests) and every call the deployer key
+  will sign, with its target, value and first four bytes.
 - **The selected generation run must be a successful manual run** of
   `generate-ecosystem-upgrade-calldata.yaml`, and its `verify-bundle-handoff` job
   must have succeeded. The downloaded bundle's strict metadata must also identify
@@ -226,13 +231,29 @@ the deploy bundle from. It uploads `transactions.txt` as
 
 Which L1 it signs against comes from the bundle's `bundle-metadata.json`
 (`l1.chain_id`), **not** from the `environment` name: chain ID `1` uses the
-`deploy-mainnet` environment, `L1_RPC_URL_MAINNET` and
-`DEPLOYER_PRIVATE_KEY_MAINNET`, while `11155111` uses `deploy-sepolia` and the
-`_SEPOLIA` pair. Before reading the key, the job requires `eth_chainId` from that
+`deploy-mainnet` environment and `L1_RPC_URL_MAINNET`, while `11155111` uses
+`deploy-sepolia` and `L1_RPC_URL_SEPOLIA`. The key is the environment's own
+`DEPLOYER_PRIVATE_KEY`: each environment holds its L1's key under that one name,
+and no repository or organization secret may use it. Before reading the key, the job requires `eth_chainId` from that
 RPC to equal the bundle's chain ID. `protocol_ops` refuses a key that does not sign
 as the deployer the bundle was prepared for, since `--skip-unkeyed` would
 otherwise drop every bundle and report success having deployed nothing.
 `ETHERSCAN_API_KEY` is optional (verify only).
+
+**Mainnet runs from a protected branch.** The checks above are the dispatched
+branch's own code, so only the environment's branch policy holds them in place:
+`deploy-mainnet` admits only the branches an admin lists for it, which are
+protected `release/**` or `deploy/**` branches. `commit_outputs` refuses a
+protected branch, so for mainnet:
+
+1. Generate on the listed branch without `commit_outputs`.
+2. Land the step-1 outputs on it through a PR. They change only
+   `upgrade-envs/*/output/`, which the deploy accepts on top of the generation
+   commit.
+3. Dispatch the deploy on that branch with the step-1 run's ID.
+
+`deploy-sepolia` admits any branch; its reviewers are what stands between a
+branch's edited workflow and the Sepolia key.
 
 > A single deployer bundle can revert mid-way (e.g. RPC 429). The broadcast is
 > idempotent, so retry it with the same journal — already-deployed /
@@ -240,8 +261,9 @@ otherwise drop every bundle and report success having deployed nothing.
 > `--out` path. In CI, dispatch a new deploy run with `resume_deploy_run_id` set
 > to the failed deploy run, whose `deploy` job a reviewer approved for the same
 > environment; the workflow validates and restores that run's partial result
-> artifact before broadcasting. Do not use GitHub's plain
-> “re-run failed jobs” button, which cannot add the resume input.
+> artifact before broadcasting. GitHub's “re-run” buttons are refused: a re-run
+> keeps the journal from before the failed broadcast and would send its mined
+> calls again.
 >
 > With a journal, a resume skips every call the journal proves already mined —
 > matched on target, calldata and value, then confirmed against the mined
@@ -354,7 +376,10 @@ idempotency, as step 2 above. `replay-bundle` writes its own state (`executed.js
 and the receipts in `transactions.txt`) to
 `l1-contracts/upgrade-envs/v0.31.0-interopB/output/<env>/replay/`, never into the
 bundle directory, so a real broadcast's receipts are picked up by a later
-`--verify-only` run on the same machine.
+`--verify-only` run on the same machine. A rehearsal (`--fork-url`) writes to
+`replay-rehearsal/` next to it instead, and starts it empty each time: every
+rehearsal forks the same block, so its transactions get the same hashes, and a
+journal kept from an earlier fork would claim them.
 
 Both `--rpc` modes first read `eth_chainId` and require it to equal the bundle's
 recorded `l1.chain_id`, and refuse to continue otherwise. That check matters most

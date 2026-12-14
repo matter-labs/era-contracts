@@ -64,6 +64,41 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
         working-directory: protocol-ops
 
+  protocol-ops-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+
+      - name: Run the unit tests
+        run: cargo test --locked
+        working-directory: protocol-ops
+
+  # The deploy pipeline's workflows, checked with actionlint (and the shellcheck the runner
+  # ships, for their scripts). The other workflows join once they pass. `go install` of a
+  # tagged version is checked against the Go checksum database.
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+
+      - name: Check the workflows
+        run: |
+          "$(go env GOPATH)/bin/actionlint" \
+            .github/workflows/deploy-ecosystem-upgrade.yaml \
+            .github/workflows/generate-ecosystem-upgrade-calldata.yaml \
+            .github/workflows/lint.yaml
+
   typos:
     runs-on: ubuntu-latest
     steps:
@@ -77,7 +112,7 @@ jobs:
   # not work: GitHub counts a skipped required check as passed, so a failed job would hide behind the
   # skipped jobs that wait for it. Every new job goes into `needs`.
   lint-verified:
-    needs: [lint, codespell, protocol-ops-fmt, protocol-ops-clippy, typos]
+    needs: [lint, codespell, protocol-ops-fmt, protocol-ops-clippy, protocol-ops-test, actionlint, typos]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}

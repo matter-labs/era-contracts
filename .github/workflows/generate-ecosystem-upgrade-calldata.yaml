@@ -79,14 +79,16 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # deploy and verify from — that is the artifact to hand to whoever deploys.
 #
 # ── 2. Deploy the new contracts ─────────────────────────────────────────────
-# In CI (signs with `DEPLOYER_PRIVATE_KEY_<net>` in the `deploy-<net>` environment,
-# after a reviewer other than the dispatcher approves):
+# In CI (signs with the `deploy-<net>` environment's `DEPLOYER_PRIVATE_KEY`, after a
+# reviewer other than the dispatcher approves):
 #
 #   gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> \
 #     -f environment=<env> -f generate_run_id=<step-1 run id>
 #
-# Dispatch it on the commit this workflow ran (or that commit plus the outputs
-# `commit_outputs` committed); any other commit is refused. The L1 it signs
+# Dispatch it on the branch this workflow ran on, at the commit it ran (or that commit
+# plus commits that touch only upgrade-envs/*/output/); anything else is refused. For
+# mainnet that branch is a protected one an admin allows in `deploy-mainnet`, where
+# `commit_outputs` is refused: land the outputs through a PR, then deploy. The L1 it signs
 # against is read from the bundle's `l1.chain_id`, NOT inferred from the env name.
 # The key's address must be the deployer the bundle was prepared for, or the job
 # stops.
@@ -347,11 +349,12 @@ jobs:
         with:
           version: ${{ inputs.zksync_foundry_version }}
 
+      # No dependency cache: whichever run on this branch saved the cache first, of any
+      # workflow, would supply the packages the bundle is built with.
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: yarn
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -627,7 +630,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f "$GITHUB_WORKSPACE/deploy-bundle/bundle-metadata.json" ]; then
-            echo '::error::No deploy bundle was published, so there is nothing to verify. The bundle is packed straight after `upgrade-prepare-all`, so the generate job failed at or before the prepare — fix that first.'
+            echo '::error::No deploy bundle was published, so there is nothing to verify. The bundle is packed straight after upgrade-prepare-all, so the generate job failed at or before the prepare — fix that first.'
             exit 1
           fi
 

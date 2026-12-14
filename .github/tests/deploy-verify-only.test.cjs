@@ -58,12 +58,32 @@ test("only the deploy job can read a deployer key, in the environment of the bun
     readers.map((s) => s.name),
     ["Broadcast deployer bundles to L1"],
   );
-  // The same condition picks the environment and the key, so a mainnet bundle never gets the
-  // Sepolia key (no `a && b || c` fallthrough on an empty secret).
-  assert.equal(
-    readers[0].env.DEPLOYER_KEY,
-    "${{ secrets[format('DEPLOYER_PRIVATE_KEY_{0}', needs.resolve.outputs.l1_network == 'mainnet' && 'MAINNET' || 'SEPOLIA')] }}",
-  );
+  // One name in both environments: the environment the bundle's L1 selects supplies its own key.
+  assert.equal(readers[0].env.DEPLOYER_KEY, "${{ secrets.DEPLOYER_PRIVATE_KEY }}");
+});
+
+// A computed name (`secrets[...]`, or `toJSON(secrets)`) makes GitHub send the runner every
+// repository and organization secret. Comments are not part of the parsed workflow.
+test("no workflow computes a secret's name", () => {
+  for (const name of readdirSync(workflowsDir).filter((f) => /\.ya?ml$/.test(f))) {
+    const text = JSON.stringify(readWorkflow(name));
+    assert.doesNotMatch(text, /secrets\s*\[/, name);
+    assert.doesNotMatch(text, /toJSON\(\s*secrets\s*\)/, name);
+  }
+});
+
+test("the deploy job refuses a re-run or a bot, before it downloads anything", () => {
+  const step = deploy.steps[0];
+  assert.equal(step.name, "Refuse a re-run, or a run a bot started");
+  const run = (env) =>
+    runStep(step, { env: { GITHUB_RUN_ATTEMPT: "1", GITHUB_RUN_ID: "30", GITHUB_ACTOR: "alice", GITHUB_TRIGGERING_ACTOR: "alice", ...env } });
+  assert.equal(run({}).status, 0);
+  const rerun = run({ GITHUB_RUN_ATTEMPT: "2" });
+  assert.equal(rerun.status, 1);
+  assert.match(rerun.stdout, /resume_deploy_run_id=30/);
+  assert.equal(run({ GITHUB_TRIGGERING_ACTOR: "github-actions[bot]" }).status, 1);
+  assert.equal(run({ GITHUB_ACTOR: "matterlabs-bots[bot]" }).status, 1);
+  assert.equal(run({ GITHUB_TRIGGERING_ACTOR: "" }).status, 1);
 });
 
 test("the deploy job installs, builds and checks out nothing", () => {
@@ -127,6 +147,7 @@ async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
     event: "workflow_dispatch",
     conclusion: "success",
     head_sha: SHA_A,
+    head_branch: "release/x",
     html_url: "https://github.com/o/r/actions/runs/10",
   };
   const allRuns = { 10: generation, ...runs };
@@ -165,6 +186,7 @@ async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
       RUN_VERIFY: "true",
       GITHUB_RUN_ATTEMPT: "1",
       GITHUB_SHA: SHA_A,
+      GITHUB_REF_NAME: "release/x",
       GITHUB_ACTOR: "alice",
       GITHUB_TRIGGERING_ACTOR: "alice",
       ...env,
@@ -217,11 +239,15 @@ test("commits after the generation commit may only add generated outputs", async
 });
 
 test("only a successful, proven generation run is accepted", async () => {
-  const generation = (fields) => ({ runs: { 10: { path: GENERATION, event: "workflow_dispatch", conclusion: "success", head_sha: SHA_A, ...fields } } });
+  const generation = (fields) => ({
+    runs: { 10: { path: GENERATION, event: "workflow_dispatch", conclusion: "success", head_sha: SHA_A, head_branch: "release/x", ...fields } },
+  });
   for (const [options, reason] of [
     [generation({ path: DEPLOY }), /expected .*generate-ecosystem-upgrade-calldata/],
     [generation({ event: "push" }), /successful workflow_dispatch run/],
     [generation({ conclusion: "failure" }), /successful workflow_dispatch run/],
+    [generation({ head_branch: "vg/other" }), /ran on 'vg\/other', this deploy on 'release\/x'/],
+    [{ env: { GITHUB_REF_NAME: "deploy/x" } }, /Generate on the branch you deploy from/],
     [{ jobs: [] }, /no single successful verify-bundle-handoff/],
     [{ jobs: [{ id: 1, name: "verify-bundle-handoff", conclusion: "failure" }] }, /no single successful verify-bundle-handoff/],
     [{ env: { GENERATE_RUN_ID: "10a" } }, /generate_run_id must be a positive integer/],
@@ -285,6 +311,95 @@ test("the resume run's approved environment must be this run's", () => {
     meta(1, "0x12");
     assert.equal(run({}).status, 1);
   });
+});
+
+// ─── What the environment reviewer sees ─────────────────────────────────────
+
+function runSummary(change = () => {}) {
+  return withDir("summary-test-", (directory) => {
+    const prepare = join(directory, "prepare");
+    mkdirSync(prepare, { recursive: true });
+    const bundle = {
+      metadata: {
+        upgrade: "v0.33.0-atomic-interop",
+        env: "mainnet",
+        zk_governance_commit: SHA_B,
+        l1: { chain_id: 1, forked_at_block: 21000000, fork_block_pinned: false },
+        toolchain: { forge: "forge 1.0.0 (abc 2026-01-01)", rustc: "rustc 1.91.1", foundry_zksync: "0.0.29" },
+      },
+      manifest: {
+        bundles: [
+          { file: "01_deployer.safe.json", index: 1, target: A1 },
+          { file: "02_governance.safe.json", index: 2, target: A2 },
+        ],
+      },
+      deployer: {
+        transactions: [
+          { to: A3, value: "0", data: `0x69340beb${"00".repeat(4)}` },
+          { to: A2, value: "1000", data: "0x" },
+        ],
+      },
+      governance: { transactions: [{ to: A3, value: "0", data: "0xdeadbeef" }] },
+    };
+    change(bundle);
+    writeFileSync(join(directory, "bundle-metadata.json"), JSON.stringify(bundle.metadata));
+    writeFileSync(join(prepare, "manifest.json"), JSON.stringify(bundle.manifest));
+    writeFileSync(join(prepare, "01_deployer.safe.json"), JSON.stringify(bundle.deployer));
+    writeFileSync(join(prepare, "02_governance.safe.json"), JSON.stringify(bundle.governance));
+    const summary = join(directory, "summary.md");
+    writeFileSync(summary, "");
+    const result = runStep(stepOf(resolve, "Summarize the bundle for the environment reviewer"), {
+      env: {
+        DEPLOY_BUNDLE_DIR: directory,
+        GITHUB_STEP_SUMMARY: summary,
+        RUNNER_TEMP: directory,
+        L1_NETWORK: "mainnet",
+        DEPLOYER_ADDR: A1.toUpperCase().replace("0X", "0x"),
+        BUNDLE_DIGEST: "d".repeat(64),
+        PROTOCOL_OPS_SHA256: "e".repeat(64),
+        RESUME_RUN_ID: "",
+        GENERATE_RUN_URL: "https://github.com/o/r/actions/runs/10",
+        GENERATE_HEAD_SHA: SHA_A,
+      },
+    });
+    return { ...result, summary: readFileSync(summary, "utf8") };
+  });
+}
+
+test("the reviewer sees the bundle's provenance and every call the deployer key signs", () => {
+  const ok = runSummary();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const expected of [
+    `| Contracts commit | \`${SHA_A}\` |`,
+    `| zk-governance commit | \`${SHA_B}\` |`,
+    "| Forked at L1 block | `21000000` (pinned: `false`) |",
+    `| \`01_deployer.safe.json\` | \`${A3}\` | \`0\` | \`0x69340beb\` | 8 |`,
+    `| \`01_deployer.safe.json\` | \`${A2}\` | \`1000\` | \`none\` | 0 |`,
+    "2 call(s) from the deployer, 1 of them sending ETH. 1 bundle(s) for other signers",
+  ]) {
+    assert.ok(ok.summary.includes(expected), `missing ${expected}\n${ok.summary}`);
+  }
+  assert.ok(!ok.summary.includes("0xdeadbeef"), "governance calls are not the deployer's");
+});
+
+test("a field the reviewer could not see as it is stops the run", () => {
+  for (const [label, change] of [
+    ["markup in metadata", (b) => (b.metadata.zk_governance_commit = "x | ![img](https://e.invalid)")],
+    ["a non-address target", (b) => (b.deployer.transactions[0].to = "0x12")],
+    ["a non-numeric value", (b) => (b.deployer.transactions[0].value = "1e18")],
+    ["non-hex calldata", (b) => (b.deployer.transactions[0].data = "0xzz")],
+    ["non-hex calldata after the first 4 bytes", (b) => (b.deployer.transactions[0].data = "0x69340bebzz")],
+    ["half a byte of calldata", (b) => (b.deployer.transactions[0].data = "0x69340beb0")],
+    ["an odd bundle file name", (b) => (b.manifest.bundles[0].file = "../x.json")],
+  ]) {
+    assert.notEqual(runSummary(change).status, 0, label);
+  }
+});
+
+test("a bundle with nothing left to deploy is summarized, not refused", () => {
+  const empty = runSummary((b) => (b.deployer.transactions = []));
+  assert.equal(empty.status, 0, empty.stdout + empty.stderr);
+  assert.match(empty.summary, /No calls for the deployer/);
 });
 
 // ─── The bundle the deploy job receives ───────────────────────────────────────
@@ -386,11 +501,11 @@ test("the deploy job refuses a binary, bundle or journal other than the ones res
 test("the RPC must serve the bundle's chain", () => {
   withDir("rpc-test-", (directory) => {
     writeFileSync(join(directory, "bundle-metadata.json"), JSON.stringify({ l1: { chain_id: 1 } }));
-    const run = (reply, rpc = "https://rpc.invalid/key") =>
+    const run = (reply, rpc = "https://rpc.invalid/key", network = "mainnet") =>
       runStep(stepOf(deploy, "Check the L1 RPC serves the bundle's chain"), {
         prelude: `curl() { printf '%s' '${reply}'; }`,
         cwd: directory,
-        env: { DEPLOY_BUNDLE_DIR: directory, L1_RPC_URL: rpc, L1_NETWORK: "mainnet" },
+        env: { DEPLOY_BUNDLE_DIR: directory, L1_RPC_URL_MAINNET: rpc, L1_RPC_URL_SEPOLIA: "https://sepolia.invalid", L1_NETWORK: network },
       });
     assert.equal(run('{"result":"0x1"}').status, 0);
     assert.equal(run('{"result":"0xaa36a7"}').status, 1);
@@ -398,6 +513,8 @@ test("the RPC must serve the bundle's chain", () => {
     assert.equal(run('{"result":"0x1; touch pwned"}').status, 1);
     assert.equal(existsSync(join(directory, "pwned")), false);
     assert.equal(run('{"result":"0x1"}', "").status, 1);
+    // The Sepolia URL is never used for a mainnet bundle, nor a mainnet URL for anything else.
+    assert.equal(run('{"result":"0x1"}', "https://rpc.invalid/key", "sepolia-ish").status, 1);
   });
 });
 
@@ -413,7 +530,8 @@ test("the broadcast passes the key by variable name, never on the command line",
           PROTOCOL_OPS: stub,
           DEPLOY_BUNDLE_DIR: directory,
           DEPLOY_OUTDIR: directory,
-          L1_RPC_URL: "https://rpc.invalid",
+          L1_RPC_URL_MAINNET: "https://rpc.invalid",
+          L1_RPC_URL_SEPOLIA: "https://sepolia.invalid",
           L1_NETWORK: "mainnet",
           DEPLOYER_ADDR: A1,
           DEPLOYER_KEY: deployerKey,
@@ -428,6 +546,7 @@ test("the broadcast passes the key by variable name, never on the command line",
     assert.equal(argv[keyEnv - 1], "--key-env");
     assert.ok(!argv.join(" ").includes(key.slice(2)));
     assert.ok(!argv.includes("--key"));
+    assert.equal(argv[argv.indexOf("--l1-rpc-url") + 1], "https://rpc.invalid");
     assert.equal(run("").status, 1);
   });
 });
