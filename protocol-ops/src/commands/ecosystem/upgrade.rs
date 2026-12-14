@@ -413,7 +413,7 @@ fn derive_executor_legs(
 /// any, are an invocation of their own right before it. A bootstrap bundle's last call is
 /// `RegistryBootstrapMigration.validateApplied()`, so an incomplete edge reverts the replay
 /// itself. Right after a registry package's bundle runs, the fork is also held against the whole
-/// state it must have left ([`expect_applied`]), so a bundle that executes without landing fails
+/// state it must have left ([`GovernanceReplay::expect_applied`]), so a bundle that executes without landing fails
 /// the command here.
 /// Returns the resolved governance contract address for diagnostics.
 pub async fn replay_governance_calls(
@@ -493,44 +493,37 @@ impl GovernanceReplay {
             &self.executions.bundle,
         )
         .with_context(context)?;
-        expect_applied(
-            &runner.rpc_url,
-            &self.toml_path,
-            self.package.as_ref(),
-            governance,
-            bridgehub,
-        )
-        .await
-        .with_context(context)?;
+        self.expect_applied(&runner.rpc_url, governance, bridgehub)
+            .await
+            .with_context(context)?;
         Ok(governance)
     }
-}
 
-/// When `governance_toml` is a registry package, holds the fork state after its bundle against
-/// everything the package must have left ([`applied::verify_applied`]), its core rows' slots
-/// discovered through `bridgehub`; any unmet expectation fails. A TOML that is not a registry
-/// package is left alone.
-async fn expect_applied(
-    rpc_url: &str,
-    governance_toml: &Path,
-    package: Option<&RegistryPackage>,
-    governance: Address,
-    bridgehub: Address,
-) -> anyhow::Result<()> {
-    let Some(package) = package else {
-        logger::info(format!(
-            "{} is not a registry package: no post-state to check",
-            governance_toml.display()
-        ));
-        return Ok(());
-    };
-    logger::step("Checking the state the bundle left");
-    let provider = crate::common::ethereum::get_provider(rpc_url)?;
-    let mut result = VerificationResult::default();
-    applied::verify_applied(&provider, package, governance, bridgehub, &mut result).await;
-    result
-        .ensure_success()
-        .context("the replayed bundle executed but did not leave the state its package describes")
+    /// When the TOML is a registry package, holds the fork state after its bundle against
+    /// everything the package must have left ([`applied::verify_applied`]), its core rows' slots
+    /// discovered through `bridgehub`; any unmet expectation fails. A TOML that is not a registry
+    /// package is left alone.
+    async fn expect_applied(
+        &self,
+        rpc_url: &str,
+        governance: Address,
+        bridgehub: Address,
+    ) -> anyhow::Result<()> {
+        let Some(package) = &self.package else {
+            logger::info(format!(
+                "{} is not a registry package: no post-state to check",
+                self.toml_path.display()
+            ));
+            return Ok(());
+        };
+        logger::step("Checking the state the bundle left");
+        let provider = crate::common::ethereum::get_provider(rpc_url)?;
+        let mut result = VerificationResult::default();
+        applied::verify_applied(&provider, package, governance, bridgehub, &mut result).await;
+        result.ensure_success().context(
+            "the replayed bundle executed but did not leave the state its package describes",
+        )
+    }
 }
 
 /// One governance TOML's executions, in the order governance runs them.
@@ -2268,30 +2261,20 @@ mod tests {
 
     /// After a replay, a governance TOML that is no registry package has no post-state to check
     /// and reads nothing; a registry package is held against the fork, so one whose state cannot
-    /// be read fails the command.
+    /// be read fails the command. The check reads the package `prepare` kept.
     #[tokio::test]
     async fn the_post_replay_check_holds_only_registry_packages() {
         const UNREACHABLE: &str = "http://127.0.0.1:1";
-        let dir = tempfile::tempdir().unwrap();
-        let plain = dir.path().join("plain.toml");
-        fs::write(
-            &plain,
-            format!(
-                "[governance_calls]\ncalls = \"{}\"\n",
-                bundle_hex(&[call(0x51, &[0x04])])
-            ),
-        )
+        let plain = toml::from_str(&format!(
+            "[governance_calls]\ncalls = \"{}\"\n",
+            bundle_hex(&[call(0x51, &[0x04])])
+        ))
         .unwrap();
-        let plain_plan = RegistryPackage::load_if_registry(&plain).unwrap();
-        expect_applied(
-            UNREACHABLE,
-            &plain,
-            plain_plan.as_ref(),
-            Address::ZERO,
-            Address::ZERO,
-        )
-        .await
-        .expect("a TOML that is no registry package is not read back");
+        GovernanceReplay::prepare(Path::new("plain.toml"), &plain)
+            .unwrap()
+            .expect_applied(UNREACHABLE, Address::ZERO, Address::ZERO)
+            .await
+            .expect("a TOML that is no registry package is not read back");
 
         let doc = merge_prepare_outputs(
             prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
@@ -2299,18 +2282,11 @@ mod tests {
             &[],
         )
         .unwrap();
-        let package = dir.path().join("ecosystem.toml");
-        fs::write(&package, toml::to_string(&doc).unwrap()).unwrap();
-        let registry_plan = RegistryPackage::load_if_registry(&package).unwrap();
-        let err = expect_applied(
-            UNREACHABLE,
-            &package,
-            registry_plan.as_ref(),
-            Address::ZERO,
-            Address::ZERO,
-        )
-        .await
-        .expect_err("an unreadable post-state is not a landed one");
+        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &toml::Value::Table(doc))
+            .unwrap()
+            .expect_applied(UNREACHABLE, Address::ZERO, Address::ZERO)
+            .await
+            .expect_err("an unreadable post-state is not a landed one");
         assert!(
             format!("{err:#}").contains("did not leave the state its package describes"),
             "{err:#}"

@@ -472,9 +472,9 @@ The steps, the rules preparation enforces and the tests every release ships with
   been executed on L1. A minor bump without an L2 upgrade transaction needs a node that accepts the
   all-zero transaction ([Node integration](./node-upgrade-integration.md#requirements), requirement
   3); until the server meets it, such a bump has no working path on ZKsync OS. The older
-  `createNewVerifierOnlyUpgrade` rollout, `upgrade-envs/v0.33.2-verifier/`, must be generated and
-  checked with `replay-bundle` from its release branch (`main`). Chain calldata preparation can
-  replay the completed deploy artifact on its fork.
+  `createNewVerifierOnlyUpgrade` rollout, `upgrade-envs/v0.33.2-verifier/`, is recorded here but
+  not runnable: `protocol_ops` refuses it (`UpgradeDescriptor::load_runnable`), and it is generated
+  from the branch of the release it belongs to (`main`).
 - **Emergency.** Governance can freeze a chain (`freezeChain`, `unfreezeChain`) and execute an
   arbitrary cut for it (`ChainTypeManager.executeUpgrade(chainId, cut)`); both are CTM owner
   methods, reached through `CTMUpgradeExecutor.forward`
