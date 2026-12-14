@@ -401,7 +401,8 @@ bundle of that upgrade's generation run and its governance calls are replayed on
 first, and every chain's bundle is prepared against that fork (the workflow's `ecosystem_generate_run_id`).
 `ecosystem apply-upgrade-on-fork` runs the same replay on an existing Anvil fork from a prepared
 upgrade's `manifest.json` and `ecosystem.toml`. For a single-bundle package, `--env` selects the
-governance kind. Older staged packages use direct impersonation.
+governance kind. Older staged packages use direct impersonation. A `[governance_calls]` table that mixes the
+two formats, or a staged one in a TOML with a registry summary, is refused.
 `chain eligible-chains` previews the chains its `--chains eligible` picks (with `--upgrade`, only chains of
 that upgrade's CTMs: its `ctm`, else the env's `[[ctm_contracts.ctms]]`), and
 `ecosystem chain-upgrade-scenarios` rebuilds the scenarios from a downloaded artifact. With `--upgrade`,

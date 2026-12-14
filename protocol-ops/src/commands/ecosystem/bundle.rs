@@ -49,6 +49,7 @@ use crate::common::governance_calls::{decode_calls, GovernanceCall};
 use crate::common::private_key::pk_to_address;
 use crate::common::upgrade_descriptor::{verifier_only_input, UpgradeDescriptor, EXECUTION_OUTPUT};
 use crate::common::{logger, paths, SharedRunArgs};
+use crate::upgrade_verification::registry::package::has_registry_summary;
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
 
@@ -1682,8 +1683,12 @@ fn read_fork_governance(path: &Path) -> anyhow::Result<ForkGovernance> {
     fork_governance(&toml, path).with_context(|| format!("parsing {}", path.display()))
 }
 
-/// Older deploy bundles carry three stages. Single-bundle packages use the registry replay.
+/// Older deploy bundles carry three stages and nothing else in `[governance_calls]`.
+/// Single-bundle packages carry the one `calls` (their loader refuses any other key) and use the
+/// registry replay. A staged table with another key, or in a TOML with a registry summary, is
+/// refused: either would replay with its package unchecked.
 fn fork_governance(toml: &str, path: &Path) -> anyhow::Result<ForkGovernance> {
+    const STAGES: [&str; 3] = ["stage0_calls", "stage1_calls", "stage2_calls"];
     let root: toml::Value = toml::from_str(toml).context("reading governance TOML")?;
     let calls = root
         .get("governance_calls")
@@ -1694,6 +1699,17 @@ fn fork_governance(toml: &str, path: &Path) -> anyhow::Result<ForkGovernance> {
             GovernanceReplay::prepare(path, &root)?,
         )));
     }
+    if let Some(key) = calls.keys().find(|key| !STAGES.contains(&key.as_str())) {
+        anyhow::bail!(
+            "[governance_calls] holds `{key}`: the staged format holds only {}",
+            STAGES.join(", ")
+        );
+    }
+    anyhow::ensure!(
+        !has_registry_summary(&root),
+        "a registry package's governance is its one `[governance_calls] calls`: this TOML carries \
+         a registry summary but the staged format, which would replay it unchecked"
+    );
     let stage = |key| {
         let encoded = calls
             .get(key)
@@ -1879,6 +1895,43 @@ mod tests {
             format!("{err:#}").contains("neither kind of package"),
             "{err:#}"
         );
+    }
+
+    /// The two governance formats are disjoint: a registry package rewritten into the staged
+    /// format, or a table mixing the two, is refused before either replay starts.
+    #[test]
+    fn the_fork_replay_takes_only_one_of_the_two_governance_formats() {
+        let empty = crate::common::governance_calls::empty_calls_hex();
+        let stages = format!(
+            "[governance_calls]\nstage0_calls = \"{empty}\"\nstage1_calls = \"{empty}\"\nstage2_calls = \"{empty}\"\n"
+        );
+        let summary = format!(
+            "core_transition_addr = \"{:#x}\"\n",
+            Address::repeat_byte(0xc7)
+        );
+        let refused = [
+            (
+                format!("[core.registry]\n{summary}{stages}"),
+                "registry summary",
+            ),
+            (
+                format!("[ctms.zksync_os.registry]\n{summary}{stages}"),
+                "registry summary",
+            ),
+            (
+                format!("{stages}calls = \"{empty}\"\n"),
+                "unknown field `stage0_calls`",
+            ),
+            (format!("{stages}extra = \"{empty}\"\n"), "holds `extra`"),
+        ];
+        for (toml, why) in refused {
+            let err = fork_governance(&toml, Path::new("ecosystem.toml")).unwrap_err();
+            assert!(format!("{err:#}").contains(why), "{toml}\n{err:#}");
+        }
+        assert!(matches!(
+            fork_governance(&stages, Path::new("ecosystem.toml")).unwrap(),
+            ForkGovernance::Staged(_)
+        ));
     }
 
     /// Either governance format's replay resolves the governance it sends as before the

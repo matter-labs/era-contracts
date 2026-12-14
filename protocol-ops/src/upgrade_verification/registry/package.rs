@@ -657,7 +657,7 @@ fn neither_kind(ecosystem_toml: &Path) -> String {
 
 /// Whether the TOML carries a registry prepare's summary, `[core.registry]` or a
 /// `[ctms.*.registry]`.
-fn has_registry_summary(root: &toml::Value) -> bool {
+pub(crate) fn has_registry_summary(root: &toml::Value) -> bool {
     table(root, &["core", "registry"]).is_some()
         || table(root, &["ctms"])
             .and_then(toml::Value::as_table)
