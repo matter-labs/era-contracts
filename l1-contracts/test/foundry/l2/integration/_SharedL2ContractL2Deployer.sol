@@ -33,6 +33,7 @@ import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 // import {DeployCTMIntegrationScript} from "../../l1/integration/deploy-scripts/DeployCTMIntegration.s.sol";
@@ -93,7 +94,7 @@ contract SharedL2ContractL2Deployer is SharedL2ContractDeployer {
         instantiateCreate2Factory();
         ctmAddresses.stateTransition.genesisUpgrade = address(new L1GenesisUpgrade());
         ctmAddresses.stateTransition.verifiers.verifier = address(
-            new EraMultiProofTestnetVerifier(IVerifier(ADDRESS_ONE), IVerifier(address(0)))
+            new EraMultiProofTestnetVerifier(IVerifier(ADDRESS_ONE), IEraAirbenderV3Verifier(address(0)))
         );
         uint32 executionDelay = uint32(config.contracts.validatorTimelockExecutionDelay);
         ctmAddresses.stateTransition.proxies.validatorTimelock = address(

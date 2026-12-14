@@ -27,6 +27,7 @@ import {L1ERC20Bridge} from "contracts/bridge/L1ERC20Bridge.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 import {ContractsBytecodesLib} from "../utils/bytecode/ContractsBytecodesLib.sol";
+import {BytecodeUtils} from "../utils/bytecode/BytecodeUtils.s.sol";
 
 import {DefaultUpgrade} from "contracts/upgrades/DefaultUpgrade.sol";
 import {L1GenesisUpgrade} from "contracts/upgrades/L1GenesisUpgrade.sol";
@@ -74,8 +75,8 @@ struct Config {
     address ownerAddress;
     bytes32 zkTokenAssetId;
     bool testnetVerifier;
-    /// @notice When true (and not ZKsyncOS), the Airbender PLONK verifier is deployed and wired
-    ///         into the third slot of the Era dual verifier.
+    /// @notice When true (and not ZKsyncOS), `EraAirbenderV3Verifier` is deployed as the multi-proof verifier's
+    ///         Airbender verifier.
     bool airbenderVerifier;
     bool supportL2LegacySharedBridgeTest;
     bool isZKsyncOS;
@@ -336,6 +337,17 @@ abstract contract DeployCTMUtils is DeployUtils {
             return abi.encode();
         } else if (compareStrings(contractName, "AirbenderVerifierPlonk")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "GkrWhirVerifierSetupData")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "EraAirbenderV3Verifier")) {
+            (bytes32 setupRuntimeHash, uint32 finalPc) = BytecodeUtils.readAirbenderV3ProgramValues();
+            return
+                abi.encode(
+                    BytecodeUtils.readAirbenderV3VerifierBytecode(),
+                    ctmAddresses.l1Specific.gkrWhirVerifierSetupData,
+                    setupRuntimeHash,
+                    finalPc
+                );
         } else if (compareStrings(contractName, "DefaultUpgrade")) {
             return abi.encode();
         } else if (compareStrings(contractName, "L1GenesisUpgrade")) {
@@ -407,7 +419,7 @@ abstract contract DeployCTMUtils is DeployUtils {
                 eip7702Checker: ctmAddresses.admin.eip7702Checker,
                 verifierFflonk: ctmAddresses.stateTransition.verifiers.verifierFflonk,
                 verifierPlonk: ctmAddresses.stateTransition.verifiers.verifierPlonk,
-                airbenderVerifierPlonk: ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk,
+                airbenderVerifier: ctmAddresses.stateTransition.verifiers.airbenderVerifier,
                 // For L1 deployment we need to use the deployer as the owner of the verifier,
                 // because we set the dual verifier later. Use getBroadcasterAddress() to get
                 // the actual EOA when this is called from a contract created via `new` during the script.

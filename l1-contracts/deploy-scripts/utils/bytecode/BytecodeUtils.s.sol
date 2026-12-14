@@ -54,6 +54,31 @@ library BytecodeUtils {
         return bytecode;
     }
 
+    string internal constant AIRBENDER_V3_ARTIFACTS_DIR = "/../l1-contracts/contracts/vendor/airbender-v3/";
+
+    /// @notice `GkrWhirVerifier`'s creation code without constructor arguments, from the vendored `verifier.json`.
+    function readAirbenderV3VerifierBytecode() internal view returns (bytes memory) {
+        return vm.parseJsonBytes(readAirbenderV3Artifact("verifier.json"), ".creation_code");
+    }
+
+    /// @notice The setup data contract's init code, from the vendored `setup.json`.
+    function readAirbenderV3SetupDataBytecode() internal view returns (bytes memory) {
+        return vm.parseJsonBytes(readAirbenderV3Artifact("setup.json"), ".contract.initcode");
+    }
+
+    /// @notice The setup data contract's runtime hash and the wrap program's final PC, from the vendored `setup.json`.
+    function readAirbenderV3ProgramValues() internal view returns (bytes32 setupRuntimeHash, uint32 finalPc) {
+        string memory manifest = readAirbenderV3Artifact("setup.json");
+        setupRuntimeHash = vm.parseJsonBytes32(manifest, ".contract.runtime_hash");
+        uint256 pc = vm.parseJsonUint(manifest, ".final_pc");
+        require(pc <= type(uint32).max, "setup.json final_pc exceeds uint32");
+        finalPc = uint32(pc);
+    }
+
+    function readAirbenderV3Artifact(string memory _fileName) private view returns (string memory) {
+        return vm.readFile(string.concat(vm.projectRoot(), AIRBENDER_V3_ARTIFACTS_DIR, _fileName));
+    }
+
     /// @notice Read L1 creation bytecode from the correct artifact directory.
     ///         EVM bytecodes → out/, ZK bytecodes → zkout/.
     function readBytecodeL1(

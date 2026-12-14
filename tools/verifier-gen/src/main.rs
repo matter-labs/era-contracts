@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use zksync_crypto::{calculate_fflonk_verification_key_hash, calculate_verification_key_hash};
 
+pub mod era_airbender_v3;
 pub mod fflonk;
 pub mod plonk;
 pub mod types;
@@ -29,6 +30,7 @@ enum Variant {
     /// PLONK verifier. Its input `snark_vk.json` is downloaded from the pinned
     /// `eravm-airbender-verifier` release by `regenerate-airbender-verifier.sh`.
     Airbender,
+    EraAirbenderV3,
     Custom,
 }
 
@@ -40,9 +42,10 @@ impl FromStr for Variant {
             "era" => Ok(Variant::Era),
             "zksync-os" | "zksyncos" => Ok(Variant::ZKsyncOS),
             "airbender" => Ok(Variant::Airbender),
+            "era-airbender-v3" => Ok(Variant::EraAirbenderV3),
             "custom" => Ok(Variant::Custom),
             _ => Err(format!(
-                "Invalid variant '{}'. Valid options: era, zksync-os, airbender, custom",
+                "Invalid variant '{}'. Valid options: era, zksync-os, airbender, era-airbender-v3, custom",
                 s
             )),
         }
@@ -55,7 +58,7 @@ impl FromStr for Variant {
     about = "Tool for generating verifier contract using scheduler json key"
 )]
 struct Opt {
-    /// Variant to use: era, zksync-os, airbender, or custom
+    /// Variant to use: era, zksync-os, airbender, era-airbender-v3, or custom
     #[structopt(long = "variant", default_value = "custom")]
     variant: Variant,
 
@@ -81,6 +84,17 @@ struct Opt {
     #[structopt(long = "plonk_output_path", default_value = "data/VerifierPlonk.sol")]
     plonk_output_path: String,
 
+    #[structopt(
+        long = "era_airbender_v3_chain_hashes_path",
+        default_value = "data/EraAirbenderV3_chain_hashes.json"
+    )]
+    era_airbender_v3_chain_hashes_path: String,
+
+    #[structopt(
+        long = "era_airbender_v3_output_path",
+        default_value = "data/EraAirbenderV3ChainHashes.sol"
+    )]
+    era_airbender_v3_output_path: String,
 }
 
 /// A single verifier contract to generate from a verification key.
@@ -121,6 +135,7 @@ fn resolve_jobs(opt: &Opt) -> (Job, Option<Job>) {
             },
             None,
         ),
+        Variant::EraAirbenderV3 => unreachable!(),
         Variant::Custom => (
             Job {
                 input_path: opt.plonk_input_path.clone(),
@@ -139,6 +154,7 @@ fn resolve_contract_name(variant: &Variant) -> String {
         Variant::Era => "Era".to_string(),
         Variant::ZKsyncOS => "ZKsyncOS".to_string(),
         Variant::Airbender => "Airbender".to_string(),
+        Variant::EraAirbenderV3 => unreachable!(),
         Variant::Custom => "".to_string(),
     }
 }
@@ -187,6 +203,13 @@ fn generate_fflonk(job: &Job, contract_name: &str) -> Result<(), Box<dyn Error>>
 
 fn main() -> Result<(), Box<dyn Error>> {
     let opt = Opt::from_args();
+
+    if matches!(opt.variant, Variant::EraAirbenderV3) {
+        return era_airbender_v3::generate_era_airbender_v3_chain_hashes(
+            &opt.era_airbender_v3_chain_hashes_path,
+            &opt.era_airbender_v3_output_path,
+        );
+    }
 
     let contract_name = resolve_contract_name(&opt.variant);
     let (plonk_job, fflonk_job) = resolve_jobs(&opt);

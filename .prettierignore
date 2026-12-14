@@ -3,6 +3,8 @@ l1-contracts/contracts/state-transition/verifiers/EraVerifierPlonk.sol
 l1-contracts/contracts/state-transition/verifiers/EraVerifierFflonk.sol
 l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierPlonk.sol
 l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierFflonk.sol
+# Airbender v3 artifacts and registry interface, vendored unmodified from zksync-airbender
+l1-contracts/contracts/vendor/airbender-v3
 l1-contracts/lib
 l1-contracts-foundry/lib
 lib

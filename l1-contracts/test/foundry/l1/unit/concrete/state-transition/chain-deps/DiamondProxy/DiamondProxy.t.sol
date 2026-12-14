@@ -15,6 +15,7 @@ import {ZKChainBase} from "contracts/state-transition/chain-deps/facets/ZKChainB
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
 
 contract TestFacet is ZKChainBase {
@@ -29,7 +30,7 @@ contract TestFacet is ZKChainBase {
 contract DiamondProxyTest is UtilsCallMockerTest {
     Diamond.FacetCut[] internal facetCuts;
     address internal testnetVerifier =
-        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0))));
+        address(new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0))));
     DummyBridgehub internal dummyBridgehub;
     InitializeData internal initializeData;
 

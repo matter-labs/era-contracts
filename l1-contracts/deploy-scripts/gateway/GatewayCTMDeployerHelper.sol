@@ -833,7 +833,7 @@ library GatewayCTMDeployerHelper {
                 verifierFflonk: _deployedContracts.stateTransition.verifiers.verifierFflonk,
                 verifierPlonk: _deployedContracts.stateTransition.verifiers.verifierPlonk,
                 // Gateway CTM deployment does not deploy an Airbender verifier.
-                airbenderVerifierPlonk: address(0),
+                airbenderVerifier: address(0),
                 verifierOwner: _config.aliasedGovernanceAddress,
                 permissionlessValidator: address(0)
             });

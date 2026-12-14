@@ -45,6 +45,7 @@ import {ValidiumL1DAValidator} from "contracts/state-transition/data-availabilit
 import {BytecodesSupplier} from "contracts/upgrades/BytecodesSupplier.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
+import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 
 import {CTMDeployedAddresses, Config, DeployCTMUtils} from "./DeployCTMUtils.s.sol";
 import {CoreContract} from "../ecosystem/CoreContract.sol";
@@ -229,10 +230,7 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmAddresses.stateTransition.verifiers.verifier = deploySimpleContract(chainVerifierName, false);
         } else {
             if (config.airbenderVerifier) {
-                ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk = deploySimpleContract(
-                    "AirbenderVerifierPlonk",
-                    false
-                );
+                deployAirbenderV3Verifier();
             }
             ctmAddresses.stateTransition.verifiers.verifier = deploySimpleContract(chainVerifierName, false);
         }
@@ -248,6 +246,14 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             config.isZKsyncOS
         );
         vm.stopBroadcast();
+    }
+
+    /// @notice Deploys the setup data contract, then `EraAirbenderV3Verifier`, which deploys `GkrWhirVerifier`.
+    function deployAirbenderV3Verifier() internal {
+        ctmAddresses.l1Specific.gkrWhirVerifierSetupData = deploySimpleContract("GkrWhirVerifierSetupData", false);
+        address adapter = deploySimpleContract("EraAirbenderV3Verifier", false);
+        ctmAddresses.stateTransition.verifiers.airbenderVerifier = adapter;
+        ctmAddresses.l1Specific.gkrWhirVerifier = EraAirbenderV3Verifier(adapter).GKR_WHIR_VERIFIER();
     }
 
     function setChainTypeManagerInServerNotifier() internal {
@@ -366,7 +372,13 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         vm.serializeAddress(
             "state_transition",
             "airbender_verifier_addr",
-            ctmAddresses.stateTransition.verifiers.airbenderVerifierPlonk
+            ctmAddresses.stateTransition.verifiers.airbenderVerifier
+        );
+        vm.serializeAddress("state_transition", "gkr_whir_verifier_addr", ctmAddresses.l1Specific.gkrWhirVerifier);
+        vm.serializeAddress(
+            "state_transition",
+            "gkr_whir_verifier_setup_data_addr",
+            ctmAddresses.l1Specific.gkrWhirVerifierSetupData
         );
         vm.serializeAddress("state_transition", "genesis_upgrade_addr", ctmAddresses.stateTransition.genesisUpgrade);
         vm.serializeAddress("state_transition", "default_upgrade_addr", ctmAddresses.stateTransition.defaultUpgrade);

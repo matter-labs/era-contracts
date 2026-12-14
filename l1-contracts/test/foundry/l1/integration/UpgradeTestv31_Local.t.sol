@@ -204,6 +204,9 @@ contract UpgradeIntegrationTest_Local is
     }
 
     function setUp() public {
+        // The ecosystem deployment and upgrade scripts run here exceed the default gas limit under
+        // `forge coverage` instrumentation; the tests' own gas stays metered.
+        vm.pauseGasMetering();
         console.log("setUp: Starting");
         _deployL1Contracts();
         console.log("setUp: L1 contracts deployed");
@@ -254,6 +257,7 @@ contract UpgradeIntegrationTest_Local is
         console.log("setUp: Mock call setup");
         internalTest();
         console.log("setUp: Internal test complete");
+        vm.resumeGasMetering();
     }
 
     function test_DefaultUpgrade_Local() public {
