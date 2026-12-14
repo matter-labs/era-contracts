@@ -114,12 +114,17 @@ function stagedGovernanceToml(ecosystemToml: string): string {
 
 /**
  * The package with its bundle's core leg (`applyL1Upgrade`) dropped: governance still executes the bundle,
- * which leaves the ecosystem's proxies on their old implementations.
+ * which leaves the ecosystem's proxies on their old implementations. Only a bootstrap package gets that far:
+ * an upgrade package that names a core transition without its leg is refused when it loads.
  */
 function withoutCoreLeg(ecosystemToml: string): string {
   const bundle = (parseToml(ecosystemToml) as { governance_calls: { calls: string } }).governance_calls.calls;
   const applyL1Upgrade = new ethers.utils.Interface(getAbi("CoreUpgradeExecutor")).getSighash("applyL1Upgrade");
+  const migrate = new ethers.utils.Interface(getAbi("RegistryBootstrapMigration")).getSighash("migrate");
   const calls = decodeGovernanceCalls(bundle);
+  if (!calls.some((call) => call.data.startsWith(migrate))) {
+    throw new Error("the package is no bootstrap: its replay without the core leg needs another mutation");
+  }
   const kept = calls.filter((call) => !call.data.startsWith(applyL1Upgrade));
   if (kept.length !== calls.length - 1 || ecosystemToml.split(bundle).length !== 2) {
     throw new Error("the package's bundle has no single core leg to drop");

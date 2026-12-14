@@ -426,13 +426,19 @@ pub async fn replay_governance_calls(
     if governance_tomls.is_empty() {
         anyhow::bail!("at least one --governance-toml must be provided");
     }
+    // Every TOML is prepared before the first one runs, so a refused one leaves the fork untouched.
+    let plans = governance_tomls
+        .iter()
+        .map(|toml_path| {
+            let input = fs::read_to_string(toml_path)
+                .with_context(|| format!("reading {}", toml_path.display()))?;
+            let root = toml::from_str(&input)
+                .with_context(|| format!("parsing {}", toml_path.display()))?;
+            GovernanceReplay::prepare(toml_path, &root)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let mut governance_addr = Address::ZERO;
-    for toml_path in governance_tomls {
-        let input = fs::read_to_string(toml_path)
-            .with_context(|| format!("reading {}", toml_path.display()))?;
-        let root =
-            toml::from_str(&input).with_context(|| format!("parsing {}", toml_path.display()))?;
-        let plan = GovernanceReplay::prepare(toml_path, &root)?;
+    for plan in plans {
         governance_addr = plan
             .execute(runner, sender, bridgehub, governance_kind)
             .await?;
@@ -2261,8 +2267,9 @@ mod tests {
 
     /// After a replay, a governance TOML that is no registry package has no post-state to check
     /// and reads nothing; a registry package is held against the fork, so one whose state cannot
-    /// be read fails the command. The check reads the package `prepare` kept. The release flow
-    /// covers `execute`'s call to it (a bundle that executes without its core leg is refused).
+    /// be read fails the command. The check reads the package `prepare` kept, and `prepare`
+    /// refuses a package whose bundle lost its executor leg rather than keep none. The release
+    /// flow covers `execute`'s call to it (a bundle that executes without its core leg is refused).
     #[tokio::test]
     async fn the_post_replay_check_holds_only_registry_packages() {
         const UNREACHABLE: &str = "http://127.0.0.1:1";
@@ -2277,19 +2284,82 @@ mod tests {
             .await
             .expect("a TOML that is no registry package is not read back");
 
-        let doc = merge_prepare_outputs(
-            prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
-            Vec::new(),
-            &[],
-        )
-        .unwrap();
-        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &toml::Value::Table(doc))
+        let doc = toml::Value::Table(
+            merge_prepare_outputs(
+                prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
+                Vec::new(),
+                &[],
+            )
+            .unwrap(),
+        );
+        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &doc)
             .unwrap()
             .expect_applied(UNREACHABLE, Address::ZERO, Address::ZERO)
             .await
             .expect_err("an unreadable post-state is not a landed one");
         assert!(
             format!("{err:#}").contains("did not leave the state its package describes"),
+            "{err:#}"
+        );
+
+        // The same package with its one executor leg dropped is no plain TOML: it is refused
+        // before anything replays.
+        let mut legless = doc;
+        legless["governance_calls"]["calls"] =
+            crate::common::governance_calls::empty_calls_hex().into();
+        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &legless)
+            .expect_err("a package that lost its leg is refused");
+        assert!(
+            format!("{err:#}").contains("neither kind of package"),
+            "{err:#}"
+        );
+    }
+
+    /// `upgrade-governance` prepares every TOML before the first one runs: a later one it refuses
+    /// stops the command before an earlier one touches the fork. The fork is unreachable, so
+    /// running the first TOML would fail on it instead.
+    #[tokio::test]
+    async fn a_refused_governance_toml_stops_the_replay_before_any_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.toml");
+        fs::write(
+            &plain,
+            format!(
+                "[governance_calls]\ncalls = \"{}\"\n",
+                bundle_hex(&[call(0x51, &[0x04])])
+            ),
+        )
+        .unwrap();
+        let mut doc = merge_prepare_outputs(
+            prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
+            Vec::new(),
+            &[],
+        )
+        .unwrap();
+        doc["governance_calls"]["calls"] =
+            crate::common::governance_calls::empty_calls_hex().into();
+        let legless = dir.path().join("ecosystem.toml");
+        fs::write(&legless, toml::to_string(&doc).unwrap()).unwrap();
+
+        let mut runner = ForgeRunner::on_existing_fork(&SharedRunArgs {
+            l1_rpc_url: "http://127.0.0.1:1".into(),
+            out: None,
+            subdir: None,
+            forge_args: Default::default(),
+        })
+        .unwrap();
+        let sender = Wallet::parse(None, Some(Address::repeat_byte(0x5e))).unwrap();
+        let err = replay_governance_calls(
+            &mut runner,
+            &sender,
+            Address::ZERO,
+            &[plain.as_path(), legless.as_path()],
+            GovernanceKind::Legacy,
+        )
+        .await
+        .expect_err("the legless package is refused");
+        assert!(
+            format!("{err:#}").contains("neither kind of package"),
             "{err:#}"
         );
     }

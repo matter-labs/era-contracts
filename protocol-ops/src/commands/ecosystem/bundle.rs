@@ -1865,6 +1865,22 @@ mod tests {
         }
     }
 
+    /// A single-bundle package whose bundle lost its one executor leg is refused before either
+    /// fork replay starts, not replayed as a plain bundle with its post-state unchecked.
+    #[test]
+    fn a_package_without_its_executor_leg_is_refused_before_the_fork_replay() {
+        let toml = format!(
+            "[core.registry]\ncore_transition_addr = \"{:#x}\"\n[governance_calls]\ncalls = \"{}\"",
+            Address::repeat_byte(0xc7),
+            crate::common::governance_calls::empty_calls_hex()
+        );
+        let err = fork_governance(&toml, Path::new("ecosystem.toml")).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("neither kind of package"),
+            "{err:#}"
+        );
+    }
+
     /// Either governance format's replay resolves the governance it sends as before the
     /// manifest's bundles land: when it cannot, no bundle is broadcast.
     #[tokio::test]
