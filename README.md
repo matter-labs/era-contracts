@@ -31,7 +31,7 @@ live ecosystems still depend on them.
   and the guides for [deploying](./docs/ecosystem-deployment.md) and [upgrading](./docs/ecosystem-upgrade.md) an
   ecosystem sit next to it, with the flow documents (interop, atomic interop, bridging, the message root, the chain
   lifecycle). Code comments point here instead of restating it; contract comments that point to
-  `docs/<path>.md`, the folder's old name, mean `docs/<path>.md`.
+  `protocol-docs/<path>.md`, the folder's old name, mean `docs/<path>.md`.
 - [`docs/registry-driven-upgrades.md`](./docs/registry-driven-upgrades.md) describes the upgrade model: write-once
   release / transition objects and bound executors.
 - Working conventions for contributors and AI agents are in [`AGENTS.md`](./AGENTS.md).

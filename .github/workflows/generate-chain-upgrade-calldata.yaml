@@ -38,7 +38,7 @@ on:
         options: [choose, enable, unchanged]
 
       enable_zisk:
-        description: "Use only with release images that support the chain-upgrade --enable-zisk flag. Keeps ZiSK enabled when the upgrade first installs proof-system controls."
+        description: "Use only with release images whose `chain upgrade-bundles` takes --enable-zisk. Keeps ZiSK enabled when the upgrade first installs proof-system controls."
         required: false
         type: boolean
         default: false
