@@ -26,6 +26,14 @@
   on PRs that touch no artifact-affecting paths (documentation only). `pre-merge-verified`
   is the aggregate job that reports the tier's verdict and is the one to require on the base branch.
 
+The per-commit test workflows end in the same kind of aggregate job, named after the file:
+`lint-verified`, `l1-contracts-ci-verified`, `anvil-interop-ci-verified` and so on. Those and
+`pre-merge-verified` are the checks to require on the base branch, together with the workflows that
+have a single job, which are required by that job's name: `Slither check`, `TruffleHog`,
+`PR title release tag`, and on `main` the dead-links check and the protocol-ops image build. A new
+job has to go into the `needs` of its workflow's aggregate job, and a new workflow with more than
+one job needs an aggregate job of its own.
+
 So: **iterate on a draft PR, regenerate once at the end.** Red pre-merge checks on a draft are
 expected and are not worth debugging — steps 3 and 5 below are exactly what the single regen fixes
 (step 4, zkstack-out, goes in with the contract change that moved it).

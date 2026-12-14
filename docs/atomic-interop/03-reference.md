@@ -46,8 +46,9 @@ The flow ID is `keccak256(abi.encode(preimage))`.
 
 1. Pick a fresh salt for each leg (`interopBundleSalt`), to make its bundle hash unique.
 2. Preview each bundle hash with an `eth_call` to `previewMessageHash` or `previewBundleHash` on the leg's
-   source chain, from the sending account, with approvals and balances in place. The call reverts with
-   `InteropPreviewHash(bundleHash)`; decode the hash from the revert.
+   source chain, from the sending account, with approvals and balances in place. Once it has built the
+   bundle, the call reverts with `InteropPreviewHash(bundleHash)`; decode the hash from the revert. If
+   anything fails before that, it reverts with that error instead.
 3. Build the flow definition from all the hashes.
 4. Send each leg with the same inputs plus the `atomicBundle` attribute, which carries the flow definition
    and an insertion hint. It goes in `attributes` for `sendMessage` and in `bundleAttributes` for
@@ -59,7 +60,17 @@ the leg's commit value,
 server returns it from `zks_getImtLowNullifierIndex`.
 
 To check another party's leg, preview it from their address on their chain. A matching hash means the leg
-is what you checked, including its `unbundlerAddress` and `executionAddress`.
+is what you checked, including its `unbundlerAddress` and `executionAddress`, but only if you trust all the
+code the preview runs for it: the token, any hook it calls, such as an ERC-777 `tokensToSend` hook, and the
+asset's handler. Code you don't trust, whoever owns it, can make the preview report any hash.
+
+For a leg whose transfer runs code you don't trust, let its sender send first. Before you send yours, check
+that `legState(flowId, bundleHash)` on their chain's `AtomicFlowManager` is `Committed` for their leg's hash in
+the flow definition, and that the `InteropBundleSent` event that `InteropCenter` emitted for that hash carries the
+bundle you agreed. That confirms what their chain recorded and that it is a leg of this flow, not that the
+asset behaves: on the destination, its handler still makes the transfer. Every leg's batch must settle on
+Ethereum before the deadline, so agree on one that leaves you time to send after them. If both legs move such
+assets, neither party can check the other's leg first.
 
 ## Leg settings
 

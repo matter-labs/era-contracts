@@ -473,9 +473,11 @@ PRs in this repo are reviewed from a Linear queue: the Protocol (EVM) team's iss
 
 - If the task already has an open Linear ticket, add the `era-contracts PR` label to it and keep its other labels.
 - If it has none (or only closed ones), create one in the Protocol (EVM) team with that label, before opening the PR.
-- Name the ticket (`EVM-123`) in the branch name or the PR title, and link the PR on the ticket.
+- Name the ticket (`EVM-123`) in the branch name or the PR title so the workflow can attach the PR. Do not add a plain PR URL as a ticket attachment.
 
 The `Linear review queue` workflow does the same for every PR that has no open ticket yet, and fills in the ticket's Area label and release project. It finds the ticket by the PR link or by the `EVM-123` in the branch or title, so an agent that skips that step can end up with a second ticket for the same PR. It changes existing tickets only for PRs whose author can push to the repo; any other PR gets a ticket of its own, unless an open ticket in the queue is already linked to it.
+
+The workflow tries to replace plain PR links with native GitHub attachments. It reports a failure if Linear returns a plain link.
 
 An agent without Linear access **MUST** say so in its report instead of skipping this silently.
 

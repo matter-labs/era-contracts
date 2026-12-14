@@ -191,7 +191,7 @@ type BundleArgs = [destination: Hex, calls: { to: Hex; data: Hex; callAttributes
 
 /**
  * Runs `previewMessageHash` or `previewBundleHash` as an eth_call from the account that will send.
- * Both always revert with InteropPreviewHash(bundleHash); nothing is stored.
+ * Both revert with InteropPreviewHash(bundleHash) once the bundle is built; nothing is stored.
  */
 async function previewHash(
   chain: Chain,

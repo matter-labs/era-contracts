@@ -4,41 +4,9 @@ permissions:
   contents: read
 
 on:
+  # No paths filter: `anvil-interop-ci-verified` is a required check, and a workflow that a paths filter
+  # keeps from running never reports its checks, which would leave the pull request blocked.
   pull_request:
-    paths:
-      - ".github/workflows/anvil-interop-ci.yaml"
-      - ".github/actions/install-zksync-foundry/**"
-      - "l1-contracts/contracts/**"
-      - "l1-contracts/deploy-scripts/**"
-      - "l1-contracts/lib/**"
-      - "l1-contracts/scripts/**"
-      - "l1-contracts/test/**"
-      - "l1-contracts/foundry.toml"
-      - "l1-contracts/hardhat.config.ts"
-      - "l1-contracts/package.json"
-      - "l2-contracts/contracts/**"
-      - "l2-contracts/lib/**"
-      - "l2-contracts/src/**"
-      - "l2-contracts/test/**"
-      - "l2-contracts/foundry.toml"
-      - "l2-contracts/hardhat.config.ts"
-      - "l2-contracts/package.json"
-      - "system-contracts/bootloader/**"
-      - "system-contracts/contracts/**"
-      - "system-contracts/lib/**"
-      - "system-contracts/scripts/**"
-      - "system-contracts/test/**"
-      - "system-contracts/foundry.toml"
-      - "system-contracts/hardhat.config.ts"
-      - "system-contracts/package.json"
-      - "da-contracts/contracts/**"
-      - "da-contracts/lib/**"
-      - "da-contracts/test/**"
-      - "da-contracts/foundry.toml"
-      - "da-contracts/hardhat.config.ts"
-      - "da-contracts/package.json"
-      - "package.json"
-      - "yarn.lock"
 
 jobs:
   # Fast job: uses pre-generated chain states from the repo.
@@ -171,3 +139,23 @@ jobs:
 
   # The state determinism gate (state-generation-check) lives in
   # pre-merge-checks.yaml (skipped on draft PRs).
+
+  # The job to require on the base branch, like `pre-merge-verified` in pre-merge-checks.yaml. It always
+  # runs, and it passes only if every job of this workflow passed. Requiring the jobs one by one would
+  # not work: GitHub counts a skipped required check as passed, so a failed job would hide behind the
+  # skipped jobs that wait for it. Every new job goes into `needs`.
+  anvil-interop-ci-verified:
+    needs: [integration-test, v31-to-v33-upgrade-test]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify every job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if ! jq -e 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null; then
+            echo "::error::not every job of this workflow passed, see the list above."
+            exit 1
+          fi
