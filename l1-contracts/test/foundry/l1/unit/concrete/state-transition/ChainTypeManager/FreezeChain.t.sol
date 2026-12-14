@@ -74,7 +74,7 @@ contract FreezeChainTest is ChainTypeManagerTest {
     // ───────────── the Bridgehub's owner as a second caller ─────────────
     // The fixture's `governor` owns both the CTM and the Bridgehub. The tests below hand the CTM to
     // an owner of its own first, as the v35 bootstrap hands it to its executor, so `governor` is
-    // the Bridgehub's owner only. See {protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}.
+    // the Bridgehub's owner only. See {docs/ecosystem-upgrade-coordination.md#freezing-a-chain}.
 
     /// @dev Moves the CTM to a fresh owner through its two-step transfer and returns that owner.
     function _handTheCTMToItsOwnOwner() internal returns (address ctmOwner) {

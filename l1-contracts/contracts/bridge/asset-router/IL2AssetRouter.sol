@@ -9,7 +9,7 @@ import {IL1AssetRouter} from "./IL1AssetRouter.sol";
 /// @title L2 Asset Router interface
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice The L2 side of asset routing. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
+/// @notice The L2 side of asset routing. See {docs/bridging.md#asset-routing-burn--mint}.
 interface IL2AssetRouter is IAssetRouterBase, IL2CrossChainSender {
     function L1_ASSET_ROUTER() external view returns (IL1AssetRouter);
 

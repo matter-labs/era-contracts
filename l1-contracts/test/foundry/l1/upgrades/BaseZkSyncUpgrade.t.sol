@@ -387,7 +387,7 @@ contract BaseZkSyncUpgradeTest is BaseUpgrade {
     }
 
     /// @notice A chain that required its second proof system can't upgrade to a verifier without it.
-    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// See {docs/interop-gating.md#second-proof-system-requirement}.
     function test_revertWhen_RequiringChainUpgradesToSingleProofVerifier() public {
         verifier = _singleProofVerifier();
         baseZkSyncUpgrade.setSecondProofSystemRequired(true);

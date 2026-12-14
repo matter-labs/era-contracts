@@ -22,7 +22,7 @@ import {
  * @author Matter Labs
  * @custom:security-contact security@matterlabs.dev
  * @notice Initializes the base-token reserve and reports circulating supply.
- * @dev See {protocol-docs/bridging.md#base-token-handling}.
+ * @dev See {docs/bridging.md#base-token-handling}.
  */
 contract L2BaseToken is IL2BaseToken {
     /// @notice Ensures that only the ComplexUpgrader can call the function.

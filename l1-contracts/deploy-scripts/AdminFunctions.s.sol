@@ -34,9 +34,11 @@ import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
+import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {UpgradeChainCall} from "./utils/UpgradeChainCall.sol";
 import {CTMUpgradeExecutor} from "contracts/upgrades/registry/executors/CTMUpgradeExecutor.sol";
 import {CoreUpgradeExecutor} from "contracts/upgrades/registry/executors/CoreUpgradeExecutor.sol";
+import {ICTMTransition} from "contracts/upgrades/registry/objects/ICTMTransition.sol";
 import {IL1Nullifier} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 
 /// @notice Minimal interface for OZ single-step Ownable contracts (e.g. ProxyAdmin).
@@ -661,10 +663,7 @@ contract AdminFunctions is Script, IAdminFunctions {
         });
     }
 
-    /// @notice Upgrade a chain by reading the diamond cut directly from the CTM, together with the
-    ///         DA configuration the new version requires of it.
-    /// @dev Reads the diamond cut from the CTM's storage to avoid TOML parsing
-    ///      issues with large hex strings.
+    /// @notice Upgrade a chain across its CTM's committed transition and apply the requested chain settings.
     ///
     ///      The cut and the DA calls go out as ONE `ChainAdminOwnable.multicall`. They cannot be
     ///      split: `setPubdataContent` only exists on the facets the cut installs, and between the
@@ -699,6 +698,14 @@ contract AdminFunctions is Script, IAdminFunctions {
         if (_params.shouldSetPubdataContent) {
             ++callCount;
         }
+        if (_params.enableL1TxFiltering) {
+            ICTMTransition transition = ICTMTransition(ctm.upgradeTransition(currentProtocolVersion));
+            require(
+                _hasSelectorAfterCut(chain, transition.facetCuts(), IAdmin.setZKsyncOSL1TxFiltering.selector),
+                "AdminFunctions: the upgrade does not install the L1 tx filtering setter"
+            );
+            ++callCount;
+        }
         Call[] memory calls = new Call[](callCount);
         uint256 next;
         calls[next++] = Call({target: _chainAddress, value: 0, data: callData});
@@ -723,10 +730,41 @@ contract AdminFunctions is Script, IAdminFunctions {
                 data: abi.encodeCall(IAdmin.setPubdataContent, (PubdataContent(_params.pubdataContent)))
             });
         }
+        // After the cut, which installs the setter; in the same transaction, so every batch of the new
+        // version commits under the config the node produced its blocks with.
+        if (_params.enableL1TxFiltering) {
+            console.log("AdminFunctions: enabling L1 tx filtering");
+            calls[next++] = Call({
+                target: _chainAddress,
+                value: 0,
+                data: abi.encodeCall(IAdmin.setZKsyncOSL1TxFiltering, (true))
+            });
+        }
 
         Utils.adminExecuteCalls(_params.adminAddr, calls);
 
         console.log("AdminFunctions: upgrade completed successfully");
+    }
+
+    /// @notice Whether the chain exposes `_selector` after applying the transition's facet cuts.
+    function _hasSelectorAfterCut(
+        IZKChain _chain,
+        Diamond.FacetCut[] memory _facetCuts,
+        bytes4 _selector
+    ) internal view returns (bool present) {
+        present = _chain.facetAddress(_selector) != address(0);
+        for (uint256 i = 0; i < _facetCuts.length; ++i) {
+            Diamond.FacetCut memory cut = _facetCuts[i];
+            if (cut.action == Diamond.Action.Replace) {
+                continue;
+            }
+            for (uint256 j = 0; j < cut.selectors.length; ++j) {
+                if (cut.selectors[j] == _selector) {
+                    present = cut.action == Diamond.Action.Add;
+                    break;
+                }
+            }
+        }
     }
 
     function adminScheduleUpgrade(address _adminAddr, address _bridgehub, uint256 _chainId, uint256 _timestamp) public {

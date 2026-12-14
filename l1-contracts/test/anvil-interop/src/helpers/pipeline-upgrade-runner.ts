@@ -61,13 +61,8 @@ const contractsRootDir = path.resolve(l1ContractsDir, "..");
 
 // What `verify-package` prints for the outcomes the harness holds it to.
 const UNCONSULTED_RECORDS_REPORT = "recorded deployment(s) no check of this review consulted";
-// `VerificationResult`'s summary of a review with errors, printed only once the whole review ran.
-const FAILED_REVIEW_SUMMARY = /^ERROR errors: (\d+), warnings: \d+ - result:/m;
 // Upper bound on a verifier report the harness reads back.
 const PROTOCOL_OPS_REPORT_MAX_BYTES = 64 * 1024 * 1024;
-// The `verify-package` errors an anvil fixture causes by construction, and nothing else may: its ZiSK side runs a
-// stub Plonk backend rather than the pinned one.
-const FIXTURE_REVIEW_ERRORS = [/ which is not the pinned ZiSK Plonk backend /];
 
 // ── Public types ─────────────────────────────────────────────────────
 
@@ -215,7 +210,7 @@ export async function runPipelineUpgradeScenario(scenario: PipelineUpgradeScenar
 }
 
 /** The CREATE2 salt the anvil deployment ran with (`DeployL1CoreContracts`, `DeployCTM`). */
-function readFixtureDeploymentSalt(): string {
+export function readFixtureDeploymentSalt(): string {
   const permanentValues = parseToml(
     fs.readFileSync(path.join(anvilInteropDir, "config", "permanent-values.toml"), "utf8")
   ) as { permanent_contracts: { create2_factory_salt: string } };
@@ -227,7 +222,7 @@ function readFixtureDeploymentSalt(): string {
  * constructed for the deployer under the deployment's salt, over the immutables each executor serves.
  * `verify-package` re-derives each executor from it, so a wrong record fails the review.
  */
-async function writeFixtureExecutorRecords(
+export async function writeFixtureExecutorRecords(
   provider: ethers.providers.JsonRpcProvider,
   outputPath: string,
   executors: { coreExecutor: string; ctmExecutor: string },
@@ -258,7 +253,7 @@ async function writeFixtureExecutorRecords(
  * release's creation code alone. That code is the release's build, frozen next to its states, not
  * this one: a later release may change the checker.
  */
-async function fixtureEip7702Checker(
+export async function fixtureEip7702Checker(
   provider: ethers.providers.JsonRpcProvider,
   salt: string,
   stateDir: string
@@ -729,7 +724,7 @@ async function rollupDAManagerHandover(
  * domain stays with the CTM executor). A live ecosystem's governance owns the RollupDAManager until v36 hands it
  * to the CTM executor, so the upgrade carries that handover.
  */
-async function transferL1Ownership(
+export async function transferL1Ownership(
   provider: ethers.providers.JsonRpcProvider,
   defaultSigner: ethers.Wallet,
   l1Addresses: {
@@ -764,7 +759,7 @@ async function transferL1Ownership(
   }
 }
 
-async function deployChainAdmins(
+export async function deployChainAdmins(
   provider: ethers.providers.JsonRpcProvider,
   defaultSigner: ethers.Wallet,
   chains: Array<{ chainId: number; diamondProxy: string }>
@@ -806,7 +801,7 @@ async function deployChainAdmins(
 
 type UpgradeHarnessInputs = ReturnType<typeof prepareUpgradeHarnessInputs>;
 
-function runProtocolOps(args: string[], extraEnv?: Record<string, string>): void {
+export function runProtocolOps(args: string[], extraEnv?: Record<string, string>): void {
   const result = spawnSync("./protocol-ops.sh", args, {
     cwd: contractsRootDir,
     stdio: "inherit",
@@ -863,9 +858,8 @@ function writeReviewedBuildHashes(outputPath: string): void {
  * before governance signs: against the live L1, the reviewed governance owner and the `local` env's
  * permanent values. The fixture's Bridgehub and ZK token are not the ones `local` names, so they are the
  * reviewer's `--expected-bridgehub` and `--expected-zk-token-asset-id`. Throws when the verifier reports
- * an error other than the ones the fixture causes ({@link FIXTURE_REVIEW_ERRORS}), stops before the end of
- * its review, or leaves a construction record no check consulted (every deployment of these prepares is a
- * member the package installs, so an unconsulted one means a check was skipped).
+ * an error, exits unsuccessfully, or leaves a construction record no check consulted. Every deployment
+ * of these prepares is a member the package installs, so an unconsulted record means a check was skipped.
  */
 function verifyPackageAsReviewed(params: {
   rpcUrl: string;
@@ -903,21 +897,11 @@ function verifyPackageAsReviewed(params: {
   // eslint-disable-next-line no-control-regex
   const clean = report.replace(/\x1b\[[0-9;]*m/g, "");
   const errors = clean.match(/^\[ERROR\]:\s*.*$/gm) ?? [];
-  const unexpected = errors
-    .map((line) => line.replace(/^\[ERROR\]:\s*/, ""))
-    .filter((error) => !FIXTURE_REVIEW_ERRORS.some((pattern) => pattern.test(error)));
-  if (unexpected.length !== 0) {
-    throw new Error(`verify-package failed (see its report above):\n${unexpected.join("\n")}`);
-  }
-  // A failed exit without the summary, or with a count other than the errors above, is a review that
-  // aborted or was killed partway through.
-  const summary = clean.match(FAILED_REVIEW_SUMMARY);
-  const completed = status === 0 || (status === 1 && summary !== null && Number(summary[1]) === errors.length);
-  if (!completed) {
-    throw new Error(`verify-package did not finish its review (exit status ${status}; see its report above)`);
-  }
   if (errors.length !== 0) {
-    console.log(`  ℹ ${errors.length} verify-package error(s) are the anvil fixture's own (ZiSK stub)`);
+    throw new Error(`verify-package failed (see its report above):\n${errors.join("\n")}`);
+  }
+  if (status !== 0) {
+    throw new Error(`verify-package did not finish its review (exit status ${status}; see its report above)`);
   }
 }
 
@@ -942,7 +926,11 @@ function safeBundlesInDir(dir: string): Array<{ file: string; target: string }> 
     .map((file) => ({ file: path.join(dir, file), target: ANVIL_DEFAULT_ACCOUNT_ADDR }));
 }
 
-async function executeSafeBundles(outDir: string, rpcUrl: string, phase: "prepare" | "governance"): Promise<void> {
+export async function executeSafeBundles(
+  outDir: string,
+  rpcUrl: string,
+  phase: "prepare" | "governance" | "chain-operation"
+): Promise<void> {
   if (!fs.existsSync(outDir)) {
     throw new Error(`Protocol-ops output directory does not exist: ${outDir}`);
   }

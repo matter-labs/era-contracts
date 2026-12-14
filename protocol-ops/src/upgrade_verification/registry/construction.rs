@@ -69,7 +69,6 @@ use crate::upgrade_verification::constants::ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
-use super::external_backends::ZiskBackendPins;
 use super::members;
 use super::provenance::CodeIdentity;
 
@@ -163,13 +162,7 @@ pub(crate) type TestArtifact = (
 pub(crate) struct ReviewedBuild {
     identity: CodeIdentity,
     loaded: HashMap<&'static str, Result<ReviewedArtifact, String>>,
-    /// The pinned `ZiskVerifier` Plonk backends ([`super::external_backends`]), or why they could
-    /// not be read — reported only when a backend is reached.
-    zisk_backends: Result<ZiskBackendPins, String>,
 }
-
-/// What [`ReviewedBuild::zisk_backends`] holds until [`ReviewedBuild::with_zisk_backends`] sets it.
-const NO_ZISK_BACKEND_PINS: &str = "no ZiSK backend pins were loaded for this run";
 
 impl ReviewedBuild {
     /// Loads the artifact of every object type a registry package can name, of every member
@@ -184,22 +177,7 @@ impl ReviewedBuild {
         {
             loaded.insert(*name, load_one(&identity, file, name));
         }
-        Self {
-            identity,
-            loaded,
-            zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
-        }
-    }
-
-    /// The build with the ZiSK backend pins `pins` (or why they could not be read).
-    pub(crate) fn with_zisk_backends(mut self, pins: Result<ZiskBackendPins, String>) -> Self {
-        self.zisk_backends = pins;
-        self
-    }
-
-    /// The pinned ZiSK Plonk backends, or why none can be consulted.
-    pub(crate) fn zisk_backends(&self) -> Result<&ZiskBackendPins, &str> {
-        self.zisk_backends.as_ref().map_err(String::as_str)
+        Self { identity, loaded }
     }
 
     /// A build holding exactly the given creation code (and no runtime), for tests that drive the
@@ -231,11 +209,7 @@ impl ReviewedBuild {
                 }),
             );
         }
-        Self {
-            identity,
-            loaded,
-            zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
-        }
+        Self { identity, loaded }
     }
 
     /// The build with `name`'s loaded artifact declaring a constructor of `inputs`

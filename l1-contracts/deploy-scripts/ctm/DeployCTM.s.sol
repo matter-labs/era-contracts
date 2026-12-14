@@ -221,30 +221,12 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
 
         delete ctmAddresses.multiProof;
         (, string memory verifierName) = DeployCTML1OrGateway.resolveMainVerifier(config.testnetVerifier);
-        address airbenderVerifier = deploySimpleContract(verifierName);
-        if (config.multiProof.enabled) {
-            deployMultiProofVerifiers(airbenderVerifier);
-        } else {
-            ctmAddresses.stateTransition.verifiers.verifier = airbenderVerifier;
-        }
+        deployMultiProofVerifiers(deploySimpleContract(verifierName));
     }
 
     /// @notice Deploys the multiproof verifier and its ZiSK components.
     /// @param _airbenderVerifier Deployed Airbender component.
     function deployMultiProofVerifiers(address _airbenderVerifier) internal {
-        // ZiskVerifier wraps a pre-deployed standalone snarkJS Plonk verifier
-        // (see verifiers/README.md for its generation and deployment) passed
-        // in by address.
-        require(
-            config.multiProof.ziskPlonkVerifierAddr != address(0),
-            "set zisk_plonk_verifier_addr to the deployed snarkJS Plonk verifier"
-        );
-        // Deploying it is a manual step outside this script, so the address it
-        // leaves behind is checked here rather than at the first settlement.
-        require(
-            config.multiProof.ziskPlonkVerifierAddr.code.length > 0,
-            "zisk_plonk_verifier_addr holds no code: deploy the snarkJS Plonk verifier first"
-        );
         // Single-VK lane: every proof, single batch or many, verifies through
         // the range verifier, which reconstructs the ZiSK public values from
         // its own pinned VKs. It defaults to the ZiskVerifier deployed below;
@@ -260,6 +242,9 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         ctmAddresses.multiProof.airbenderVerifier = _airbenderVerifier;
         ctmAddresses.multiProof.ziskVerifier = config.multiProof.ziskRangeVerifierAddr;
         if (ctmAddresses.multiProof.ziskVerifier == address(0)) {
+            // ZiskVerifier delegates the SNARK check to ZiSK's pilfflonk
+            // verifier, deployed here from the vendored source.
+            ctmAddresses.multiProof.ziskSnarkVerifier = deploySimpleContract("PilfflonkVerifier");
             ctmAddresses.multiProof.ziskVerifier = deploySimpleContract("ZiskVerifier");
         }
         if (config.testnetVerifier) {
@@ -429,6 +414,31 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         require(governance != address(0), "the core executor has no governance");
     }
 
+    /// @notice Adds the multi-proof components to the `state_transition` output object.
+    function serializeMultiProofAddresses() internal {
+        vm.serializeAddress("state_transition", "airbender_verifier_addr", ctmAddresses.multiProof.airbenderVerifier);
+        if (ctmAddresses.multiProof.ziskSnarkVerifier != address(0)) {
+            vm.serializeAddress(
+                "state_transition",
+                "zisk_snark_verifier_addr",
+                ctmAddresses.multiProof.ziskSnarkVerifier
+            );
+        }
+        vm.serializeAddress("state_transition", "zisk_verifier_addr", ctmAddresses.multiProof.ziskVerifier);
+        if (ctmAddresses.multiProof.ziskTestnetVerifier != address(0)) {
+            vm.serializeAddress(
+                "state_transition",
+                "zisk_testnet_verifier_addr",
+                ctmAddresses.multiProof.ziskTestnetVerifier
+            );
+        }
+        vm.serializeAddress(
+            "state_transition",
+            "multi_proof_verifier_addr",
+            ctmAddresses.multiProof.multiProofVerifier
+        );
+    }
+
     function saveOutput(string memory outputPath) internal virtual {
         vm.serializeAddress("bridgehub", "bridgehub_proxy_addr", coreAddresses.bridgehub.proxies.bridgehub);
         vm.serializeAddress("bridges", "l1_nullifier_proxy_addr", coreAddresses.bridges.proxies.l1Nullifier);
@@ -444,30 +454,7 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmAddresses.stateTransition.proxies.chainTypeManager
         );
         vm.serializeAddress("state_transition", "verifier_addr", ctmAddresses.stateTransition.verifiers.verifier);
-        if (ctmAddresses.multiProof.airbenderVerifier != address(0)) {
-            vm.serializeAddress(
-                "state_transition",
-                "airbender_verifier_addr",
-                ctmAddresses.multiProof.airbenderVerifier
-            );
-        }
-        if (ctmAddresses.multiProof.ziskVerifier != address(0)) {
-            vm.serializeAddress("state_transition", "zisk_verifier_addr", ctmAddresses.multiProof.ziskVerifier);
-        }
-        if (ctmAddresses.multiProof.ziskTestnetVerifier != address(0)) {
-            vm.serializeAddress(
-                "state_transition",
-                "zisk_testnet_verifier_addr",
-                ctmAddresses.multiProof.ziskTestnetVerifier
-            );
-        }
-        if (ctmAddresses.multiProof.multiProofVerifier != address(0)) {
-            vm.serializeAddress(
-                "state_transition",
-                "multi_proof_verifier_addr",
-                ctmAddresses.multiProof.multiProofVerifier
-            );
-        }
+        serializeMultiProofAddresses();
         vm.serializeAddress("state_transition", "genesis_upgrade_addr", ctmAddresses.stateTransition.genesisUpgrade);
         vm.serializeAddress("state_transition", "current_release_addr", ctmAddresses.stateTransition.currentRelease);
         vm.serializeAddress("state_transition", "default_upgrade_addr", deployedChainUpgradeEngine);

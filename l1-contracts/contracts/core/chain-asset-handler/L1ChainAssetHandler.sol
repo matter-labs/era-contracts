@@ -41,7 +41,7 @@ import {MigrationInterval} from "./IChainAssetHandler.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice The L1 deployment of the chain asset handler. See {protocol-docs/chain-lifecycle.md#settlement-layer-migration-chainassethandler}.
+/// @notice The L1 deployment of the chain asset handler. See {docs/chain-lifecycle.md#settlement-layer-migration-chainassethandler}.
 /// @dev L1 version – keeps the cheap immutables set in the constructor.
 contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1ChainAssetHandler {
     /// @dev The assetId of the ETH.
@@ -229,7 +229,7 @@ contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1Chain
     /// @dev Used by MessageRoot to validate that proofs claim the correct settlement layer; checks
     /// the chain's migration intervals from `MIGRATION_NUMBER_L1_TO_SETTLEMENT_LAYER` on.
     /// @dev Index 0 is skipped: it holds only legacy Era Gateway intervals, which no proof can use since v33 bound
-    /// the L1 timestamp into the chain batch leaf, see {protocol-docs/chain-lifecycle.md#migration-intervals}.
+    /// the L1 timestamp into the chain batch leaf, see {docs/chain-lifecycle.md#migration-intervals}.
     function isValidSettlementLayer(
         uint256 _chainId,
         uint256 _batchNumber,

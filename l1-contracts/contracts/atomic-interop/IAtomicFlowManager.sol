@@ -10,7 +10,7 @@ import {LegState, AtomicFlow, AtomicFlowPreimage, ImtProof, AtomicFinalityProof}
 /// chain's steps in an accepted flow inserts its participation value; `requireFlowFinalized`
 /// gates atomic execution on the destination, and `authorizeRefund`/`claimRefund` implement the timeout
 /// path. Never custodies funds. Deployed as an
-/// L2 predeploy (no constructor). See {protocol-docs/atomicity/flow.md#the-atomicflowmanager}.
+/// L2 predeploy (no constructor). See {docs/atomicity/flow.md#the-atomicflowmanager}.
 interface IAtomicFlowManager {
     /// @notice Emitted when a source leg is committed on this chain (no IMT leaf of its own).
     event FlowLegCommitted(bytes32 indexed flowId, bytes32 indexed bundleHash);
@@ -22,17 +22,17 @@ interface IAtomicFlowManager {
     event FlowRefundAuthorized(bytes32 indexed flowId, bytes32 indexed bundleHash);
     /// @notice Emitted when a `Revertable` leg's refund claim is consumed. Funds move only for the
     /// bundle's recoverable calls — possibly none (see
-    /// {protocol-docs/atomicity/recovery.md#nothing-recoverable--no-op-claim}).
+    /// {docs/atomicity/recovery.md#nothing-recoverable--no-op-claim}).
     event FlowRefunded(bytes32 indexed flowId, bytes32 indexed bundleHash);
 
     /// @notice Records an atomic source leg: recomputes `flowId` from the supplied preimage, verifies
     /// the committing bundle is one of the flow's legs, declared from this chain to the bundle's
     /// destination, and that every chain of the flow passes this chain's receive filter
-    /// ({protocol-docs/interop-gating.md#receive-filter}), then inserts this chain's participation value if
+    /// ({docs/interop-gating.md#receive-filter}), then inserts this chain's participation value if
     /// this was its last step. State `Unset -> Committed`. Callable only by the {InteropCenter}.
     /// @dev Taking the full preimage (not an opaque `flowId`) is what couples the committed leg to its
     /// flow; a wrong or stale preimage reverts the whole send instead of stranding the burned funds.
-    /// See {protocol-docs/atomicity/flow.md#1-atomic-send-append}.
+    /// See {docs/atomicity/flow.md#1-atomic-send-append}.
     /// @param _bundleHash `keccak256(interopBundleBytes)` of this leg (chain-specific via the bundle's
     /// own `sourceChainId` field).
     /// @param _destinationChainId The bundle's destination chain.
@@ -50,7 +50,7 @@ interface IAtomicFlowManager {
     /// bundle is a leg declared from the bundle's source to this chain and that every chain of the flow
     /// passes this chain's receive filter, then inserts this chain's participation value if this was its
     /// last step. State `Unset -> Accepted`. Callable only by the {InteropHandler}. See
-    /// {protocol-docs/atomicity/acceptance.md}.
+    /// {docs/atomicity/acceptance.md}.
     /// @param _bundleHash `keccak256(interopBundleBytes)` of the accepted leg.
     /// @param _sourceChainId The bundle's source chain.
     /// @param _lowNullifierIndex The low-nullifier slot for the participation value, if this call inserts it
@@ -66,7 +66,7 @@ interface IAtomicFlowManager {
     /// @notice Reverts unless every commitment of the flow was made in time (per-commitment IMT inclusion
     /// proofs — see the {AtomicInteropProof} library header): each leg committed on its source or, for an
     /// accepted flow, each participating chain's participation value, all on chains this chain accepts
-    /// ({protocol-docs/interop-gating.md#receive-filter}); and the executing bundle is a leg of the flow.
+    /// ({docs/interop-gating.md#receive-filter}); and the executing bundle is a leg of the flow.
     /// Callable only by the {InteropHandler}.
     /// @param _executingBundleHash The bundle hash the handler is about to execute.
     /// @param _finality The flow definition + per-commitment inclusion proofs.
@@ -74,7 +74,7 @@ interface IAtomicFlowManager {
 
     /// @notice Mark this chain's committed source legs `Revertable` for a flow that can no longer
     /// finalize, proven by a timeout for one commitment (a leg's commit or, for an accepted flow, a chain's
-    /// participation) on a chain this chain accepts ({protocol-docs/interop-gating.md#receive-filter}).
+    /// participation) on a chain this chain accepts ({docs/interop-gating.md#receive-filter}).
     /// Permissionless.
     /// @param _flow The flow definition ({AtomicFlow}).
     /// @param _missingLegIndex Index into `_flow.preimage.legBundleHashes` of a leg that cannot complete: its
@@ -86,7 +86,7 @@ interface IAtomicFlowManager {
     function authorizeRefund(AtomicFlow calldata _flow, uint256 _missingLegIndex, ImtProof calldata _absence) external;
 
     /// @notice Claims a `Revertable` leg's refund (best-effort — see
-    /// {protocol-docs/atomicity/recovery.md#non-guarantees}): reverses the bundle's asset-router calls
+    /// {docs/atomicity/recovery.md#non-guarantees}): reverses the bundle's asset-router calls
     /// (re-minting each burned asset to its depositor) and refunds a direct call's base-token `value`.
     /// Permissionless. State `Revertable -> Reverted`.
     /// @param _flowId The flow the leg belongs to.

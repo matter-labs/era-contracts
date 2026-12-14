@@ -60,7 +60,7 @@ import {
 ///         `UpgradeBundleExecutionTest`, `CTMExecutorDomainsTest`): a real ZKsyncOS CTM with one
 ///         chain, the two domain executors (each owning its own `ProxyAdmin`) owned by `governor`
 ///         the way the v35 bootstrap leaves them, and real write-once release/transition objects.
-///         See {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         See {docs/ecosystem-upgrade-coordination.md}.
 /// @dev Every fixture transition departs from the fixture's current release toward `release`.
 abstract contract CTMUpgradeExecutorFixture is ChainTypeManagerTest, RegistryPostState {
     /// @dev The engine every transition fixture pins: the rows and nothing else.
@@ -645,7 +645,7 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
 
     /// @notice The Bridgehub's owner — `governor`, as on every PUH ecosystem — freezes and unfreezes
     ///         a chain of the executor-owned CTM directly, the route the Security Council's freeze
-    ///         takes ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). The
+    ///         takes ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). The
     ///         executor is not involved: it forwards nothing and keeps the CTM.
     function test_bridgehubOwnerFreezesAndUnfreezesWithoutTheExecutor() public {
         assertEq(bridgehub.owner(), governor, "fixture: governance owns the Bridgehub");

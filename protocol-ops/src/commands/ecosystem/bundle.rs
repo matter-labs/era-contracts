@@ -13,8 +13,10 @@
 //!   "checks" mean comes from `upgrade-envs/<upgrade>/upgrade.toml`: `prepare-all` is the
 //!   release's `upgrade-prepare-all` + `verify-bootstrap`, the registry verifier (only for
 //!   [`default_upgrade`]); a `forge-script` upgrade runs one script and its own checks.
-//!   A `forge-script` upgrade with an `[execution]` script also gets `EXECUTE.md`, the
-//!   runbook of the txs whoever executes sends by hand, checked on the same fork.
+//!   A `forge-script` upgrade also gets `EXECUTE.md`, the runbook of the txs whoever
+//!   executes sends by hand, checked on the same fork: on a ProtocolUpgradeHandler env from
+//!   its `[execution]` script, on a legacy-`Governance` env from the `[governance_operations]`
+//!   its prepare wrote.
 //! - `replay-bundle` (CONSUME): rehearse a packed bundle on a fresh fork, broadcast the
 //!   deployer's bundles for real, or only run the upgrade's checks against a chain the
 //!   deployer's bundles were already broadcast to.
@@ -38,11 +40,11 @@ use crate::commands::ecosystem::deployer_plan;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
 use crate::commands::ecosystem::verify_bootstrap::{self, VerifyBootstrapArgs};
 use crate::common::anvil::{send_impersonated_tx, set_balance};
-use crate::common::env_config::{default_upgrade, protocol_ops_out_dir, EnvConfig};
+use crate::common::env_config::{default_upgrade, protocol_ops_out_dir, EnvConfig, GovernanceKind};
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::private_key::pk_to_address;
-use crate::common::upgrade_descriptor::{ExecutionScript, ForgeScriptUpgrade, UpgradeDescriptor};
+use crate::common::upgrade_descriptor::{UpgradeDescriptor, EXECUTION_OUTPUT};
 use crate::common::{logger, paths};
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
@@ -52,26 +54,21 @@ pub const BUNDLE_METADATA_FILE: &str = "bundle-metadata.json";
 pub(crate) const MANIFEST_FILE: &str = "prepare/manifest.json";
 /// Generation outputs a bundle must carry, besides the `prepare/*.safe.json` files the manifest names.
 const REQUIRED_BUNDLE_FILES: [&str; 2] = [MANIFEST_FILE, "ecosystem.toml"];
+/// The L1 deployments' `forge verify-contract` commands, which the deploy workflow replays on Etherscan.
+const EXTRA_VERIFICATION_LOGS: &str = "extra-verification-logs.txt";
 /// Etherscan verification command logs; `gw-verification-logs.txt` only exists on gateway-enabled envs.
-const OPTIONAL_BUNDLE_FILES: [&str; 2] =
-    ["extra-verification-logs.txt", "gw-verification-logs.txt"];
-/// The per-env real-network broadcast log, committed under `output/<env>/` as the record of
-/// what was deployed; a regen keeps it. A run's own log carries the same basename inside the
-/// bundle work dir.
-const TRANSACTIONS_LOG: &str = "transactions.txt";
-
-/// The zk-governance commit the governance redeploy is built from by default (same default as
-/// the generate workflow input). Recorded in the bundle as provenance only.
-const DEFAULT_ZK_GOVERNANCE_COMMIT: &str = "9b06a16159cd58add109f25598e79731450d1772";
-
+const OPTIONAL_BUNDLE_FILES: [&str; 2] = [EXTRA_VERIFICATION_LOGS, "gw-verification-logs.txt"];
 /// Anvil port of each env's generate fork; a replay of the same env uses port + 1, so a
 /// replay can run next to a rehearsal of the same env.
-const ENV_ANVIL_PORTS: [(&str, u16); 5] = [
+const ENV_ANVIL_PORTS: [(&str, u16); 8] = [
     ("stage", 29_545),
     ("testnet", 29_547),
     ("mainnet", 29_549),
     ("adi", 29_551),
+    ("testnet3", 29_553),
     ("zksync-os-mainnet", 29_555),
+    ("stage3", 29_557),
+    ("anvil-interop", 29_559),
 ];
 const REPLAY_PORT_OFFSET: u16 = 1;
 const ANVIL_GAS_PRICE_WEI: u64 = 1_000_000_000;
@@ -98,6 +95,14 @@ const CONTRACT_SOURCE_PATHSPECS: [&str; 13] = [
     "protocol-ops/src",
     "system-contracts/contracts",
 ];
+
+/// Set in the protocol-ops image (`docker/protocol/Dockerfile`): the commits its sources and its
+/// zk-governance checkout were built from.
+const IMAGE_CONTRACTS_COMMIT_ENV: &str = "PROTOCOL_OPS_CONTRACTS_COMMIT";
+const IMAGE_ZK_GOVERNANCE_COMMIT_ENV: &str = "PROTOCOL_OPS_ZK_GOVERNANCE_COMMIT";
+/// Set by `protocol-ops.sh --tag`: the image reference it ran and that image's registry digest.
+const IMAGE_REFERENCE_ENV: &str = "PROTOCOL_OPS_IMAGE";
+const IMAGE_DIGEST_ENV: &str = "PROTOCOL_OPS_IMAGE_DIGEST";
 
 /// [`CONTRACT_SOURCE_PATHSPECS`] plus the upgrade's own input TOMLs.
 pub(crate) fn contract_source_pathspecs(upgrade: &str) -> Vec<String> {
@@ -138,15 +143,30 @@ pub struct DeployBundleMetadata {
     pub upgrade: String,
     pub env: String,
     pub contracts_commit: String,
-    pub contracts_worktree_dirty: bool,
+    /// Whether [`CONTRACT_SOURCE_PATHSPECS`] differed from `contracts_commit`. Absent when
+    /// generated in the protocol-ops image, which has no repository: it runs its commit's configs
+    /// unless a `docker run` mounts others, which it can't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contracts_worktree_dirty: Option<bool>,
     pub all_contracts_hashes_sha256: String,
     pub l1: L1Provenance,
     pub deployer_address: Option<Address>,
     pub zk_governance_commit: Option<String>,
     pub toolchain: Toolchain,
     pub generated_by: Option<GeneratedBy>,
+    /// The protocol-ops image the bundle was generated in; absent when generated from a checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_ops_image: Option<ImageProvenance>,
     /// Bundle-relative POSIX path → SHA-256, for every file except this one.
     pub files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageProvenance {
+    /// The reference the run was started with: `<repo>:<tag>` or `<repo>@sha256:<digest>`.
+    pub reference: String,
+    /// `<repo>@sha256:<digest>`; absent for an image that never came from a registry.
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +174,10 @@ pub struct L1Provenance {
     pub chain_id: Option<u64>,
     /// The L1 height the bundles were computed against; replays fork there.
     pub forked_at_block: Option<u64>,
+    /// Whether that height was pinned (`--fork-block`) rather than the chain tip: a rehearsal
+    /// against state the chain has since moved past, e.g. an environment already upgraded.
+    #[serde(default)]
+    pub fork_block_pinned: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +211,7 @@ struct ManifestBundle {
 pub struct BundleProvenance {
     pub deployer: Option<Address>,
     pub forked_at_block: Option<u64>,
+    pub fork_block_pinned: bool,
     pub zk_governance_commit: Option<String>,
     pub foundry_zksync_version: Option<String>,
 }
@@ -198,11 +223,15 @@ fn sha256_file(path: &Path) -> anyhow::Result<String> {
 
 fn read_manifest(path: &Path) -> anyhow::Result<BundleManifest> {
     let manifest: BundleManifest = crate::common::files::read_json_file(path)?;
-    anyhow::ensure!(
-        !manifest.bundles.is_empty(),
-        "{} lists no bundles",
-        path.display()
-    );
+    // No bundles is a valid result: the prepare skips every contract that already exists at its
+    // CREATE2 address, so a regeneration after the deployment has nothing to send. The checks
+    // that follow still verify the deployed contracts.
+    if manifest.bundles.is_empty() {
+        logger::info(format!(
+            "{} lists no bundles: every contract is already deployed",
+            path.display()
+        ));
+    }
     for bundle in &manifest.bundles {
         anyhow::ensure!(
             Path::new(&bundle.file)
@@ -244,6 +273,45 @@ fn github_run_provenance() -> Option<GeneratedBy> {
         workflow_run: format!("{server}/{repository}/actions/runs/{run_id}"),
         runner_os: std::env::var("RUNNER_OS").ok(),
     })
+}
+
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// The commit the protocol-ops image this runs in was built from; `None` outside the image.
+pub(crate) fn image_contracts_commit() -> Option<String> {
+    env_value(IMAGE_CONTRACTS_COMMIT_ENV)
+}
+
+fn image_provenance() -> Option<ImageProvenance> {
+    Some(ImageProvenance {
+        reference: env_value(IMAGE_REFERENCE_ENV)?,
+        digest: env_value(IMAGE_DIGEST_ENV),
+    })
+}
+
+/// The zk-governance commit the redeploy is built from: the image's (`image`), which `flag` may
+/// only repeat, else `flag`.
+fn zk_governance_commit(
+    flag: Option<&str>,
+    image: Option<String>,
+) -> anyhow::Result<Option<String>> {
+    match (flag, image) {
+        (Some(flag), Some(image)) if flag != image => anyhow::bail!(
+            "--zk-governance-commit {flag}, but this protocol-ops image holds zk-governance {image}"
+        ),
+        (_, Some(image)) => Ok(Some(image)),
+        (flag, None) => Ok(flag.map(str::to_string)),
+    }
+}
+
+/// `image_commit`, the commit the protocol-ops image was built from, else the checkout's HEAD.
+fn contracts_commit(repository_root: &Path, image_commit: Option<&str>) -> String {
+    image_commit
+        .map(str::to_string)
+        .or_else(|| try_capture("git", &["rev-parse", "HEAD"], repository_root))
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 /// Every regular file below `directory`, as directory-relative POSIX paths.
@@ -313,33 +381,35 @@ pub fn pack_deploy_bundle(
         .map(|relative| Ok((relative.clone(), sha256_file(&bundle_dir.join(relative))?)))
         .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
 
-    let pathspecs = contract_source_pathspecs(upgrade);
-    let git_status_args: Vec<&str> = ["status", "--porcelain", "--"]
-        .into_iter()
-        .chain(pathspecs.iter().map(String::as_str))
-        .collect();
-    let source_status = try_capture("git", &git_status_args, repository_root);
-    match source_status.as_deref() {
-        Some("") => {}
-        Some(dirty) => logger::warn(format!(
-            "contract sources differ from the commit; the bundle is marked dirty:
+    let image_commit = image_contracts_commit();
+    let contracts_worktree_dirty = image_commit.is_none().then(|| {
+        let pathspecs = contract_source_pathspecs(upgrade);
+        let git_status_args: Vec<&str> = ["status", "--porcelain", "--"]
+            .into_iter()
+            .chain(pathspecs.iter().map(String::as_str))
+            .collect();
+        let source_status = try_capture("git", &git_status_args, repository_root);
+        match source_status.as_deref() {
+            Some("") => {}
+            Some(dirty) => logger::warn(format!(
+                "contract sources differ from the commit; the bundle is marked dirty:
 {dirty}"
-        )),
-        None => logger::warn("git status failed; the bundle is marked dirty"),
-    }
+            )),
+            None => logger::warn("git status failed; the bundle is marked dirty"),
+        }
+        source_status.is_none_or(|status| !status.is_empty())
+    });
     let metadata = DeployBundleMetadata {
         schema: DEPLOY_BUNDLE_SCHEMA.to_string(),
         upgrade: upgrade.to_string(),
         env: env_cfg.env.clone(),
-        contracts_commit: try_capture("git", &["rev-parse", "HEAD"], repository_root)
-            .unwrap_or_else(|| "unknown".to_string()),
-        contracts_worktree_dirty: source_status
-            .as_deref()
-            .is_none_or(|status| !status.is_empty()),
+        contracts_commit: contracts_commit(repository_root, image_commit.as_deref()),
+        contracts_worktree_dirty,
         all_contracts_hashes_sha256: sha256_file(&repository_root.join("AllContractsHashes.json"))?,
         l1: L1Provenance {
             chain_id: env_cfg.l1_chain_id(),
             forked_at_block: provenance.forked_at_block,
+            fork_block_pinned: provenance.fork_block_pinned,
         },
         deployer_address: provenance.deployer,
         zk_governance_commit: provenance.zk_governance_commit.clone(),
@@ -352,6 +422,7 @@ pub fn pack_deploy_bundle(
             foundry_zksync: provenance.foundry_zksync_version.clone(),
         },
         generated_by: github_run_provenance(),
+        protocol_ops_image: image_provenance(),
         files,
     };
     let json = serde_json::to_string_pretty(&metadata)? + "\n";
@@ -435,11 +506,8 @@ fn start_fork(
     fork_url: &str,
     fork_block: Option<u64>,
 ) -> anyhow::Result<alloy::node_bindings::AnvilInstance> {
-    let mut anvil = alloy::node_bindings::Anvil::new()
+    let mut anvil = crate::common::anvil::simulation_fork(fork_url)
         .port(port)
-        .fork(fork_url)
-        .arg("--auto-impersonate")
-        .arg("--disable-block-gas-limit")
         .arg("--gas-price")
         .arg(ANVIL_GAS_PRICE_WEI.to_string())
         .timeout(ANVIL_STARTUP_TIMEOUT_MS);
@@ -673,10 +741,10 @@ async fn fund_signers(
 ) -> anyhow::Result<()> {
     logger::step("fund every bundle signer");
     match descriptor {
-        UpgradeDescriptor::PrepareAll {} => {
+        UpgradeDescriptor::PrepareAll => {
             fund_bundle_targets(rpc_url, env_cfg, &paths.manifest).await
         }
-        UpgradeDescriptor::ForgeScript(_) => {
+        UpgradeDescriptor::VerifierOnly | UpgradeDescriptor::ForgeScript(_) => {
             let manifest = read_manifest(&paths.manifest)?;
             let targets: BTreeSet<Address> = manifest
                 .bundles
@@ -700,8 +768,7 @@ enum CheckTarget {
     Chain,
 }
 
-/// Check the upgrade's effects: `verify-bootstrap` for `prepare-all`, the upgrade's declared
-/// command otherwise.
+/// Check the upgrade's effects using the registry verifier or the upgrade's declared command.
 async fn check_upgrade(
     descriptor: &UpgradeDescriptor,
     target: CheckTarget,
@@ -711,8 +778,11 @@ async fn check_upgrade(
     executor_records: &[PathBuf],
 ) -> anyhow::Result<()> {
     match descriptor {
-        UpgradeDescriptor::PrepareAll {} => {
+        UpgradeDescriptor::PrepareAll => {
             verify_package(env_cfg, rpc_url, paths, executor_records).await
+        }
+        UpgradeDescriptor::VerifierOnly => {
+            anyhow::bail!("check verifier-only upgrades on their release branch")
         }
         UpgradeDescriptor::ForgeScript(upgrade) => {
             let command = match target {
@@ -786,9 +856,9 @@ pub struct RehearseUpgradeArgs {
     #[clap(long, hide = true)]
     pub gw_rpc_url: Option<String>,
     /// zk-governance commit the governance redeploy's sources (`ZK_GOVERNANCE_DIR`) are checked
-    /// out at; recorded in the bundle as provenance.
-    #[clap(long, default_value = DEFAULT_ZK_GOVERNANCE_COMMIT)]
-    pub zk_governance_commit: String,
+    /// out at; recorded in the bundle as provenance. In the protocol-ops image, the one it holds.
+    #[clap(long)]
+    pub zk_governance_commit: Option<String>,
     /// An `[upgrade_executors]` record file for `verify-bootstrap --executor-record`, repeatable
     /// (`prepare-all` only). Needed when the package does not carry the records of the executors
     /// it drives itself, as an ordinary upgrade's package does not.
@@ -807,7 +877,7 @@ fn ensure_prepare_all_is_current(
     upgrade: &str,
     message: impl FnOnce(&str) -> String,
 ) -> anyhow::Result<()> {
-    if matches!(descriptor, UpgradeDescriptor::PrepareAll {}) {
+    if matches!(descriptor, UpgradeDescriptor::PrepareAll) {
         let current = default_upgrade()?;
         anyhow::ensure!(upgrade == current, message(current));
     }
@@ -817,12 +887,16 @@ fn ensure_prepare_all_is_current(
 /// Fork L1, prepare the upgrade, pack the deploy bundle, replay it and run the upgrade's checks.
 pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<()> {
     warn_ignored_gw_rpc_url(args.gw_rpc_url.as_deref());
+    let zk_governance_commit = zk_governance_commit(
+        args.zk_governance_commit.as_deref(),
+        env_value(IMAGE_ZK_GOVERNANCE_COMMIT_ENV),
+    )?;
     let env_cfg = EnvConfig::load(&args.env)?;
     let upgrade_name = match &args.upgrade {
         Some(upgrade) => upgrade.clone(),
         None => default_upgrade()?.to_string(),
     };
-    let descriptor = UpgradeDescriptor::load(&upgrade_name)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&upgrade_name)?;
     ensure_prepare_all_is_current(&descriptor, &upgrade_name, |current| {
         format!("`prepare-all` is the {current} flow; {upgrade_name} cannot use it")
     })?;
@@ -835,17 +909,16 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         args.deployer_address
     ));
 
-    // Wipe the previous run's output, keeping only the committed real-network transaction log.
+    // Remove what the previous run wrote, so nothing stale survives into this one. Only those
+    // entries: the env dir also holds committed files no run regenerates (the real-network
+    // `transactions.txt`, READMEs).
     fs::create_dir_all(&output_dir)?;
-    for entry in fs::read_dir(&output_dir)? {
-        let entry = entry?;
-        if entry.file_name() != TRANSACTIONS_LOG {
-            let path = entry.path();
-            if path.is_dir() {
-                fs::remove_dir_all(&path)?;
-            } else {
-                fs::remove_file(&path)?;
-            }
+    for name in PIPELINE_OUTPUTS {
+        let path = output_dir.join(name);
+        if path.is_dir() {
+            fs::remove_dir_all(&path)?;
+        } else if path.exists() {
+            fs::remove_file(&path)?;
         }
     }
     let paths = BundlePaths {
@@ -863,7 +936,10 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     logger::info(format!("Forked L1 at block {forked_at_block} on {rpc_url}"));
 
     match &descriptor {
-        UpgradeDescriptor::PrepareAll {} => {
+        UpgradeDescriptor::VerifierOnly => {
+            anyhow::bail!("prepare verifier-only upgrades on their release branch")
+        }
+        UpgradeDescriptor::PrepareAll => {
             logger::step("upgrade-prepare-all (this takes ~12 min)");
             let prepare_args = [
                 "upgrade-prepare-all".to_string(),
@@ -888,6 +964,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
                 &rpc_url,
                 args.deployer_address,
                 &output_dir.join("prepare"),
+                &output_dir.join(EXTRA_VERIFICATION_LOGS),
             )
             .await?;
             anyhow::ensure!(
@@ -909,7 +986,8 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         &BundleProvenance {
             deployer: Some(args.deployer_address),
             forked_at_block: Some(forked_at_block),
-            zk_governance_commit: Some(args.zk_governance_commit.clone()),
+            fork_block_pinned: args.fork_block.is_some(),
+            zk_governance_commit,
             foundry_zksync_version: args.foundry_zksync_version.clone(),
         },
     )?;
@@ -923,20 +1001,37 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     )
     .await?;
     broadcast_impersonated(&rpc_url, &paths).await?;
-    if let UpgradeDescriptor::ForgeScript(ForgeScriptUpgrade {
-        execution: Some(execution),
-        ..
-    }) = &descriptor
-    {
-        write_execution_runbook(
-            &upgrade_name,
-            execution,
-            &env_cfg,
-            &rpc_url,
-            &output_dir,
-            forked_at_block,
-        )
-        .await?;
+    if let UpgradeDescriptor::ForgeScript(upgrade) = &descriptor {
+        let source = match (env_cfg.governance_kind(), upgrade.execution.as_deref()) {
+            (GovernanceKind::Legacy, _) => {
+                write_governance_operations(&env_cfg, &rpc_url, &paths.ecosystem_toml, &output_dir)
+                    .await?
+            }
+            (GovernanceKind::Puh, Some(execution)) => {
+                logger::step("execution runbook");
+                upgrade::run_execution_script(execution, &env_cfg.env, &rpc_url)?;
+                let source = output_dir.join(&execution.output);
+                anyhow::ensure!(
+                    source.is_file(),
+                    "{} did not write {}",
+                    execution.script,
+                    source.display()
+                );
+                Some(source)
+            }
+            (GovernanceKind::Puh, None) => None,
+        };
+        if let Some(source) = source {
+            write_execution_runbook(
+                &upgrade_name,
+                &source,
+                &env_cfg,
+                &rpc_url,
+                &output_dir,
+                forked_at_block,
+            )
+            .await?;
+        }
     }
     check_upgrade(
         &descriptor,
@@ -952,27 +1047,19 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     Ok(())
 }
 
-/// Run the upgrade's `[execution]` script on the fork, where the deploy bundle was just
-/// replayed; replay the transactions it wrote, each from its sender (the fork is restored
-/// afterwards, so the upgrade's own checks still start from the pre-governance state); and
-/// write `EXECUTE.md` next to them with what the replay measured.
+/// Replay the transactions of `source` (written by the upgrade's `[execution]` script, or
+/// by [`write_governance_operations`]) on the fork, where the deploy bundle was just
+/// replayed, each from its sender (the fork is restored afterwards, so the upgrade's own
+/// checks still start from the pre-governance state); and write `EXECUTE.md` next to them
+/// with what the replay measured.
 async fn write_execution_runbook(
     upgrade_name: &str,
-    execution: &ExecutionScript,
+    source: &Path,
     env_cfg: &EnvConfig,
     rpc_url: &str,
     output_dir: &Path,
     forked_at_block: u64,
 ) -> anyhow::Result<()> {
-    logger::step("execution runbook");
-    upgrade::run_execution_script(execution, &env_cfg.env, rpc_url)?;
-    let source = output_dir.join(&execution.output);
-    anyhow::ensure!(
-        source.is_file(),
-        "{} did not write {}",
-        execution.script,
-        source.display()
-    );
     let path = output_dir.join(execution_runbook::RUNBOOK_FILE);
     let options = execution_runbook::LoadOptions {
         chain_id: env_cfg.l1_chain_id(),
@@ -981,7 +1068,7 @@ async fn write_execution_runbook(
         names: execution_runbook::env_names(env_cfg),
         ..Default::default()
     };
-    let mut runbook = execution_runbook::load(&source, &path, &options)?;
+    let mut runbook = execution_runbook::load(source, &path, &options)?;
     runbook.facts = Some(
         execution_runbook::check_on_fork(
             rpc_url,
@@ -994,6 +1081,104 @@ async fn write_execution_runbook(
     execution_runbook::write(&runbook, &path)?;
     logger::success(format!("Execution runbook: {}", path.display()));
     Ok(())
+}
+
+/// The `output/<env>/` entries a `rehearse-upgrade` run (and the generate workflow's simulator
+/// step after it) writes, and `transaction-simulator.json`, the scenario runs wrote before the
+/// dated `simulator/` ones.
+const PIPELINE_OUTPUTS: [&str; 10] = [
+    "ecosystem.toml",
+    "prepare",
+    "deploy-bundle",
+    "fork-rehearsal",
+    EXTRA_VERIFICATION_LOGS,
+    "gw-verification-logs.txt",
+    execution_runbook::RUNBOOK_FILE,
+    EXECUTION_OUTPUT,
+    "sim-inputs",
+    "transaction-simulator.json",
+];
+
+/// One transaction of a transaction-simulator list, the format the runbook loader reads.
+#[derive(Serialize)]
+struct ExecutionTx {
+    description: String,
+    network: &'static str,
+    from: String,
+    to: String,
+    data: String,
+    value: &'static str,
+}
+
+/// On a legacy-`Governance` env, write the `[governance_operations]` of the upgrade's
+/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage) to `output/<env>/execution.json`.
+/// These are the transactions the `Governance` owner sends. `None` when the upgrade writes no such section.
+async fn write_governance_operations(
+    env_cfg: &EnvConfig,
+    rpc_url: &str,
+    ecosystem_toml: &Path,
+    output_dir: &Path,
+) -> anyhow::Result<Option<PathBuf>> {
+    let content = fs::read_to_string(ecosystem_toml)
+        .with_context(|| format!("read {}", ecosystem_toml.display()))?;
+    let parsed: toml::Table =
+        toml::from_str(&content).with_context(|| format!("parse {}", ecosystem_toml.display()))?;
+    let Some(operations) = parsed
+        .get("governance_operations")
+        .and_then(|v| v.as_table())
+    else {
+        logger::info("No [governance_operations] in the ecosystem toml, so no execution runbook");
+        return Ok(None);
+    };
+    logger::step("execution runbook ([governance_operations])");
+    let field = |key: &str| -> anyhow::Result<&str> {
+        operations
+            .get(key)
+            .and_then(|v| v.as_str())
+            .with_context(|| format!("governance_operations.{key} missing"))
+    };
+    let delay = operations.get("delay").and_then(|v| v.as_integer());
+    anyhow::ensure!(
+        delay == Some(0),
+        "governance_operations.delay is {delay:?}: a Governance delay needs a wait between schedule and execute"
+    );
+    let network = match env_cfg.l1_chain_id() {
+        Some(1) => "mainnet",
+        Some(11_155_111) => "sepolia",
+        other => anyhow::bail!("no transaction-simulator network for L1 chain id {other:?}"),
+    };
+    let governance =
+        crate::common::l1_contracts::resolve_governance(rpc_url, env_cfg.bridgehub()).await?;
+    let owner: Address = field("governance_owner")?
+        .parse()
+        .context("governance_owner")?;
+    let onchain_owner =
+        crate::common::l1_contracts::resolve_governance_owner(rpc_url, env_cfg.bridgehub()).await?;
+    anyhow::ensure!(
+        owner == onchain_owner,
+        "governance_operations.governance_owner {owner:#x} is not Governance({governance:#x}).owner() {onchain_owner:#x}"
+    );
+    let mut txs = Vec::new();
+    for stage in 0..3 {
+        let operation = field(&format!("stage{stage}_operation_id"))?.to_lowercase();
+        for (call, kind) in [
+            (format!("scheduleTransparent({operation}, 0)"), "schedule"),
+            (format!("execute({operation})"), "execute"),
+        ] {
+            txs.push(ExecutionTx {
+                description: format!("Stage {stage}: Governance.{call}"),
+                network,
+                from: owner.to_checksum(None),
+                to: governance.to_checksum(None),
+                data: field(&format!("stage{stage}_{kind}_calldata"))?.to_lowercase(),
+                value: "0",
+            });
+        }
+    }
+    let path = output_dir.join(EXECUTION_OUTPUT);
+    fs::write(&path, serde_json::to_string_pretty(&txs)? + "\n")
+        .with_context(|| format!("write {}", path.display()))?;
+    Ok(Some(path))
 }
 
 // ─── replay-bundle ───────────────────────────────────────────────────────────────
@@ -1064,7 +1249,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     let metadata = verify_bundle_integrity(&bundle_dir)?;
     let env_cfg = EnvConfig::load(&metadata.env)?;
     // The bundle names the upgrade it was generated for; its descriptor says how to check it.
-    let descriptor = UpgradeDescriptor::load(&metadata.upgrade)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&metadata.upgrade)?;
     // `prepare-all` means this release's `upgrade-prepare-all` + `verify-bootstrap`. A bundle
     // another line generated with its own `prepare-all` (e.g. a v31 bundle) would be checked by
     // the wrong verifier — after a real broadcast, at that — so refuse it before anything is sent.
@@ -1090,7 +1275,8 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     anyhow::ensure!(
         local_hashes == metadata.all_contracts_hashes_sha256,
         "AllContractsHashes.json differs from the bundle's (bundle {}, commit {}; local {}). \
-         The verifier will not recognise the deployed bytecode: check out {} first.",
+         The verifier will not recognise the deployed bytecode: replay from a checkout of {}, or \
+         in the bundle's protocol_ops_image when it names one.",
         metadata.all_contracts_hashes_sha256,
         metadata.contracts_commit,
         local_hashes,
@@ -1098,7 +1284,11 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     );
     // A rehearsal checks its plan on the fork it replays on (below).
     if let ReplayMode::Broadcast { rpc_url, .. } = &mode {
-        deployer_plan::require_checkout_at(&paths::contracts_root(), &metadata)?;
+        deployer_plan::require_checkout_at(
+            &paths::contracts_root(),
+            image_contracts_commit().as_deref(),
+            &metadata,
+        )?;
         deployer_plan::check_bundle(&bundle_dir, &metadata, rpc_url).await?;
     }
     // Replay state goes next to the env's other outputs, never into the bundle (the handoff artifact).
@@ -1252,6 +1442,10 @@ mod tests {
             try_capture("git", &args, repo.path()).unwrap()
         };
         assert!(status().is_empty());
+        assert_eq!(
+            contracts_commit(repo.path(), None),
+            try_capture("git", &["rev-parse", "HEAD"], repo.path()).unwrap()
+        );
         write(&repo.path().join(output), "regenerated\n");
         assert!(
             status().is_empty(),
@@ -1266,6 +1460,9 @@ mod tests {
             write(&repo.path().join(path), "original\n");
             assert!(status().is_empty());
         }
+
+        // In the image, which has no repository: its own commit.
+        assert_eq!(contracts_commit(repo.path(), Some("abc")), "abc");
     }
 
     const TARGET: &str = "0x0000000000000000000000000000000000000002";
@@ -1282,14 +1479,16 @@ mod tests {
             upgrade: default_upgrade().unwrap().to_string(),
             env: "stage".to_string(),
             contracts_commit: "test".to_string(),
-            contracts_worktree_dirty: false,
+            contracts_worktree_dirty: Some(false),
             all_contracts_hashes_sha256: "0".repeat(64),
             l1: L1Provenance {
                 chain_id: Some(1),
                 forked_at_block: Some(1),
+                fork_block_pinned: false,
             },
             deployer_address: Some(TARGET.parse().unwrap()),
             zk_governance_commit: None,
+            protocol_ops_image: None,
             toolchain: Toolchain {
                 forge: "test".into(),
                 rustc: "test".into(),
@@ -1341,23 +1540,38 @@ mod tests {
     /// `[contracts]`, or a CTM array that resolves to nothing).
     #[test]
     fn every_committed_env_config_loads() {
-        for env in ["stage", "testnet", "mainnet", "adi", "zksync-os-mainnet"] {
-            let cfg = match EnvConfig::load(env) {
-                Ok(cfg) => cfg,
-                // no checkout around the test binary
-                Err(_) if crate::common::paths::resolve_l1_contracts_path().is_err() => return,
-                Err(e) => panic!("{env}: {e:#}"),
-            };
+        if crate::common::paths::resolve_l1_contracts_path().is_err() {
+            return; // no checkout around the test binary
+        }
+        for env in [
+            "stage",
+            "testnet",
+            "mainnet",
+            "adi",
+            "testnet3",
+            "stage3",
+            "zksync-os-mainnet",
+        ] {
+            let cfg = EnvConfig::load(env).unwrap_or_else(|e| panic!("{env}: {e:#}"));
             assert_ne!(cfg.bridgehub(), Address::ZERO, "{env}: bridgehub is unset");
             assert!(
                 !cfg.ctms().is_empty(),
                 "{env}: no [[ctm_contracts.ctms]] entries"
             );
+            assert!(anvil_port(env).is_ok(), "{env}: no anvil port assigned");
+        }
+        // Read by a `prepare-all` release only; stage3 and zksync-os-mainnet have run
+        // verifier-only upgrades so far.
+        for env in ["stage", "testnet", "mainnet", "adi", "testnet3"] {
+            let cfg = EnvConfig::load(env).unwrap();
             assert!(
                 cfg.zk_token_asset_id().is_some(),
                 "{env}: zk_token_asset_id is unset"
             );
-            assert!(anvil_port(env).is_ok(), "{env}: no anvil port assigned");
+            assert!(
+                cfg.testnet_verifier().is_some(),
+                "{env}: testnet_verifier is unset"
+            );
         }
     }
 
@@ -1366,6 +1580,52 @@ mod tests {
         let dir = valid_bundle();
         let metadata = verify_bundle_integrity(dir.path()).unwrap();
         assert_eq!(metadata.files.len(), 3);
+    }
+
+    #[test]
+    fn zk_governance_commit_is_the_images() {
+        let image = || Some("image".to_string());
+        assert_eq!(zk_governance_commit(None, None).unwrap(), None);
+        assert_eq!(
+            zk_governance_commit(Some("flag"), None).unwrap().as_deref(),
+            Some("flag")
+        );
+        assert_eq!(
+            zk_governance_commit(None, image()).unwrap().as_deref(),
+            Some("image")
+        );
+        assert_eq!(
+            zk_governance_commit(Some("image"), image())
+                .unwrap()
+                .as_deref(),
+            Some("image")
+        );
+        assert!(zk_governance_commit(Some("flag"), image()).is_err());
+    }
+
+    #[test]
+    fn image_fields_are_optional_in_the_metadata() {
+        let bundle = tempfile::tempdir().unwrap();
+        let mut metadata = write_metadata(bundle.path(), &[]);
+        let json = serde_json::to_value(&metadata).unwrap();
+        assert!(json.get("protocol_ops_image").is_none());
+        let parsed: DeployBundleMetadata = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.protocol_ops_image, None);
+
+        // As generated in the image: no worktree to call dirty.
+        metadata.protocol_ops_image = Some(ImageProvenance {
+            reference: "ghcr.io/matter-labs/protocol-ops:tag".into(),
+            digest: Some(format!(
+                "ghcr.io/matter-labs/protocol-ops@sha256:{}",
+                "a".repeat(64)
+            )),
+        });
+        metadata.contracts_worktree_dirty = None;
+        let json = serde_json::to_value(&metadata).unwrap();
+        assert!(json.get("contracts_worktree_dirty").is_none());
+        let parsed: DeployBundleMetadata = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.protocol_ops_image, metadata.protocol_ops_image);
+        assert_eq!(parsed.contracts_worktree_dirty, None);
     }
 
     #[test]
@@ -1452,12 +1712,63 @@ mod tests {
             ["ecosystem.toml", "prepare/01.safe.json", MANIFEST_FILE]
         );
         assert_eq!(metadata.l1.forked_at_block, Some(42));
-        assert!(
+        assert_eq!(
             metadata.contracts_worktree_dirty,
+            Some(true),
             "a non-git directory must count as dirty"
         );
         assert!(bundle.join(BUNDLE_METADATA_FILE).is_file());
         verify_bundle_integrity(&bundle).unwrap();
+    }
+
+    // A regeneration after the deployment: the prepare skipped every contract, so the manifest
+    // is empty. It packs into a bundle that passes the integrity check and records the pin.
+    #[test]
+    fn packs_an_empty_manifest_when_everything_is_deployed() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("output");
+        let repo = dir.path().join("repository");
+        write(&repo.join("AllContractsHashes.json"), "[]");
+        write(&output.join("ecosystem.toml"), "old_protocol_version = 1\n");
+        write(&output.join(MANIFEST_FILE), r#"{"bundles":[]}"#);
+        let Ok(env_cfg) = EnvConfig::load("stage") else {
+            return; // no checkout around the test binary
+        };
+        let provenance = BundleProvenance {
+            deployer: Some(TARGET.parse().unwrap()),
+            forked_at_block: Some(42),
+            fork_block_pinned: true,
+            ..BundleProvenance::default()
+        };
+        let bundle = dir.path().join("packed");
+        let metadata = pack_deploy_bundle(
+            &env_cfg,
+            default_upgrade().unwrap(),
+            &output,
+            &bundle,
+            &repo,
+            &provenance,
+        )
+        .unwrap();
+
+        let files: Vec<_> = metadata.files.keys().cloned().collect();
+        assert_eq!(files, ["ecosystem.toml", MANIFEST_FILE]);
+        assert!(metadata.l1.fork_block_pinned);
+        assert!(
+            verify_bundle_integrity(&bundle)
+                .unwrap()
+                .l1
+                .fork_block_pinned
+        );
+    }
+
+    // Bundles packed before `fork_block_pinned` existed were all generated at a recorded height
+    // and load as not pinned, which keeps their real-chain check strict.
+    #[test]
+    fn a_bundle_without_fork_block_pinned_loads_as_not_pinned() {
+        let l1: L1Provenance =
+            serde_json::from_str(r#"{"chain_id":1,"forked_at_block":7}"#).unwrap();
+        assert!(!l1.fork_block_pinned);
     }
 
     #[test]

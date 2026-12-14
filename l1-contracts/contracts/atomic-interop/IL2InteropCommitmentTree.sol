@@ -11,7 +11,7 @@ import {IMTLeaf} from "../common/libraries/IndexedMerkleTree.sol";
 /// consuming chains authenticate via {AtomicInteropProof}. Each inserted leaf is reported to
 /// {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log so the tree stays reconstructible from L1 data.
 /// Deployed as an L2 genesis predeploy (no constructor; seeded in `initL2`).
-/// See {protocol-docs/atomicity/imt.md}.
+/// See {docs/atomicity/imt.md}.
 interface IL2InteropCommitmentTree {
     /// @notice Emitted whenever the root changes. For off-chain indexing only — cross-chain consumers
     /// read the root from the chain batch root, not from events or messages.

@@ -152,7 +152,7 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         InteropCallStarter[] memory calls = new InteropCallStarter[](1);
         calls[0] = _indirectCall(0, indirectCallMessageValue, hex"");
         // Stub without expectCall: both branches revert after the starter ran (bundle assembly precedes
-        // the explicit msg.value check, and a mocked call is intercepted before any value transfer).
+        // the explicit msg.value check).
         vm.mockCall(
             L2_ASSET_ROUTER_ADDR,
             indirectCallMessageValue,
@@ -160,9 +160,11 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
         );
 
-        // Too little value.
+        // Too little value. A mocked call still has to be affordable, so the center holds the shortfall:
+        // otherwise the starter call runs out of funds before the explicit check is reached.
         uint256 tooLittle = indirectCallMessageValue - 10;
         vm.deal(address(this), tooLittle);
+        vm.deal(address(L2_INTEROP_CENTER), indirectCallMessageValue - tooLittle);
         vm.expectRevert(abi.encodeWithSelector(MsgValueMismatch.selector, indirectCallMessageValue, tooLittle));
         _send(calls, tooLittle);
 
@@ -398,7 +400,7 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
     /// @notice Indirect call starters are restricted to the L2 asset router
     /// (`IndirectCallOnlyToAssetRouter`): the atomic timeout-recovery hook is dispatched to the asset
     /// router only, so any other starter's burn would be unrecoverable on timeout. See
-    /// {protocol-docs/interop.md#restrictions}.
+    /// {docs/interop.md#restrictions}.
     function test_indirectCallToNonRouterTargetReverts() public {
         address nonRouterStarter = makeAddr("nonRouterStarter");
         uint256 indirectCallMessageValue = 50;

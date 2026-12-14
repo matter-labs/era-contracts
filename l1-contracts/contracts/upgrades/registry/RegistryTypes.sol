@@ -10,9 +10,11 @@ import {IComplexUpgrader} from "../../state-transition/l2-deps/IComplexUpgrader.
 /// @notice Every struct the registry-driven upgrade objects are built from, in one place: the
 ///         manifests governance audits and the rows they are made of.
 /// @dev They live here rather than next to their contracts because they are the reviewable
-///      artifact of the whole model — see {protocol-docs/README.md} and {docs/registry-driven-upgrades.md}.
+///      artifact of the whole model — see {docs/README.md} and {docs/registry-driven-upgrades.md}.
 
-/// @notice One facet installed on every chain created from a CTM release.
+/// @notice One facet of a CTM release: installed on every chain created from the release, and the
+///         facet set every chain upgraded to it ends up routing, since a transition derives its
+///         facet cuts from the two releases' rows. The "genesis" prefix is historical.
 /// @dev The facet's selector routing is NOT stored: every facet is self-describing
 ///      (`ISelfDescribingFacet.selectors()`), and a stored copy would only be a second,
 ///      unverified source that could disagree with it. Consumers (genesis installation,
@@ -129,7 +131,7 @@ struct AuthoredL2Plan {
 /// @notice What chains upgrade FROM and TO, and by when — nothing else. The version edge is not a
 ///         field: it is the two releases' own versions ({ReleaseManifest.protocolVersion}).
 ///         Infrastructure changes live on {ProxyUpgradeTransitionManifest}; see
-///         {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         {docs/ecosystem-upgrade-coordination.md}.
 /// @param chainUpgradeEngine The diamond cut's init delegatecall target implementing
 ///        `upgradeFromTransition` — the registry-model name for what deploy tooling calls the
 ///        per-version "default upgrade" contract (`DefaultUpgrade` and its versioned subclasses).
@@ -184,7 +186,7 @@ enum ProxyUpgradeDomain {
 /// @notice Everything a proxy upgrade transition pins, set exactly once at construction.
 /// @dev Carries NO protocol version (a version is a CTM release's, {ReleaseManifest.protocolVersion})
 ///      and NO proxy admin (each domain's executor is bound to its immutable `ProxyAdmin`). See
-///      {protocol-docs/ecosystem-upgrade-coordination.md}.
+///      {docs/ecosystem-upgrade-coordination.md}.
 /// @param domain The domain the inventory belongs to. Part of the pinned manifest, so it is covered
 ///        by `manifestHash` and by the object's construction arguments.
 /// @param proxyUpgrades The domain's inventory, indexed by its contract enum ({L1EcosystemContract}

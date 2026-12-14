@@ -44,7 +44,7 @@ import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The default asset handler for ETH and ERC20 tokens: escrows tokens native to this chain and
-/// mints/burns bridged representations. See {protocol-docs/bridging.md#native-token-vault}.
+/// mints/burns bridged representations. See {docs/bridging.md#native-token-vault}.
 /// @dev Designed for use with a proxy for upgradability.
 abstract contract NativeTokenVaultBase is
     INativeTokenVaultBase,
@@ -129,7 +129,7 @@ abstract contract NativeTokenVaultBase is
     }
 
     function _registerToken(address _nativeToken) internal virtual returns (bytes32 newAssetId) {
-        // WETH may only be registered in the L1 NTV. See {protocol-docs/bridging.md#native-token-vault}.
+        // WETH may only be registered in the L1 NTV. See {docs/bridging.md#native-token-vault}.
         require(
             _nativeToken != _getWethToken() || block.chainid == _getL1ChainId(),
             TokenNotSupported(_getWethToken())
@@ -176,7 +176,7 @@ abstract contract NativeTokenVaultBase is
 
     /// @inheritdoc IAssetHandler
     /// @dev `_data` comes from a potentially malicious `_chainId`.
-    /// See {protocol-docs/bridging.md#native-token-vault}.
+    /// See {docs/bridging.md#native-token-vault}.
     function bridgeMint(
         uint256 _chainId,
         bytes32 _assetId,

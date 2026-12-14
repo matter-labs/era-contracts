@@ -3,11 +3,11 @@
 pragma solidity ^0.8.21;
 
 /// @dev The ids of the chain features that `ChainRegistrationSender` knows; an id is the `keccak256` of the feature's
-/// name. See {protocol-docs/chain-features.md}.
+/// name. See {docs/chain-features.md}.
 
-/// @dev Interop for the chain. See {protocol-docs/interop-gating.md#enabling-interop}.
+/// @dev Interop for the chain. See {docs/interop-gating.md#enabling-interop}.
 bytes32 constant INTEROP_FEATURE = keccak256("Interop");
 
 /// @dev Lets interop be enabled for the chain although it has not permanently required its second proof system.
-/// See {protocol-docs/interop-gating.md#enabling-interop}.
+/// See {docs/interop-gating.md#enabling-interop}.
 bytes32 constant INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE = keccak256("InteropSecondProofSystemWaiver");

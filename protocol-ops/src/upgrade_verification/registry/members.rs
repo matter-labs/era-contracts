@@ -36,10 +36,6 @@
 //! a verifier is accepted only when it is the one already in force — the departing release's —
 //! because then the upgrade does not change it; anything else must be this build's.
 //!
-//! `ZiskVerifier`'s Plonk backend is a snarkJS contract built outside this repository, so no
-//! reviewed build describes it: it is held to its pinned runtime hash instead
-//! ([`super::external_backends`]).
-//!
 //! # What this cannot cover
 //!
 //! * The values in a CARRIED-OVER member's immutable slots: they were reviewed when an earlier
@@ -57,7 +53,6 @@ use crate::upgrade_verification::constants::L2_ECOSYSTEM_CONTRACTS;
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::ReviewedBuild;
-use super::external_backends::judge_zisk_backend;
 use super::member_construction::{expect_member_construction, ArgContext, Member, MemberReview};
 use super::provenance::{
     classify_code, expect_code_identity, tolerate, BytecodeInfoKey, CodeVerdict,
@@ -126,6 +121,7 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
     ("ZKsyncOSVerifierPlonk.sol", "ZKsyncOSVerifierPlonk"),
     ("ZiskTestnetVerifier.sol", "ZiskTestnetVerifier"),
     ("ZiskVerifier.sol", "ZiskVerifier"),
+    ("PilfflonkVerifier.sol", "PilfflonkVerifier"),
     ("DefaultUpgrade.sol", "DefaultUpgrade"),
     ("DefaultProxyUpgradeEngine.sol", "DefaultProxyUpgradeEngine"),
     (
@@ -159,6 +155,7 @@ pub(crate) enum SubVerifierGetter {
     Airbender,
     ZiskRange,
     Plonk,
+    Snark,
 }
 
 impl SubVerifierGetter {
@@ -168,40 +165,26 @@ impl SubVerifierGetter {
             Self::Airbender => "AIRBENDER_VERIFIER",
             Self::ZiskRange => "ZISK_RANGE_VERIFIER",
             Self::Plonk => "PLONK_VERIFIER",
+            Self::Snark => "SNARK_VERIFIER",
         }
     }
 }
 
-/// What a sub-verifier must be: one of the reviewed contracts, or the pinned ZiSK Plonk backend
-/// ([`super::external_backends`]), which no reviewed build describes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SubVerifierKind {
-    Reviewed(&'static [&'static str]),
-    PinnedBackend,
-}
-
 /// The sub-verifiers the reviewed `verifier` contract names through its immutables, by getter.
 /// A contract with none (the Plonk verifiers) names nothing further.
-pub(crate) fn sub_verifiers(verifier: &str) -> &'static [(SubVerifierGetter, SubVerifierKind)] {
+pub(crate) fn sub_verifiers(
+    verifier: &str,
+) -> &'static [(SubVerifierGetter, &'static [&'static str])] {
     use SubVerifierGetter::*;
-    use SubVerifierKind::*;
     match verifier {
-        "MultiProofTestnetVerifier" => &[(Inner, Reviewed(&["MultiProofVerifier"]))],
+        "MultiProofTestnetVerifier" => &[(Inner, &["MultiProofVerifier"])],
         "MultiProofVerifier" => &[
-            (
-                Airbender,
-                Reviewed(&["ZKsyncOSVerifier", "ZKsyncOSTestnetVerifier"]),
-            ),
-            (
-                ZiskRange,
-                Reviewed(&["ZiskVerifier", "ZiskTestnetVerifier"]),
-            ),
+            (Airbender, &["ZKsyncOSVerifier", "ZKsyncOSTestnetVerifier"]),
+            (ZiskRange, &["ZiskVerifier", "ZiskTestnetVerifier"]),
         ],
-        "ZKsyncOSVerifier" | "ZKsyncOSTestnetVerifier" => {
-            &[(Plonk, Reviewed(&["ZKsyncOSVerifierPlonk"]))]
-        }
-        "ZiskTestnetVerifier" => &[(Inner, Reviewed(&["ZiskVerifier"]))],
-        "ZiskVerifier" => &[(Plonk, PinnedBackend)],
+        "ZKsyncOSVerifier" | "ZKsyncOSTestnetVerifier" => &[(Plonk, &["ZKsyncOSVerifierPlonk"])],
+        "ZiskTestnetVerifier" => &[(Inner, &["ZiskVerifier"])],
+        "ZiskVerifier" => &[(Snark, &["PilfflonkVerifier"])],
         _ => &[],
     }
 }
@@ -308,9 +291,7 @@ impl DepartingMembers {
                         continue;
                     };
                     if found.insert(sub) {
-                        if let SubVerifierKind::Reviewed(names) = kind {
-                            pending.push((sub, names));
-                        }
+                        pending.push((sub, kind));
                     }
                 }
             }
@@ -333,6 +314,7 @@ async fn read_sub_verifier<P: Provider>(
         SubVerifierGetter::Airbender => view.AIRBENDER_VERIFIER().call().await,
         SubVerifierGetter::ZiskRange => view.ZISK_RANGE_VERIFIER().call().await,
         SubVerifierGetter::Plonk => view.PLONK_VERIFIER().call().await,
+        SubVerifierGetter::Snark => view.SNARK_VERIFIER().call().await,
     }
 }
 
@@ -464,7 +446,7 @@ struct VerifierNode {
 /// departing verifier's tree names ([`DepartingMembers::names_sub_verifier`]).
 ///
 /// Reads, per verifier: its code, then the getter of each sub-verifier its identified contract
-/// declares (and a pinned backend's code right after its getter); after the walk, the departing
+/// declares. After the walk, the departing
 /// verifiers' trees, once, if some new node has no record.
 pub(super) async fn verify_verifier_tree<P: Provider>(
     provider: &P,
@@ -500,21 +482,16 @@ pub(super) async fn verify_verifier_tree<P: Provider>(
             };
             subs.push((*getter, sub));
             let sub_label = format!("{label} -> {}", getter.name());
-            match kind {
-                SubVerifierKind::Reviewed(admitted) => children.push((
-                    sub_label,
-                    sub,
-                    *admitted,
-                    departing.carries(sub).or_else(|| {
-                        carried_over
-                            .as_ref()
-                            .map(|source| format!("{source}, through the verifier {address}"))
-                    }),
-                )),
-                SubVerifierKind::PinnedBackend => {
-                    judge_zisk_backend(provider, build, result, &sub_label, sub).await?
-                }
-            }
+            children.push((
+                sub_label,
+                sub,
+                *kind,
+                departing.carries(sub).or_else(|| {
+                    carried_over
+                        .as_ref()
+                        .map(|source| format!("{source}, through the verifier {address}"))
+                }),
+            ));
         }
         nodes.push(VerifierNode {
             label,
@@ -890,9 +867,7 @@ mod tests {
             "ZiskTestnetVerifier",
         ]) {
             for (_, kind) in sub_verifiers(verifier) {
-                if let SubVerifierKind::Reviewed(names) = kind {
-                    admitted.extend_from_slice(names);
-                }
+                admitted.extend_from_slice(kind);
             }
         }
         for name in admitted {
@@ -1076,7 +1051,6 @@ mod tests {
     // ───────────────────────── review fixtures ─────────────────────────
 
     use super::super::construction::{canonical_create2_address, DETERMINISTIC_CREATE2_FACTORY};
-    use super::super::external_backends::ZiskBackendPins;
     use super::super::member_construction::ReviewedEnv;
     use crate::common::forge::scripts::member_deployments::{
         MemberDeploymentRecord, MemberDeployments,
@@ -1195,19 +1169,7 @@ mod tests {
         assert!(result.ensure_success().is_err());
     }
 
-    /// The ZiSK backend is held to its pin, never passed as reviewed code.
-    #[test]
-    fn the_zisk_backend_is_pinned() {
-        assert!(matches!(
-            sub_verifiers("ZiskVerifier"),
-            [(SubVerifierGetter::Plonk, SubVerifierKind::PinnedBackend)]
-        ));
-        assert!(sub_verifiers("ZKsyncOSVerifierPlonk").is_empty());
-    }
-
-    // ───────────────────────── the ZiSK backend, through the walk ─────────────────────────
-
-    const PINNED_BACKEND: &[u8] = b"the pinned snarkJS Plonk backend runtime";
+    const SNARK_RUNTIME: &[u8] = b"the reviewed Pilfflonk verifier runtime";
 
     /// A runtime: `tag`, then each immutable as a word.
     fn tagged(tag: &[u8], immutables: &[Address]) -> Vec<u8> {
@@ -1237,8 +1199,8 @@ mod tests {
     }
 
     /// A multi-proof tree: `MultiProofVerifier` over a ZKsync OS testnet verifier (over its Plonk
-    /// verifier) and a `ZiskVerifier` (over its pinned backend).
-    fn zisk_build(pins: Result<ZiskBackendPins, String>) -> ReviewedBuild {
+    /// verifier) and a `ZiskVerifier` (over its vendored SNARK verifier).
+    fn zisk_build() -> ReviewedBuild {
         ReviewedBuild::from_artifacts(
             CodeIdentity::empty(),
             vec![
@@ -1246,19 +1208,16 @@ mod tests {
                 tagged_artifact("ZKsyncOSTestnetVerifier", b"TESTNET", 1),
                 tagged_artifact("ZKsyncOSVerifierPlonk", b"PLONK", 0),
                 tagged_artifact("ZiskVerifier", b"ZISK", 1),
+                tagged_artifact("PilfflonkVerifier", SNARK_RUNTIME, 0),
             ],
         )
-        .with_zisk_backends(pins)
     }
 
     /// Walks the multi-proof tree to the backend running `backend`, in read order: the root's
     /// code and its two getters, the Airbender side (code, `PLONK_VERIFIER()`, the Plonk code),
-    /// then the ZiSK side (code, `PLONK_VERIFIER()`, the backend's code). The departing side names
+    /// then the ZiSK side (code, `SNARK_VERIFIER()`, the backend's code). The departing side names
     /// the root, so this is about the backend alone.
-    async fn walk_to_the_zisk_backend(
-        backend: &[u8],
-        pins: Result<ZiskBackendPins, String>,
-    ) -> VerificationResult {
+    async fn walk_to_the_zisk_backend(backend: &[u8]) -> VerificationResult {
         let [root, airbender, plonk, zisk, backend_at] =
             [0x10, 0x11, 0x12, 0x13, 0x14].map(Address::repeat_byte);
         let asserter = Asserter::new();
@@ -1280,7 +1239,7 @@ mod tests {
         let (records, env) = (MemberDeployments::new(), ReviewedEnv::default());
         verify_verifier_tree(
             &provider,
-            &zisk_build(pins),
+            &zisk_build(),
             &mut result,
             &MemberReview::new(&records, &env, None, None),
             &departing(&[root], &[]),
@@ -1293,35 +1252,23 @@ mod tests {
         result
     }
 
-    /// The backend `ZiskVerifier.PLONK_VERIFIER()` names must run a pinned runtime: anything
-    /// else — other code, no code, no applicable pin, unreadable pins — fails exactly once.
     #[tokio::test]
-    async fn the_walk_holds_the_zisk_backend_to_its_pin() {
-        let pinned = || Ok(ZiskBackendPins::of(&[PINNED_BACKEND]));
-        let result = walk_to_the_zisk_backend(PINNED_BACKEND, pinned()).await;
+    async fn the_walk_checks_the_vendored_zisk_snark_verifier() {
+        let result = walk_to_the_zisk_backend(SNARK_RUNTIME).await;
         assert_eq!(
             (result.errors, result.warnings),
             (0, 0),
             "{:?}",
             result.error_messages
         );
-        for (backend, pins, needle) in [
-            (
-                b"a Plonk verifier that accepts anything".as_slice(),
-                pinned(),
-                "which is not the pinned ZiSK Plonk backend",
-            ),
-            (b"".as_slice(), pinned(), "has NO code"),
-            (PINNED_BACKEND, Ok(ZiskBackendPins::of(&[])), "pins none"),
-            (
-                PINNED_BACKEND,
-                Err("cannot read the pins".to_string()),
-                "pins cannot be read",
-            ),
-        ] {
-            let result = walk_to_the_zisk_backend(backend, pins).await;
-            assert_eq!(result.errors, 1, "{needle}: {:?}", result.error_messages);
-            assert!(result.has_error(needle), "{:?}", result.error_messages);
+        for backend in [b"unreviewed SNARK runtime".as_slice(), b"".as_slice()] {
+            let result = walk_to_the_zisk_backend(backend).await;
+            assert_eq!(result.errors, 1, "{:?}", result.error_messages);
+            assert!(
+                result.has_error("SNARK_VERIFIER"),
+                "{:?}",
+                result.error_messages
+            );
         }
     }
 

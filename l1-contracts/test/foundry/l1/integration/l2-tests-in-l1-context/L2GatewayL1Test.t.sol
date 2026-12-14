@@ -156,7 +156,7 @@ contract L2GatewayL1Test is Test, SharedL2ContractL1Deployer {
         );
 
         // The CTM-asset migration withdrawal rides the InteropCenter L2->L1 withdrawal-bundle path (see
-        // {protocol-docs/chain-lifecycle.md#role}); the bundle sender (ownerWallet) is the chain admin whose
+        // {docs/chain-lifecycle.md#role}); the bundle sender (ownerWallet) is the chain admin whose
         // authorization the migration burn checks.
         bytes32 withdrawalBundleSalt = keccak256("ctm-migration-withdrawal-salt");
         bytes[] memory bundleAttributes = new bytes[](1);

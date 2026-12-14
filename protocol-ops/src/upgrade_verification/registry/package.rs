@@ -16,7 +16,7 @@
 //!   their addresses and the executors they are sent to.
 //! * a transition REPLACEMENT: one `CTMUpgradeExecutor.forward` carrying
 //!   `ChainTypeManager.replaceUpgradeTransition` (see
-//!   `protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`), and no
+//!   `docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition`), and no
 //!   executor leg.
 //!
 //! A bundle mixing kinds — legs beside a replacing `forward` — is refused, as is one that is

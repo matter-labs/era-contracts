@@ -33,7 +33,7 @@ uint256 constant SUPPORTED_PROOF_METADATA_VERSION = 1;
 uint256 constant HARD_CODED_CHAIN_ID = 270;
 
 /// @dev Chain ID under which `L1NativeTokenVault` records the interop pool's totals. No chain can have it, since the
-/// Bridgehub caps chain IDs at `type(uint48).max`. See {protocol-docs/interop-gating.md#interop-pool}.
+/// Bridgehub caps chain IDs at `type(uint48).max`. See {docs/interop-gating.md#interop-pool}.
 uint256 constant INTEROP_POOL_CHAIN_ID = uint256(keccak256("interop.pool")) - 1;
 
 /// @dev ERC-1967 storage slot of a proxy's admin.
@@ -45,7 +45,7 @@ uint256 constant BLOB_SIZE_BYTES = 126_976;
 /// @dev Maximum supported blobs per batch.
 uint256 constant MAX_NUMBER_OF_BLOBS = 6;
 
-/// @notice Pubdata commitment mechanism. See {protocol-docs/atomicity/security.md#data-availability}.
+/// @notice Pubdata commitment mechanism. See {docs/atomicity/security.md#data-availability}.
 enum L2DACommitmentScheme {
     NONE,
     EMPTY_NO_DA,
@@ -54,7 +54,7 @@ enum L2DACommitmentScheme {
     BLOBS_ZKSYNC_OS
 }
 
-/// @notice Portion of pubdata committed by a batch. See {protocol-docs/atomicity/security.md#data-availability}.
+/// @notice Portion of pubdata committed by a batch. See {docs/atomicity/security.md#data-availability}.
 enum PubdataContent {
     FULL_PUBDATA,
     LOGS_ONLY
@@ -75,7 +75,7 @@ uint256 constant MAX_ALLOWED_MINOR_VERSION_DELTA = 100;
 /// @dev By convention, tokens native to a chain are treated as if an infinite amount was deposited at the
 /// chain's inception, so their tracked balances start at this value and decrease as tokens are bridged out.
 /// Load-bearing on L1 as well: the removed pre-v33 asset tracker's L1 entry is read as the complement of
-/// this value (see {protocol-docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}).
+/// this value (see {docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}).
 uint256 constant MAX_TOKEN_BALANCE = type(uint256).max;
 
 /// @dev Maximum time a priority transaction may remain unprocessed before Priority Mode (escape hatch) can be activated.
@@ -119,8 +119,8 @@ uint256 constant ZKSYNC_OS_MOCK_PROOF_LENGTH = 2;
 /// @dev Marker expected as the first word in a proof-skipping ZKsync OS testnet proof.
 uint256 constant ZKSYNC_OS_MOCK_PROOF_MAGIC = 13;
 
-/// @dev Number of words in the ZiSK BN254 PLONK proof and its padded testnet mock component.
-uint256 constant ZISK_SNARK_PROOF_LENGTH = 24;
+/// @dev Number of words in the ZiSK BN254 pilfflonk proof and its padded testnet mock component.
+uint256 constant ZISK_SNARK_PROOF_LENGTH = 69;
 
 // Enum ordinals are storage bit positions; append new systems without reordering.
 enum ProofSystem {
@@ -143,7 +143,7 @@ bytes32 constant IMT_EMPTY_LEAF_HASH = keccak256("zkSync:IndexedMerkleTree:empty
 /// @dev Storage slot of the L2 `InteropCenter`'s interop fee unit counter,
 /// `bytes32(uint256(keccak256("zksync.interop-center.interop-fee-units")) - 1)` (checked by
 /// `test_interopFeeUnits_slotConstantMatchesDerivation`).
-/// Consensus-critical: the ZKsync OS bootloader reads it at batch boundaries. See {protocol-docs/interop-fee.md}.
+/// Consensus-critical: the ZKsync OS bootloader reads it at batch boundaries. See {docs/interop-fee.md}.
 bytes32 constant INTEROP_FEE_UNITS_SLOT = 0xcb06feb7f26e08c2ab18254891cfbe115998e9ed512f0732aa6fc7f097a78265;
 
 /// @dev Even though the price for 1 byte of pubdata is 16 L1 gas, we have a slightly increased
@@ -316,7 +316,7 @@ uint256 constant SUPPORTED_INTEROP_ATTRIBUTES = 7;
 
 /// @dev Whether chain migrations between settlement layers are enabled in the current release.
 /// @dev Release-level switch (disabled in v33): lifting the ban requires a protocol upgrade, unlike
-/// the runtime `migrationPaused` flag. See {protocol-docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled}.
+/// the runtime `migrationPaused` flag. See {docs/chain-lifecycle.md#v33-chain-migrations-are-explicitly-disabled}.
 bool constant CHAIN_MIGRATIONS_ENABLED = false;
 
 /// @dev Migration number used when a chain migrates from L1 to a settlement layer.

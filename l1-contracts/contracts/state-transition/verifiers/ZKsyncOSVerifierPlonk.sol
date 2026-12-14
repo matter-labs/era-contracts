@@ -9,7 +9,7 @@ import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 /// @notice Modified version of the Permutations over Lagrange-bases for Oecumenical Noninteractive arguments of
 /// Knowledge (PLONK) verifier.
 /// Modifications have been made to optimize the proof system for ZK chain circuits.
-/// @dev Contract was generated from a verification key with a hash of 0xec24ed291193c0f86d53b242e45490f05e2328817d9decb8cc4188b582682bfa
+/// @dev Contract was generated from a verification key with a hash of 0x2542da0a127093f7cfe2c0b987fd50c672247424bf05bbe56d713200eacc813f
 /// @dev It uses a custom memory layout inside the inline assembly block. Each reserved memory cell is declared in the
 /// constants below.
 /// @dev For a better understanding of the verifier algorithm please refer to the following papers:
@@ -284,8 +284,8 @@ contract ZKsyncOSVerifierPlonk is IVerifier {
     function _loadVerificationKey() internal pure virtual {
         assembly {
             // gate setup commitments
-            mstore(VK_GATE_SETUP_0_X_SLOT, 0x269131db9cddc508f6cac16ce87eecdb22497eb9abdb21f5e2cfe46dae8a2706)
-            mstore(VK_GATE_SETUP_0_Y_SLOT, 0x1979ea14f4ac1ed20ce4d29740afd72d57bf212f7cd27dd754f48cc21d37a9fa)
+            mstore(VK_GATE_SETUP_0_X_SLOT, 0x0d7ff3a7e9f5b3a59b2976ce3dddc1eb6faf05b3ff6f50abe54e5685b33cf2e9)
+            mstore(VK_GATE_SETUP_0_Y_SLOT, 0x1721050bde698c395182f19fb16252f405187674eec222e69ef0e1b26554b6ca)
             mstore(VK_GATE_SETUP_1_X_SLOT, 0x049cac7d9f05c338ccbf81205896a2f4e6df6ebe7b3a0c8ae83903e5baeef026)
             mstore(VK_GATE_SETUP_1_Y_SLOT, 0x01da86b4fe711d577862fbf2afb4f7b39c5f68c9d798443fd11548682f56116d)
             mstore(VK_GATE_SETUP_2_X_SLOT, 0x132d17cc5bf06854562927fbe58901234e10d0985feebe93ef9b3552f472fad0)
@@ -296,8 +296,8 @@ contract ZKsyncOSVerifierPlonk is IVerifier {
             mstore(VK_GATE_SETUP_4_Y_SLOT, 0x0b2b3669a46d905302f3f6a20fa4a0ea20d677297eac46fe4e5e031a86675b0f)
             mstore(VK_GATE_SETUP_5_X_SLOT, 0x1de37dc6ff9283227561ed078cf75ecb78f7bb632e3c079eec07ac87104f2085)
             mstore(VK_GATE_SETUP_5_Y_SLOT, 0x1441202433e83b9389c596b9e5c8742f20bad4c2a5779f6bb4558e161480a001)
-            mstore(VK_GATE_SETUP_6_X_SLOT, 0x19e9d5b4baf18c5850db11848f10a2c1dbdf972a9980340d5cb3d841828b0fb7)
-            mstore(VK_GATE_SETUP_6_Y_SLOT, 0x0dbaee973820b888652b53556c9f3d55e7fa8b9ee7aec8970ab3eaf70b057114)
+            mstore(VK_GATE_SETUP_6_X_SLOT, 0x1d18d13b95f70890025b2cb54bfda3c009192e635239e068bc8e42010b28bdbf)
+            mstore(VK_GATE_SETUP_6_Y_SLOT, 0x0e9ec432efca722c3736d88779703c85d079dc676f99cf4a520e1cffba5a72a7)
             mstore(VK_GATE_SETUP_7_X_SLOT, 0x25aa5ad69b5172d8c53fb8a7baf28d66ac1c093706054d1d3d5c6baf62ecf6b9)
             mstore(VK_GATE_SETUP_7_Y_SLOT, 0x272ff2a187eec4d1bc1067abb4aba1a2eb8ae9010fd138c85a48a87a1c9b0340)
 

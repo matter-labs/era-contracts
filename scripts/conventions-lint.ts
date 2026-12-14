@@ -22,6 +22,7 @@ const BASELINE_FILE = "conventions-lint.json";
 const SELF = "scripts/conventions-lint.ts";
 // The modules ABIs are imported from: TypeScript's human-readable fragments and Rust's `sol!` blocks.
 const ABI_MODULES: ReadonlySet<string> = new Set([
+  "docs/atomic-interop/docs-atomic-interop-demo/scripts/abi.ts",
   "l1-contracts/test/anvil-interop/src/core/contracts.ts",
   "protocol-ops/src/common/abi.rs",
   "tools/upgrade-readiness-checker/src/abi.rs",

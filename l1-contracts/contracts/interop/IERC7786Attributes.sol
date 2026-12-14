@@ -21,22 +21,22 @@ interface IERC7786Attributes {
 
     /// @notice Specifies the fee payment method for interop calls.
     /// @param _useFixed true = fixed ZK fee, false (default) = operator-set base-token fee.
-    /// @dev See {protocol-docs/interop.md#fee-model}.
+    /// @dev See {docs/interop.md#fee-model}.
     function useFixedFee(bool _useFixed) external pure;
 
     /// @notice Marks a bundle as an atomic interop leg (bundle-level attribute): the InteropCenter
     ///      commits it in the AtomicFlowManager instead of publishing it to L1.
-    ///      See {protocol-docs/interop.md#atomic-bundles} and {protocol-docs/atomicity/flow.md}.
+    ///      See {docs/interop.md#atomic-bundles} and {docs/atomicity/flow.md}.
     /// @param _flowPreimage The full `flowId` preimage; the AtomicFlowManager recomputes `flowId` and
     ///      requires this bundle's hash to be one of its legs, else the send reverts.
     /// @param _lowNullifierIndex The low-nullifier slot in the IMT for this chain's participation value, if this
-    ///      send inserts it ({protocol-docs/atomicity/acceptance.md#accepting-a-leg}).
+    ///      send inserts it ({docs/atomicity/acceptance.md#accepting-a-leg}).
     function atomicBundle(AtomicFlowPreimage calldata _flowPreimage, uint256 _lowNullifierIndex) external pure;
 
     /// @notice Specifies a user-provided salt for the interop bundle.
     /// @param _salt Arbitrary 32-byte salt chosen by the sender.
     /// @dev Mixed with `msg.sender` into `interopBundleSalt`; each (sender, salt) pair may be used at
     ///      most once, so the salt must be fresh per bundle. Omitting it (salt 0) works at most once per
-    ///      sender. See {protocol-docs/interop.md#replay-protection-and-bundle-uniqueness}.
+    ///      sender. See {docs/interop.md#replay-protection-and-bundle-uniqueness}.
     function interopBundleSalt(bytes32 _salt) external pure;
 }

@@ -25,7 +25,7 @@ import {InsufficientInteropFeeBalance} from "./InteropFeeErrors.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice The L1 interop fee switch. See {protocol-docs/interop-fee.md}.
+/// @notice The L1 interop fee switch. See {docs/interop-fee.md}.
 contract L1InteropFeeManager is IL1InteropFeeManager, ReentrancyGuard, Ownable2StepUpgradeable {
     using SafeERC20 for IERC20;
 

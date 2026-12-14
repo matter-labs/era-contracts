@@ -61,7 +61,7 @@ contract ZKChainBase is ReentrancyGuard {
 
     /// @notice Checks that the message sender is the chain admin or the ServerNotifier of the chain type manager, which
     /// applies the configuration updates the admin scheduled. See
-    /// {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// {docs/chain-config.md#scheduled-configuration-updates}.
     modifier onlyAdminOrServerNotifier() {
         _onlyAdminOrServerNotifier();
         _;
@@ -218,7 +218,7 @@ contract ZKChainBase is ReentrancyGuard {
         return ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE;
     }
 
-    /// @notice Returns the current runtime configuration hash. See {protocol-docs/chain-config.md}.
+    /// @notice Returns the current runtime configuration hash. See {docs/chain-config.md}.
     function _getZKsyncOSChainConfigHash() internal view returns (bytes32) {
         return
             keccak256(

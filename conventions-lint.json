@@ -7,11 +7,13 @@
   "staticcall": {
     "l1-contracts/contracts/bridge/BridgeHelper.sol": 3,
     "l1-contracts/contracts/state-transition/data-availability/RollupL1DAValidator.sol": 1,
+    "l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol": 7,
     "l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierPlonk.sol": 8,
     "l1-contracts/contracts/upgrades/ZKChainSpecificForceDeploymentsLib.sol": 2,
     "l1-contracts/test/foundry/l1/upgrades/_LegacyGenesisComposition.t.sol": 1
   },
   "storageOverride": {
+    "protocol-ops/src/common/anvil.rs": 2,
     "l1-contracts/test/foundry/l1/integration/AssetRouterTest.t.sol": 1,
     "l1-contracts/test/foundry/l1/integration/BridgehubNormalTest.t.sol": 5,
     "l1-contracts/test/foundry/l1/integration/_SharedZKChainDeployer.t.sol": 1,

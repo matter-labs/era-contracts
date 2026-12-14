@@ -258,3 +258,61 @@ pub mod i_finalize_chain_init {
     );
 }
 pub use i_finalize_chain_init::IFinalizeChainInitAbi;
+
+pub(crate) mod simulator {
+    alloy::sol! {
+        struct ChainAdminCall {
+            address target;
+            uint256 value;
+            bytes data;
+        }
+
+        #[sol(rpc)]
+        interface ICtmOwner {
+            function owner() external view returns (address);
+        }
+
+        interface ChainAdminAbi {
+            function multicall(ChainAdminCall[] _calls, bool _requireSuccess) external payable;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod simulator_test {
+    alloy::sol! {
+        function setUpgradeTimestamp(uint256 chainId, uint256 timestamp);
+        struct FacetCut { address facet; uint8 action; bool isFreezable; bytes4[] selectors; }
+        struct DiamondCutData { FacetCut[] facetCuts; address initAddress; bytes initCalldata; }
+        function upgradeChainFromVersion(address chain, uint256 oldProtocolVersion, DiamondCutData diamondCut);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod description_test {
+    alloy::sol! {
+        struct Call { address target; uint256 value; bytes data; }
+        function multicall(Call[] calls, bool requireSuccess);
+        function setUpgradeTimestamp(uint256 first, uint256 timestamp);
+        function pauseMigration();
+        function startTimer();
+        function createNewVerifierOnlyUpgrade(uint256 oldVersion, uint256 deadline, uint256 newVersion, address verifier);
+        function setAddresses();
+        function upgrade(address proxy, address implementation);
+    }
+}
+
+pub(crate) mod tx_origin {
+    alloy::sol! {
+        #[sol(rpc)]
+        interface ITxOriginAsserter {
+            function assertTxOrigin() external view;
+            function authority() external view returns (address);
+        }
+
+        #[sol(rpc)]
+        interface IAuthoritySafe {
+            function getOwners() external view returns (address[] memory);
+        }
+    }
+}

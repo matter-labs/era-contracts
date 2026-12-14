@@ -34,7 +34,10 @@ pub enum L1Network {
 
 impl L1Network {
     pub fn from_l1_rpc(rpc_url: &str) -> anyhow::Result<Self> {
-        let chain_id = crate::common::ethereum::query_chain_id_sync(rpc_url)?;
+        Self::from_chain_id(crate::common::ethereum::query_chain_id_sync(rpc_url)?)
+    }
+
+    pub fn from_chain_id(chain_id: u64) -> anyhow::Result<Self> {
         match chain_id {
             1 => Ok(Self::Mainnet),
             9 | 31337 => Ok(Self::Localhost),

@@ -19,7 +19,7 @@ import {CommitmentTreeNotAppender, InteropCommitmentLeafHookFailed} from "./Atom
 /// Tree engine ({IndexedMerkleTree}).
 /// @dev The bootloader reads the root directly from this contract's storage at every batch boundary, and
 /// each insert is additionally reported to {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log. See
-/// {protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}.
+/// {docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}.
 /// @dev STORAGE LAYOUT IS CONSENSUS-CRITICAL. The bootloader reads the engine's root
 /// `_imt.tree._nodes[_imt.tree._height][0]` directly: it loads `_height` from slot 0 and derives the
 /// `_nodes[_height][0]` slot from the `_nodes` base slot 2. An uninitialized tree reads as `bytes32(0)`.

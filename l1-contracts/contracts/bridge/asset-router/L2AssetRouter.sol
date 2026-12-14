@@ -38,7 +38,7 @@ import {InteroperableAddress} from "../../vendor/draft-InteroperableAddress.sol"
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The L2 side of asset routing: routes L1 <-> L2 and L2 <-> L2 asset transfers to per-asset
-/// handlers. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
+/// handlers. See {docs/bridging.md#asset-routing-burn--mint}.
 /// @dev Important: L2 contracts are not allowed to have any immutable variables or constructors. This is needed for compatibility with ZKsyncOS.
 contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAtomicRecoverable {
     /// @dev Deprecated: previously stored the L2 Bridgehub. Now the address is resolved via
@@ -194,7 +194,7 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
     /// recovery to the new handler (which may revert — blocking the refund — or no-op, consuming it).
     /// Migrations should use a new asset id instead of re-pointing an existing one. See the
     /// handler-rotation known issue in
-    /// protocol-docs/atomicity/security.md#known-issues-and-accepted-limitations.
+    /// docs/atomicity/security.md#known-issues-and-accepted-limitations.
     function setAssetHandlerAddress(
         uint256 _sourceChainId,
         bytes32 _assetId,
@@ -221,7 +221,7 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
 
     /// @inheritdoc AssetRouterBase
     /// @dev Interop is only initiated on L2s, so the source may not be L1; the sender must be this same
-    /// router (identical address on every ZK chain). See {protocol-docs/bridging.md#finalization-destination-side}.
+    /// router (identical address on every ZK chain). See {docs/bridging.md#finalization-destination-side}.
     function _isValidInteropSender(
         uint256 _senderChainId,
         address _senderAddress
@@ -265,13 +265,13 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
     /// @dev Timeout-refund hook of the atomic interop flow: recognizes only `finalizeDeposit` calls and
     /// reverses their burn via the NTV, refunding the original depositor. Returns `false` for any other
     /// call so the {AtomicFlowManager} can skip non-recoverable bundle calls without reverting.
-    /// See {protocol-docs/bridging.md#atomic-recovery-hook}.
+    /// See {docs/bridging.md#atomic-recovery-hook}.
     function recoverAtomicCall(
         uint256 _destChainId,
         bytes calldata _callData
     ) external onlyAtomicFlowManager nonReentrant returns (bool recovered) {
         // L2->L1 withdrawals are never revertable: `totalWithdrawalsToL1` must stay append-only.
-        // See {protocol-docs/bridging.md#security-notes}.
+        // See {docs/bridging.md#security-notes}.
         require(_destChainId != L1_CHAIN_ID, RecoverToL1NotSupported());
         // IMPORTANT: every calldata format this router has EVER produced for atomic-bundle calls must
         // stay recognized (and reversible) here forever. {AtomicFlowManager.claimRefund} flips the leg
@@ -280,7 +280,7 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
         // as a no-op, and the burned funds would be stranded permanently. A future encoding change must
         // therefore ADD a recognized format, never replace the old ones. See the per-bundle refund
         // consumption known issue in
-        // protocol-docs/atomicity/security.md#known-issues-to-be-fixed-in-this-release.
+        // docs/atomicity/security.md#known-issues-to-be-fixed-in-this-release.
         if (_callData.length < 4 || bytes4(_callData[:4]) != AssetRouterBase.finalizeDeposit.selector) {
             return false;
         }
@@ -294,7 +294,7 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
         // either found it registered or registered the NTV via `tryRegisterTokenFromBurnData`); the
         // lookup is only correct as long as the registration has not been overwritten since — see the
         // handler-rotation known issue in
-        // protocol-docs/atomicity/security.md#known-issues-and-accepted-limitations and the warnings on
+        // docs/atomicity/security.md#known-issues-and-accepted-limitations and the warnings on
         // the `setAssetHandlerAddress*` entry points.
         address assetHandler = assetHandlerAddress[assetId];
         require(assetHandler != address(0), AssetHandlerDoesNotExist(assetId));

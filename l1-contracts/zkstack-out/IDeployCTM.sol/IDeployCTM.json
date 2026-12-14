@@ -266,6 +266,11 @@
                 "internalType": "address"
               },
               {
+                "name": "ziskSnarkVerifier",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
                 "name": "ziskVerifier",
                 "type": "address",
                 "internalType": "address"
@@ -327,16 +332,6 @@
             "type": "tuple",
             "internalType": "struct MultiProofConfig",
             "components": [
-              {
-                "name": "enabled",
-                "type": "bool",
-                "internalType": "bool"
-              },
-              {
-                "name": "ziskPlonkVerifierAddr",
-                "type": "address",
-                "internalType": "address"
-              },
               {
                 "name": "ziskRangeVerifierAddr",
                 "type": "address",

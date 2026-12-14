@@ -107,7 +107,7 @@ export function assertBundleIs(actual: GovernanceCall[], expected: ExpectedCall[
 /**
  * The direct upgrade legs a governance bundle may carry, in the one order it must carry them: the
  * ecosystem's proxies, then the CTM domain's proxies, then the CTM transition (see
- * {protocol-docs/ecosystem-upgrade-coordination.md}).
+ * {docs/ecosystem-upgrade-coordination.md}).
  */
 export const UPGRADE_LEG_KINDS = ["core", "ctmInfrastructure", "ctmTransition"] as const;
 export type UpgradeLegKind = (typeof UPGRADE_LEG_KINDS)[number];

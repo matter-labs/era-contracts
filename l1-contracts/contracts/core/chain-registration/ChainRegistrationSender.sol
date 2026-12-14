@@ -49,7 +49,7 @@ bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
 /// the chain admins whitelisted, and holds each chain's features. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist} and {protocol-docs/chain-features.md}.
+/// {docs/interop-gating.md#interop-peer-whitelist} and {docs/chain-features.md}.
 contract ChainRegistrationSender is
     IChainRegistrationSender,
     IL1CrossChainSender,
@@ -96,7 +96,7 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IProxyUpgradeInitializable
     /// @dev Copies the interop flags that the `L1MessageRoot` kept before v0.36.0, once; a later call changes nothing.
-    /// See {protocol-docs/chain-features.md#upgrading-to-v0360}.
+    /// See {docs/chain-features.md#upgrading-to-v0360}.
     /// @dev Only the proxy admin, i.e. through `upgradeToAndCall`: a sender deployed after the upgrade is at version 0.
     function initializeUpgrade() external {
         require(msg.sender == StorageSlot.getAddressSlot(ERC1967_ADMIN_SLOT).value, Unauthorized(msg.sender));
@@ -217,7 +217,7 @@ contract ChainRegistrationSender is
 
     /// @notice Returns the L2 Bridgehub calldata allowing interop with `_peerChainId`.
     /// @dev Also enforces the atomic-interop timeout precondition: the peer must already have at least
-    /// one batch inside this layer's message root. See {protocol-docs/chain-lifecycle.md#interop-registration-chainregistrationsender}.
+    /// one batch inside this layer's message root. See {docs/chain-lifecycle.md#interop-registration-chainregistrationsender}.
     /// @param _peerChainId The chain to register.
     function _getL2RegistrationCalldata(uint256 _peerChainId) internal view returns (bytes memory) {
         bytes32 baseTokenAssetId = BRIDGE_HUB.baseTokenAssetId(_peerChainId);
@@ -232,7 +232,7 @@ contract ChainRegistrationSender is
 
     /// @notice Reverts unless the chain permanently requires its second proof system in multi-proof mode,
     /// unless it has the waiver.
-    /// See {protocol-docs/interop-gating.md#enabling-interop}.
+    /// See {docs/interop-gating.md#enabling-interop}.
     /// @param _chainId The chain.
     /// @param _zkChain The chain's diamond proxy.
     function _checkInteropPreconditions(uint256 _chainId, address _zkChain) internal view {

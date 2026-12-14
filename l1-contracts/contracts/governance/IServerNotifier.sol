@@ -61,6 +61,10 @@ interface IServerNotifier is IChainConfigApplier {
         uint256 _oldProtocolVersion
     ) external view returns (uint256);
 
+    /// @notice The CTM whose chain admins the notifier serves.
+    /// @dev The CTM-domain executor reads it on every engine leg, so every notifier implementation keeps it.
+    function chainTypeManager() external view returns (IChainTypeManager);
+
     function setChainTypeManager(IChainTypeManager _chainTypeManager) external;
 
     function migrateToGateway(uint256 _chainId) external;
@@ -75,7 +79,7 @@ interface IServerNotifier is IChainConfigApplier {
         uint256 _oldProtocolVersion
     ) external view returns (IUpgradePreconditionChecker);
 
-    /// @notice Sets the checker for a protocol version; see {protocol-docs/upgrade-scheduling.md}.
+    /// @notice Sets the checker for a protocol version; see {docs/upgrade-scheduling.md}.
     /// @param _oldProtocolVersion The protocol version chains upgrade *from*.
     /// @param _checker The checker to consult in `setUpgradeTimestamp`; zero to deregister.
     function setUpgradePreconditionChecker(uint256 _oldProtocolVersion, IUpgradePreconditionChecker _checker) external;
@@ -87,7 +91,7 @@ interface IServerNotifier is IChainConfigApplier {
     function chainConfigUpdates(uint256 _chainId) external view returns (bytes[] memory changes, uint256 timestamp);
 
     /// @notice Schedules a configuration update of a chain that has none scheduled. Only the chain admin.
-    /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// See {docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainId The ID of the chain the update is for.
     /// @param _changes The `IAdmin` setter calls of the update.
     /// @param _timestamp The timestamp from which the update can be applied.
@@ -95,7 +99,7 @@ interface IServerNotifier is IChainConfigApplier {
 
     /// @notice Cancels the configuration update scheduled for a chain. Only the chain admin.
     /// @dev Cancelling an update that is due strands the blocks a node already produced under it.
-    /// See {protocol-docs/chain-config.md#scheduled-configuration-updates}.
+    /// See {docs/chain-config.md#scheduled-configuration-updates}.
     /// @param _chainId The ID of the chain the update is for.
     function cancelChainConfigUpdate(uint256 _chainId) external;
 }

@@ -30,7 +30,7 @@ So the main protocol-ops commands are **simulator + bundle emitters**, not direc
 
 `dev execute-safe` is a developer replay helper. Given a Safe bundle JSON, an RPC URL, and a private key, it signs and submits every transaction from that key's address. It is intended for anvil/local validation unless someone deliberately points it at a live testnet RPC.
 
-`ecosystem governance-toml-to-simulator` is the transaction-simulator bridge: it reads a prepared protocol-ops governance TOML, decodes `[governance_calls] calls`, and emits the simulator's JSON transaction list (one `governance`-tagged transaction per call, the sender funded on the first).
+`ecosystem governance-toml-to-simulator` decodes `[governance_calls] calls` from the prepared package. It emits one `governance`-tagged simulator transaction per call and funds the sender on the first.
 
 `upgrade-prepare-all` writes the canonical merged artifact to `<env-out>/ecosystem.toml`.
 Both `upgrade-governance --env` and `governance-toml-to-simulator --env` discover that path; use

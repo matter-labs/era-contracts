@@ -45,8 +45,8 @@ contract ChainBalanceBridgedToken is ERC20 {
 }
 
 /// @notice The per-chain balance cap, its recorded backfill and the interop pool.
-/// See {protocol-docs/interop-gating.md#per-chain-balance-cap} and
-/// {protocol-docs/interop-gating.md#interop-pool}.
+/// See {docs/interop-gating.md#per-chain-balance-cap} and
+/// {docs/interop-gating.md#interop-pool}.
 contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     /// @dev A chain the pooled escrow comes from: withdrawals from `chainId` beyond its own deposits are
     /// paid out of what was deposited here.
