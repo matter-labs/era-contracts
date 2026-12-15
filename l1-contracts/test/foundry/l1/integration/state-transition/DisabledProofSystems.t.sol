@@ -41,6 +41,7 @@ import {
 } from "contracts/common/Config.sol";
 import {
     InvalidDisabledProofSystemsMask,
+    InvalidProof,
     InvalidProofSystem,
     Unauthorized,
     UnknownProofType,
@@ -254,6 +255,14 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         vm.expectRevert(abi.encodeWithSelector(InvalidDisabledProofSystemsMask.selector, AIRBENDER_BIT));
         IAdmin(singleChain).setProofSystemStatus(ProofSystem.Airbender, false);
         _assertDisabledProofSystems(singleChain, 0);
+
+        IExecutor.StoredBatchInfo memory batch = _commit(singleChain, genesis);
+        bytes memory data = _proofData(genesis, batch, ZKSYNC_OS_PLONK_VERIFICATION_TYPE);
+        _setProofResults(false, true);
+        vm.prank(validator);
+        vm.expectRevert(InvalidProof.selector);
+        IExecutor(singleChain).proveBatchesSharedBridge(singleChain, batch.batchNumber, batch.batchNumber, data);
+        assertEq(IGetters(singleChain).getTotalBatchesVerified(), 0);
     }
 
     function test_testnet_airbenderOptOut_followsTheInnerVerifier() public {
