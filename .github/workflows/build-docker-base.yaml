@@ -24,6 +24,8 @@ on:
 jobs:
   build-base:
     name: Build protocol-ops base image
+    # Only the source repository publishes shared tags automatically.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'matter-labs/era-contracts'
     runs-on: ubuntu-latest
     permissions:
       contents: read
