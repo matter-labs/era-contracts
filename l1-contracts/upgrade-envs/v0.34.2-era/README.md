@@ -12,7 +12,7 @@ available: the plan is to keep sending one proof per batch.
 | Environment                | Status                                                      |
 | -------------------------- | ----------------------------------------------------------- |
 | stage (Sepolia, chain 499) | Executed 2026-12-14 as one Emergency Upgrade Board proposal |
-| mainnet (chain 324)        | Not generated: waits for ZIP-20                             |
+| mainnet (chain 324)        | Not generated                                               |
 
 - stage: `output/stage/` is generate run [48861964983](https://github.com/matter-labs/era-contracts/actions/runs/48861964983)
   (Sepolia block 12317737), deployed by run [48869778269](https://github.com/matter-labs/era-contracts/actions/runs/48869778269);
@@ -229,7 +229,8 @@ that time. Both also work between the hops. Once v3 proving works again: `airben
 
 ### The checks on mainnet
 
-`verify_fork` needs ZIP-20's L1 part on the fork: the generate run's fork once ZIP-20 has executed, or a local fork
-where its stages were sent as the PUH. If the fork lacks ZIP-20's ServerNotifier upgrade, the rehearsal sends it first.
+Until ZIP-20 executes, `upgrade.toml`'s `[pending_governance]` makes the generate and replay forks send its stages 1
+and 2 as the PUH before anything else. Once it has, the table goes and a regeneration must give the same outputs. If the
+fork lacks ZIP-20's ServerNotifier upgrade, the rehearsal sends it first.
 `replay-bundle` skips the check of `sim-inputs/chain-324-txs.json`, which a bundle doesn't carry. `verify_chain` needs
 ZIP-20's stage 1 on chain.

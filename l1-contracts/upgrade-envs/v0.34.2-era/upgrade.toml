@@ -14,6 +14,13 @@ verify_fork = ["bash", "upgrade-envs/v0.34.2-era/rehearse.sh"]
 # Read-only against the real chain: every deployed contract has the reviewed code.
 verify_chain = ["bash", "upgrade-envs/v0.34.2-era/rehearse.sh", "--published-only"]
 
+# Temporary: mainnet hasn't run ZIP-20's stages 1 and 2 yet, so the generation and replay forks do.
+# Remove once it has, and regenerate: the outputs must not change.
+[pending_governance]
+upgrade = "v0.34.0-era"
+envs = ["mainnet"]
+stages = [1, 2]
+
 # stage sends the three stages as one proposal through its Emergency Upgrade Board.
 [execution]
 envs = ["stage"]
