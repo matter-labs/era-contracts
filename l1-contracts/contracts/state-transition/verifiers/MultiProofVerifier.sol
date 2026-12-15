@@ -24,10 +24,10 @@ import {IGetters} from "../chain-interfaces/IGetters.sol";
 import {
     ProofSystem,
     DisabledProofSystems,
-    ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE,
-    ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE,
-    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE,
-    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE as V2_V3,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE as V2_V3_ZISK,
+    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE as V3_ONLY,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE as V3_ZISK,
     ZISK_SNARK_PROOF_LENGTH
 } from "../../common/Config.sol";
 
@@ -106,25 +106,11 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
         if (_proof[0] >> 8 != 0) {
             revert InvalidProofFormat();
         }
-        uint256 proofType = _proof[0];
         DisabledProofSystems memory disabled = IGetters(_chain).disabledProofSystems();
         uint8 disabledMask = (disabled.boojum ? uint8(1 << uint8(ProofSystem.Boojum)) : 0) |
             (disabled.airbender ? uint8(1 << uint8(ProofSystem.Airbender)) : 0) |
             (disabled.zisk ? uint8(1 << uint8(ProofSystem.Zisk)) : 0);
-        uint256 requiredType = getProofMode(disabledMask);
-        // Type 7 includes every section. Type 6 can also satisfy mode 8 by supplying Airbender v2.
-        if (
-            proofType != requiredType &&
-            proofType != ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE &&
-            !(requiredType == ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE &&
-                proofType == ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE)
-        ) {
-            revert UnknownProofType(proofType);
-        }
-        bool withAirbender = proofType == ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE ||
-            proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
-        bool withZisk = proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE ||
-            proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
+        (bool withAirbender, bool withZisk) = _proofSections(getProofMode(disabledMask), _proof[0]);
         return _verifyMultiProof(_publicInputs, _proof, withAirbender, withZisk);
     }
 
@@ -143,15 +129,9 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
         }
         bool withZisk = _disabledProofSystems & ziskBit == 0;
         if (_disabledProofSystems & airbenderBit == 0 || !airbenderV2Optional) {
-            return
-                withZisk
-                    ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
-                    : ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE;
+            return withZisk ? V2_V3_ZISK : V2_V3;
         }
-        return
-            withZisk
-                ? ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE
-                : ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE;
+        return withZisk ? V3_ZISK : V3_ONLY;
     }
 
     /// @inheritdoc IVerifier
@@ -166,6 +146,26 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
     // solhint-disable-next-line func-name-mixedcase
     function PLONK_VERIFIER() external view returns (IVerifier) {
         return IZKsyncOSVerifier(address(AIRBENDER_VERIFIER)).PLONK_VERIFIER();
+    }
+
+    /// @notice Checks compatibility and returns the optional sections present in the submitted proof.
+    function _proofSections(
+        uint256 _required,
+        uint256 _submitted
+    ) internal pure returns (bool withAirbenderV2, bool withZisk) {
+        if (_submitted == V2_V3_ZISK) {
+            return (true, true);
+        }
+        if (_submitted == V2_V3 && (_required == V2_V3 || _required == V3_ONLY)) {
+            return (true, false);
+        }
+        if (_submitted == V3_ZISK && _required == V3_ZISK) {
+            return (false, true);
+        }
+        if (_submitted == V3_ONLY && _required == V3_ONLY) {
+            return (false, false);
+        }
+        revert UnknownProofType(_submitted);
     }
 
     /// @dev Verify a multi-proof containing an Airbender v3 sub-proof, an

@@ -15,8 +15,8 @@ import {
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
-    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE,
-    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE as V3_ONLY,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE as V3_ZISK,
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT
 } from "../../../common/Config.sol";
@@ -422,17 +422,17 @@ contract AdminFacet is ZKChainBase, IAdmin {
         uint8 newDisabledProofSystems = _enabled
             ? oldDisabledProofSystems & ~proofSystemMask
             : oldDisabledProofSystems | proofSystemMask;
-        if (_proofSystem == ProofSystem.Airbender && !_enabled) {
-            uint256 mode = IZKsyncOSVerifier(address(s.verifier)).getProofMode(newDisabledProofSystems);
-            if (
-                mode != ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE &&
-                mode != ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE
-            ) {
-                revert InvalidDisabledProofSystemsMask(newDisabledProofSystems);
-            }
+        bool disablingAirbender = _proofSystem == ProofSystem.Airbender && !_enabled;
+        if (disablingAirbender && !_canDisableAirbenderV2(newDisabledProofSystems)) {
+            revert InvalidDisabledProofSystemsMask(newDisabledProofSystems);
         }
         s.disabledProofSystems = newDisabledProofSystems;
         emit NewDisabledProofSystems(oldDisabledProofSystems, newDisabledProofSystems);
+    }
+
+    function _canDisableAirbenderV2(uint8 _mask) internal view returns (bool) {
+        uint256 mode = IZKsyncOSVerifier(address(s.verifier)).getProofMode(_mask);
+        return mode == V3_ONLY || mode == V3_ZISK;
     }
 
     /// @inheritdoc IAdmin

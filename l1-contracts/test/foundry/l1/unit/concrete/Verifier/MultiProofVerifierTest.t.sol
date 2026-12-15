@@ -539,7 +539,8 @@ contract MultiProofVerifierTest is Test {
         disabledProofSystemsMask = _withZisk ? AIRBENDER_BIT : AIRBENDER_BIT | ZISK_BIT;
         uint256[] memory full = _withZisk ? _type7Proof(0, 2) : _type6Proof(0, 2);
 
-        assertTrue(_optionalLane(IVerifier(address(passVerifier))).verify(_rangePublicInputs(), full));
+        IMultiProofVerifier passing = _optionalLane(IVerifier(address(passVerifier)));
+        assertTrue(passing.verify(_rangePublicInputs(), full));
         IMultiProofVerifier failing = _optionalLane(IVerifier(address(failVerifier)));
         vm.expectRevert(AirbenderVerificationFailed.selector);
         failing.verify(_rangePublicInputs(), full);
@@ -550,7 +551,10 @@ contract MultiProofVerifierTest is Test {
             );
             failing.verify(_rangePublicInputs(), _type6Proof(0, 2));
         } else {
-            assertTrue(_optionalLane(IVerifier(address(passVerifier))).verify(_rangePublicInputs(), _type7Proof(0, 2)));
+            uint256[] memory type7 = _type7Proof(0, 2);
+            assertTrue(passing.verify(_rangePublicInputs(), type7));
+            vm.expectRevert(AirbenderVerificationFailed.selector);
+            failing.verify(_rangePublicInputs(), type7);
         }
         uint256[] memory otherWithout = _withoutAirbenderProof(!_withZisk);
         vm.expectRevert(abi.encodeWithSelector(UnknownProofType.selector, otherWithout[0]));
