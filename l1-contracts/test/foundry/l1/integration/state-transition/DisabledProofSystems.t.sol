@@ -229,7 +229,10 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         assertEq(IGetters(chain).getProofMode(), ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE);
         _setProofResults(false, false);
         IExecutor.StoredBatchInfo memory third = _commit(chain, second);
-        _expectWrongProofType(chain, second, third, ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE);
+        bytes memory type9 = _proofData(second, third, ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE);
+        vm.prank(validator);
+        vm.expectRevert(ZiskVerificationFailed.selector);
+        IExecutor(chain).proveBatchesSharedBridge(chain, third.batchNumber, third.batchNumber, type9);
         _prove(chain, second, third);
     }
 

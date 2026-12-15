@@ -137,6 +137,7 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
     }
 
     /// @inheritdoc IVerifier
+    /// @dev Returns only the Airbender v2 key hash for backward compatibility.
     function verificationKeyHash() external view override returns (bytes32) {
         return AIRBENDER_VERIFIER.verificationKeyHash();
     }
@@ -161,7 +162,7 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
         if (_submitted == V2_V3 && (_required == V2_V3 || _required == V3_ONLY)) {
             return (true, false);
         }
-        if (_submitted == V3_ZISK && _required == V3_ZISK) {
+        if (_submitted == V3_ZISK && (_required == V3_ZISK || _required == V3_ONLY)) {
             return (false, true);
         }
         if (_submitted == V3_ONLY && _required == V3_ONLY) {

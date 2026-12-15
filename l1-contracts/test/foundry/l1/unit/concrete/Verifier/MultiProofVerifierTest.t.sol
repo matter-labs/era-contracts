@@ -552,15 +552,18 @@ contract MultiProofVerifierTest is Test {
                 abi.encodeWithSelector(UnknownProofType.selector, ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE)
             );
             failing.verify(_rangePublicInputs(), _type6Proof(0, 2));
+            uint256[] memory type8 = _withoutAirbenderProof(false);
+            vm.expectRevert(abi.encodeWithSelector(UnknownProofType.selector, type8[0]));
+            failing.verify(_rangePublicInputs(), type8);
         } else {
             uint256[] memory type7 = _type7Proof(0, 2);
             assertTrue(passing.verify(_rangePublicInputs(), type7));
             vm.expectRevert(AirbenderVerificationFailed.selector);
             failing.verify(_rangePublicInputs(), type7);
+
+            vm.expectCall(address(passVerifier), abi.encodeWithSelector(IVerifier.verify.selector), 1);
+            assertTrue(failing.verify(_rangePublicInputs(), _withoutAirbenderProof(true)));
         }
-        uint256[] memory otherWithout = _withoutAirbenderProof(!_withZisk);
-        vm.expectRevert(abi.encodeWithSelector(UnknownProofType.selector, otherWithout[0]));
-        failing.verify(_rangePublicInputs(), otherWithout);
     }
 
     /// @dev A chain that did not opt out never takes a type without Airbender.

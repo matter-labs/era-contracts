@@ -7,7 +7,7 @@ For ZKsync OS chains using the v34 multi-proof verifier, `getProofMode()` on the
 | 0                      | either                | Type 7 (Airbender v2, Airbender v3 and ZiSK) | —             |
 | 4 (ZiSK)               | either                | Type 6 (Airbender v2 and Airbender v3)       | 7             |
 | 2 (Airbender)          | on                    | Type 9 (Airbender v3 and ZiSK)               | 7             |
-| 6 (Airbender and ZiSK) | on                    | Type 8 (Airbender v3 alone)                  | 6, 7          |
+| 6 (Airbender and ZiSK) | on                    | Type 8 (Airbender v3 alone)                  | 6, 7, 9       |
 | 2 (Airbender)          | off                   | Type 7                                       | —             |
 | 6 (Airbender and ZiSK) | off                   | Type 6                                       | 7             |
 
