@@ -43,7 +43,7 @@ contract ZKsyncOSAirbenderV3Verifier is IVerifier, IVerificationRegistry {
 
     /// @notice Emitted when `GKR_WHIR_VERIFIER` records `publicInput`, verified under the accepted chain hash
     /// `auxInput`.
-    event MarkedVerified(bytes32 publicInput, bytes32 auxInput);
+    event MarkedVerified(bytes32 indexed publicInput, bytes32 indexed auxInput);
 
     /// @notice The imported GKR/WHIR L1 wrap verifier, deployed by this contract's constructor.
     address public immutable GKR_WHIR_VERIFIER;

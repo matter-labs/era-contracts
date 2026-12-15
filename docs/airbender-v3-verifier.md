@@ -108,7 +108,7 @@ in the order `SINGLE_BATCH_CHAIN_HASH_0` to `_2`, then `AGGREGATED_CHAIN_HASH_0`
 `protocol-ops` pins, so tooling can recompute the hash from them and the data file. It does not
 commit to `GkrWhirVerifier`'s code hash: its immutables hold the adapter's and the setup data
 contract's addresses, which depend on the deployment's CREATE2 salt.
-`MultiProofVerifier.verificationKeyHash()` reports the Airbender verifier's key hash only.
+`MultiProofVerifier.verificationKeyHash()` reports only the Airbender v2 key hash (`AIRBENDER_VERIFIER`).
 
 ### Updating the chain hashes
 

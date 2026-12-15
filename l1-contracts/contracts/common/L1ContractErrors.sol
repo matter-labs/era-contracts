@@ -125,6 +125,8 @@ error DepositExists();
 error DiamondAlreadyFrozen();
 // 0xa7151b9a
 error DiamondNotFrozen();
+// 0xe84bc4ca
+error DuplicateAirbenderVerifier();
 // 0x7138356f
 error EmptyAddress();
 // 0x2d4d012f

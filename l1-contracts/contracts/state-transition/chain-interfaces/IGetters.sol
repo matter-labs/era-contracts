@@ -57,8 +57,8 @@ interface IGetters is IZKChainBase {
     // @return Address of transaction filterer
     function getTransactionFilterer() external view returns (address);
 
-    /// @notice Returns the real proof format accepted by this ZKsync OS chain.
-    /// @return The accepted real proof type: 2 for Airbender or 5 for multiprover.
+    /// @notice Returns the real proof type required by the chain's verifier.
+    /// @return Type 6, 7, 8 or 9 for the v34 multi-proof verifier, or type 2 for the standalone Airbender v2 verifier.
     function getProofMode() external view returns (uint256);
 
     /// @return Named disable flags for each proof system; these do not indicate verifier support.
