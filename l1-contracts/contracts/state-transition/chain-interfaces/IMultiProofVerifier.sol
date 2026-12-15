@@ -43,8 +43,7 @@ interface IMultiProofVerifier is IVerifier, IZKsyncOSVerifier {
     /// @notice Whether a chain may opt out of Airbender v2 by setting the `ProofSystem.Airbender` bit of its disabled
     /// proof systems. That bit is Airbender v2 (`AIRBENDER_VERIFIER`). Airbender v3 has no such bit and is always
     /// required, whatever this flag says.
-    /// @dev Read at every verification: when the owner clears it, a chain that opted out fails to prove until its
-    /// admin enables Airbender v2 again.
+    /// @dev When this flag is off, a stored opt-out has no effect until the owner turns it back on.
     function airbenderV2Optional() external view returns (bool);
 
     /// @notice Sets whether chains may opt out of Airbender v2. Only the owner (CTM governance) can call it.

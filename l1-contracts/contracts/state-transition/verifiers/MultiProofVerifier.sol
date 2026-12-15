@@ -112,28 +112,19 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
             (disabled.airbender ? uint8(1 << uint8(ProofSystem.Airbender)) : 0) |
             (disabled.zisk ? uint8(1 << uint8(ProofSystem.Zisk)) : 0);
         uint256 requiredType = getProofMode(disabledMask);
-        bool optedOutOfAirbender = requiredType == ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE ||
-            requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
-        bool withZisk = requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE ||
-            requiredType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
-        bool withAirbender;
-        if (proofType == requiredType) {
-            withAirbender = !optedOutOfAirbender;
-        } else if (
-            optedOutOfAirbender &&
-            proofType ==
-                (
-                    withZisk
-                        ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
-                        : ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE
-                )
+        // Type 7 includes every section. Type 6 can also satisfy mode 8 by supplying Airbender v2.
+        if (
+            proofType != requiredType &&
+            proofType != ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE &&
+            !(requiredType == ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE &&
+                proofType == ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE)
         ) {
-            // A chain that opted out of Airbender v2 still accepts the envelope with an Airbender section, and verifies
-            // every section of it, so the server can switch formats without coordinating with the chain admin.
-            withAirbender = true;
-        } else {
             revert UnknownProofType(proofType);
         }
+        bool withAirbender = proofType == ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE ||
+            proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE;
+        bool withZisk = proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE ||
+            proofType == ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE;
         return _verifyMultiProof(_publicInputs, _proof, withAirbender, withZisk);
     }
 
@@ -143,17 +134,15 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
     }
 
     /// @inheritdoc IZKsyncOSVerifier
-    /// @dev The ZiSK bit is always allowed, the Airbender bit only while `airbenderV2Optional`, and any other bit
-    /// (Boojum) never.
     function getProofMode(uint8 _disabledProofSystems) public view returns (uint256) {
         uint8 ziskBit = uint8(1 << uint8(ProofSystem.Zisk));
         uint8 airbenderBit = uint8(1 << uint8(ProofSystem.Airbender));
-        uint8 allowed = airbenderV2Optional ? ziskBit | airbenderBit : ziskBit;
+        uint8 allowed = ziskBit | airbenderBit;
         if (_disabledProofSystems & ~allowed != 0) {
             revert InvalidDisabledProofSystemsMask(_disabledProofSystems);
         }
         bool withZisk = _disabledProofSystems & ziskBit == 0;
-        if (_disabledProofSystems & airbenderBit == 0) {
+        if (_disabledProofSystems & airbenderBit == 0 || !airbenderV2Optional) {
             return
                 withZisk
                     ? ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE
