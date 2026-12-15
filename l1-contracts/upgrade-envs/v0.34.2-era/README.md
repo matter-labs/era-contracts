@@ -1,4 +1,4 @@
-# v0.34.2 — Era Airbender v3 verifier patch (stage)
+# v0.34.2 — Era Airbender v3 verifier patch
 
 Era's Airbender proofs move from the PLONK SNARK wrapper to Airbender v3: zksync-airbender v0.7.0-rc.1's L1
 GKR/WHIR verifier behind `EraAirbenderV3Verifier` (`docs/era-airbender-v3-verifier.md`). This patch gives the Era CTM a
@@ -12,6 +12,7 @@ available: the plan is to keep sending one proof per batch.
 | Environment                | Status                                                      |
 | -------------------------- | ----------------------------------------------------------- |
 | stage (Sepolia, chain 499) | Executed 2026-12-14 as one Emergency Upgrade Board proposal |
+| mainnet (chain 324)        | Not generated: waits for ZIP-20                             |
 
 - stage: `output/stage/` is generate run [48861964983](https://github.com/matter-labs/era-contracts/actions/runs/48861964983)
   (Sepolia block 12317737), deployed by run [48869778269](https://github.com/matter-labs/era-contracts/actions/runs/48869778269);
@@ -56,7 +57,7 @@ A chain's verifier changes at `upgradeChainFromVersion`: every proof sent before
 type 10. A v3 proof can be recorded as soon as the deployments are on chain; until stage 1 names the new verifier, the
 `GkrWhirVerifier` address comes from the output's `gkr_whir_verifier_addr`.
 
-## Executing it
+## Executing it (stage)
 
 Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
@@ -100,7 +101,9 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 - `stage.toml`: versions and the testnet flag (checked against the CTM), salt, chain ids, the reused FFLONK verifier,
   and the committed v0.34.0 output whose creation params the script checks against the CTM's hashes.
-- `output/stage/`: the generate run's outputs, committed after each run.
+- `mainnet.toml`: the same for mainnet, plus ZIP-20's output (chain 324's first hop) and the Board proposal's salt.
+- `output/<env>/`: the generate run's outputs, committed after each run. For mainnet also `[emergency_proposal]`,
+  `[chain_upgrades.324]` and `sim-inputs/chain-324-txs.json`.
 - `rehearse.sh`: the checks behind `upgrade.toml`'s `verify_fork` and `verify_chain`; its header lists them and how to
   run it alone.
 
@@ -117,15 +120,117 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
   way, with `markVerified` sent as `GkrWhirVerifier` and `recordAggregatedBatches` from anyone. If the released
   aggregator's chain hashes differ from the adapter's, using it needs a new adapter and another patch.
 - Node and prover behaviour: the two transactions, the switch-over, the fallback.
-- The Board path itself; `rehearse.sh` sends the stages as the PUH.
+- stage's Board path: `rehearse.sh` sends stage's stages as the PUH. Mainnet's goes through the Board, signed with
+  approved hashes.
+- Mainnet's node and provers through the two hops, and a proof of the first v34 batch, whose predecessor has no
+  Airbender commitment.
 
-## testnet3 and mainnet
+## testnet3
 
-- **testnet3** (still on v0.34.0) can go straight to v0.34.2: a `testnet3.toml` with `old_protocol_version` v0.34.0 and
-  `boojum_verifier` = the FFLONK verifier v0.34.1 deployed there. It takes the PUH's normal path (no `EXECUTE.md`), and
-  its bare pause and unpause stages repeat v0.34.1's proposal ids, so check that they are unused first.
-- **mainnet** (planned: v0.34.1's L1 part, then this patch through the Emergency Upgrade Board, then chain 324) needs
-  more than a toml. The script requires at least one chain, every one on the old version, but 324 would still be on
-  v0.33.0; `protocol_ops chain upgrade` builds one hop per call, so 324 takes v0.34.1 first; and the Board runbook
-  (`[execution]`) covers stage's 1-of-1 Safes only. It also needs `testnet_verifier = false` and the creation params
-  from `v0.34.0-era/output/mainnet/ecosystem.toml` (v0.34.1's mainnet cut).
+testnet3 (still on v0.34.0) can go straight to v0.34.2: a `testnet3.toml` with `old_protocol_version` v0.34.0 and
+`boojum_verifier` = the FFLONK verifier v0.34.1 deployed there. It takes the PUH's normal path (no `EXECUTE.md`), and
+its bare pause and unpause stages repeat v0.34.1's proposal ids, so check that they are unused first.
+
+## Mainnet
+
+In order: ZIP-20 (v0.34.1's L1 part: the Era CTM from v0.33.0 to v0.34.1, and its ServerNotifier upgrade), then this
+patch as one Emergency Upgrade Board proposal, then chain 324 from v0.33.0 to v0.34.1 to v0.34.2. The CTM's other
+chains can take v0.34.2 later.
+
+`mainnet.toml` differs from stage's input by:
+
+- `testnet_verifier = false`: the verifier is `EraMultiProofVerifier`.
+- `previous_upgrade_toml`: ZIP-20's output. Chain 324 takes its cut first; the script checks that the cut is the
+  CTM's, leads to v0.34.1 and adds `disabledProofSystems()`. 324 gets `[chain_upgrades.324]` and
+  `sim-inputs/chain-324-txs.json`.
+- `emergency_salt`: the three stages as one proposal for the two-group Board (the Security Council, 6 of its 8 member
+  Safes, and the ZK Foundation Safe), in `[emergency_proposal]`. `[execution]` covers stage's Board only, so no
+  governance `EXECUTE.md` is generated for mainnet.
+
+`test_upgrade_chain_era` is hop 2: on a fork it succeeds only after hop 1 and its drain.
+
+### The Board proposal
+
+`[emergency_proposal]` holds the calls, salt and `proposal_id`, the `executor` (the PUH's Board), both EIP-712 digests,
+the signature encodings, and for each signer Safe its threshold and `safe_message_hash`, read on chain. The owners sign
+that hash: the Safe message is the raw 32-byte digest, not text.
+
+Before the first signature: ZIP-20's stage 2 is done (`PUH.upgradeState(<its id>)` = 6), `verify_chain` passes at the
+tip with nothing skipped, `PUH.emergencyUpgradeBoard()` = `executor`, and `PUH.upgradeState(proposal_id)` = 0.
+Executing the proposal unfreezes every chain and unpauses the bridges and migrations, so nothing may be paused on
+purpose then.
+
+Then anyone sends `Board.executeEmergencyUpgrade(calls, salt, scSigs, zkfSigs)`. Afterwards: `CTM.protocolVersion()` =
+146028888066, `protocolVersionVerifier(146028888066)` = the output's `verifier`, and chain 324 is still on v0.33.0.
+Tell the operators of the CTM's other chains.
+
+### Chain 324
+
+Its ChainAdmin (`target` in `[chain_upgrades.324]`, also the CTM's admin) is owned by a Safe (`sender`). Hop 1 reverts
+until every committed batch is executed, and 324's execution delay is 24 h. `ServerNotifier.setUpgradeTimestamp` keys
+by the chain's current version, so v0.34.2's timestamp can only be set after hop 1, and reverts after hop 2.
+
+`[chain_upgrades.324]`, each a `ChainAdmin.multicall` from the Safe:
+
+- `guarded_v0_34_2_timestamp` (tag `timestamp`):
+  `[diamond.disabledProofSystems(), ServerNotifier.setUpgradeTimestamp(324, 1)]`. The getter reverts with "F" on
+  v0.33.0, so it can be signed in advance;
+- `boojum_only_fallback_notify` and `boojum_only_fallback_disable` (tag `boojum-only`):
+  `notifyProofSystemStatus(324, (false, true))`, then `setProofSystemStatus(Airbender, false)`;
+- `airbender_reenable_notify` and `airbender_reenable` (tag `airbender-reenable`): the way back.
+
+One runbook per tag, run from `protocol-ops/`, where `<dir>` is
+`../l1-contracts/upgrade-envs/v0.34.2-era/output/mainnet/chain-upgrades/324`:
+
+```
+protocol_ops dev execution-runbook --env mainnet \
+  --input ../l1-contracts/upgrade-envs/v0.34.2-era/output/mainnet/sim-inputs/chain-324-txs.json \
+  --exclude-tag boojum-only --exclude-tag airbender-reenable --out <dir>/timestamp-v0.34.2/EXECUTE.md
+```
+
+and likewise for `boojum-only` and `airbender-reenable`.
+
+1. **Prepare.** Check that:
+   - ZIP-20's `server_notifier_upgrade` went out from the same Safe: the ServerNotifier's implementation is ZIP-20's
+     `server_notifier_implementation_addr`. The fallbacks need it;
+   - the multisig validator holds `UPGRADER_ROLE` for 324 on the ValidatorTimelock, and 324's commit and prove
+     transactions go through it;
+   - the ValidatorTimelock's `getExecutionDelay(diamond)` ≤ 86400. **Stop** if higher;
+   - the server release for v0.34.2 is live.
+
+   Read the Safe's nonce N; nothing else goes out from the Safe until the end. Sign in one round:
+   - at N, v0.34.1's timestamp T1: both calls of the bundle
+     `protocol_ops chain set-upgrade-timestamp --env mainnet --chain-id 324 --new-protocol-version 146028888065 --upgrade-timestamp <T1> --l1-rpc-url <rpc> --out <dir>/timestamp-v0.34.1`
+     writes, as one batch;
+   - at N+1, `guarded_v0_34_2_timestamp` with `safeTxGas = baseGas = gasPrice = 0`, so that a revert leaves the nonce
+     and signatures valid;
+   - at N, a cancel, used only if T1 must not happen.
+
+   Don't sign the fallbacks in advance: once signed, anyone could send them. Choose T1 so that T1 + 24 h falls in
+   working hours.
+
+2. **v0.34.1's timestamp** (N), before T1. Check `UpgradeTimestampUpdated(324, 141733920768, T1)`.
+3. **Hop 1:** the node sends it through the multisig validator once every committed batch is executed, about 24 h
+   after T1. If it hasn't within 2 h of that, the Safe sends the bundle
+   `protocol_ops chain upgrade --env mainnet --chain-id 324 --l1-rpc-url <rpc> --out <dir>/hop1` writes, at N+1; then
+   re-sign the guarded timestamp at N+2.
+4. **v0.34.2's timestamp**, right after hop 1: anyone sends the signed `guarded_v0_34_2_timestamp`. Check that the event
+   and the ServerNotifier's mapping are keyed 146028888065 with timestamp 1; **stop** otherwise. If the chain gets past
+   v0.34.1 without it, cancel its nonce: left signed, it would set the timestamp of the next upgrade from v0.34.2.
+5. **Hop 2:** the node sends it. If it doesn't, the Safe sends the bundle `protocol_ops chain upgrade` writes with
+   `--out <dir>/hop2`, but only once no committed batch still needs a type-4 proof.
+6. **Afterwards:** v0.34.2 with the new verifier, `disabledProofSystems()` = (false, false), and one `MarkedVerified`
+   per proven batch. After 24 h: the first batch after hop 2 is executed, `getL2SystemContractsUpgradeTxHash()` = 0,
+   and batches keep being executed.
+
+**Boojum-only fallback.** If no type-10 `proveBatches` succeeds within 6 h of hop 2, or a `markVerified` or
+`proveBatches` reverts, the Safe sends `boojum_only_fallback_notify`, then `boojum_only_fallback_disable`, signed at
+that time. Both also work between the hops. Once v3 proving works again: `airbender_reenable_notify`, then
+`airbender_reenable`.
+
+### The checks on mainnet
+
+`verify_fork` needs ZIP-20's L1 part on the fork: the generate run's fork once ZIP-20 has executed, or a local fork
+where its stages were sent as the PUH. If the fork lacks ZIP-20's ServerNotifier upgrade, the rehearsal sends it first.
+`replay-bundle` skips the check of `sim-inputs/chain-324-txs.json`, which a bundle doesn't carry. `verify_chain` needs
+ZIP-20's stage 1 on chain.
