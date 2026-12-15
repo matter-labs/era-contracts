@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Rehearse the v0.34.2 Era verifier patch (Airbender v3) of one environment on an L1 fork and check the L1 state it
-# leaves. The environment is UPGRADE_ENV (stage). Expected values come from $UPGRADE_ENV.toml, permanent-values, the
-# genesis, AllContractsHashes.json, the vendored Airbender v3 artifacts (pinned below) and the chain, never from the
-# output being checked.
+# leaves. The environment is UPGRADE_ENV (stage or mainnet). Expected values come from $UPGRADE_ENV.toml,
+# permanent-values, the genesis, AllContractsHashes.json, the vendored Airbender v3 artifacts (pinned below), the
+# previous upgrade's committed output and the chain, never from the output being checked.
 #   1. prepare (standalone only): CTMUpgrade_v34_2Era.prepare as a dry run from DEPLOYER, then its deployer
 #      transactions sent impersonated, each checked against EIP-7825's gas cap; forge builds into FOUNDRY_OUT (default:
 #      a temp dir), never out/. Writes output/$UPGRADE_ENV/ecosystem.toml
@@ -19,11 +19,18 @@
 #      its upgrader role if there is one, and from the same state its ChainAdmin; then on the upgraded chain the
 #      recorded input accepted by the new verifier with Boojum disabled and an unrecorded one refused, and the
 #      fallback of disabling Airbender; and a test chain
+# With the mainnet inputs, step 5 also, with real calls only (impersonation, no storage writes):
+#   - sends previous_upgrade_toml's server_notifier_upgrade first if the fork lacks it, and says so;
+#   - emergency_salt: governance as one Board call from anyone, signed by the signer Safes' owners' approved hashes;
+#   - a chain on the previous version: the guarded timestamp reverting before hop 1; the drain; hop 1 (the previous
+#     upgrade's cut) and hop 2 through the node's multisig validator, each also through the ChainAdmin on a snapshot;
+#     the guarded timestamp after hop 1; the Boojum-only fallback and its way back after each hop
 #
 # Usage:
 #   UPGRADE_ENV=<env> DEPLOYER=<eoa> L1_FORK_URL=<rpc> [FORK_BLOCK=<n>] [PORT=<p>] ./rehearse.sh
 #       Starts its own anvil fork (stopped by PID on exit) and prepares on it. Needs the Linux CI build in
-#       {system,l1,l2}-contracts/zkout, l1-contracts/out and da-contracts/out (macOS zksolc hashes differ).
+#       {system,l1,l2}-contracts/zkout, l1-contracts/out and da-contracts/out (macOS zksolc hashes differ). The CTM
+#       must already be on old_protocol_version (for mainnet: a fork where the previous upgrade's governance ran).
 #   UPGRADE_ENV=<env> L1_RPC_URL=<fork> ECOSYSTEM_TOML=<bundle's toml> ./rehearse.sh
 #       protocol_ops' verify_fork: a fork the bundle was replayed on. No anvil, no prepare, no build; the deployer
 #       transactions come from prepare/ next to ECOSYSTEM_TOML.
@@ -63,6 +70,7 @@ FIXTURE_CHAIN_HASH=0x612e1b71d97566bba4acdf70c0f59894960cc92b1c96d0e370d241f9192
 ERA_MULTI_PROOF_TYPE=10
 ERA_V2_MULTI_PROOF_TYPE=4
 BOOJUM=0 AIRBENDER=1
+export AIRBENDER
 BOOJUM_MASK=1 AIRBENDER_MASK=2
 # EIP-7825's per-transaction gas cap.
 TX_GAS_CAP=16777216
@@ -134,7 +142,7 @@ reverts() { local sel; sel=$(cast sig "$5"); reverts_with "$1" "$2" "$3" "$4" "$
 # An address with no role anywhere.
 ANYONE=0x1111111111111111111111111111111111111111
 
-: "${UPGRADE_ENV:?set UPGRADE_ENV to the environment (stage)}"
+: "${UPGRADE_ENV:?set UPGRADE_ENV to the environment (stage or mainnet)}"
 [ -f "$HERE/$UPGRADE_ENV.toml" ] || die "no $HERE/$UPGRADE_ENV.toml"
 python3 -c 'import tomllib' 2>/dev/null || die "needs python3 >= 3.11 (tomllib)"
 if [ "$PUBLISHED_ONLY" = "1" ]; then
@@ -155,7 +163,7 @@ export OUT S HERE WT UPGRADE_ENV
 python3 - "$HERE/$UPGRADE_ENV.toml" "$WT/upgrade-envs/permanent-values/$UPGRADE_ENV.toml" \
   "$WT/../configs/genesis/era/latest.json" "$WT/../AllContractsHashes.json" <<'PYINPUTS' > "$S/inputs.env" \
   || die "cannot read the inputs"
-import json, re, sys, tomllib
+import json, os, re, sys, tomllib
 env, permanent = (tomllib.load(open(p, "rb")) for p in sys.argv[1:3])
 genesis, hashes = (json.load(open(p)) for p in sys.argv[3:5])
 ctm = permanent["ctm_contracts"]["ctms"][0]  # the script's: the first CTM, which must be Era
@@ -194,6 +202,37 @@ for key, name, field in [("ADAPTER", "EraAirbenderV3Verifier", "evmBytecodeHash"
         sys.exit(f"  AllContractsHashes.json has no l1-contracts/{name}: regenerate it")
     kind = "INIT" if field == "evmBytecodeHash" else "RUNTIME"
     facts.append((f"{kind}_HASH_{key}", entry[field], WORD))
+# Optional mainnet inputs: previous_upgrade_toml (chains one minor behind take its cut first) and emergency_salt
+# (governance as one Board proposal).
+unset = []
+if "previous_upgrade_toml" not in env:
+    unset += ["PREV", "PREV_L2_TX_HASH", "PREV_SN_IMPL", "PREV_SN_ADMIN", "PREV_SN_ADMIN_OWNER"]
+else:
+    previous = tomllib.load(open(os.environ["WT"] + env["previous_upgrade_toml"], "rb"))
+    prev = previous["contracts_config"]["old_protocol_version"]
+    # SemVer: major << 64 | minor << 32 | patch.
+    minor = lambda v: (v >> 32) & PATCH
+    if not (isinstance(prev, int) and prev >> 64 == old >> 64 and minor(prev) + 1 == minor(old)):
+        sys.exit(f"  previous_upgrade_toml's old_protocol_version {prev} is not one minor behind {old}")
+    hex_files = [("prev_cut", previous["chain_upgrade_diamond_cut"]),
+                 ("prev_sn_calls", previous["ctm_admin_calls"]["server_notifier_upgrade"])]
+    for name, value in hex_files:
+        if not re.fullmatch(r"0x([0-9a-fA-F]{2})+", value):
+            sys.exit(f"  previous_upgrade_toml {name}: malformed")
+        open(f"{os.environ['S']}/{name}.hex", "w").write(value.lower())
+    facts += [
+        ("PREV", prev, NUMBER),
+        ("PREV_L2_TX_HASH", previous["contracts_config"]["l2_upgrade_tx_hash"], WORD),
+        ("PREV_SN_IMPL", previous["state_transition"]["server_notifier_implementation_addr"], ADDRESS),
+        ("PREV_SN_ADMIN", previous["ctm_admin_calls"]["chain_admin"], ADDRESS),
+        ("PREV_SN_ADMIN_OWNER", previous["ctm_admin_calls"]["chain_admin_owner"], ADDRESS),
+    ]
+if "emergency_salt" in env:
+    facts.append(("EMERGENCY_SALT", env["emergency_salt"], WORD))
+else:
+    unset.append("EMERGENCY_SALT")
+for name in unset:
+    print(f"export {name}=''")
 for name, value, pattern in facts:
     # str() keeps a bool or a float from passing as a number.
     if not re.fullmatch(pattern, str(value)):
@@ -206,6 +245,12 @@ PYINPUTS
 export TEST_CHAIN_ID=555 TEST_CREATE_CHAIN_SALT=5
 # Any non-zero value: it only tells the node. protocol_ops chain set-upgrade-timestamp sends the real one.
 export TS=1
+# Mirror PATCH_UPGRADE_TIMESTAMP (CTMUpgrade_v34_2Era.s.sol): the guarded entry's timestamp.
+export PATCH_UPGRADE_TIMESTAMP=1
+# A diamond's revert for a selector no facet has: Error("F").
+F_REVERT='reverted: F($|[^A-Za-z0-9_])'
+# Mirror IProtocolUpgradeHandler.UpgradeState: None and Done.
+UPGRADE_STATE_NONE=0 UPGRADE_STATE_DONE=6
 TESTNET_LC=$(tr 'A-Z' 'a-z' <<< "$TESTNET")
 MAX_UINT=$(python3 -c 'print((1 << 256) - 1)')
 ZERO=0x0000000000000000000000000000000000000000
@@ -309,6 +354,9 @@ word() {
   export "$1=$v"
 }
 # Stable across the upgrade, so --published-only reads them too.
+if [ -n "$PREV" ] && [ "$(call "$CTM" 'protocolVersion()(uint256)' | first)" = "$PREV" ]; then
+  die "the CTM is still on the previous version $PREV: run the previous upgrade's governance on the fork first"
+fi
 fact CAH "$BRIDGEHUB" 'chainAssetHandler()(address)'
 fact SN "$CTM" 'serverNotifierAddress()(address)'
 fact VT "$CTM" 'validatorTimelockPostV29()(address)'
@@ -584,6 +632,11 @@ chk "verifier verificationKeyHash(0) = genesis FFLONK key" "$(call "$VERIFIER" '
 chk "verifier verificationKeyHash(2) = genesis Airbender key" "$(call "$VERIFIER" 'verificationKeyHash(uint256)(bytes32)' 2)" "$VK_AIRBENDER"
 chk "old verifier acceptedProofType = $ERA_V2_MULTI_PROOF_TYPE (the v2 layout this patch retires)" "$OLD_PROOF_TYPE" "$ERA_V2_MULTI_PROOF_TYPE"
 differs "new Airbender key differs from the old verifier's" "$VK_AIRBENDER" "$OLD_VK_AIRBENDER"
+if [ "$TESTNET_LC" = "false" ]; then
+  # The testnet verifier accepts an empty proof; the production one checks the layout first.
+  reverts "verifier.verify with an empty proof reverts with InvalidProofFormat (production verifier)" "$ANYONE" "$VERIFIER" \
+    "$(cast calldata 'verify(uint256[],uint256[])' '[]' '[]')" 'InvalidProofFormat()'
+fi
 
 echo "== Upstream's v3 fixture proof, sent to the new GkrWhirVerifier"
 # 109 KB of calldata: built into request files and posted by curl, never passed as an argument.
@@ -657,7 +710,10 @@ fact BH_ADMIN "$BRIDGEHUB" 'admin()(address)'
 word INITIAL_CUT_HASH "$CTM" 'initialCutHash()(bytes32)'
 word FDD_HASH "$CTM" 'initialForceDeploymentHash()(bytes32)'
 UPGRADER_ROLE=$(cast keccak UPGRADER_ROLE)
+REVERTER_ROLE=$(cast keccak REVERTER_ROLE)
+# $S/prev_chains.txt: the chains on the previous version, which take the previous upgrade first.
 : > "$S/chains.txt"
+: > "$S/prev_chains.txt"
 for id in $CHAIN_IDS; do
   fact DIAMOND "$CTM" 'getZKChain(uint256)(address)' "$id"
   fact CHAIN_ADMIN "$CTM" 'getChainAdmin(uint256)(address)' "$id"
@@ -666,10 +722,44 @@ for id in $CHAIN_IDS; do
   case "$n" in '' | *[!0-9]*) die "chain $id: UPGRADER_ROLE member count unreadable" ;; 0) UPGRADER=$ZERO ;;
     *) fact UPGRADER "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$DIAMOND" "$UPGRADER_ROLE" 0 ;; esac
   echo "$id $DIAMOND $CHAIN_ADMIN $CHAIN_ADMIN_OWNER $UPGRADER" >> "$S/chains.txt"
+  if [ -n "$PREV" ] && [ "$(call "$DIAMOND" 'getProtocolVersion()(uint256)' | first)" = "$PREV" ]; then
+    echo "$id" >> "$S/prev_chains.txt"
+  fi
 done
+on_prev() { grep -qx "$1" "$S/prev_chains.txt"; }
 FIRST_ID=${CHAIN_IDS%% *}
 word BASE_TOKEN "$BRIDGEHUB" 'baseTokenAssetId(uint256)(bytes32)' "$FIRST_ID"
 export PUH BH_ADMIN INITIAL_CUT_HASH FDD_HASH BASE_TOKEN MAX_UINT
+if [ -s "$S/prev_chains.txt" ]; then
+  fact PREV_VERIFIER "$CTM" 'protocolVersionVerifier(uint256)(address)' "$PREV"
+  PREV_CUT_HASH=$(cast keccak "$(cat "$S/prev_cut.hex")")
+fi
+if [ -n "$EMERGENCY_SALT" ]; then
+  fact BOARD "$PUH" 'emergencyUpgradeBoard()(address)'
+  fact SC "$BOARD" 'SECURITY_COUNCIL()(address)'
+  fact ZKF "$BOARD" 'ZK_FOUNDATION_SAFE()(address)'
+  export BOARD SC ZKF
+fi
+
+if [ -n "$PREV" ]; then
+  echo "== Prerequisite: the previous upgrade's ServerNotifier implementation"
+  # EIP-1967's implementation slot.
+  SN_IMPL=$(cast storage "$SN" 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc --rpc-url "$RPC")
+  SN_IMPL=0x${SN_IMPL: -40}
+  if [ "$(lc "$SN_IMPL")" = "$(lc "$PREV_SN_IMPL")" ]; then
+    echo "  OK   the ServerNotifier is already on $PREV_SN_IMPL"
+  else
+    # On mainnet this is the previous upgrade's own runbook; the fallbacks below need notifyProofSystemStatus.
+    chk "previous upgrade's ctm_admin_calls.chain_admin = the CTM's admin()" "$(call "$CTM" 'admin()(address)')" "$PREV_SN_ADMIN"
+    chk "its chain_admin_owner = that ChainAdmin's owner()" "$(call "$PREV_SN_ADMIN" 'owner()(address)')" "$PREV_SN_ADMIN_OWNER"
+    calls=$(cast abi-decode --input 'f((address,uint256,bytes)[])' "$(cat "$S/prev_sn_calls.hex")" | tr -d ' ')
+    cast rpc anvil_setBalance "$PREV_SN_ADMIN_OWNER" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
+    send "$PREV_SN_ADMIN_OWNER" "$PREV_SN_ADMIN" "$(cast calldata "$MULTICALL" "$calls" true)" \
+      "PREREQUISITE, not this upgrade's: the previous upgrade's server_notifier_upgrade (ServerNotifier $SN_IMPL -> $PREV_SN_IMPL), from $PREV_SN_ADMIN_OWNER"
+    SN_IMPL=$(cast storage "$SN" 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc --rpc-url "$RPC")
+    chk "ServerNotifier implementation = the previous upgrade's" "0x${SN_IMPL: -40}" "$PREV_SN_IMPL"
+  fi
+fi
 
 echo "== The inputs against the chain"
 FAILED_BEFORE=$FAILED
@@ -680,13 +770,28 @@ chk "CTM upgradeCutHash(old) = 0: no upgrade registered yet" "$(call "$CTM" 'upg
   0x0000000000000000000000000000000000000000000000000000000000000000
 chk "CTM protocolVersionVerifier(new) = 0: no verifier registered yet" "$(call "$CTM" 'protocolVersionVerifier(uint256)(address)' "$NEW")" "$ZERO"
 chk "old verifier IS_TESTNET_VERIFIER = testnet_verifier" "$(call "$OLD_VERIFIER" 'IS_TESTNET_VERIFIER()(bool)')" "$TESTNET_LC"
+if [ -s "$S/prev_chains.txt" ]; then
+  chk "CTM upgradeCutHash(previous) = keccak(previous_upgrade_toml's chain_upgrade_diamond_cut)" \
+    "$(call "$CTM" 'upgradeCutHash(uint256)(bytes32)' "$PREV")" "$PREV_CUT_HASH"
+fi
 while read -r id diamond admin owner upgrader <&3; do
   chk "chain $id: the bridgehub's chainTypeManager = the CTM" "$(call "$BRIDGEHUB" 'chainTypeManager(uint256)(address)' "$id")" "$CTM"
-  chk "chain $id: protocol version = old" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
-  chk "chain $id: verifier = the old version's" "$(call "$diamond" 'getVerifier()(address)')" "$OLD_VERIFIER"
+  if on_prev "$id"; then
+    echo "     chain $id is on the previous version $PREV: it takes the previous upgrade first"
+    chk "chain $id: verifier = the previous version's" "$(call "$diamond" 'getVerifier()(address)')" "$PREV_VERIFIER"
+    chk "chain $id: no pending L2 upgrade transaction" "$(call "$diamond" 'getL2SystemContractsUpgradeTxHash()(bytes32)')" \
+      0x0000000000000000000000000000000000000000000000000000000000000000
+  else
+    chk "chain $id: protocol version = old" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
+    chk "chain $id: verifier = the old version's" "$(call "$diamond" 'getVerifier()(address)')" "$OLD_VERIFIER"
+  fi
   chk "chain $id: settles on L1" "$(call "$diamond" 'getSettlementLayer()(address)')" "$ZERO"
-  echo "     chain $id: diamond $diamond, ChainAdmin $admin (owner $owner), UPGRADER_ROLE holder $upgrader," \
-    "disabledProofSystems $(call "$diamond" 'disabledProofSystems()((bool,bool))')"
+  if on_prev "$id"; then
+    echo "     chain $id: diamond $diamond, ChainAdmin $admin (owner $owner), UPGRADER_ROLE holder $upgrader"
+  else
+    echo "     chain $id: diamond $diamond, ChainAdmin $admin (owner $owner), UPGRADER_ROLE holder $upgrader," \
+      "disabledProofSystems $(call "$diamond" 'disabledProofSystems()((bool,bool))')"
+  fi
 done 3< "$S/chains.txt"
 [ "$FAILED" = "$FAILED_BEFORE" ] || die "the inputs differ from the chain"
 
@@ -782,18 +887,22 @@ def the_cut():
     check("upgrade_cut_data = ([], DefaultUpgrade, upgrade(emptyProposedUpgrade(new)))", get("contracts_config", "upgrade_cut_data"), expected_cut)
     check("upgrade_cut_hash = its keccak", get("contracts_config", "upgrade_cut_hash"), cut_hash)
 
+def expected_stages():
+    pause, unpause = calldata("pauseMigration()"), calldata("unpauseMigration()")
+    patch = calldata("createNewPatchUpgrade(uint256,uint256,uint256,address,address)", E["OLD"], E["MAX_UINT"], E["NEW"],
+                     E["VERIFIER"], E["DEFAULT_UPGRADE"])
+    return [[[E["CAH"], 0, pause]], [[E["CAH"], 0, pause], [E["CTM"], 0, patch]], [[E["CAH"], 0, unpause]]]
+
 def governance():
     stages = {s: calls_of(get("governance_calls", f"stage{s}_calls")) for s in range(3)}
     for s in range(3):
         open(E["S"] + f"/stage{s}.txt", "w").write("".join(f"{c[0]} {c[2]}\n" for c in stages[s]))
-    pause, unpause = calldata("pauseMigration()"), calldata("unpauseMigration()")
-    patch = calldata("createNewPatchUpgrade(uint256,uint256,uint256,address,address)", E["OLD"], E["MAX_UINT"], E["NEW"],
-                     E["VERIFIER"], E["DEFAULT_UPGRADE"])
-    check("createNewPatchUpgrade selector", patch[:10], "0x81a8e48e")
-    check("stage 0 = [ChainAssetHandler.pauseMigration()]", stages[0], [[E["CAH"], 0, pause]])
+    expected = expected_stages()
+    check("createNewPatchUpgrade selector", expected[1][1][2][:10], "0x81a8e48e")
+    check("stage 0 = [ChainAssetHandler.pauseMigration()]", stages[0], expected[0])
     check("stage 1 = [ChainAssetHandler.pauseMigration(), CTM.createNewPatchUpgrade(old, 2^256-1, new, verifier, DefaultUpgrade)]",
-          stages[1], [[E["CAH"], 0, pause], [E["CTM"], 0, patch]])
-    check("stage 2 = [ChainAssetHandler.unpauseMigration()]", stages[2], [[E["CAH"], 0, unpause]])
+          stages[1], expected[1])
+    check("stage 2 = [ChainAssetHandler.unpauseMigration()]", stages[2], expected[2])
 
 def test_calls():
     # The creation params themselves are checked on the fork: createNewChain reverts unless they hash to the CTM's.
@@ -839,7 +948,35 @@ def other_keys():
                                                 "era_multisig_validator_implementation_addr"]]
     check("no validator-upgrade keys", [f"{t}.{k}" for t, k in stale if get(t, k) is not None], [])
 
+prev_ids = [line.strip() for line in open(E["S"] + "/prev_chains.txt") if line.strip()]
+multicall = lambda calls: calldata(MULTICALL, "[" + ",".join(f"({t},0,{d})" for t, d in calls) + "]", "true")
+
+def chain_admin_txs(cid, diamond):
+    """[chain_upgrades.<id>]'s entries in order: (key, simulator tag, ChainAdmin.multicall calldata)."""
+    notify = lambda airbender_off: calldata("notifyProofSystemStatus(uint256,(bool,bool))", cid, f"(false,{airbender_off})")
+    airbender = lambda enabled: calldata("setProofSystemStatus(uint8,bool)", E["AIRBENDER"], enabled)
+    guard = calldata("disabledProofSystems()")
+    timestamp = calldata("setUpgradeTimestamp(uint256,uint256)", cid, E["PATCH_UPGRADE_TIMESTAMP"])
+    return [
+        ("guarded_v0_34_2_timestamp", "timestamp", multicall([(diamond, guard), (E["SN"], timestamp)])),
+        ("boojum_only_fallback_notify", "boojum-only", multicall([(E["SN"], notify("true"))])),
+        ("boojum_only_fallback_disable", "boojum-only", multicall([(diamond, airbender("false"))])),
+        ("airbender_reenable_notify", "airbender-reenable", multicall([(E["SN"], notify("false"))])),
+        ("airbender_reenable", "airbender-reenable", multicall([(diamond, airbender("true"))])),
+    ]
+
+def previous_cut_literal():
+    """previous_upgrade_toml's cut as a cast literal; re-encoding it must give the same bytes."""
+    data = open(E["S"] + "/prev_cut.hex").read().strip()
+    facets, init, init_data = cast_json("abi-decode", "--json", "--input", f"f({CUT})", data)[0]
+    flag = lambda v: str(v).lower()
+    literal = "([" + ",".join(f"({f[0]},{num(f[1])},{flag(f[2])},[{','.join(f[3])}])" for f in facets) + f"],{init},{init_data})"
+    if cast("abi-encode", f"f({CUT})", literal).lower() != data:
+        raise RuntimeError("previous_upgrade_toml's cut does not round-trip through cast")
+    return literal
+
 def chain_calls():
+    prev_cut = previous_cut_literal() if prev_ids else None
     for cid, diamond, admin, owner, upgrader in chains:
         notify = f"[({E['SN']},0,{calldata('setUpgradeTimestamp(uint256,uint256)', cid, E['TS'])})]"
         inner = calldata(UPGRADE_CHAIN, diamond, E["OLD"], cut)
@@ -849,18 +986,113 @@ def chain_calls():
             "VT_CALLDATA": inner,
             "CA_CALLDATA": calldata(MULTICALL, f"[({diamond},0,{inner})]", "true"),
         }
+        if cid in prev_ids:
+            # Hop 1, the previous upgrade's: its timestamp, as protocol_ops chain set-upgrade-timestamp builds it, and
+            # its cut.
+            hop1 = calldata(UPGRADE_CHAIN, diamond, E["PREV"], prev_cut)
+            sends["PREV_LEGACY_TS_CALLDATA"] = calldata("setUpgradeTimestamp(uint256,uint256)", E["OLD"], E["TS"])
+            sends["HOP1_CALLDATA"] = hop1
+            sends["HOP1_CA_CALLDATA"] = multicall([(diamond, hop1)])
+            names = {"guarded_v0_34_2_timestamp": "GUARDED_CALLDATA", "boojum_only_fallback_notify": "FB_NOTIFY_OFF_CALLDATA",
+                     "boojum_only_fallback_disable": "FB_DISABLE_CALLDATA", "airbender_reenable_notify": "FB_NOTIFY_ON_CALLDATA",
+                     "airbender_reenable": "FB_ENABLE_CALLDATA"}
+            sends.update({names[key]: data for key, _, data in chain_admin_txs(cid, diamond)})
         # Built here from cast's output, never copied from the output being checked: bash sources this file.
         open(E["S"] + f"/chain_{cid}.env", "w").write("".join(f"{k}={v}\n" for k, v in sends.items()))
         print(f"  OK   chain {cid}: calls built")
+
+def chain_upgrade_entries():
+    table = eco.get("chain_upgrades", {})
+    check("[chain_upgrades] has exactly the chains on the previous version", sorted(table), sorted(prev_ids))
+    network = {"1": "mainnet", "11155111": "sepolia"}.get(E["L1_CHAIN_ID"])
+    for cid, diamond, admin, owner, upgrader in chains:
+        if cid not in prev_ids:
+            continue
+        expected = chain_admin_txs(cid, diamond)
+        entries = table.get(cid, {})
+        check(f"chain {cid}: the five entries", sorted(entries), sorted(key for key, _, _ in expected))
+        for key, _, data in expected:
+            e = entries.get(key, {})
+            check(f"chain {cid} {key}: ChainAdmin.multicall(…) from its owner, data built here",
+                  [e.get("target"), e.get("sender"), e.get("data")], [admin, owner, data])
+            check(f"chain {cid} {key}: has a description", bool(e.get("description")), True)
+        # The runbook input the script writes next to the output. The generate run uploads it; a deploy bundle has none.
+        path = os.path.join(os.path.dirname(E["OUT"]), "sim-inputs", f"chain-{cid}-txs.json")
+        if not os.path.isfile(path):
+            print(f"  SKIP chain {cid}: no {path} next to the output")
+            with open(E["S"] + "/static-skips", "a") as f:
+                f.write(path + "\n")
+            continue
+        txs = json.load(open(path))
+        check(f"chain {cid}: {os.path.basename(path)} = the entries in order, each tagged, from the owner to the ChainAdmin",
+              [[t.get("description"), t.get("network"), t.get("from"), t.get("to"), t.get("data"), t.get("tag")] for t in txs],
+              [[entries.get(key, {}).get("description"), network, owner, admin, data, tag] for key, tag, data in expected])
+        check(f"chain {cid}: {os.path.basename(path)} has no other fields (no value, no storage rewrites)",
+              sorted({k for t in txs for k in t}), sorted(["description", "network", "from", "to", "data", "tag"]))
+
+def rpc_call(to, sig, *args):
+    return cast("call", to, sig, *args, "--rpc-url", E["RPC"])
+
+def emergency_proposal():
+    p = eco.get("emergency_proposal", {})
+    calls = sum(expected_stages(), [])
+    check("calls = stage 0 ‖ stage 1 ‖ stage 2", calls_of(p.get("calls")), calls)
+    literal = "[" + ",".join(f"({t},{v},{d})" for t, v, d in calls) + "]"
+    proposal = f"({literal},{E['BOARD']},{E['EMERGENCY_SALT']})"
+    pid = cast("keccak", cast("abi-encode", "f(((address,uint256,bytes)[],address,bytes32))", proposal))
+    k = lambda text: cast("keccak", text)
+    domain = k(cast("abi-encode", "f(bytes32,bytes32,bytes32,uint256,address)",
+                    k("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                    k("EmergencyUpgradeBoard"), k("1"), E["L1_CHAIN_ID"], E["BOARD"]))
+    digest = lambda typehash: k("0x1901" + domain[2:] + k(cast("abi-encode", "f(bytes32,bytes32)", k(typehash), pid))[2:])
+    sc_digest = digest("ExecuteEmergencyUpgradeSecurityCouncil(bytes32 id)")
+    zkf_digest = digest("ExecuteEmergencyUpgradeZKFoundation(bytes32 id)")
+    threshold = num(rpc_call(E["SC"], "EIP1271_THRESHOLD()(uint256)").split()[0])
+    check("[emergency_proposal]: handler, executor (the PUH's Board), salt, id, domain, Council, its threshold, digests, "
+          "ZK Foundation Safe",
+          [p.get("protocol_upgrade_handler"), p.get("executor"), p.get("salt"), p.get("proposal_id"), p.get("domain_separator"),
+           p.get("security_council"), num(p.get("security_council_threshold")), p.get("security_council_digest"),
+           p.get("zk_foundation_safe"), p.get("zk_foundation_digest")],
+          [E["PUH"], E["BOARD"], E["EMERGENCY_SALT"], pid, domain, E["SC"], threshold, sc_digest, E["ZKF"], zkf_digest])
+    members = []
+    while True:
+        r = subprocess.run(["cast", "call", E["SC"], "members(uint256)(address)", str(len(members)), "--rpc-url", E["RPC"]],
+                           capture_output=True, text=True)
+        if r.returncode:
+            break
+        members.append(r.stdout.strip())
+    check("the Security Council has 8 members", len(members), 8)
+    safes = [("security_council", m, sc_digest) for m in members] + [("zk_foundation", E["ZKF"], zkf_digest)]
+    table = {a.lower(): v for a, v in p.get("signing_safes", {}).items()}
+    check("signing_safes = the Council's members and the ZK Foundation Safe", sorted(table), sorted(a.lower() for _, a, _ in safes))
+    lines = []
+    for group, safe, dig in safes:
+        safe_hash = rpc_call(safe, "getMessageHash(bytes)(bytes32)", cast("abi-encode", "f(bytes32)", dig))
+        version = rpc_call(safe, "VERSION()(string)").strip('"')
+        safe_threshold = num(rpc_call(safe, "getThreshold()(uint256)").split()[0])
+        e = table.get(safe.lower(), {})
+        check(f"signing_safes.{safe}: group, version, threshold, getMessageHash(abi.encode(digest)) read on chain",
+              [e.get("group"), e.get("version"), num(e.get("threshold")), e.get("safe_message_hash")],
+              [group, version, safe_threshold, safe_hash])
+        lines.append(f"{group} {safe} {safe_hash}\n")
+    # Built here, never copied from the output being checked: bash sources these.
+    open(E["S"] + "/board_safes.txt", "w").write("".join(lines))
+    open(E["S"] + "/board.env", "w").write(f"PROPOSAL_ID={pid}\nSC_THRESHOLD={threshold}\n")
+    open(E["S"] + "/board_calls.txt", "w").write(literal + "\n")
 
 section("The cut", the_cut)
 section("Governance calls", governance)
 section("Test calls", test_calls)
 section("The output's other keys", other_keys)
 section("Each chain's calls, as protocol_ops chain set-upgrade-timestamp and chain upgrade build them", chain_calls)
+if prev_ids:
+    section("[chain_upgrades]: the guarded timestamp and the fallbacks, from the ChainAdmin's owner", chain_upgrade_entries)
+if E["EMERGENCY_SALT"]:
+    section("[emergency_proposal]: the Board proposal and what its signers sign", emergency_proposal)
 raise SystemExit(1 if failed else 0)
 PYSTATIC
 [ -f "$S/expected.env" ] || die "the decoded-output step wrote no expectations"
+[ ! -f "$S/static-skips" ] || SKIPPED=$((SKIPPED + $(wc -l < "$S/static-skips")))
 # shellcheck disable=SC1091
 . "$S/expected.env"
 
@@ -922,6 +1154,8 @@ while read -r id diamond admin owner upgrader <&3; do
   [ -f "$S/chain_$id.env" ] || { fail "chain $id: no calls from step 4 (see above)"; continue; }
   # shellcheck disable=SC1090
   . "$S/chain_$id.env"
+  # two_hops checks a chain on the previous version.
+  if on_prev "$id"; then continue; fi
   reverts "chain $id: the ServerNotifier timestamp reverts with CutDataForProtocolVersionNotAvailable" \
     "$owner" "$admin" "$SN_TS_CALLDATA" 'CutDataForProtocolVersionNotAvailable(uint256)'
   if [ "$upgrader" = "$ZERO" ]; then
@@ -932,29 +1166,97 @@ while read -r id diamond admin owner upgrader <&3; do
   fi
 done 3< "$S/chains.txt"
 
-echo "== Governance, as the PUH"
-while read -r target data <&3; do send "$PUH" "$target" "$data" "stage 0 ${data:0:10} -> $target"; done 3< "$S/stage0.txt"
-chk "migrations paused" "$(call "$CAH" 'migrationPaused()(bool)')" true
-# Anyone can unpause in between (PUH.reinforceUnfreeze needs only an unfrozen protocol), and so does every emergency
-# execution: stage 1 must re-pause before createNewPatchUpgrade.
-send "$ANYONE" "$PUH" "$(cast calldata 'reinforceUnfreeze()')" "PUH.reinforceUnfreeze() from $ANYONE"
-chk "migrations unpaused by reinforceUnfreeze()" "$(call "$CAH" 'migrationPaused()(bool)')" false
-PATCH_BLOCK=
-while read -r target data <&3; do
-  send "$PUH" "$target" "$data" "stage 1 ${data:0:10} -> $target"
-  [ "$(lc "$target")" = "$(lc "$CTM")" ] && PATCH_BLOCK=$(receipt_block) || true
-done 3< "$S/stage1.txt"
 TOPIC_CUT_DATA=$(cast keccak "NewUpgradeCutData(uint256,((address,uint8,bool,bytes4[])[],address,bytes))")
-python3 - "$S/receipt.json" "$CTM" "$TOPIC_CUT_DATA" "$OLD" "$NEW" "$EXP_CUT_DATA" <<'PYCUTDATA' \
-  && echo "  OK   createNewPatchUpgrade emitted NewUpgradeCutData(old, cut) and NewUpgradeCutData(new, cut), cut = the expected one" \
-  || fail "NewUpgradeCutData events (protocol_ops chain commands read the cut from them)"
+# check_cut_data — $S/receipt.json holds createNewPatchUpgrade's two NewUpgradeCutData events, with the expected cut.
+check_cut_data() {
+  python3 - "$S/receipt.json" "$CTM" "$TOPIC_CUT_DATA" "$OLD" "$NEW" "$EXP_CUT_DATA" <<'PYCUTDATA' \
+    && echo "  OK   createNewPatchUpgrade emitted NewUpgradeCutData(old, cut) and NewUpgradeCutData(new, cut), cut = the expected one" \
+    || fail "NewUpgradeCutData events (protocol_ops chain commands read the cut from them)"
 import json, sys
 receipt, ctm, topic0, old, new, cut = sys.argv[1:]
 logs = [l for l in json.load(open(receipt))["logs"] if l["address"].lower() == ctm.lower() and l["topics"][0] == topic0]
 sys.exit(0 if sorted(int(l["topics"][1], 16) for l in logs) == sorted([int(old), int(new)])
          and all(l["data"].lower() == cut.lower() for l in logs) else 1)
 PYCUTDATA
-while read -r target data <&3; do send "$PUH" "$target" "$data" "stage 2 ${data:0:10} -> $target"; done 3< "$S/stage2.txt"
+}
+
+# safe_signature SAFE HASH — its lowest-addressed owners, as many as its threshold, each approveHash(HASH),
+# impersonated. Sets SIG to their approved-hash signatures (r = owner, s = 0, v = 1), ascending by owner.
+safe_signature() {
+  local safe=$1 hash=$2 threshold owners owner
+  SIG=0x
+  threshold=$(call "$safe" 'getThreshold()(uint256)' | first)
+  owners=$(call "$safe" 'getOwners()(address[])' | python3 -c '
+import sys
+owners = [a for a in sys.stdin.read().strip().strip("[]").replace(" ", "").split(",") if a]
+threshold = int(sys.argv[1])
+if len(owners) < threshold:
+    sys.exit(f"{len(owners)} owners, threshold {threshold}")
+print(" ".join(sorted(owners, key=lambda a: int(a, 16))[:threshold]))' "$threshold") || { fail "$safe: owners unreadable"; return 0; }
+  for owner in $owners; do
+    cast rpc anvil_setBalance "$owner" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
+    send "$owner" "$safe" "$(cast calldata 'approveHash(bytes32)' "$hash")" "Safe $safe: owner $owner approveHash"
+    SIG=$SIG$(printf '%064s' "${owner#0x}" | tr ' ' 0)$(printf '%064d' 0)01
+  done
+}
+# board_sign — the first SC_THRESHOLD Council member Safes and the ZK Foundation Safe approve their Safe hashes.
+# Sets SC_SIGNERS, SC_SIGS and ZKF_SIG.
+board_sign() {
+  local group safe hash n=0
+  SC_SIGNERS='' SC_SIGS='' ZKF_SIG=''
+  while read -r group safe hash <&4; do
+    if [ "$group" = "security_council" ]; then
+      [ "$n" -lt "$SC_THRESHOLD" ] || continue
+      n=$((n + 1))
+      safe_signature "$safe" "$hash"
+      SC_SIGNERS=${SC_SIGNERS:+$SC_SIGNERS,}$safe
+      SC_SIGS=${SC_SIGS:+$SC_SIGS,}$SIG
+    else
+      safe_signature "$safe" "$hash"
+      ZKF_SIG=$SIG
+    fi
+  done 4< "$S/board_safes.txt"
+}
+board_governance() {
+  echo "== Governance, as one Emergency Upgrade Board proposal (stages 0, 1 and 2), sent by anyone"
+  [ -f "$S/board.env" ] && [ -s "$S/board_safes.txt" ] || die "no Board proposal from step 4 (see above)"
+  # shellcheck disable=SC1091
+  . "$S/board.env"
+  chk "PUH upgradeState(proposal id) = None" "$(call "$PUH" 'upgradeState(bytes32)(uint8)' "$PROPOSAL_ID")" "$UPGRADE_STATE_NONE"
+  local gas
+  board_sign
+  send "$ANYONE" "$BOARD" "$(cast calldata 'executeEmergencyUpgrade((address,uint256,bytes)[],bytes32,bytes,bytes)' \
+    "$(cat "$S/board_calls.txt")" "$EMERGENCY_SALT" "$(cast abi-encode 'f(address[],bytes[])' "[$SC_SIGNERS]" "[$SC_SIGS]")" \
+    "$ZKF_SIG")" \
+    "Board.executeEmergencyUpgrade(stages 0-2, salt, $SC_THRESHOLD Council Safes, the ZK Foundation Safe) from $ANYONE"
+  gas=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["gasUsed"], 16))' "$S/receipt.json" 2> /dev/null) || gas=
+  if [ -n "$gas" ] && [ "$gas" -le "$TX_GAS_CAP" ]; then echo "     gas used: $gas (cap $TX_GAS_CAP)"; else fail "Board call: gas used ${gas:-unreadable}, cap $TX_GAS_CAP"; fi
+  emitted "PUH emitted EmergencyUpgradeExecuted(proposal id)" "$PUH" 'EmergencyUpgradeExecuted(bytes32)' "$PROPOSAL_ID" 0x
+  PATCH_BLOCK=$(receipt_block)
+  check_cut_data
+  chk "PUH upgradeState(proposal id) = Done" "$(call "$PUH" 'upgradeState(bytes32)(uint8)' "$PROPOSAL_ID")" "$UPGRADE_STATE_DONE"
+}
+
+PATCH_BLOCK=
+if [ -n "$EMERGENCY_SALT" ]; then
+  board_governance
+else
+  echo "== Governance, as the PUH"
+  while read -r target data <&3; do send "$PUH" "$target" "$data" "stage 0 ${data:0:10} -> $target"; done 3< "$S/stage0.txt"
+  chk "migrations paused" "$(call "$CAH" 'migrationPaused()(bool)')" true
+  # Anyone can unpause in between (PUH.reinforceUnfreeze needs only an unfrozen protocol), and so does every emergency
+  # execution: stage 1 must re-pause before createNewPatchUpgrade.
+  send "$ANYONE" "$PUH" "$(cast calldata 'reinforceUnfreeze()')" "PUH.reinforceUnfreeze() from $ANYONE"
+  chk "migrations unpaused by reinforceUnfreeze()" "$(call "$CAH" 'migrationPaused()(bool)')" false
+  PATCH_BLOCK=
+  while read -r target data <&3; do
+    send "$PUH" "$target" "$data" "stage 1 ${data:0:10} -> $target"
+    [ "$(lc "$target")" = "$(lc "$CTM")" ] && PATCH_BLOCK=$(receipt_block) || true
+  done 3< "$S/stage1.txt"
+  check_cut_data
+  while read -r target data <&3; do send "$PUH" "$target" "$data" "stage 2 ${data:0:10} -> $target"; done 3< "$S/stage2.txt"
+
+fi
 
 echo "== The CTM after governance"
 chk "protocolVersion = new" "$(call "$CTM" 'protocolVersion()(uint256)' | first)" "$NEW"
@@ -973,6 +1275,11 @@ chk "l1GenesisUpgrade unchanged" "$(call "$CTM" 'l1GenesisUpgrade()(address)')" 
 chk "owner unchanged" "$(call "$CTM" 'owner()(address)')" "$B_OWNER"
 chk "admin unchanged" "$(call "$CTM" 'admin()(address)')" "$B_ADMIN"
 chk "migrations unpaused" "$(call "$CAH" 'migrationPaused()(bool)')" false
+if [ -s "$S/prev_chains.txt" ]; then
+  # A chain on the previous version can still take the previous upgrade.
+  chk "upgradeCutHash(previous) unchanged" "$(call "$CTM" 'upgradeCutHash(uint256)(bytes32)' "$PREV")" "$PREV_CUT_HASH"
+  chk "protocolVersionVerifier(previous) unchanged" "$(call "$CTM" 'protocolVersionVerifier(uint256)(address)' "$PREV")" "$PREV_VERIFIER"
+fi
 
 # after_upgrade LABEL ID DIAMOND BEFORE_DUMP — the chain is on the new version with the new verifier, nothing else moved.
 after_upgrade() {
@@ -1052,6 +1359,158 @@ v3_flow() {
   chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
 }
 
+# after_patch LABEL ID DIAMOND — after_upgrade against the chain's before-state.
+after_patch() { after_upgrade "$1" "$2" "$3" "$S/before_$2.txt"; }
+# after_hop1 LABEL ID DIAMOND — the chain is where the previous upgrade leaves it.
+after_hop1() {
+  chk "$1: protocol version = old" "$(call "$3" 'getProtocolVersion()(uint256)' | first)" "$OLD"
+  chk "$1: verifier = the old version's" "$(call "$3" 'getVerifier()(address)')" "$OLD_VERIFIER"
+  chk "$1: pending L2 upgrade transaction = the previous upgrade's" \
+    "$(call "$3" 'getL2SystemContractsUpgradeTxHash()(bytes32)')" "$PREV_L2_TX_HASH"
+  chk "$1: disabledProofSystems = (false, false)" "$(proof_systems "$3")" false,false
+}
+snapshot() { cast rpc evm_snapshot --rpc-url "$RPC" | python3 "$S/unwrap.py"; }
+# revert_to SNAPSHOT ID DIAMOND VERSION NAME — back to the snapshot, and the chain back on VERSION.
+revert_to() {
+  [ "$(cast rpc evm_revert "$1" --rpc-url "$RPC" | python3 "$S/unwrap.py")" = "true" ] || die "evm_revert($1) failed"
+  chk "chain $2: back on $5 after evm_revert" "$(call "$3" 'getProtocolVersion()(uint256)' | first)" "$4"
+}
+# through_contracts ID DIAMOND CALLDATA CHECK VERSION NAME — for each contract holding UPGRADER_ROLE on the timelock
+# (a multisig validator, the nodes' path), on a snapshot: CALLDATA from its own UPGRADER_ROLE holder, then CHECK, then
+# back on VERSION. Skips EOA members. Sets NODE_CONTRACT and NODE_UPGRADER to the first contract and its holder.
+through_contracts() {
+  local id=$1 diamond=$2 data=$3 check=$4 n i m code k m_upgrader snap contracts=0
+  NODE_CONTRACT='' NODE_UPGRADER=''
+  n=$(call "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$UPGRADER_ROLE" | first) || n=
+  case "$n" in '' | *[!0-9]*) fail "chain $id: UPGRADER_ROLE member count unreadable"; n=0 ;; esac
+  for ((i = 0; i < n; i++)); do
+    m=$(call "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" "$i") || m=
+    if [ -z "$m" ]; then fail "chain $id: UPGRADER_ROLE member $i unreadable"; continue; fi
+    # A failed read must not pass for an EOA or an empty role: either would skip the node's path silently.
+    if ! code=$(cast code "$m" --rpc-url "$RPC" 2> /dev/null); then fail "chain $id: code of UPGRADER_ROLE member $m unreadable"; continue; fi
+    [ "${#code}" -gt 2 ] || continue
+    contracts=$((contracts + 1))
+    echo "== Chain $id: upgrade through $m, a contract holding UPGRADER_ROLE on the timelock, from its UPGRADER_ROLE holder"
+    chk "chain $id: $m.validatorTimelock() = the CTM's ValidatorTimelock" "$(call "$m" 'validatorTimelock()(address)' 2> /dev/null)" "$VT"
+    k=$(call "$m" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$UPGRADER_ROLE" | first) || k=
+    case "$k" in
+      '' | *[!0-9]*) fail "chain $id: UPGRADER_ROLE member count on $m unreadable"; continue ;;
+      0) skip "chain $id: no UPGRADER_ROLE holder on $m; the node can't upgrade through it"; continue ;;
+    esac
+    m_upgrader=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" 0) || m_upgrader=
+    if [ -z "$m_upgrader" ]; then fail "chain $id: UPGRADER_ROLE member 0 on $m unreadable"; continue; fi
+    cast rpc anvil_setBalance "$m_upgrader" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
+    [ -n "$NODE_CONTRACT" ] || { NODE_CONTRACT=$m; NODE_UPGRADER=$m_upgrader; }
+    snap=$(snapshot)
+    send "$m_upgrader" "$m" "$data" "chain $id: $m.upgradeChainFromVersion from $m_upgrader"
+    "$check" "chain $id (through $m)" "$id" "$diamond"
+    revert_to "$snap" "$id" "$diamond" "$5" "$6"
+  done
+  [ "$contracts" -gt 0 ] || skip "chain $id: no contract holds UPGRADER_ROLE on the timelock; only the EOA path is checked"
+}
+# drain ID DIAMOND ADMIN OWNER — hop 1 needs every committed batch executed, and a fork executes none. As protocol_ops'
+# chain upgrade check: revertBatchesSharedBridge(diamond, executed) on the timelock, from its other REVERTER_ROLE holder.
+drain() {
+  local id=$1 diamond=$2 committed executed n i m reverter=
+  committed=$(call "$diamond" 'getTotalBatchesCommitted()(uint256)' | first)
+  executed=$(call "$diamond" 'getTotalBatchesExecuted()(uint256)' | first)
+  if [ "$committed" = "$executed" ]; then echo "     chain $id: nothing to drain ($executed batches, all executed)"; return 0; fi
+  reverts "chain $id: hop 1 before the drain reverts with NotAllBatchesExecuted" "$4" "$3" "$HOP1_CA_CALLDATA" 'NotAllBatchesExecuted()'
+  n=$(call "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$REVERTER_ROLE" | first) || n=0
+  for ((i = 0; i < n; i++)); do
+    m=$(call "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$REVERTER_ROLE" "$i") || continue
+    if [ "$(lc "$m")" != "$(lc "$VT")" ]; then reverter=$m; break; fi
+  done
+  if [ -z "$reverter" ]; then fail "chain $id: no REVERTER_ROLE holder on the timelock"; return 0; fi
+  cast rpc anvil_setBalance "$reverter" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
+  send "$reverter" "$VT" "$(cast calldata 'revertBatchesSharedBridge(address,uint256)' "$diamond" "$executed")" \
+    "chain $id: revertBatchesSharedBridge(diamond, $executed) on the timelock from $reverter ($committed committed)"
+  chk "chain $id: batches committed / verified / executed" "$(call "$diamond" 'getTotalBatchesCommitted()(uint256)' | first) $(
+    call "$diamond" 'getTotalBatchesVerified()(uint256)' | first) $(call "$diamond" 'getTotalBatchesExecuted()(uint256)' | first)" \
+    "$executed $executed $executed"
+}
+# fallback_pass ID DIAMOND ADMIN OWNER VERSION NAME — on a snapshot, [chain_upgrades.<id>]'s Boojum-only fallback and
+# its way back, then back on VERSION.
+fallback_pass() {
+  local id=$1 diamond=$2 admin=$3 owner=$4 snap
+  local proof_systems_event='ProofSystemStatusNotified(uint256,(bool,bool))'
+  echo "== Chain $id: on $6, the Boojum-only fallback and the way back, as [chain_upgrades.$id], on a snapshot"
+  snap=$(snapshot)
+  send "$owner" "$admin" "$FB_NOTIFY_OFF_CALLDATA" "chain $id: boojum_only_fallback_notify"
+  emitted "chain $id: ProofSystemStatusNotified($id, (false, true))" "$SN" "$proof_systems_event" "$id" \
+    "$(cast abi-encode 'f((bool,bool))' '(false,true)')"
+  send "$owner" "$admin" "$FB_DISABLE_CALLDATA" "chain $id: boojum_only_fallback_disable"
+  chk "chain $id: disabledProofSystems = (false, true)" "$(proof_systems "$diamond")" false,true
+  chk "chain $id: its verifier then requires Boojum only" \
+    "$(call "$(call "$diamond" 'getVerifier()(address)')" 'requiredProofSystems(uint8)(uint8)' "$AIRBENDER_MASK")" "$BOOJUM_MASK"
+  send "$owner" "$admin" "$FB_NOTIFY_ON_CALLDATA" "chain $id: airbender_reenable_notify"
+  emitted "chain $id: ProofSystemStatusNotified($id, (false, false))" "$SN" "$proof_systems_event" "$id" \
+    "$(cast abi-encode 'f((bool,bool))' '(false,false)')"
+  send "$owner" "$admin" "$FB_ENABLE_CALLDATA" "chain $id: airbender_reenable"
+  chk "chain $id: disabledProofSystems = (false, false)" "$(proof_systems "$diamond")" false,false
+  revert_to "$snap" "$id" "$diamond" "$5" "$6"
+}
+# two_hops ID DIAMOND ADMIN OWNER — a chain on the previous version: hop 1, then this patch, with [chain_upgrades.<id>].
+two_hops() {
+  local id=$1 diamond=$2 admin=$3 owner=$4 snap
+  echo "== Chain $id: on the previous version, before hop 1"
+  reverts_with "chain $id: guarded_v0_34_2_timestamp reverts with F" "$owner" "$admin" "$GUARDED_CALLDATA" "$F_REVERT"
+  echo "== Chain $id: hop 1's timestamp, as protocol_ops chain set-upgrade-timestamp's bundle for old, from the ChainAdmin's owner"
+  send "$owner" "$admin" "$PREV_LEGACY_TS_CALLDATA" "chain $id: ChainAdmin.setUpgradeTimestamp(old, $TS), directly (a legacy write)"
+  send "$owner" "$admin" "$SN_TS_CALLDATA" "chain $id: ChainAdmin multicall(ServerNotifier.setUpgradeTimestamp($id, $TS))"
+  emitted "chain $id: UpgradeTimestampUpdated($id, previous, $TS) emitted by the ServerNotifier" "$SN" \
+    'UpgradeTimestampUpdated(uint256,uint256,uint256)' "$id $PREV" "$(cast abi-encode 'f(uint256)' "$TS")"
+  echo "== Chain $id: drain (hop 1 requires every committed batch executed)"
+  drain "$id" "$diamond" "$admin" "$owner"
+
+  echo "== Chain $id: hop 1, previous -> old"
+  snap=$(snapshot)
+  send "$owner" "$admin" "$HOP1_CA_CALLDATA" "chain $id, on a snapshot: hop 1 as a ChainAdmin multicall (the previous upgrade's fallback)"
+  after_hop1 "chain $id (hop 1, ChainAdmin)" "$id" "$diamond"
+  revert_to "$snap" "$id" "$diamond" "$PREV" previous
+  through_contracts "$id" "$diamond" "$HOP1_CALLDATA" after_hop1 "$PREV" previous
+  [ -n "$NODE_CONTRACT" ] || die "chain $id: no contract holding UPGRADER_ROLE has a holder of its own: the node's path is missing"
+  send "$NODE_UPGRADER" "$NODE_CONTRACT" "$HOP1_CALLDATA" "chain $id: hop 1 through $NODE_CONTRACT from $NODE_UPGRADER (the node's path)"
+  after_hop1 "chain $id after hop 1" "$id" "$diamond"
+  if dump "$diamond" "$S/before_$id.txt" 2> "$S/dump.err"; then
+    echo "     chain $id after hop 1: $(grep -c '^facet' "$S/before_$id.txt") selectors"
+  else
+    die "chain $id: state unreadable: $(head -c 300 "$S/dump.err")"
+  fi
+  reverts "chain $id: on old, the old verifier refuses the type-$ERA_MULTI_PROOF_TYPE layout, even with the input recorded" \
+    "$diamond" "$OLD_VERIFIER" "$V3_VERIFY" 'InvalidProofFormat()'
+  fallback_pass "$id" "$diamond" "$admin" "$owner" "$OLD" old
+
+  echo "== Chain $id: guarded_v0_34_2_timestamp, from the ChainAdmin's owner, right after hop 1"
+  reverts "chain $id: hop 2 through $NODE_CONTRACT before it reverts with UpgradeTimestampNotReached" \
+    "$NODE_UPGRADER" "$NODE_CONTRACT" "$VT_CALLDATA" 'UpgradeTimestampNotReached(uint256,uint256)'
+  send "$owner" "$admin" "$GUARDED_CALLDATA" "chain $id: guarded_v0_34_2_timestamp"
+  emitted "chain $id: UpgradeTimestampUpdated($id, old, $PATCH_UPGRADE_TIMESTAMP), keyed by old" "$SN" \
+    'UpgradeTimestampUpdated(uint256,uint256,uint256)' "$id $OLD" "$(cast abi-encode 'f(uint256)' "$PATCH_UPGRADE_TIMESTAMP")"
+  # One event for the chain: the previous version's key wasn't written.
+  emitted "chain $id: no other UpgradeTimestampUpdated for $id" "$SN" \
+    'UpgradeTimestampUpdated(uint256,uint256,uint256)' "$id" "$(cast abi-encode 'f(uint256)' "$PATCH_UPGRADE_TIMESTAMP")"
+  chk "chain $id: ServerNotifier timestamp for old = $PATCH_UPGRADE_TIMESTAMP" \
+    "$(call "$SN" 'protocolVersionToUpgradeTimestamp(uint256,uint256)(uint256)' "$id" "$OLD" | first)" "$PATCH_UPGRADE_TIMESTAMP"
+
+  echo "== Chain $id: hop 2, old -> new"
+  snap=$(snapshot)
+  send "$owner" "$admin" "$CA_CALLDATA" "chain $id, on a snapshot: hop 2 as protocol_ops chain upgrade's bundle"
+  after_patch "chain $id (hop 2, ChainAdmin)" "$id" "$diamond"
+  revert_to "$snap" "$id" "$diamond" "$OLD" old
+  through_contracts "$id" "$diamond" "$VT_CALLDATA" after_patch "$OLD" old
+  send "$NODE_UPGRADER" "$NODE_CONTRACT" "$VT_CALLDATA" "chain $id: hop 2 through $NODE_CONTRACT from $NODE_UPGRADER (the node's path)"
+  after_patch "chain $id after hop 2" "$id" "$diamond"
+  chk "chain $id: pending L2 upgrade transaction still the previous upgrade's" \
+    "$(call "$diamond" 'getL2SystemContractsUpgradeTxHash()(bytes32)')" "$PREV_L2_TX_HASH"
+  chk "verifier requiredProofSystems(none disabled) = Boojum | Airbender" \
+    "$(call "$VERIFIER" 'requiredProofSystems(uint8)(uint8)' 0)" $((BOOJUM_MASK | AIRBENDER_MASK))
+  reverts "chain $id: guarded_v0_34_2_timestamp after hop 2 reverts with CutDataForProtocolVersionNotAvailable" \
+    "$owner" "$admin" "$GUARDED_CALLDATA" 'CutDataForProtocolVersionNotAvailable(uint256)'
+
+  fallback_pass "$id" "$diamond" "$admin" "$owner" "$NEW" new
+}
+
 echo "== The v3 record path: markVerified from GkrWhirVerifier (impersonated), one input under each Era chain hash"
 chk "adapter: the input is not recorded yet" "$(call "$ADAPTER" 'isVerified(bytes32)(bool)' "$V3_PI")" false
 reverts "adapter: markVerified from GkrWhirVerifier under the fixture's chain hash reverts with UnacceptedChainHash" \
@@ -1106,6 +1565,11 @@ while read -r id diamond admin owner upgrader <&3; do
   [ -f "$S/chain_$id.env" ] || { fail "chain $id: no calls from step 4 (see above)"; continue; }
   # shellcheck disable=SC1090
   . "$S/chain_$id.env"
+  if on_prev "$id"; then
+    two_hops "$id" "$diamond" "$admin" "$owner"
+    v3_flow "$id" "$diamond" "$admin" "$owner"
+    continue
+  fi
   echo "== Chain $id: timestamp, as protocol_ops chain set-upgrade-timestamp's bundle, from the ChainAdmin's owner"
   [ "$upgrader" = "$ZERO" ] || reverts "chain $id: the ValidatorTimelock upgrade before the timestamp reverts with UpgradeTimestampNotReached" \
     "$upgrader" "$VT" "$VT_CALLDATA" 'UpgradeTimestampNotReached(uint256,uint256)'
@@ -1138,35 +1602,7 @@ while read -r id diamond admin owner upgrader <&3; do
   fi
   [ "$(cast rpc evm_revert "$SNAPSHOT" --rpc-url "$RPC" | python3 "$S/unwrap.py")" = "true" ] || die "evm_revert($SNAPSHOT) failed"
   chk "chain $id: back on old after evm_revert" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
-  # Each contract holding UPGRADER_ROLE on the timelock (a multisig validator; stage's node upgrades through one), from
-  # its own UPGRADER_ROLE holder. EOAs are the timelock path above.
-  n=$(call "$VT" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$UPGRADER_ROLE" | first) || n=
-  case "$n" in '' | *[!0-9]*) fail "chain $id: UPGRADER_ROLE member count unreadable"; n=0 ;; esac
-  contracts=0
-  for ((i = 0; i < n; i++)); do
-    m=$(call "$VT" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" "$i") || m=
-    if [ -z "$m" ]; then fail "chain $id: UPGRADER_ROLE member $i unreadable"; continue; fi
-    # A failed read must not pass for an EOA or an empty role: either would skip the node's path silently.
-    if ! code=$(cast code "$m" --rpc-url "$RPC" 2> /dev/null); then fail "chain $id: code of UPGRADER_ROLE member $m unreadable"; continue; fi
-    [ "${#code}" -gt 2 ] || continue
-    contracts=$((contracts + 1))
-    echo "== Chain $id: upgrade through $m, a contract holding UPGRADER_ROLE on the timelock, from its UPGRADER_ROLE holder"
-    chk "chain $id: $m.validatorTimelock() = the CTM's ValidatorTimelock" "$(call "$m" 'validatorTimelock()(address)' 2> /dev/null)" "$VT"
-    k=$(call "$m" 'getRoleMemberCount(address,bytes32)(uint256)' "$diamond" "$UPGRADER_ROLE" | first) || k=
-    case "$k" in
-      '' | *[!0-9]*) fail "chain $id: UPGRADER_ROLE member count on $m unreadable"; continue ;;
-      0) skip "chain $id: no UPGRADER_ROLE holder on $m; the node can't upgrade through it"; continue ;;
-    esac
-    m_upgrader=$(call "$m" 'getRoleMember(address,bytes32,uint256)(address)' "$diamond" "$UPGRADER_ROLE" 0) || m_upgrader=
-    if [ -z "$m_upgrader" ]; then fail "chain $id: UPGRADER_ROLE member 0 on $m unreadable"; continue; fi
-    cast rpc anvil_setBalance "$m_upgrader" 0x56BC75E2D63100000 --rpc-url "$RPC" > /dev/null
-    SNAPSHOT=$(cast rpc evm_snapshot --rpc-url "$RPC" | python3 "$S/unwrap.py")
-    send "$m_upgrader" "$m" "$VT_CALLDATA" "chain $id: $m.upgradeChainFromVersion from $m_upgrader"
-    after_upgrade "chain $id (through $m)" "$id" "$diamond" "$S/before_$id.txt"
-    [ "$(cast rpc evm_revert "$SNAPSHOT" --rpc-url "$RPC" | python3 "$S/unwrap.py")" = "true" ] || die "evm_revert($SNAPSHOT) failed"
-    chk "chain $id: back on old after evm_revert" "$(call "$diamond" 'getProtocolVersion()(uint256)' | first)" "$OLD"
-  done
-  [ "$contracts" -gt 0 ] || skip "chain $id: no contract holds UPGRADER_ROLE on the timelock; only the EOA path is checked"
+  through_contracts "$id" "$diamond" "$VT_CALLDATA" after_patch "$OLD" old
 
   echo "== Chain $id: upgrade as protocol_ops chain upgrade's bundle, from the ChainAdmin's owner"
   send "$owner" "$admin" "$CA_CALLDATA" "chain $id: ChainAdmin multicall(upgradeChainFromVersion)"

@@ -1,0 +1,16 @@
+# v0.34.2 Era patch of mainnet's Era CTM: input for deploy-scripts/upgrade/v34-era/CTMUpgrade_v34_2Era.s.sol.
+# The CTM comes from permanent-values/mainnet.toml; the keys from configs/genesis/era/latest.json.
+testnet_verifier = false             # the v0.34.1 verifier 0xaAE6…B8A9's IS_TESTNET_VERIFIER()
+old_protocol_version = 146028888065  # v0.34.1
+new_protocol_version = 146028888066  # v0.34.2
+# cast keccak "v0.34.2-era mainnet create2"
+create2_factory_salt = "0x54f9d5c8b80c95add675abfaee55d8765bc667b05ca676d0cfc17ed4cb04e669"
+chain_ids = [324]
+# The v0.34.1 verifier's BOOJUM_VERIFIER(): EraVerifierFflonk with the genesis FFLONK key, reused.
+boojum_verifier = "0xFd04B4A61aD6FB5778A370ae39f6150017fb6533"
+# The CTM's creation params; checked against initialCutHash and initialForceDeploymentHash.
+chain_creation_params_toml = "/upgrade-envs/v0.34.0-era/output/mainnet/ecosystem.toml"
+# Chain 324 is on v0.33.0: it takes this output's cut to v0.34.1 first.
+previous_upgrade_toml = "/upgrade-envs/v0.34.0-era/output/mainnet/ecosystem.toml"
+# The Board proposal's salt. cast keccak "v0.34.2-era mainnet emergency"
+emergency_salt = "0xce86076bf0d1f3ab978b1b42702cf73638e7b12ed814d96ce72ec04cc65c29ec"
