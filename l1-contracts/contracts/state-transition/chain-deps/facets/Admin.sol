@@ -117,6 +117,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
                 revert NotMultiProofMode(proofMode);
             }
         }
+        // A cut can install an AdminFacet over another RollupDAManager. `V36Upgrade` runs the check on the v35 -> v36
+        // cut, which the departing v35 AdminFacet runs without it.
+        _requireInteropDAPairAllowed();
         emit ExecuteUpgrade(_diamondCut);
     }
 
@@ -375,7 +378,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         address _l1DAValidator,
         L2DACommitmentScheme _l2DACommitmentScheme
     ) external onlyAdminOrServerNotifier notPriorityMode {
-        _validateDAValidatorPair(ROLLUP_DA_MANAGER, _l1DAValidator, _l2DACommitmentScheme);
+        _validateDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
     }
 
@@ -421,7 +424,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
             revert NonFullPubdataContentForPermanentRollup();
         }
 
-        if (!ROLLUP_DA_MANAGER.isPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
+        if (!_isDAPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
             // The correct data availability pair should be set beforehand.
             revert InvalidDAForPermanentRollup();
         }

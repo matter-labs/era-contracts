@@ -27,6 +27,8 @@ multisig, not a hot EOA. Narrow operational roles should be separated where prac
 `makePermanentRollup` is irreversible. Once enabled, the chain can only use DA validator pairs approved
 for rollup operation by protocol governance. This prevents a later chain admin from weakening the DA
 guarantee to validium, but also permanently limits the chain to the approved rollup configurations.
+A chain with interop enabled has the same limit on its DA validator pair; see
+[the publishing DA requirement](../../../interop-gating.md#publishing-da-requirement).
 
 ## Admin contract
 

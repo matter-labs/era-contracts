@@ -295,7 +295,12 @@ otherwise.
    committed batch has been executed (the release installs a new verifier, and batches awaiting
    proof under the old one would stop being provable; this is the one step 3 waits for), and, on a
    minor bump, the previous upgrade transaction has been consumed. The generic engine,
-   `DefaultUpgrade`, adds no precondition of its own.
+   `DefaultUpgrade`, adds no precondition of its own. The v35 -> v36 engine, `V36Upgrade`, adds one, which
+   the AdminFacet checks after every cut from v36 on: a chain with interop enabled must use a DA validator
+   pair the `RollupDAManager` of the AdminFacet the cut installs allows
+   ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).
+   The `chain upgrade` bundle sets its DA after the cut, so such a chain runs `chain set-da-validator-pair`
+   first: `chain set-upgrade-timestamp` and `chain upgrade` refuse it until it has.
 2. `protocol_ops chain set-upgrade-timestamp --env <env> --chain-id <id> --upgrade-timestamp <ts>
 --l1-rpc-url <l1> --out <dir>` prepares the call to `ServerNotifier.setUpgradeTimestamp`, keyed on
    the chain's current version ([Upgrade scheduling](./upgrade-scheduling.md)); `1` means
@@ -323,12 +328,14 @@ otherwise.
    built-ins are force-deployed and the L2 upgrade contract initializes them. The chain is on the
    new version for good once that batch has been executed on L1.
 
-`protocol_ops` checks only one of the preconditions explicitly: `chain upgrade` refuses to leave a
+`protocol_ops` checks two of the preconditions explicitly. `chain upgrade` refuses to leave a
 chain in a DA state it should not run, unless acknowledged for a chain at or past v33 whose upgrade
 sets no DA (the [runbook](../l1-contracts/deploy-scripts/upgrade/README.md#7-chain-crossing)
-lists both). Everything
-else is covered only by the fork replay when the bundle is prepared, which reflects the chain's
-state at that moment.
+lists both). From v36 on, `chain set-upgrade-timestamp` and `chain upgrade` refuse a chain with
+interop enabled whose DA validator pair the `RollupDAManager` of the AdminFacet its cut installs
+doesn't allow, and `chain upgrade` a bundle that moves such a chain to one. They read that AdminFacet
+from the transition the chain's CTM committed for its version. Everything else is covered only by the fork replay when the
+bundle is prepared, which reflects the chain's state at that moment.
 
 ### 7. Close-out
 
@@ -424,7 +431,7 @@ are run by different callers:
 
 - a `CTMTransition`'s `chainUpgradeEngine` is the diamond upgrade every chain delegatecalls when it
   crosses the version: `DefaultUpgrade`, unless the version script overrides
-  `deployUsedUpgradeContract`;
+  `deployUsedUpgradeContract` (v36 deploys `V36Upgrade` on the edge from v35);
 - a `ProxyUpgradeTransition`'s `proxyUpgradeEngine` is what the domain's executor delegatecalls to
   swap that domain's L1 proxies and run the release's follow-up calls: `DefaultProxyUpgradeEngine`
   or a release's subclass of it.
@@ -466,3 +473,6 @@ The steps, the rules preparation enforces and the tests every release ships with
   `EmergencyUpgradeCalldata.s.sol` emits the approvals and the board call, and a fix outside a
   prepared package is a `CTMUpgradeExecutor.forward` call packaged the same way ("Emergency
   execution" in the [runbook](../l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
+  From v0.36.0 on, a cut for a chain with interop enabled reverts unless the chain ends it on a DA
+  validator pair the `RollupDAManager` allows
+  ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).

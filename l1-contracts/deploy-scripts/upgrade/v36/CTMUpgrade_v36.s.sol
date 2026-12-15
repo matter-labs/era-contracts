@@ -89,6 +89,29 @@ contract CTMUpgrade_v36 is DefaultCTMUpgrade {
     }
 
     /// @inheritdoc DefaultCTMUpgrade
+    /// @dev `V36Upgrade` on an edge into the first version whose AdminFacet checks an interop chain's DA pair after
+    ///      the cut, which the departing AdminFacet doesn't.
+    function deployUsedUpgradeContract() internal virtual override returns (address) {
+        if (
+            ProtocolVersionFeatures.introduces(
+                getOldProtocolVersion(),
+                getNewProtocolVersion(),
+                ProtocolVersionFeatures.ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS
+            )
+        ) {
+            return deploySimpleContract("V36Upgrade");
+        }
+        return super.deployUsedUpgradeContract();
+    }
+
+    function getCreationCalldata(string memory _contractName) internal view virtual override returns (bytes memory) {
+        if (compareStrings(_contractName, "V36Upgrade")) {
+            return abi.encode();
+        }
+        return super.getCreationCalldata(_contractName);
+    }
+
+    /// @inheritdoc DefaultCTMUpgrade
     /// @dev Virtual so bytecode-light test harnesses can substitute an L1-only edge.
     function authorL2Side() internal virtual override returns (AuthoredL2Side memory) {
         return standardL2Side();

@@ -119,7 +119,7 @@ deploys one CTM for one VM type (`--vm-type zksyncos|eravm`):
   and an Avail validator (a real one when `avail_l1_da_validator` is configured, a dummy
   otherwise). The rollup pairs are whitelisted in the DA manager: `RollupL1DAValidator` with
   `BLOBS_AND_PUBDATA_KECCAK256` and `BlobsL1DAValidatorZKsyncOS` with `BLOBS_ZKSYNC_OS`.
-  `makePermanentRollup` restricts a chain to them.
+  `makePermanentRollup` and enabling interop restrict a chain to them.
 
 The chain creation parameters the CTM stores (`setChainCreationParams`: genesis upgrade, genesis
 root, initial diamond cut, force deployment data) are built from `configs/genesis/<vm>/latest.json`
@@ -198,8 +198,8 @@ block.
 Creating a chain does not make it reachable for interop, and no deployment command makes it so: which
 chains of a production ecosystem may talk to each other is a decision, not a side effect of creating
 one. A chain joins interop through the steps in
-[Order per chain](./interop-gating.md#order-per-chain): its admin permanently requires the second proof system,
-governance enables interop for it through `ChainRegistrationSender`
+[Order per chain](./interop-gating.md#order-per-chain): its admin sets a publishing DA pair and permanently requires
+the second proof system, governance enables interop for it through `ChainRegistrationSender`
 ([Chain features](./chain-features.md)), and its admin allows each peer on
 `ChainRegistrationSender`. The checks the sender applies are described in
 [Interop registration](./chain-lifecycle.md#interop-registration-chainregistrationsender).

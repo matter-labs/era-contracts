@@ -59,6 +59,11 @@ by the on-chain applier, including its initializer, so the verifier checks its l
 v0.35.0 message root must also carry the vault, router and sender rows, because their v0.35.0 code calls the root's
 `isInteropEnabled`, which v0.36.0 removes. Later patches can omit rows already installed.
 
+The copied flags were set without the [publishing DA check](./interop-gating.md#publishing-da-requirement):
+the chain upgrade refuses a chain with interop enabled whose DA validator pair the `RollupDAManager` of the AdminFacet
+it installs doesn't allow,
+so such a chain switches to an allowed pair before it upgrades.
+
 No other feature is enabled by the upgrade.
 
 ## Adding a feature
@@ -78,7 +83,8 @@ Not everything that differs per chain is a chain feature. The interop peer white
 the chain admin ([peer whitelist](./interop-gating.md#interop-peer-whitelist)), and a chain's own one-way commitments,
 such as becoming a permanent rollup or requiring its second proof system, need no approval from the ecosystem.
 Validium DA, logs-only pubdata, L1 transaction filterers and ZKsync OS L1 transaction filtering are chain-admin
-settings; a permanent rollup still cannot leave full pubdata or its approved DA pairs.
+settings; a permanent rollup still cannot leave full pubdata or its approved DA pairs, and a chain with interop
+enabled cannot leave its approved DA pairs ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).
 
 ## Known issues
 

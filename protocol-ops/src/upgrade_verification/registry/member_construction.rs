@@ -106,7 +106,7 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
         &[("_l1ChainId", L1ChainId), ("_isTestnet", IsTestnet)],
     ),
     ("CommitterFacet", &[("_l1ChainId", L1ChainId)]),
-    ("ChainConfigFacet", &[("_rollupDAManager", RollupDaManager)]),
+    ("ChainConfigFacet", &[]),
     ("DiamondInit", &[]),
     ("L1GenesisUpgrade", &[]),
     (
@@ -145,6 +145,7 @@ pub(super) const CONSTRUCTOR_EXPECTATIONS: &[(&str, &[(&str, ArgSource)])] = &[
     ),
     ("PilfflonkVerifier", &[]),
     ("DefaultUpgrade", &[]),
+    ("V36Upgrade", &[]),
     ("DefaultProxyUpgradeEngine", &[]),
     ("L2DefaultDelegateCalldataComposer", &[]),
     (

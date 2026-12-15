@@ -216,8 +216,9 @@ Consequences:
 
 ### Preparing and verifying a replacement
 
-A replacement is prepared like any upgrade: `DefaultTransitionReplacement` runs as the CTM prepare of
-`protocol-ops ecosystem upgrade-prepare-all`, named by the upgrade input's
+A replacement is prepared like any upgrade: `DefaultTransitionReplacement`, or the subclass of it of the release the
+replaced edge lands on (`upgrade/v<minor>/TransitionReplacement_v<minor>.s.sol`, pinning the engine that release's CTM
+prepare pins on the same edge), runs as the CTM prepare of `protocol-ops ecosystem upgrade-prepare-all`, named by the upgrade input's
 `[transition_replacement] replaced_transition` (and optionally `protocol_version_deadline`). It
 deploys the replacement `CTMTransition` exactly as a chain-release prepare deploys its transition —
 this run's engine and authored L2 side, bytecodes published on the CTM's supplier — from the replaced
@@ -226,7 +227,8 @@ one's source release, deadline and timestamp onto the continuation release, and 
 call, `CTMUpgradeExecutor.forward([replaceUpgradeTransition(expected, replacement)])`, optionally
 followed by `setProtocolVersionDeadline` in the same `forward`, and no executor leg.
 `protocol-ops ecosystem verify-package` recognises it and holds it to the
-[recovery invariant](#replacing-a-committed-transition) against live state before the vote.
+[recovery invariant](#replacing-a-committed-transition) against live state before the vote, and its engine to the
+edge it replaces.
 
 ## Future multi-CTM extension
 

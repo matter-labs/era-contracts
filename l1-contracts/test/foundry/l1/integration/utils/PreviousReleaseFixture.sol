@@ -21,6 +21,7 @@ import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {ValidiumL1DAValidator} from "contracts/state-transition/data-availability/ValidiumL1DAValidator.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
 import {PriorityOpsBatchInfo} from "contracts/state-transition/libraries/PriorityTree.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
@@ -128,9 +129,17 @@ abstract contract PreviousReleaseFixture is Test {
         release.chainTypeManager = addresses.readAddress(".ctmAddresses.chainTypeManager");
         release.zkTokenAssetId = addresses.readBytes32(".zkToken.assetId");
 
-        // Argument-less, so CREATE2 places it from the deployment's salt and the release's creation code alone. That
-        // code is the release's build, not this one: a later release may change the checker, and coverage builds
-        // unoptimized.
+        release.eip7702Checker = _fixtureCreate2Contract(release, "EIP7702Checker");
+    }
+
+    /// @notice An argument-less contract the release's deployment placed with CREATE2, from the deployment's salt and
+    ///         the release's creation code alone. That code is the release's build, not this one: a later release may
+    ///         change the contract, and coverage builds unoptimized.
+    function _fixtureCreate2Contract(
+        PreviousRelease memory _release,
+        string memory _name
+    ) internal view returns (address deployed) {
+        string memory root = vm.projectRoot();
         string memory permanentValues = vm.readFile(
             string.concat(root, ANVIL_INTEROP_DIR, "/config/permanent-values.toml")
         );
@@ -138,20 +147,17 @@ abstract contract PreviousReleaseFixture is Test {
             root,
             ANVIL_INTEROP_DIR,
             "/chain-states/",
-            release.stateVersion,
+            _release.stateVersion,
             "/AllContractsHashes.json"
         );
-        (bool built, ContractHash memory checker) = _findContractHash(
-            _readContractHashes(hashesPath),
-            "EIP7702Checker"
-        );
-        require(built, string.concat("EIP7702Checker is not in ", hashesPath));
-        release.eip7702Checker = vm.computeCreate2Address(
+        (bool built, ContractHash memory hash) = _findContractHash(_readContractHashes(hashesPath), _name);
+        require(built, string.concat(_name, " is not in ", hashesPath));
+        deployed = vm.computeCreate2Address(
             vm.parseTomlBytes32(permanentValues, "$.permanent_contracts.create2_factory_salt"),
-            checker.evmBytecodeHash,
+            hash.evmBytecodeHash,
             Utils.DETERMINISTIC_CREATE2_ADDRESS
         );
-        require(release.eip7702Checker.code.length != 0, "no EIP-7702 checker where the fixture deployed it");
+        require(deployed.code.length != 0, string.concat("no ", _name, " where the fixture deployed it"));
     }
 
     /// @notice Reads an `AllContractsHashes.json`: this build's, or a previous release's, frozen next to its chain
@@ -260,6 +266,22 @@ abstract contract PreviousReleaseFixture is Test {
         ValidiumL1DAValidator daValidator = new ValidiumL1DAValidator();
         vm.prank(IGetters(_chain.diamondProxy).getAdmin());
         IAdmin(_chain.diamondProxy).setDAValidatorPair(address(daValidator), L2DACommitmentScheme.EMPTY_NO_DA);
+    }
+
+    /// @notice Gives `_chain` the ZKsync OS blobs DA pair the release's CTM deployment allowed, which a chain with
+    ///         interop enabled needs to cross an upgrade ({docs/interop-gating.md#publishing-da-requirement}). Sent as
+    ///         the chain's admin, after {_settleBatch}, which commits against the Validium pair.
+    function _setPublishingDAPair(PreviousRelease memory _release, FixtureChain memory _chain) internal {
+        address blobsValidator = _fixtureCreate2Contract(_release, "BlobsL1DAValidatorZKsyncOS");
+        require(
+            RollupDAManager(IAdmin(_chain.diamondProxy).getRollupDAManager()).isPairAllowed(
+                blobsValidator,
+                L2DACommitmentScheme.BLOBS_ZKSYNC_OS
+            ),
+            "the fixture's blobs DA pair is not allowed"
+        );
+        vm.prank(IGetters(_chain.diamondProxy).getAdmin());
+        IAdmin(_chain.diamondProxy).setDAValidatorPair(blobsValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS);
     }
 
     /// @notice Commits, proves and executes one empty batch on `_chain` through its CTM's ValidatorTimelock, as the

@@ -6,7 +6,11 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
@@ -20,9 +24,15 @@ import {
     ZKsyncOSMaxTxGasLimitTooHigh,
     ZKsyncOSMaxTxGasLimitTooLow
 } from "../../../common/L1ContractErrors.sol";
-import {L2_CHAIN_ASSET_HANDLER_ADDR, L2_INTEROP_CENTER_ADDR} from "../../../common/l2-helpers/L2ContractAddresses.sol";
+import {
+    L2_BRIDGEHUB_ADDR,
+    L2_CHAIN_ASSET_HANDLER_ADDR,
+    L2_INTEROP_CENTER_ADDR
+} from "../../../common/l2-helpers/L2ContractAddresses.sol";
 import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
 import {IBridgehubBase} from "../../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../../core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
 import {Math} from "@openzeppelin/contracts-v4/utils/math/Math.sol";
 import {
     L1_GAS_PER_PUBDATA_BYTE,
@@ -330,11 +340,9 @@ contract ZKChainBase is ReentrancyGuard {
     }
 
     /// @notice Reverts unless `_l1DAValidator` and `_l2DACommitmentScheme` can be set as the chain's DA validator pair.
-    /// @param _rollupDAManager The RollupDAManager that lists the pairs a permanent rollup may use.
     /// @param _l1DAValidator The address of the L1 DA validator.
     /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment.
     function _validateDAValidatorPair(
-        RollupDAManager _rollupDAManager,
         address _l1DAValidator,
         L2DACommitmentScheme _l2DACommitmentScheme
     ) internal view {
@@ -346,9 +354,59 @@ contract ZKChainBase is ReentrancyGuard {
             revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
         }
 
-        if (s.isPermanentRollup && !_rollupDAManager.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
+        if (_isPublishingDARequired()) {
+            if (!_isDAPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+                if (s.isPermanentRollup) {
+                    revert InvalidDAForPermanentRollup();
+                }
+                revert PublishingDANotAllowed();
+            }
         }
+    }
+
+    /// @notice Whether the chain can only use DA validator pairs the RollupDAManager allows: permanent rollups, and
+    /// chains with interop enabled. See {docs/interop-gating.md#publishing-da-requirement}.
+    function _isPublishingDARequired() internal view returns (bool) {
+        return s.isPermanentRollup || _isInteropEnabled();
+    }
+
+    /// @notice Whether governance enabled interop for the chain on L1's `ChainRegistrationSender`.
+    /// @dev False on a settlement layer's copy of the diamond: the flag is only readable on L1.
+    function _isInteropEnabled() internal view returns (bool) {
+        if (s.bridgehub == L2_BRIDGEHUB_ADDR) {
+            return false;
+        }
+        address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();
+        return IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(s.chainId, INTEROP_FEATURE);
+    }
+
+    /// @notice Reverts when the chain has interop enabled but its DA validator pair is not one the RollupDAManager
+    ///         allows. See {docs/interop-gating.md#publishing-da-requirement}.
+    /// @dev Skipped on the L1 copy of a chain that settles elsewhere, which keeps no DA pair.
+    function _requireInteropDAPairAllowed() internal view {
+        if (s.settlementLayer != address(0) || !_isInteropEnabled()) {
+            return;
+        }
+        if (!_isDAPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
+            revert PublishingDANotAllowed();
+        }
+    }
+
+    /// @notice Whether the chain's RollupDAManager allows the DA validator pair.
+    /// @dev Reads the RollupDAManager through the diamond's `getRollupDAManager()`, not the executing facet's immutable
+    ///      ({docs/interop-gating.md#publishing-da-requirement}). The facets call `isPairAllowed` only through here, so
+    ///      the AdminFacet, close to the EIP-170 size limit, carries the call's code once.
+    /// @param _l1DAValidator The address of the L1 DA validator.
+    /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment.
+    function _isDAPairAllowed(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) internal view returns (bool) {
+        return
+            RollupDAManager(IAdmin(address(this)).getRollupDAManager()).isPairAllowed(
+                _l1DAValidator,
+                _l2DACommitmentScheme
+            );
     }
 
     /// @notice Reverts if the chain's pubdata content can no longer be changed.

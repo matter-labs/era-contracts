@@ -2,8 +2,9 @@
 
 Interop is opt-in at two levels:
 
-- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way,
-  normally only after the chain has permanently required its second proof system.
+- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way, only
+  while the chain uses a [publishing DA pair](#publishing-da-requirement), and normally only after it has
+  permanently required its second proof system.
 - A chain's admin chooses its interop peers on L1. Both chains of a pair must be enabled.
 
 |                   | Disabled chain (default)                                                                       | Enabled chain                                                                                              |
@@ -55,6 +56,40 @@ one-way (`SecondProofSystemAlreadyRequired`) and is read with `isSecondProofSyst
 The requirement doesn't change which proofs the chain accepts. It only takes the way back to a single proof system
 out of the chain admin's hands.
 
+## Publishing DA requirement
+
+A refund needs the leaf set of the source chain's interop commitment tree. Batches commit to the leaves
+as L2->L1 logs. The logs reach L1 only with a DA validator pair that publishes them. A validium pair
+(`ValidiumL1DAValidator` with `EMPTY_NO_DA`) publishes nothing.
+See [Data availability](./atomicity/security.md#data-availability).
+
+The requirement follows the interop flag. While `isChainFeatureEnabled(chainId, INTEROP_FEATURE)` is set,
+`setDAValidatorPair`, and a scheduled chain config update that lists the DA pair, accept only pairs the
+`RollupDAManager` allows (`PublishingDANotAllowed`), as they already do for a permanent rollup
+(`InvalidDAForPermanentRollup`). Interop can't be disabled, so neither can the requirement.
+
+The requirement leaves the pubdata content configurable. With `PubdataContent.LOGS_ONLY` only the L2->L1 log
+region, IMT leaves included, has to be published, and state diffs stay off L1.
+
+Enabling interop checks the chain's current pair ([Enabling interop](#enabling-interop)). Chains enabled before
+v0.36.0 kept their flag without that check, and facets from before v0.36.0 don't read the flag, so until it upgrades
+such a chain can switch to any pair. The v0.36.0 chain upgrade engine (`V36Upgrade`) therefore refuses a chain with
+interop enabled whose pair the `RollupDAManager` of the AdminFacet it installs doesn't allow (`PublishingDANotAllowed`):
+such a chain switches to an allowed pair before it upgrades. `protocol-ops` refuses to schedule or prepare its upgrade
+until it has ([Per chain](./ecosystem-upgrade.md#6-per-chain)).
+
+From v0.36.0 on, the AdminFacet runs the check after every diamond cut, later chain upgrades and the `ChainTypeManager`
+owner's direct `executeUpgrade` included, so later engines don't repeat it. Such a cut reverts on an enabled chain whose
+pair the `RollupDAManager` in place after it doesn't allow: the cut installs an AdminFacet over another manager, or the
+manager's owner disallowed the pair since. The way out is a pair that manager allows. The chain's admin can switch to one
+first, if its current `RollupDAManager` allows it too (the v0.36.0 facets check that). Otherwise that manager's owner
+allows the chain's pair, or the cut's initializer writes an allowed one (the check runs after it).
+
+The setters, a scheduled update and the check after a cut all read the `RollupDAManager` the diamond's
+`getRollupDAManager()` returns, not the one of the facet running them. A cut can route single selectors, so this keeps a
+cut that moves only some of the AdminFacet's selectors to a facet over another manager from leaving them on different
+managers.
+
 ## Enabling interop
 
 The Bridgehub owner enables interop for a chain with
@@ -63,6 +98,10 @@ The sender requires the chain to be registered. Enabling is one-way: there is no
 (`InteropCannotBeDisabled`, and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and
 `isChainFeatureEnabled(chainId, INTEROP_FEATURE)` reads it
 ([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
+
+The chain must run v0.36.0 facets or later (`ProtocolVersionTooLowForInterop`), since earlier ones don't read the
+flag, and use a DA validator pair its `RollupDAManager` allows (`DAValidatorPairNotAllowed`). From then on it can't
+leave the allowed pairs ([publishing DA requirement](#publishing-da-requirement)). The waiver below covers neither.
 
 The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
 multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
@@ -239,6 +278,9 @@ unbacked.
 Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
+- check that no [scheduled chain config update](./chain-config.md#scheduled-configuration-updates) of X lists a DA
+  validator pair the `RollupDAManager` doesn't allow: once X is enabled it can't be applied, and the node holds X's
+  commits until it is;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
@@ -251,7 +293,8 @@ Before enabling interop for X:
 2. Governance deregisters the chain's legacy pairs.
 3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
    can still be set later ([backfill](#backfill)).
-4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
+4. If its DA validator pair isn't one the `RollupDAManager` allows, the admin sets one that is. The admin then turns
+   ZiSK on and calls `permanentlyRequireSecondProofSystem`.
 5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
@@ -281,6 +324,9 @@ affected users can't withdraw it.
 ### Other limitations
 
 - Enabled chains stay in the pool, even after an emergency ZiSK-off.
+- Chains enabled before v0.36.0 kept their flag without the [publishing DA](#publishing-da-requirement) check.
+  Until such a chain upgrades, its facets let it switch to a pair the `RollupDAManager` doesn't allow; its upgrade
+  refuses to run until it switches back.
 - Assets native to an enabled chain are not tracked by the pool ([interop pool](#interop-pool)).
 - Pre-upgrade history is trusted.
 - The CTM, the upgrade contracts and the verifier code are trusted.

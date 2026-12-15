@@ -20,6 +20,8 @@ error ChainExists();
 error ChainHasNoBatchesInMessageRoot(uint256 chainId);
 // 0xf8d5f418
 error ChainNotReadyForMigration(uint256 chainId);
+// 0x032a5061
+error DAValidatorPairNotAllowed(uint256 chainId);
 // 0x68d91b49
 error DepthMoreThanOneForRecursiveMerkleProof();
 // 0x48857c1d
@@ -78,6 +80,8 @@ error OnlyChainAssetHandler(address sender, address chainAssetHandler);
 error OnlyGateway();
 // 0x8d14ca84
 error OnlyL1();
+// 0x38defdb9
+error ProtocolVersionTooLowForInterop(uint256 chainId, uint32 minorVersion);
 // 0xb78dbaa7
 error SecondBridgeAddressTooLow(address secondBridgeAddress, address minSecondBridgeAddress);
 // 0x6ad2fba2

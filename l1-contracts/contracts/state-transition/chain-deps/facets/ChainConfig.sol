@@ -6,7 +6,6 @@ import {ZKChainBase} from "./ZKChainBase.sol";
 import {IAdmin} from "../../chain-interfaces/IAdmin.sol";
 import {IChainConfig} from "../../chain-interfaces/IChainConfig.sol";
 import {ISelfDescribingFacet} from "../../chain-interfaces/ISelfDescribingFacet.sol";
-import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
 import {L2DACommitmentScheme, PubdataContent} from "../../../common/Config.sol";
 import {
     DuplicateChainConfigChange,
@@ -27,14 +26,6 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
     // solhint-disable-next-line const-name-snakecase
     string public constant override getName = "ChainConfigFacet";
 
-    /// @notice The RollupDAManager that lists the DA validator pairs a permanent rollup may use.
-    /// @dev Internal: AdminFacet serves the `ROLLUP_DA_MANAGER()` getter.
-    RollupDAManager internal immutable ROLLUP_DA_MANAGER;
-
-    constructor(RollupDAManager _rollupDAManager) {
-        ROLLUP_DA_MANAGER = _rollupDAManager;
-    }
-
     /// @inheritdoc IChainConfig
     /// @dev Each change must be exactly the calldata of a supported setter, and each setter listed at most once.
     function validateChainConfigUpdate(bytes[] calldata _changes) external view onlySettlementLayer notPriorityMode {
@@ -54,7 +45,7 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
                     _arguments(change, 2),
                     (address, L2DACommitmentScheme)
                 );
-                _validateDAValidatorPair(ROLLUP_DA_MANAGER, l1DAValidator, l2DACommitmentScheme);
+                _validateDAValidatorPair(l1DAValidator, l2DACommitmentScheme);
             } else if (selector == IAdmin.setPubdataContent.selector) {
                 setterBit = 2;
                 abi.decode(_arguments(change, 1), (PubdataContent));

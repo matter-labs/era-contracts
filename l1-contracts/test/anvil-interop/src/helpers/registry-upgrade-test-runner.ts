@@ -846,7 +846,7 @@ async function deployUpgradeImplementations(
     newExecutorFacet: await deployFromOut("ExecutorFacet", []),
     newMigratorFacet: await deployFromOut("MigratorFacet", [params.l1ChainId, true /* _isTestnet */]),
     newCommitterFacet: await deployFromOut("CommitterFacet", [params.l1ChainId]),
-    newChainConfigFacet: await deployFromOut("ChainConfigFacet", [params.rollupDAManager]),
+    newChainConfigFacet: await deployFromOut("ChainConfigFacet", []),
     newDefaultUpgrade: await deployFromOut("DefaultUpgrade", []),
     newDiamondInit: await deployFromOut("DiamondInit", []),
     // A multi-proof testnet verifier like the live one: the ZKsync OS testnet verifier over the plonk

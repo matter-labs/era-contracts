@@ -5,6 +5,7 @@ pragma solidity ^0.8.24;
 
 import {CTMUpgrade_v36} from "../../../../deploy-scripts/upgrade/v36/CTMUpgrade_v36.s.sol";
 import {CoreUpgrade_v36} from "../../../../deploy-scripts/upgrade/v36/CoreUpgrade_v36.s.sol";
+import {TransitionReplacement_v36} from "../../../../deploy-scripts/upgrade/v36/TransitionReplacement_v36.s.sol";
 import {DefaultCoreUpgrade} from "../../../../deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {
     AuthoredL2Side,
@@ -23,7 +24,11 @@ import {
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
-import {InteropNotEnabled} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
+import {
+    DAValidatorPairNotAllowed,
+    InteropNotEnabled,
+    ProtocolVersionTooLowForInterop
+} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {stdToml} from "forge-std/StdToml.sol";
@@ -33,6 +38,9 @@ import {ValidatorTimelock} from "contracts/state-transition/validators/Validator
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {PublishingDANotAllowed} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {L2DACommitmentScheme} from "contracts/common/Config.sol";
 import {Utils as DeployScriptUtils} from "../../../../deploy-scripts/utils/Utils.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
 import {ICTMUpgradeExecutor} from "contracts/upgrades/registry/executors/ICTMUpgradeExecutor.sol";
@@ -43,6 +51,7 @@ import {ChainRouting} from "test-utils/ChainRouting.sol";
 import {IL1GenesisUpgrade} from "contracts/upgrades/IL1GenesisUpgrade.sol";
 import {GenesisFacet, ProxyUpgradeRow} from "contracts/upgrades/registry/RegistryTypes.sol";
 import {L1EcosystemContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+import {BytecodeUtils} from "../../../../deploy-scripts/utils/bytecode/BytecodeUtils.s.sol";
 import {ContractsBytecodesLib} from "../../../../deploy-scripts/utils/bytecode/ContractsBytecodesLib.sol";
 import {SafeCast} from "@openzeppelin/contracts-v4/utils/math/SafeCast.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
@@ -55,6 +64,12 @@ contract CTMUpgradeForLocalTest is CTMUpgrade_v36 {
 
     function reuseChecked() external view returns (string[] memory) {
         return reuseCheckedMembers;
+    }
+
+    /// @dev The engine the prepare deploys for an edge departing from `_oldProtocolVersion`.
+    function usedUpgradeContract(uint256 _oldProtocolVersion) external returns (address) {
+        newConfig.oldProtocolVersion = _oldProtocolVersion;
+        return deployUsedUpgradeContract();
     }
 
     function _canReuseReleaseMember(string memory _name, address _live) internal override returns (bool) {
@@ -146,6 +161,27 @@ contract ChainUpgradeByCTMOwnerForLocalTest is DefaultChainUpgrade {
     }
 }
 
+/// @notice The release's replacement prepare over the previous release's L2 table (see {CTMUpgradeForLocalTest}).
+contract TransitionReplacementForLocalTest is TransitionReplacement_v36 {
+    function preparedReplacement() external view returns (address) {
+        return upgradeAddresses.ctmTransition;
+    }
+
+    function usedUpgradeContract(uint256 _oldProtocolVersion, uint256 _newProtocolVersion) external returns (address) {
+        newConfig.oldProtocolVersion = _oldProtocolVersion;
+        setNewProtocolVersion(_newProtocolVersion);
+        return deployUsedUpgradeContract();
+    }
+
+    function getL2BytecodeInfoTable() internal view override returns (bytes[] memory) {
+        return LiveL2Table.table(newConfig.ctm);
+    }
+
+    function getL2SystemProxyBytecodeInfo() internal view override returns (bytes memory) {
+        return LiveL2Table.shell(newConfig.ctm);
+    }
+}
+
 /// @notice The current release's upgrade, prepared by the real pipeline over the previous release's frozen L1 state
 ///         (see {PreviousReleaseFixture}), executed as the bundle the protocol-ops merge derives, with an L1-settled
 ///         chain of that release crossing it.
@@ -191,7 +227,7 @@ abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase
         ctmUpgrade.setEIP7702Checker(previousRelease.eip7702Checker);
     }
 
-    function _ecosystemUpgradeParams() internal view override returns (EcosystemUpgradeParams memory) {
+    function _ecosystemUpgradeParams() internal view virtual override returns (EcosystemUpgradeParams memory) {
         return
             EcosystemUpgradeParams({
                 bridgehubProxyAddress: previousRelease.bridgehub,
@@ -235,6 +271,7 @@ abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase
         FixtureChain memory chain = _fixtureChain(previousRelease, UPGRADED_CHAIN_ID);
         _prepareSettlement(chain);
         _settleBatch(chain);
+        _setPublishingDAPair(previousRelease, chain);
         _installChainAdmin(chain);
         _handAuthorityToGovernance(previousRelease);
         chainId = UPGRADED_CHAIN_ID;
@@ -483,10 +520,35 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
         vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_WITHOUT_INTEROP_ID));
         vault.moveChainBalanceToInteropPool(CHAIN_WITHOUT_INTEROP_ID, unusedAssetId);
 
+        // The chain still runs the previous release's facets, so it can't be enabled before it upgrades, even with
+        // the waiver.
+        FixtureChain memory chainWithoutInterop = _fixtureChain(previousRelease, CHAIN_WITHOUT_INTEROP_ID);
+        (, uint32 previousMinorVersion, ) = IGetters(chainWithoutInterop.diamondProxy).getSemverProtocolVersion();
         vm.startPrank(bridgehubOwner);
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ProtocolVersionTooLowForInterop.selector,
+                CHAIN_WITHOUT_INTEROP_ID,
+                previousMinorVersion
+            )
+        );
         sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
         vm.stopPrank();
+
+        // Once upgraded, it still needs a publishing DA pair. Settling leaves it on the Validium pair.
+        _prepareSettlement(chainWithoutInterop);
+        _settleBatch(chainWithoutInterop);
+        ChainTypeManager ctm = ChainTypeManager(previousRelease.chainTypeManager);
+        uint256 previousVersion = ctmUpgrade.getOldProtocolVersion();
+        vm.prank(ctm.owner());
+        ctm.upgradeChainFromVersion(CHAIN_WITHOUT_INTEROP_ID, previousVersion);
+        vm.prank(bridgehubOwner);
+        vm.expectRevert(abi.encodeWithSelector(DAValidatorPairNotAllowed.selector, CHAIN_WITHOUT_INTEROP_ID));
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+        _setPublishingDAPair(previousRelease, chainWithoutInterop);
+        vm.prank(bridgehubOwner);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
 
         assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
     }
@@ -651,6 +713,130 @@ contract UpgradeIntegrationTestLocalToReleasePatch is UpgradeIntegrationReleaseF
             }
             assertTrue(swapped, "the CTM-domain leg swaps the proxy");
         }
+    }
+}
+
+/// @notice The release edge with the release's AdminFacet built over a new RollupDAManager, which does not yet allow the
+///         blobs pair the interop-enabled chain runs ({docs/interop-gating.md#publishing-da-requirement}).
+contract UpgradeIntegrationTestLocalNewRollupDAManager is UpgradeIntegrationReleaseFixture {
+    RollupDAManager internal newRollupDAManager;
+
+    function setUp() public override {
+        newRollupDAManager = new RollupDAManager();
+        _prepareEdge("local-release-new-da-manager");
+    }
+
+    function _ecosystemUpgradeParams() internal view override returns (EcosystemUpgradeParams memory params) {
+        params = super._ecosystemUpgradeParams();
+        params.rollupDAManager = address(newRollupDAManager);
+    }
+
+    /// @dev The departing AdminFacet's manager allows the pair throughout, so only a check against the manager the
+    ///      cuts install refuses the crossing.
+    function test_revertWhen_theNewRollupDAManagerDoesNotAllowTheInteropChainsPair() public {
+        governanceMulticall(coreUpgrade.getOwnerAddress(), _mergeCoreAndCTMGovernanceCalls());
+        IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
+        assertTrue(
+            IChainRegistrationSender(bridgehub.chainRegistrationSender()).isChainFeatureEnabled(
+                UPGRADED_CHAIN_ID,
+                INTEROP_FEATURE
+            ),
+            "the edge copied the chain's interop flag"
+        );
+        address diamond = bridgehub.getZKChain(UPGRADED_CHAIN_ID);
+        (address l1DAValidator, L2DACommitmentScheme scheme) = IGetters(diamond).getDAValidatorPair();
+        assertTrue(
+            RollupDAManager(rollupDAManagerBeforeUpgrade).isPairAllowed(l1DAValidator, scheme),
+            "the departing manager allows the pair"
+        );
+
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        chainUpgrade.upgradeChain();
+        // The reverted call leaves its broadcast open.
+        vm.stopBroadcast();
+
+        newRollupDAManager.updateDAPair(l1DAValidator, scheme, true);
+        chainUpgrade.upgradeChain();
+        assertEq(IGetters(diamond).getProtocolVersion(), ctmUpgrade.getNewProtocolVersion(), "the chain crossed");
+        assertEq(IAdmin(diamond).getRollupDAManager(), address(newRollupDAManager), "the chain runs the new manager");
+    }
+
+    /// @dev A replacement of the edge's transition departs from the same version, so it pins the same engine.
+    function test_revertWhen_aReplacementOfTheEdgeTakesTheInteropChainOntoAPairNotAllowed() public {
+        governanceMulticall(coreUpgrade.getOwnerAddress(), _mergeCoreAndCTMGovernanceCalls());
+        IChainTypeManager ctm = IChainTypeManager(previousRelease.chainTypeManager);
+        uint256 departing = ctmUpgrade.getOldProtocolVersion();
+
+        TransitionReplacementForLocalTest replacement = _newReplacement();
+        replacement.setReplacedTransition(ctm.upgradeTransition(departing));
+        replacement.prepareCTMUpgrade();
+        governanceMulticall(coreUpgrade.getOwnerAddress(), replacement.prepareDefaultGovernanceCalls());
+        ICTMTransition replacing = ICTMTransition(replacement.preparedReplacement());
+        assertEq(ctm.upgradeTransition(departing), address(replacing), "the departure is replaced");
+        assertEq(
+            replacing.chainUpgradeEngine().codehash,
+            BytecodeUtils.getDeployedBytecodeHash("V36Upgrade.sol", "V36Upgrade"),
+            "the replacement runs V36Upgrade"
+        );
+
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        chainUpgrade.upgradeChain();
+    }
+
+    /// @dev From the release on, the AdminFacet runs the check itself, so a patch departing from it runs the default
+    ///      engine.
+    function test_aPatchFromTheReleaseRunsDefaultUpgrade() public {
+        address engine = CTMUpgradeForLocalTest(address(ctmUpgrade)).usedUpgradeContract(
+            ctmUpgrade.getNewProtocolVersion()
+        );
+        assertEq(
+            engine.codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch runs DefaultUpgrade"
+        );
+    }
+
+    /// @dev A replacement pins the engine of the edge it replaces: `V36Upgrade` only on an edge into the release.
+    function test_aReplacementOfAnEdgeNotIntoTheReleaseRunsDefaultUpgrade() public {
+        TransitionReplacementForLocalTest replacement = _newReplacement();
+        uint256 departing = ctmUpgrade.getOldProtocolVersion();
+        uint256 arriving = ctmUpgrade.getNewProtocolVersion();
+
+        assertEq(
+            replacement.usedUpgradeContract(departing, _nextPatch(departing)).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch of the previous release runs DefaultUpgrade"
+        );
+        assertEq(
+            replacement.usedUpgradeContract(arriving, _nextPatch(arriving)).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch of the release runs DefaultUpgrade"
+        );
+        assertEq(
+            replacement.usedUpgradeContract(departing, arriving).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("V36Upgrade.sol", "V36Upgrade"),
+            "the release edge runs V36Upgrade"
+        );
+    }
+
+    function _newReplacement() internal returns (TransitionReplacementForLocalTest replacement) {
+        replacement = new TransitionReplacementForLocalTest();
+        replacement.initializeWithArgs({
+            ctmProxy: previousRelease.chainTypeManager,
+            rollupDAManager: address(newRollupDAManager),
+            create2FactorySalt: keccak256("local-release-replacement"),
+            newConfigPath: ECOSYSTEM_UPGRADE_INPUT,
+            _outputPath: "/script-out/foundry-upgrade/local-release-replacement-ctm.toml",
+            governance: previousRelease.governance,
+            zkTokenAssetId: previousRelease.zkTokenAssetId,
+            testnetVerifier: true
+        });
+        replacement.setEIP7702Checker(previousRelease.eip7702Checker);
+    }
+
+    function _nextPatch(uint256 _protocolVersion) internal pure returns (uint256) {
+        (uint32 major, uint32 minor, uint32 patch) = SemVer.unpackSemVer(SafeCast.toUint96(_protocolVersion));
+        return SemVer.packSemVer(major, minor, patch + 1);
     }
 }
 

@@ -96,8 +96,8 @@ contract ExecutorTest is UtilsCallMockerTest {
     IExecutor.StoredBatchInfo internal genesisStoredBatchInfo;
     uint256[] internal proofInput;
 
-    function getAdminSelectors() private view returns (bytes4[] memory) {
-        bytes4[] memory selectors = new bytes4[](18);
+    function getAdminSelectors() internal view returns (bytes4[] memory) {
+        bytes4[] memory selectors = new bytes4[](19);
         uint256 i = 0;
         selectors[i++] = admin.setPendingAdmin.selector;
         selectors[i++] = admin.acceptAdmin.selector;
@@ -114,6 +114,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         selectors[i++] = admin.freezeDiamond.selector;
         selectors[i++] = admin.unfreezeDiamond.selector;
         selectors[i++] = admin.setDAValidatorPair.selector;
+        selectors[i++] = admin.getRollupDAManager.selector;
         selectors[i++] = admin.makePermanentRollup.selector;
         selectors[i++] = admin.permanentlyAllowPriorityMode.selector;
         selectors[i++] = admin.activatePriorityMode.selector;
@@ -296,7 +297,7 @@ contract ExecutorTest is UtilsCallMockerTest {
         rollupDAManager.acceptOwnership();
 
         admin = new AdminFacet(block.chainid, rollupDAManager);
-        chainConfig = new ChainConfigFacet(rollupDAManager);
+        chainConfig = new ChainConfigFacet();
         getters = new GettersFacet();
         interopFeeManager = L1InteropFeeManager(
             address(

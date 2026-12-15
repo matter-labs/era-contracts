@@ -21,6 +21,9 @@ contract DummyBridgehub {
 
     address public chainAssetHandler;
 
+    /// @dev Doubles as the chain registration sender: `chainRegistrationSender()` returns this contract.
+    mapping(uint256 chainId => mapping(bytes32 feature => bool enabled)) public isChainFeatureEnabled;
+
     // add this to be excluded from coverage report
     function test() internal virtual {}
 
@@ -60,6 +63,14 @@ contract DummyBridgehub {
 
     function setChainAssetHandler(address _handler) external {
         chainAssetHandler = _handler;
+    }
+
+    function chainRegistrationSender() external view returns (address) {
+        return address(this);
+    }
+
+    function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external {
+        isChainFeatureEnabled[_chainId][_feature] = _enabled;
     }
 
     function assetRouter() external view returns (address) {

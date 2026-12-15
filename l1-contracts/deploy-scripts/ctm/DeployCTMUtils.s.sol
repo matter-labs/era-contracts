@@ -413,7 +413,7 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         } else if (compareStrings(contractName, "GettersFacet")) {
             return abi.encode();
         } else if (compareStrings(contractName, "ChainConfigFacet")) {
-            return abi.encode(ctmAddresses.daAddresses.daContracts.rollupDAManager);
+            return abi.encode();
         } else if (compareStrings(contractName, "ServerNotifier")) {
             return abi.encode();
         } else if (compareStrings(contractName, "MultisigCommitter")) {

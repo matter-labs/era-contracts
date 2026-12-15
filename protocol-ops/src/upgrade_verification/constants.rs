@@ -13,6 +13,11 @@ pub const EIP1967_IMPLEMENTATION_SLOT: B256 =
 /// this, modulo 2^160.
 pub const L1_TO_L2_ALIAS_OFFSET: Address = address!("0x1111000000000000000000000000000000001111");
 
+/// `ChainFeatures.INTEROP_FEATURE`, `keccak256("Interop")`: the id `isChainFeatureEnabled` takes for
+/// interop. The source-sync test below fails the build if it moves.
+pub const INTEROP_FEATURE: B256 =
+    b256!("0x0e317ef3932a5e99cf2de5c77f39121dea828cf0b6d012112b7db5ad35d3b11c");
+
 /// The `L2EcosystemContract` members whose release-table row a genesis force-deployments blob
 /// repeats (`DeployCTM._buildForceDeploymentsData`), with their slots. The source-sync test below
 /// fails the build if the append-only enum moves one.
@@ -558,6 +563,18 @@ mod tests {
             "uint160 private constant offset = uint160({});",
             alloy::hex::encode_prefixed(L1_TO_L2_ALIAS_OFFSET)
         )));
+    }
+
+    /// The id is `ChainFeatures.sol`'s.
+    #[test]
+    fn the_interop_feature_is_chain_features() {
+        const CHAIN_FEATURES: &str = include_str!(
+            "../../../l1-contracts/contracts/core/chain-registration/ChainFeatures.sol"
+        );
+        assert!(
+            CHAIN_FEATURES.contains("bytes32 constant INTEROP_FEATURE = keccak256(\"Interop\");")
+        );
+        assert_eq!(alloy::primitives::keccak256(b"Interop"), INTEROP_FEATURE);
     }
 
     #[test]

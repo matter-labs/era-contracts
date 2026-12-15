@@ -107,7 +107,10 @@ A transition already committed for a departed version is repaired with
 `ChainTypeManager.replaceUpgradeTransition` (see
 [Replacing a committed transition](../docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition)).
 Prepare it as the CTM prepare of an ordinary `upgrade-prepare-all`, naming the replaced transition in the upgrade
-input:
+input. The CTM script is `DefaultTransitionReplacement`, or the
+`upgrade/v<minor>/TransitionReplacement_v<minor>.s.sol` of the release the replaced edge lands on, when it has one: that
+release's CTM prepare pins its own engine on some edges, and its replacement pins the same one (`verify-package`
+refuses a replacement that pins another).
 
 ```toml
 [transition_replacement]
@@ -118,7 +121,7 @@ protocol_version_deadline = 1900000000 # optional: also move the departing versi
 ```bash
 cargo run --release --bin protocol_ops -- ecosystem upgrade-prepare-all --env <env> \
   --deployer-address 0x... \
-  --ctm-script-path deploy-scripts/upgrade/default-upgrade/DefaultTransitionReplacement.s.sol
+  --ctm-script-path deploy-scripts/upgrade/v<minor>/TransitionReplacement_v<minor>.s.sol
 ```
 
 The prepare deploys only the replacement `CTMTransition` (under the CTM salt), landing on an existing release,
@@ -228,7 +231,7 @@ constructor wrote into those slots (see the construction records below):
 | a release's genesis facets                        | `AdminFacet`, `GettersFacet`, `MailboxFacet`, `ExecutorFacet`, `MigratorFacet`, `CommitterFacet` or `ChainConfigFacet`                                                                                                                                                       |
 | a release's `diamondInit` / `genesisUpgrade`      | `DiamondInit` / `L1GenesisUpgrade`                                                                                                                                                                                                                                           |
 | a release's `verifier`                            | `MultiProofTestnetVerifier`, `MultiProofVerifier`, `ZKsyncOSTestnetVerifier` or `ZKsyncOSVerifier`, and each sub-verifier it names through `INNER_VERIFIER` / `AIRBENDER_VERIFIER` / `ZISK_RANGE_VERIFIER` / `PLONK_VERIFIER` the reviewed contract of its place in the tree |
-| a transition's `chainUpgradeEngine`               | `DefaultUpgrade`                                                                                                                                                                                                                                                             |
+| a transition's `chainUpgradeEngine`               | `DefaultUpgrade`, or `V36Upgrade` on the edge into the first version whose AdminFacet checks an interop chain's DA pair after every cut, and only there                                                                                                                      |
 | a proxy upgrade transition's `proxyUpgradeEngine` | `DefaultProxyUpgradeEngine`                                                                                                                                                                                                                                                  |
 | an L2 plan's `delegateComposer`                   | `L2DefaultDelegateCalldataComposer`                                                                                                                                                                                                                                          |
 | each proxy row's `implNew`                        | the contract of the row's slot (`MultisigCommitter` or `ValidatorTimelock` for the timelock)                                                                                                                                                                                 |

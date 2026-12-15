@@ -26,7 +26,9 @@ import { createProvider, impersonateAndRun } from "../core/utils";
 import {
   deployChainAdmins,
   executeSafeBundles,
+  fixtureCreate2Contract,
   fixtureEip7702Checker,
+  protocolOpsStatus,
   readFixtureDeploymentSalt,
   runProtocolOps,
   transferL1Ownership,
@@ -203,26 +205,40 @@ export async function runReleaseFlow(): Promise<void> {
     }
 
     console.log(`\n── chain ${chain.chainId} ──`);
-    // A partner's chain command, then its bundles sent.
-    const chainOp = async (command: string) => {
+    // A partner's chain command, its bundles written to a new directory; that directory, or undefined when
+    // protocol-ops refused the command.
+    const runChainCommand = (command: string): string | undefined => {
       const dir = fs.mkdtempSync(path.join(work, "chain-"));
       const chainCommand = `chain ${command} --env ${ENV} --chain-id ${chain.chainId} --l1-rpc-url ${l1}`;
       if (!image) {
-        runProtocolOps(words(`${chainCommand} --out ${dir}`));
-      } else {
-        const mounts = configMounts.map((mount) => `-v ${mount}`).join(" ");
-        const docker = words(`run --rm --platform linux/amd64 --network=host -v ${dir}:/out ${mounts} ${image}
-          protocol_ops ${chainCommand} --out /out`);
-        if (spawnSync("docker", docker, { stdio: "inherit" }).status !== 0) {
-          throw new Error(`docker ${docker.join(" ")} failed`);
-        }
+        return protocolOpsStatus(words(`${chainCommand} --out ${dir}`)) === 0 ? dir : undefined;
+      }
+      const mounts = configMounts.map((mount) => `-v ${mount}`).join(" ");
+      const docker = words(`run --rm --platform linux/amd64 --network=host -v ${dir}:/out ${mounts} ${image}
+        protocol_ops ${chainCommand} --out /out`);
+      return spawnSync("docker", docker, { stdio: "inherit" }).status === 0 ? dir : undefined;
+    };
+    // A partner's chain command, then its bundles sent.
+    const chainOp = async (command: string) => {
+      const dir = runChainCommand(command);
+      if (!dir) {
+        throw new Error(`protocol-ops chain ${command} failed`);
       }
       await executeSafeBundles(dir, l1, "chain-operation");
     };
     const ctm = new ethers.Contract(ctmAddresses.chainTypeManager, getAbi("IChainTypeManager"), provider);
 
+    // The fixture enabled interop on the chain before it had a DA pair, and the v36 cut takes such a chain only on
+    // a pair its RollupDAManager allows ({docs/interop-gating.md#publishing-da-requirement}), so scheduling the
+    // upgrade is refused until the chain has moved to one.
+    const schedule = `set-upgrade-timestamp --upgrade-timestamp ${UPGRADE_TIMESTAMP}`;
+    if (runChainCommand(schedule)) {
+      throw new Error(`chain ${chain.chainId}'s upgrade was scheduled on a DA pair its cut reverts on`);
+    }
+    const blobsValidator = await fixtureCreate2Contract(provider, salt, fixture, "BlobsL1DAValidatorZKsyncOS");
+    await chainOp(`set-da-validator-pair --l1-da-validator ${blobsValidator}`);
     // INC-38's call: the timestamp must land on the version the chain upgrades from.
-    await chainOp(`set-upgrade-timestamp --upgrade-timestamp ${UPGRADE_TIMESTAMP}`);
+    await chainOp(schedule);
     const version: ethers.BigNumber = await ctm.getProtocolVersion(chain.chainId);
     const serverNotifier = new ethers.Contract(await ctm.serverNotifierAddress(), getAbi("ServerNotifier"), provider);
     const scheduled: ethers.BigNumber = await serverNotifier.protocolVersionToUpgradeTimestamp(chain.chainId, version);

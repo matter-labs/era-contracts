@@ -17,15 +17,24 @@ import {
 } from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
+import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IMailbox} from "contracts/state-transition/chain-interfaces/IMailbox.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IProxyUpgradeInitializable} from "contracts/upgrades/registry/IUpgradeInit.sol";
-import {ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE, ZKSYNC_OS_PLONK_VERIFICATION_TYPE} from "contracts/common/Config.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {
+    INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+    L2DACommitmentScheme,
+    ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE,
+    ZKSYNC_OS_PLONK_VERIFICATION_TYPE
+} from "contracts/common/Config.sol";
 import {NotMultiProofMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {
+    DAValidatorPairNotAllowed,
     InteropAlreadyEnabled,
     InteropCannotBeDisabled,
+    ProtocolVersionTooLowForInterop,
     SecondProofSystemNotRequired,
     UnknownChainFeature,
     ZKChainNotRegistered
@@ -79,6 +88,10 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         );
         _mockSecondProofSystem(chain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
         _mockSecondProofSystem(otherChain, true, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
+        _mockDAPairAllowed(chain, true);
+        _mockDAPairAllowed(otherChain, true);
+        _mockProtocolMinorVersion(chain, INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION);
+        _mockProtocolMinorVersion(otherChain, INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -125,6 +138,66 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
         _mockSecondProofSystem(chain, false, ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE);
 
         vm.expectRevert(abi.encodeWithSelector(SecondProofSystemNotRequired.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function test_interop_revertWhen_daPairNotAllowed() public {
+        _mockDAPairAllowed(chain, false);
+
+        vm.expectRevert(abi.encodeWithSelector(DAValidatorPairNotAllowed.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    function testFuzz_interop_enablesOnALaterVersion(uint32 _minorVersion) public {
+        _minorVersion = uint32(
+            bound(_minorVersion, INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION, type(uint32).max)
+        );
+        _mockProtocolMinorVersion(chain, _minorVersion);
+
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    /// @notice A chain on facets older than the minimum, which don't keep it on a publishing DA pair, can't be
+    /// enabled. See {docs/interop-gating.md#enabling-interop}.
+    function testFuzz_interop_revertWhen_previousReleaseFacets(uint32 _minorVersion) public {
+        _minorVersion = uint32(bound(_minorVersion, 0, INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION - 1));
+        _mockProtocolMinorVersion(chain, _minorVersion);
+
+        vm.expectRevert(abi.encodeWithSelector(ProtocolVersionTooLowForInterop.selector, CHAIN_ID, _minorVersion));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    /// @notice The second proof system waiver does not cover data availability: a waived chain must still publish
+    /// its interop data. See {docs/interop-gating.md#publishing-da-requirement}.
+    function test_waiver_revertWhen_daPairNotAllowed() public {
+        _mockDAPairAllowed(chain, false);
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+
+        vm.expectRevert(abi.encodeWithSelector(DAValidatorPairNotAllowed.selector, CHAIN_ID));
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
+    }
+
+    /// @notice Nor does it cover the facets: a waived chain on older ones can't be enabled either.
+    function test_waiver_revertWhen_previousReleaseFacets() public {
+        uint32 previousMinorVersion = INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION - 1;
+        _mockProtocolMinorVersion(chain, previousMinorVersion);
+        vm.prank(governance);
+        sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(ProtocolVersionTooLowForInterop.selector, CHAIN_ID, previousMinorVersion)
+        );
         vm.prank(governance);
         sender.setChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE, true);
         assertFalse(sender.isChainFeatureEnabled(CHAIN_ID, INTEROP_FEATURE));
@@ -296,6 +369,28 @@ contract ChainRegistrationSenderFeaturesUnitTest is Test {
     /*//////////////////////////////////////////////////////////////
                                 Helpers
     //////////////////////////////////////////////////////////////*/
+
+    /// @dev Mocks the chain's DA validator pair and whether its RollupDAManager allows it.
+    function _mockDAPairAllowed(address _chain, bool _allowed) internal {
+        address rollupDAManager = makeAddr("rollupDAManager");
+        address l1DAValidator = makeAddr("l1DAValidator");
+        L2DACommitmentScheme scheme = L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256;
+        vm.mockCall(_chain, abi.encodeCall(IGetters.getDAValidatorPair, ()), abi.encode(l1DAValidator, scheme));
+        vm.mockCall(_chain, abi.encodeCall(IAdmin.getRollupDAManager, ()), abi.encode(rollupDAManager));
+        vm.mockCall(
+            rollupDAManager,
+            abi.encodeCall(RollupDAManager.isPairAllowed, (l1DAValidator, scheme)),
+            abi.encode(_allowed)
+        );
+    }
+
+    function _mockProtocolMinorVersion(address _chain, uint32 _minorVersion) internal {
+        vm.mockCall(
+            _chain,
+            abi.encodeCall(IGetters.getSemverProtocolVersion, ()),
+            abi.encode(uint32(0), _minorVersion, uint32(0))
+        );
+    }
 
     function _mockSecondProofSystem(address _chain, bool _required, uint256 _proofMode) internal {
         vm.mockCall(_chain, abi.encodeCall(IGetters.isSecondProofSystemRequired, ()), abi.encode(_required));

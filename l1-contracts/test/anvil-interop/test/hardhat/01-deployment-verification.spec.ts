@@ -106,7 +106,7 @@ describe("01 - Deployment Verification", function () {
     for (const chainConfig of l2ChainConfigs) {
       const interop = chainConfig.interop === true;
 
-      it(`chain ${chainConfig.chainId} (${chainConfig.role}) has ${interop ? "" : "not "}required its second proof system and enabled interop`, async () => {
+      it(`chain ${chainConfig.chainId} (${chainConfig.role}) has ${interop ? "set a publishing DA pair and " : "not "}required its second proof system and enabled interop`, async () => {
         const chainAddr = state.chainAddresses!.find((c) => c.chainId === chainConfig.chainId)!;
         const diamond = new Contract(chainAddr.diamondProxy, getAbi("IZKChain"), l1Provider);
         const sender = new Contract(
@@ -114,6 +114,15 @@ describe("01 - Deployment Verification", function () {
           getAbi("ChainRegistrationSender"),
           l1Provider
         );
+        if (interop) {
+          const [l1DAValidator, l2DACommitmentScheme] = await diamond.getDAValidatorPair();
+          const rollupDAManager = new Contract(
+            await diamond.getRollupDAManager(),
+            getAbi("RollupDAManager"),
+            l1Provider
+          );
+          expect(await rollupDAManager.isPairAllowed(l1DAValidator, l2DACommitmentScheme)).to.equal(true);
+        }
         expect(await diamond.isSecondProofSystemRequired()).to.equal(interop);
         expect(await sender.isChainFeatureEnabled(chainConfig.chainId, INTEROP_FEATURE)).to.equal(interop);
       });
