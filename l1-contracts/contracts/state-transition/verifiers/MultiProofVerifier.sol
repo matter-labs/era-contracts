@@ -5,6 +5,7 @@ pragma solidity 0.8.28;
 import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 
 import {
+    DuplicateAirbenderVerifier,
     EmptyProof,
     InvalidProofFormat,
     UnknownProofType,
@@ -72,6 +73,7 @@ contract MultiProofVerifier is IMultiProofVerifier, Ownable2Step {
         if (_owner == address(0)) {
             revert ZeroAddress();
         }
+        require(_airbenderVerifier != _airbenderV3Verifier, DuplicateAirbenderVerifier());
         AIRBENDER_VERIFIER = _airbenderVerifier;
         ZISK_RANGE_VERIFIER = _ziskRangeVerifier;
         AIRBENDER_V3_VERIFIER = _airbenderV3Verifier;

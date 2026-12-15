@@ -119,6 +119,7 @@ contract MultiProofVerifierTest is Test {
     IMultiProofVerifier internal verifier;
     MultiProofTestnetVerifier internal testnetVerifier;
     MockPassVerifier internal passVerifier;
+    MockPassVerifier internal v3Verifier;
     MockFailVerifier internal failVerifier;
 
     /// @dev The verifier reads the requirement from its caller, which in
@@ -137,11 +138,12 @@ contract MultiProofVerifierTest is Test {
 
     function setUp() public {
         passVerifier = new MockPassVerifier();
+        v3Verifier = new MockPassVerifier();
         failVerifier = new MockFailVerifier();
         verifier = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             address(this),
             false
         );
@@ -235,7 +237,7 @@ contract MultiProofVerifierTest is Test {
     function test_deployment() public view {
         assertEq(address(verifier.AIRBENDER_VERIFIER()), address(passVerifier));
         assertEq(address(verifier.ZISK_RANGE_VERIFIER()), address(passVerifier));
-        assertEq(address(verifier.AIRBENDER_V3_VERIFIER()), address(passVerifier));
+        assertEq(address(verifier.AIRBENDER_V3_VERIFIER()), address(v3Verifier));
     }
 
     function test_isTestnetVerifier_false() public view {
@@ -357,7 +359,7 @@ contract MultiProofVerifierTest is Test {
         MultiProofVerifier failing = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(failVerifier)),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             address(this),
             false
         );
@@ -391,7 +393,7 @@ contract MultiProofVerifierTest is Test {
         MultiProofVerifier lane = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(failVerifier)),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             address(this),
             false
         );
@@ -442,7 +444,7 @@ contract MultiProofVerifierTest is Test {
         IMultiProofVerifier carried = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             governance,
             true
         );
@@ -455,7 +457,7 @@ contract MultiProofVerifierTest is Test {
         new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(passVerifier)),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             address(0),
             false
         );
@@ -658,14 +660,7 @@ contract MultiProofVerifierTest is Test {
 
     /// @dev A lane that lets chains opt out of Airbender v2, over `_airbender`.
     function _optionalLane(IVerifier _airbender) internal returns (IMultiProofVerifier) {
-        return
-            new MultiProofVerifier(
-                _airbender,
-                IVerifier(address(passVerifier)),
-                IVerifier(address(passVerifier)),
-                address(this),
-                true
-            );
+        return new MultiProofVerifier(_airbender, IVerifier(address(passVerifier)), v3Verifier, address(this), true);
     }
 
     /// @dev Build a type-9 (`_withZisk`) or type-8 proof: [type, 0, zisk[ZISK_SNARK_PROOF_LENGTH] (type 9), airbenderV3[2]].
@@ -710,7 +705,7 @@ contract MultiProofVerifierTest is Test {
         MultiProofVerifier expecting = new MultiProofVerifier(
             IVerifier(address(passVerifier)),
             IVerifier(address(new MockExpectZiskCallVerifier(pis))),
-            IVerifier(address(passVerifier)),
+            v3Verifier,
             address(this),
             false
         );
