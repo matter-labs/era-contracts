@@ -62,14 +62,13 @@ type 10. A v3 proof can be recorded as soon as the deployments are on chain; unt
 Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 1. **Prerequisites.**
-   - The contracts commit: #2760 as merged. Records are keyed by the public input alone (Anton's review of #2760), in
-     place of #2764's per-chain records.
-   - The server and provers send v3 proofs (zksync-era-private#303): the raw proof to `GKR_WHIR_VERIFIER()`, then
-     type-10 `proveBatches` on the usual path (the multisig validator on stage). The Airbender prover's key is
-     `0x17193836…`: it covers the aggregated chain hashes even when nothing is aggregated, so the prover must compute
-     its key over both sets, or the node hands it no batch. The proof transaction's 109 KB of calldata alone needs about 7.0M gas on Sepolia (its calldata
-     floor): stage's node sends with a fixed 11M limit, but #303's calculated gas mode gives 6.9M, which Sepolia
-     rejects.
+   - The contracts commit: #2760 as merged. Records are keyed by the public input alone, in place of #2764's
+     per-chain records.
+   - The server release for v0.34.2 sends v3 proofs: the raw proof to `GKR_WHIR_VERIFIER()`, then type-10
+     `proveBatches` on the usual path (the multisig validator on stage). The Airbender prover's key is `0x17193836…`:
+     it covers the aggregated chain hashes even when nothing is aggregated, so the prover must compute its key over
+     both sets, or the node hands it no batch. The proof transaction's 109 KB of calldata alone needs about 7.0M gas on
+     Sepolia (its calldata floor), more than a calculated estimate gives: stage's node sends with a fixed 11M limit.
    - **Switch-over, agreed with the server owners:** pause sealing until every committed batch is proven under
      v0.34.1, then set the timestamp and upgrade; or record v3 proofs for every committed, unproven batch before the
      upgrade, for the node to prove after it.
