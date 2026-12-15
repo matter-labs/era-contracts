@@ -786,18 +786,18 @@
   {
     "contractName": "l1-contracts/MultiProofTestnetVerifier",
     "evmBytecodePath": "/l1-contracts/out/MultiProofTestnetVerifier.sol/MultiProofTestnetVerifier.json",
-    "evmBytecodeHash": "0x39e56fd08a98ec7d4c0a8d2c3baa2824ac5d6d6e1558ff6437276a6a2987f103",
-    "evmDeployedBytecodeHash": "0x7e813ba7fc1ab8c5881ac2c7fee6d08c40239c1aed81e94bd514025032d97b8e",
-    "evmDeployedBytecodeBlakeHash": "0x20d515fc0ac104ce782ddd5f188d0c027246677d1fe79395b4c0d791e6254b58",
+    "evmBytecodeHash": "0x2b3b1d34efd9d4f2623825a090ef85dc82fef1ced0b8e9c02785bef08ca636b3",
+    "evmDeployedBytecodeHash": "0xc0e64edbcb10414ff2201202554e1d739a24e86d24705f87062b098b35020717",
+    "evmDeployedBytecodeBlakeHash": "0x5d6e8663026f768fbff9f68aae8ba7afe3b030e698b7b55adb248bc67ba999a4",
     "evmDeployedBytecodeLength": 2022
   },
   {
     "contractName": "l1-contracts/MultiProofVerifier",
     "evmBytecodePath": "/l1-contracts/out/MultiProofVerifier.sol/MultiProofVerifier.json",
-    "evmBytecodeHash": "0x597e63f82121bb9d39ee1577976e0fb56a06706ff6b78a9a354a215f02f28052",
-    "evmDeployedBytecodeHash": "0x40132b5d2c9b22de878913e95c4895343402c9d51dd5b1fa0b3005329aebc7eb",
-    "evmDeployedBytecodeBlakeHash": "0x61eeba7cab48ba1998f1c9bb5e83ed256b174112602a20a66c9e190c00f7bd11",
-    "evmDeployedBytecodeLength": 4572
+    "evmBytecodeHash": "0xe9bb9f13dc4062f18a46a4bc3c95f1b557a32974ee3cf82d3e9112cc6a9e0c71",
+    "evmDeployedBytecodeHash": "0xf151b6f47fc4056e75904a339deaa2bc7e666e30abedaeb045f14ce4b4dfcb11",
+    "evmDeployedBytecodeBlakeHash": "0x0db5f2d4bd8e01ba8d3d8d23773c35a7bdc853711c680b15b0c87f516d11b546",
+    "evmDeployedBytecodeLength": 4582
   },
   {
     "contractName": "l1-contracts/MultisigCommitter",
