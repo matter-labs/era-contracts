@@ -20,7 +20,7 @@ available: the plan is to keep sending one proof per batch.
   block 12336551. Chain 499 was upgraded the same day by its operator through the multisig validator (block 12337878)
   and has been proven with v3 proofs since.
 
-Generated at #2760's `7d9e2dd77d`, whose contracts are what #2760 merged as `95c168fb1`: the verifier with the chain
+Generated at `45d6af73b6`, on #2760's `7d9e2dd77d`, whose contracts are what #2760 merged as `95c168fb1`: the verifier with the chain
 hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released
 yet, and the genesis with the Airbender key.
 
@@ -106,9 +106,9 @@ Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 ## Not covered by the checks
 
-- An Era batch proven with v3. No EraVM v3 proof exists yet: upstream's fixture proof is verified by the deployed
-  `GkrWhirVerifier` and rejected by the adapter for its chain hash, which isn't Era's. The record path is shown by
-  sending `markVerified` as `GkrWhirVerifier`.
+- An Era batch proven with v3: the checks predate the first EraVM v3 proof. Upstream's fixture proof is verified by
+  the deployed `GkrWhirVerifier` and rejected by the adapter for its chain hash, which isn't Era's; the record path is
+  shown by sending `markVerified` as `GkrWhirVerifier`.
 - Gas on Sepolia: CI's Anvil (Foundry 1.5.1) prices Sepolia as Prague. Sepolia's 2026-10 fork made contract creation
   dearer and stopped enforcing EIP-7825's 16,777,216 cap, so there the setup data contract and the adapter need about
   26.4M and 35.7M gas (estimated on 2026-12-11). `protocol_ops` sizes each transaction from a live estimate, below the
