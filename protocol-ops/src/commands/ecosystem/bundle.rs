@@ -34,6 +34,7 @@ use sha2::{Digest, Sha256};
 
 use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
 use crate::commands::ecosystem::forge_checks::{self, ForkOrigin};
+use crate::commands::ecosystem::pending_governance;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
 use crate::commands::ecosystem::verify_upgrade::{self, VerifyUpgradeArgs};
 use crate::common::anvil::{evm_revert, evm_snapshot, send_impersonated_tx, set_balance};
@@ -1092,6 +1093,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         .await
         .context("eth_blockNumber")?;
     logger::info(format!("Forked L1 at block {forked_at_block} on {rpc_url}"));
+    pending_governance::apply(&descriptor, &env_cfg.env, &rpc_url).await?;
 
     match &descriptor {
         UpgradeDescriptor::PrepareAll {} => {
@@ -1389,6 +1391,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
                 .get_block_number()
                 .await
                 .context("eth_blockNumber")?;
+            pending_governance::apply(&descriptor, &env_cfg.env, &rpc_url).await?;
             fund_signers(&descriptor, &rpc_url, &env_cfg, deployer, &paths).await?;
             broadcast_impersonated(&rpc_url, &paths).await?;
             check_upgrade(

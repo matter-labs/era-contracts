@@ -25,6 +25,8 @@ pub const UPGRADE_DESCRIPTOR_FILE: &str = "upgrade.toml";
 
 /// Placeholder in `args` for the environment name.
 const ENV_PLACEHOLDER: &str = "{env}";
+/// Governance runs in stages 0 to this one.
+pub const LAST_GOVERNANCE_STAGE: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "prepare", rename_all = "kebab-case", deny_unknown_fields)]
@@ -65,6 +67,24 @@ pub struct ForgeScriptUpgrade {
     /// the variant carrying it would otherwise dwarf `PrepareAll`.
     #[serde(default)]
     pub execution: Option<Box<ExecutionScript>>,
+    /// Temporary: an earlier upgrade's governance that the real chain hasn't executed yet.
+    /// Boxed like `execution`.
+    #[serde(default)]
+    pub pending_governance: Option<Box<PendingGovernance>>,
+}
+
+/// An earlier upgrade's governance stages, sent as the CTM's owner on the generation and replay
+/// forks before anything else, while their CTM is on that upgrade's old version; a fork already
+/// on its new version gets nothing. Remove it once the chain executes them, and regenerate.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingGovernance {
+    /// Its directory under `upgrade-envs/`; the calls are its `output/<env>/ecosystem.toml`'s.
+    pub upgrade: String,
+    /// The environments that haven't executed it.
+    pub envs: Vec<String>,
+    /// The stages still to run, in order.
+    pub stages: Vec<u8>,
 }
 
 /// Passes when forge exits 0 and every one of its tests, at least one, passed: none may skip.
@@ -227,6 +247,25 @@ impl UpgradeDescriptor {
                     &has_permanent_values,
                 )?;
             }
+            if let Some(pending) = &upgrade.pending_governance {
+                validate_upgrade_name(&pending.upgrade)?;
+                anyhow::ensure!(!pending.envs.is_empty(), "pending_governance.envs is empty");
+                check_envs(
+                    "pending_governance",
+                    Some(&pending.envs),
+                    &has_permanent_values,
+                )?;
+                anyhow::ensure!(
+                    !pending.stages.is_empty()
+                        && pending.stages.windows(2).all(|pair| pair[0] < pair[1])
+                        && pending
+                            .stages
+                            .iter()
+                            .all(|&stage| stage <= LAST_GOVERNANCE_STAGE),
+                    "pending_governance.stages must list stages 0 to {LAST_GOVERNANCE_STAGE} \
+                     in increasing order"
+                );
+            }
         }
         Ok(descriptor)
     }
@@ -297,6 +336,13 @@ impl ForgeScriptUpgrade {
                 .as_ref()
                 .is_none_or(|envs| envs.iter().any(|listed| listed == env))
         })
+    }
+
+    /// `[pending_governance]`, if it applies to `env`.
+    pub fn pending_governance_for(&self, env: &str) -> Option<&PendingGovernance> {
+        self.pending_governance
+            .as_deref()
+            .filter(|pending| pending.envs.iter().any(|listed| listed == env))
     }
 
     /// Whether a fork test that runs in `env` reads the last execute input.
@@ -603,6 +649,44 @@ output = "emergency-upgrade-board.json"
         };
         assert!(v34.needs_last_execute_input("testnet3"));
         assert!(!v34.needs_last_execute_input("mainnet"));
+    }
+
+    const PENDING: &str = r#"
+[pending_governance]
+upgrade = "v0.34.0-era"
+envs = ["stage"]
+stages = [1, 2]
+"#;
+
+    #[test]
+    fn pending_governance_applies_only_to_its_envs() {
+        let upgrade = forge_script(&format!("{FORGE_SCRIPT}{PENDING}"));
+        let pending = upgrade.pending_governance_for("stage").unwrap();
+        assert_eq!(pending.upgrade, "v0.34.0-era");
+        assert_eq!(pending.stages, vec![1, 2]);
+        assert_eq!(upgrade.pending_governance_for("testnet"), None);
+        assert_eq!(forge_script(FORGE_SCRIPT).pending_governance, None);
+    }
+
+    #[test]
+    fn rejects_a_malformed_pending_governance() {
+        for (from, to) in [
+            ("stages = [1, 2]", "stages = []"),
+            ("stages = [1, 2]", "stages = [2, 1]"),
+            ("stages = [1, 2]", "stages = [1, 1]"),
+            ("stages = [1, 2]", "stages = [3]"),
+            ("stages = [1, 2]", "stages = [1, 2]\nextra = 1"),
+            (r#"envs = ["stage"]"#, "envs = []"),
+            (r#"envs = ["stage"]"#, r#"envs = ["mainnet"]"#),
+            (r#"envs = ["stage"]"#, ""),
+            (
+                r#"upgrade = "v0.34.0-era""#,
+                r#"upgrade = "../v0.34.0-era""#,
+            ),
+        ] {
+            let raw = format!("{FORGE_SCRIPT}{PENDING}").replace(from, to);
+            assert!(parse(&raw).is_err(), "{to:?} accepted");
+        }
     }
 
     /// Every committed `upgrade-envs/<upgrade>/upgrade.toml` parses.
