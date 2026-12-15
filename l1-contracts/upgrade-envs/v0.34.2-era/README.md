@@ -9,16 +9,20 @@ params.
 The adapter also accepts aggregated v3 proofs (the doc's "Aggregated proofs"). This upgrade only makes that path
 available: the plan is to keep sending one proof per batch.
 
-| Environment                | Status                                                                    |
-| -------------------------- | ------------------------------------------------------------------------- |
-| stage (Sepolia, chain 499) | Generated, not deployed. Governance: one Emergency Upgrade Board proposal |
+| Environment                | Status                                                      |
+| -------------------------- | ----------------------------------------------------------- |
+| stage (Sepolia, chain 499) | Executed 2026-12-14 as one Emergency Upgrade Board proposal |
 
 - stage: `output/stage/` is generate run [48861964983](https://github.com/matter-labs/era-contracts/actions/runs/48861964983)
-  (Sepolia block 12317737).
+  (Sepolia block 12317737), deployed by run [48869778269](https://github.com/matter-labs/era-contracts/actions/runs/48869778269);
+  `DefaultUpgrade`'s Etherscan verification came from the verify-only run
+  [49260756700](https://github.com/matter-labs/era-contracts/actions/runs/49260756700). Governance executed at Sepolia
+  block 12336551. Chain 499 was upgraded the same day by its operator through the multisig validator (block 12337878)
+  and has been proven with v3 proofs since.
 
-Built from the unmerged #2760 at `7d9e2dd77d`: the verifier with the chain hashes of
-`eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released yet, and
-the genesis with the Airbender key. Until it lands, the generated addresses and hashes are placeholders.
+Generated at #2760's `7d9e2dd77d`, whose contracts are what #2760 merged as `95c168fb1`: the verifier with the chain
+hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released
+yet, and the genesis with the Airbender key.
 
 ## What changes
 
@@ -57,9 +61,8 @@ type 10. A v3 proof can be recorded as soon as the deployments are on chain; unt
 Follows `AGENTS.md`, "Executing Stage and Testnet Upgrades".
 
 1. **Prerequisites.**
-   - The contracts commit: #2760 merged, or a commit agreed with its owners. Records keyed by the
-     public input alone (Anton's review of #2760) replace #2764's per-chain records, which Vlad asked for: both agree
-     in writing.
+   - The contracts commit: #2760 as merged. Records are keyed by the public input alone (Anton's review of #2760), in
+     place of #2764's per-chain records.
    - The server and provers send v3 proofs (zksync-era-private#303): the raw proof to `GKR_WHIR_VERIFIER()`, then
      type-10 `proveBatches` on the usual path (the multisig validator on stage). The Airbender prover's key is
      `0x17193836…`: it covers the aggregated chain hashes even when nothing is aggregated, so the prover must compute
