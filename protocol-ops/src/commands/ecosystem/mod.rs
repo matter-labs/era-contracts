@@ -28,7 +28,6 @@ pub mod bundle;
 pub mod forge_checks;
 pub mod init;
 pub mod new_gateway_prepare;
-pub mod pending_governance;
 pub mod simulator;
 pub mod stage3;
 pub mod upgrade;

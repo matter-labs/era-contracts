@@ -492,19 +492,12 @@ const EXECUTE_LOG_SPAN: u64 = 50_000;
 const ANYONE: Address = address!("1111111111111111111111111111111111111111");
 
 /// The replay's Anvil: reads via `provider`, impersonated sends via `common::anvil`.
-pub(crate) struct Fork {
-    pub rpc_url: String,
-    pub provider: AlloyProvider,
+struct Fork {
+    rpc_url: String,
+    provider: AlloyProvider,
 }
 
 impl Fork {
-    pub(crate) fn new(rpc_url: &str) -> anyhow::Result<Self> {
-        Ok(Self {
-            rpc_url: rpc_url.to_string(),
-            provider: get_read_provider(rpc_url)?,
-        })
-    }
-
     async fn send(
         &self,
         from: Address,
@@ -529,7 +522,7 @@ impl Fork {
     }
 
     /// The replay can't send value.
-    pub(crate) async fn send_calls(
+    async fn send_calls(
         &self,
         from: Address,
         calls: &[GovernanceCall],
@@ -610,7 +603,7 @@ impl Fork {
         Ok(Address::from_word(word.into()))
     }
 
-    pub(crate) async fn latest_timestamp(&self) -> anyhow::Result<u64> {
+    async fn latest_timestamp(&self) -> anyhow::Result<u64> {
         let block = self
             .provider
             .get_block_by_number(BlockNumberOrTag::Latest)
@@ -692,7 +685,10 @@ pub(crate) async fn replay(
     fork_block: u64,
     last_execute_input_dir: Option<&Path>,
 ) -> anyhow::Result<ReplayedChains> {
-    let fork = Fork::new(rpc_url)?;
+    let fork = Fork {
+        rpc_url: rpc_url.to_string(),
+        provider: get_read_provider(rpc_url)?,
+    };
     let facts = read_facts(&fork, env_cfg, output)
         .await
         .context("the facts")?;
