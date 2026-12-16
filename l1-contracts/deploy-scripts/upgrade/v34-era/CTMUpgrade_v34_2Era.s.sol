@@ -114,7 +114,7 @@ interface ISignerSafe {
 /// Optional mainnet inputs:
 /// - `previous_upgrade_toml`: chains one minor behind take that upgrade's cut first. Each gets `[chain_upgrades.<id>]`:
 ///   a guarded timestamp for this patch and the proof-system fallbacks.
-/// - `emergency_salt`: the three stages as one two-group Board proposal, `[emergency_proposal]`.
+/// - `emergency_salt`: the upgrade as one two-group Board proposal, `[emergency_proposal]`.
 // solhint-disable-next-line contract-name-capwords
 contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
     using stdToml for string;
@@ -812,7 +812,7 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
 
     // ======================== Emergency Upgrade Board proposal ========================
 
-    /// @dev Stages 0-2 as one proposal for the PUH's Board, as `EmergencyStageUpgradeCalldata` builds it for stage's.
+    /// @dev The proposal for the PUH's Board.
     function _boardProposal() internal view returns (BoardProposal memory proposal) {
         proposal.handler = bridgehub.owner();
         require(
@@ -872,14 +872,10 @@ contract CTMUpgrade_v34_2Era is Script, DefaultCTMUpgrade {
         );
     }
 
-    /// @dev Stages 0, 1 and 2, in order.
+    /// @dev Stages 1 and 2, in order: stage 1 already starts with stage 0's pause.
     function _emergencyCalls() internal view returns (IProtocolUpgradeHandler.Call[] memory calls) {
-        Call[][3] memory stages = [
-            prepareStage0GovernanceCalls(),
-            prepareStage1GovernanceCalls(),
-            prepareStage2GovernanceCalls()
-        ];
-        calls = new IProtocolUpgradeHandler.Call[](stages[0].length + stages[1].length + stages[2].length);
+        Call[][2] memory stages = [prepareStage1GovernanceCalls(), prepareStage2GovernanceCalls()];
+        calls = new IProtocolUpgradeHandler.Call[](stages[0].length + stages[1].length);
         uint256 next = 0;
         for (uint256 stage = 0; stage < stages.length; ++stage) {
             uint256 count = stages[stage].length;

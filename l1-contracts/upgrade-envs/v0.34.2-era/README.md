@@ -146,7 +146,7 @@ Upgrade Board proposal. Chain 324 stays on v0.33.0 for now; later, ZIP-20's Serv
 - `previous_upgrade_toml`: ZIP-20's output. Chain 324 takes its cut first; the script checks that the cut is the
   CTM's, leads to v0.34.1 and adds `disabledProofSystems()`. 324 gets `[chain_upgrades.324]` and
   `sim-inputs/chain-324-txs.json`.
-- `emergency_salt`: the three stages as one proposal for the two-group Board (the Security Council, 6 of its 8 member
+- `emergency_salt`: stages 1 and 2 as one proposal for the two-group Board (the Security Council, 6 of its 8 member
   Safes, and the ZK Foundation Safe), in `[emergency_proposal]`. `[execution]` covers stage's Board only, so no
   governance `EXECUTE.md` is generated for mainnet.
 

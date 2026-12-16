@@ -1035,8 +1035,8 @@ def rpc_call(to, sig, *args):
 
 def emergency_proposal():
     p = eco.get("emergency_proposal", {})
-    calls = sum(expected_stages(), [])
-    check("calls = stage 0 ‖ stage 1 ‖ stage 2", calls_of(p.get("calls")), calls)
+    calls = sum(expected_stages()[1:], [])
+    check("calls = stage 1 ‖ stage 2", calls_of(p.get("calls")), calls)
     literal = "[" + ",".join(f"({t},{v},{d})" for t, v, d in calls) + "]"
     proposal = f"({literal},{E['BOARD']},{E['EMERGENCY_SALT']})"
     pid = cast("keccak", cast("abi-encode", "f(((address,uint256,bytes)[],address,bytes32))", proposal))
@@ -1218,7 +1218,7 @@ board_sign() {
   done 4< "$S/board_safes.txt"
 }
 board_governance() {
-  echo "== Governance, as one Emergency Upgrade Board proposal (stages 0, 1 and 2), sent by anyone"
+  echo "== Governance, as one Emergency Upgrade Board proposal (stages 1 and 2), sent by anyone"
   [ -f "$S/board.env" ] && [ -s "$S/board_safes.txt" ] || die "no Board proposal from step 4 (see above)"
   # shellcheck disable=SC1091
   . "$S/board.env"
@@ -1228,7 +1228,7 @@ board_governance() {
   send "$ANYONE" "$BOARD" "$(cast calldata 'executeEmergencyUpgrade((address,uint256,bytes)[],bytes32,bytes,bytes)' \
     "$(cat "$S/board_calls.txt")" "$EMERGENCY_SALT" "$(cast abi-encode 'f(address[],bytes[])' "[$SC_SIGNERS]" "[$SC_SIGS]")" \
     "$ZKF_SIG")" \
-    "Board.executeEmergencyUpgrade(stages 0-2, salt, $SC_THRESHOLD Council Safes, the ZK Foundation Safe) from $ANYONE"
+    "Board.executeEmergencyUpgrade(stages 1-2, salt, $SC_THRESHOLD Council Safes, the ZK Foundation Safe) from $ANYONE"
   gas=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["gasUsed"], 16))' "$S/receipt.json" 2> /dev/null) || gas=
   if [ -n "$gas" ] && [ "$gas" -le "$TX_GAS_CAP" ]; then echo "     gas used: $gas (cap $TX_GAS_CAP)"; else fail "Board call: gas used ${gas:-unreadable}, cap $TX_GAS_CAP"; fi
   emitted "PUH emitted EmergencyUpgradeExecuted(proposal id)" "$PUH" 'EmergencyUpgradeExecuted(bytes32)' "$PROPOSAL_ID" 0x
