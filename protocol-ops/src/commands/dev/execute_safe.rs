@@ -58,14 +58,17 @@ pub struct ExecutedBundle {
 /// changed contracts) reorders and interleaves calls, while the calls that
 /// already executed are byte-identical. The signer is checked too when the
 /// entry records one; entries from journals written before that field existed
-/// carry none, and for them the on-chain receipt's `from` is the check. Every
-/// candidate is then confirmed on THIS chain (receipt with status 1, same
-/// target, same sender), so a journal carried over from another chain, or a
-/// re-orged receipt, never skips anything.
+/// carry none. Every candidate is then confirmed on THIS chain: the mined
+/// transaction behind the entry's hash must be exactly this call (sender,
+/// target, calldata, value) and its receipt a success. So the journal only
+/// points at transactions, the chain proves what they did, and a journal
+/// carried over from another chain, a re-orged receipt, or an entry that
+/// misstates its call never skips anything.
 ///
 /// One `--out` journal spans every bundle of a run, and two bundles can carry
 /// byte-identical calls. An entry therefore justifies at most one skip per
-/// run, across bundles: a call is skipped only as many times as it actually
+/// run, across bundles, and `load` refuses a journal that names one
+/// transaction twice: a call is skipped only as many times as it actually
 /// mined. Entries this run appends are never candidates.
 pub struct ResumeJournal {
     path: Option<PathBuf>,
@@ -82,6 +85,22 @@ impl ResumeJournal {
     /// `None` nothing is persisted).
     pub fn load(out_path: Option<&Path>) -> anyhow::Result<Self> {
         let bundle = load_executed_bundle(out_path)?;
+        // The executor journals each mined transaction once (a skipped call
+        // appends nothing), so a repeated hash means another tool wrote the
+        // file. Refusing it keeps one transaction from justifying two skips.
+        let mut seen = std::collections::HashSet::new();
+        for (i, entry) in bundle.transactions.iter().enumerate() {
+            let hash: B256 = entry.tx_hash.parse().with_context(|| {
+                format!(
+                    "journal entry #{i} has an invalid tx hash {}",
+                    entry.tx_hash
+                )
+            })?;
+            anyhow::ensure!(
+                seen.insert(hash),
+                "journal entry #{i} repeats tx {hash:#x}; a journal records each transaction once"
+            );
+        }
         let prior = bundle.transactions.len();
         Ok(Self {
             path: out_path.map(Path::to_path_buf),
@@ -109,7 +128,8 @@ impl ResumeJournal {
     }
 
     /// A prior run's confirmed execution of exactly this call, if the chain
-    /// agrees; claims the entry so it cannot justify a second skip.
+    /// agrees: the mined transaction is this call from this sender, and it
+    /// succeeded. Claims the entry so it cannot justify a second skip.
     async fn find_prior_execution<P: Provider>(
         &mut self,
         provider: &P,
@@ -128,6 +148,16 @@ impl ResumeJournal {
                     entry.tx_hash
                 )
             })?;
+            let Some(mined) = provider
+                .get_transaction_by_hash(hash)
+                .await
+                .context("eth_getTransactionByHash")?
+            else {
+                continue;
+            };
+            if !mined_call_matches(&mined, from, to, data, value) {
+                continue;
+            }
             let Some(receipt) = provider
                 .get_transaction_receipt(hash)
                 .await
@@ -798,7 +828,7 @@ fn bundle_name(safe_file: &Path) -> String {
 /// signer — the same signer. Compares parsed values, not strings, so the
 /// journal's own spelling (`{:#x}` addresses, `0x` hex data, decimal value) and
 /// the Safe file's agree. Pure; the on-chain confirmation lives in
-/// `ResumeJournal::find_prior_execution`.
+/// `ResumeJournal::find_prior_execution` (see `mined_call_matches`).
 fn journal_entry_matches(
     entry: &ExecutedTx,
     from: Address,
@@ -824,6 +854,24 @@ fn journal_entry_matches(
         return false;
     };
     entry_to == to && entry_data.as_slice() == data.as_ref() && entry_value == value
+}
+
+/// Whether a mined transaction is exactly this call: sent by `from` to `to`
+/// (a contract creation never matches) with this calldata and value. What the
+/// journal entry says about the call is not trusted; this is.
+fn mined_call_matches(
+    mined: &alloy::rpc::types::Transaction,
+    from: Address,
+    to: Address,
+    data: &Bytes,
+    value: U256,
+) -> bool {
+    use alloy::consensus::Transaction as _;
+    use alloy::network::TransactionResponse as _;
+    mined.from() == from
+        && mined.to() == Some(to)
+        && mined.input() == data
+        && mined.value() == value
 }
 
 // Error selectors (4 bytes, lowercase hex, as they appear in an
@@ -1540,17 +1588,20 @@ mod tests {
         rejects("other value", e);
     }
 
-    /// One journal entry justifies one skip per run: two identical prior
-    /// entries serve two identical calls (in any bundle) and no more, and
-    /// entries appended by this run are never candidates.
+    /// One journal entry justifies one skip per run: two prior entries of the
+    /// same call (two mined transactions) serve two identical calls (in any
+    /// bundle) and no more, and entries appended by this run are never
+    /// candidates.
     #[test]
     fn resume_journal_claims_each_prior_entry_once_and_ignores_new_entries() {
         let (from, to, data) = safe_call();
         let value = alloy::primitives::U256::ZERO;
+        let mut second = full_entry();
+        second.tx_hash = format!("0x{}", "22".repeat(32));
         let mut journal = super::ResumeJournal {
             path: None,
             bundle: super::ExecutedBundle {
-                transactions: vec![full_entry(), full_entry()],
+                transactions: vec![full_entry(), second],
             },
             prior: 2,
             claimed: vec![false, false],
@@ -1587,6 +1638,114 @@ mod tests {
             journal.next_prior_match_from(0, other, to, &data, value),
             None
         );
+    }
+
+    /// One mined transaction justifies one skip: a journal that names a
+    /// transaction twice (the executor never writes one) is refused whole.
+    #[test]
+    fn a_journal_naming_one_transaction_twice_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("deploy-executed.json");
+        let mut other_call = full_entry();
+        other_call.data = JOURNAL_DATA.replace("dead", "beef");
+        let journal = super::ExecutedBundle {
+            transactions: vec![full_entry(), other_call],
+        };
+        std::fs::write(&path, serde_json::to_string(&journal).unwrap()).unwrap();
+        let err = super::ResumeJournal::load(Some(&path))
+            .err()
+            .expect("a repeated tx hash must be refused");
+        assert!(err.to_string().contains("repeats tx 0x1111"), "{err}");
+
+        let mut distinct = journal.clone();
+        distinct.transactions[1].tx_hash = format!("0x{}", "22".repeat(32));
+        std::fs::write(&path, serde_json::to_string(&distinct).unwrap()).unwrap();
+        assert_eq!(
+            super::ResumeJournal::load(Some(&path))
+                .unwrap()
+                .transactions(),
+            distinct.transactions.as_slice()
+        );
+    }
+
+    /// `eth_getTransactionByHash` of a legacy transaction carrying the call
+    /// `safe_call()` describes (the signature is not checked here).
+    fn mined_call_json(
+        from: &str,
+        to: Option<&str>,
+        input: &str,
+        value: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "hash": format!("0x{}", "11".repeat(32)),
+            "nonce": "0x7",
+            "blockHash": format!("0x{}", "33".repeat(32)),
+            "blockNumber": "0x10",
+            "transactionIndex": "0x0",
+            "from": from,
+            "to": to,
+            "value": value,
+            "gasPrice": "0x3b9aca00",
+            "gas": "0x30d40",
+            "input": input,
+            "v": "0x25",
+            "r": "0x1",
+            "s": "0x1",
+            "type": "0x0",
+            "chainId": "0x1",
+        })
+    }
+
+    /// The journal entry only points at a transaction; the mined transaction
+    /// must be the planned call from the planned sender, field by field.
+    #[test]
+    fn mined_call_must_equal_the_planned_call() {
+        let (from, to, data) = safe_call();
+        let value = alloy::primitives::U256::ZERO;
+        let parse = |json: serde_json::Value| -> alloy::rpc::types::Transaction {
+            serde_json::from_value(json).unwrap()
+        };
+        let other = "0x0000000000000000000000000000000000000001";
+        let other_data = JOURNAL_DATA.replace("dead", "beef");
+        assert!(super::mined_call_matches(
+            &parse(mined_call_json(
+                JOURNAL_FROM,
+                Some(JOURNAL_TO),
+                JOURNAL_DATA,
+                "0x0"
+            )),
+            from,
+            to,
+            &data,
+            value
+        ));
+        for (label, json) in [
+            (
+                "another sender",
+                mined_call_json(other, Some(JOURNAL_TO), JOURNAL_DATA, "0x0"),
+            ),
+            (
+                "another target",
+                mined_call_json(JOURNAL_FROM, Some(other), JOURNAL_DATA, "0x0"),
+            ),
+            (
+                "a contract creation",
+                mined_call_json(JOURNAL_FROM, None, JOURNAL_DATA, "0x0"),
+            ),
+            (
+                "other calldata",
+                mined_call_json(JOURNAL_FROM, Some(JOURNAL_TO), &other_data, "0x0"),
+            ),
+            (
+                "another value",
+                mined_call_json(JOURNAL_FROM, Some(JOURNAL_TO), JOURNAL_DATA, "0x1"),
+            ),
+        ] {
+            assert!(
+                !super::mined_call_matches(&parse(json), from, to, &data, value),
+                "{label} must not match"
+            );
+        }
     }
 
     use std::fs;

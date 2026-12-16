@@ -22,26 +22,43 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
+    outputs:
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           submodules: recursive
-          persist-credentials: false # the commit below goes through the API with an App token
+          persist-credentials: false
+
+      # The target PR may predate the workflow's collection script.
+      - name: Save the change collector before switching to the PR
+        run: cp .github/scripts/collect_regeneration_changes.py "$RUNNER_TEMP/"
 
       - name: Get PR branch info
         id: pr
         uses: actions/github-script@v7
+        # Inputs and the PR's branch name reach scripts through env, never `${{ }}`: an
+        # interpolated value becomes script text (a branch may be named `a;curl${IFS}x|sh`).
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
         with:
           script: |
+            if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) {
+              core.setFailed(`pr_number must be a positive integer, got '${process.env.PR_NUMBER}'`);
+              return;
+            }
             const pr = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              pull_number: parseInt(context.payload.inputs?.pr_number || '${{ inputs.pr_number }}', 10),
+              pull_number: Number(process.env.PR_NUMBER),
             });
             core.setOutput("head_ref", pr.data.head.ref);
-            core.setOutput("head_repo", pr.data.head.repo.full_name);
+            core.setOutput("head_sha", pr.data.head.sha);
 
             if (pr.data.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
               core.setFailed(`PR head repo is ${pr.data.head.repo.full_name}, expected ${context.repo.owner}/${context.repo.repo}`);
@@ -54,10 +71,19 @@ jobs:
       - name: Stash this revision's composite actions
         run: cp -r .github/actions "$RUNNER_TEMP/gha-actions"
 
+      # The full checkout already fetched every branch. After persist-credentials: false
+      # a second fetch would be anonymous. Fail if the PR moved since that checkout.
       - name: Checkout PR branch
+        env:
+          PR_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          PR_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
         run: |
-          git fetch origin "${{ steps.pr.outputs.head_ref }}"
-          git checkout "${{ steps.pr.outputs.head_ref }}"
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify "refs/remotes/origin/$PR_HEAD_REF")" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::PR head changed during checkout. Re-run regeneration."
+            exit 1
+          fi
+          git checkout --detach "$PR_HEAD_SHA"
           # The recursive checkout above already populated submodules at their
           # (branch-identical) pins via the checkout action's smarter fetch. A
           # plain `git submodule update` can fail on pins the submodule remote no
@@ -102,51 +128,27 @@ jobs:
       # redundant commit is the cheaper mistake. Narrowing those exclusions to the
       # genuinely volatile slots would let this be smarter, and would also close the
       # matching blind spot in state-generation-check.
-      # ghcommit-action lists changes with `git status --porcelain` without `-uall`, which collapses
-      # a wholly untracked directory into one entry -- and a regen for a new protocol version adds
-      # exactly that (chain-states/vX.Y.Z/). Staging first makes git report the files individually.
-      - name: Stage regenerated chain states
-        id: stage
-        run: |
-          set -euo pipefail
-          # -A so the committed directory exactly mirrors what was generated:
-          # new/updated `<chainId>.json.gz` are added, and any stale files (e.g.
-          # a leftover raw `.json` from before the gzip migration, or a chain
-          # dropped from the config) are removed from the index.
-          git add -A -- l1-contracts/test/anvil-interop/chain-states/
-          if git diff --cached --quiet; then
-            echo "No chain state changes to commit"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            git --no-pager diff --cached --stat
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Collect generated changes
+        run: python3 "$RUNNER_TEMP/collect_regeneration_changes.py" l1-contracts/test/anvil-interop/chain-states/
 
-      # Minted only after the PR's own build scripts have run, so no write-capable credential exists
-      # while they execute. Scoped to this repository's contents, valid for an hour, revoked at job end.
-      - name: Mint GitHub App token
-        if: steps.stage.outputs.changed == 'true'
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      - name: Upload generated changes
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          app-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
-          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
-          permission-contents: write
+          name: chain-states-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/changes.json
+          if-no-files-found: error
+          retention-days: 1
 
-      # Committed through the GitHub API, so GitHub signs the commit (Verified) and the org's
-      # required-signatures rule no longer blocks the PR. The App token, unlike GITHUB_TOKEN, also
-      # triggers the PR's workflows on the new commit.
-      - name: Commit and push updated chain states (signed by GitHub)
-        if: steps.stage.outputs.changed == 'true'
-        uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
-        with:
-          # Split on the first newline into headline and body, which the API rejoins with a blank
-          # line -- hence no blank line here.
-          commit_message: |
-            chore: regenerate anvil-interop chain states
-            Auto-generated by CI with foundry v1.5.1 and FOUNDRY_PROFILE=anvil-interop.
-          repo: ${{ github.repository }}
-          branch: ${{ steps.pr.outputs.head_ref }}
-          file_pattern: l1-contracts/test/anvil-interop/chain-states/
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+  commit:
+    needs: regenerate
+    uses: ./.github/workflows/commit-regeneration.yaml
+    with:
+      kind: chain-states
+      pr_number: ${{ inputs.pr_number }}
+      head_ref: ${{ needs.regenerate.outputs.head_ref }}
+      head_sha: ${{ needs.regenerate.outputs.head_sha }}
+      artifact_id: ${{ needs.regenerate.outputs.artifact_id }}
+    secrets:
+      MATTERLABS_BOTS_APP_ID: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
+      MATTERLABS_BOTS_PRIVATE_KEY: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}

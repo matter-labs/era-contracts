@@ -70,8 +70,10 @@ l1-contracts/upgrade-envs/**/output/**/fork-rehearsal/
 # the generating build's bytecode), so it is never committed.
 l1-contracts/upgrade-envs/**/output/**/deploy-bundle/
 # Replay state (`protocol_ops ecosystem replay-bundle`): executed.json and the receipts
-# of a real broadcast. Kept out of the bundle directory, which is the handoff artifact.
+# of a real broadcast, or of a fork rehearsal. Kept out of the bundle directory, which is
+# the handoff artifact.
 l1-contracts/upgrade-envs/**/output/**/replay/
+l1-contracts/upgrade-envs/**/output/**/replay-rehearsal/
 l1-contracts/test/foundry/l1/integration/deploy-scripts/script-out/*.toml
 !l1-contracts/script-out/.gitkeep
 *.timestamp

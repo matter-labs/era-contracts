@@ -21,7 +21,7 @@ use alloy::primitives::{Address, B256};
 use alloy::signers::local::PrivateKeySigner;
 use anyhow::Context;
 use clap::Parser;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::commands::dev::execute_safe::{
     execute_one_bundle, execute_one_bundle_unlocked, ResumeJournal,
@@ -49,6 +49,12 @@ pub struct UpgradeBroadcastArgs {
     /// Required unless `--unlocked` is set.
     #[clap(long = "key", value_name = "ADDR=KEY")]
     pub keys: Vec<String>,
+
+    /// Like `--key`, but names the environment variable that holds the key:
+    /// `0xADDR=VAR`. The key then stays off the command line, where other
+    /// processes on the machine can read it. Repeatable; combines with `--key`.
+    #[clap(long = "key-env", value_name = "ADDR=VAR")]
+    pub key_envs: Vec<String>,
 
     /// Fork-rehearsal mode: dispatch every bundle via `eth_sendTransaction`
     /// with `from = bundle.target` instead of locally signing. Requires the
@@ -89,15 +95,26 @@ pub struct UpgradeBroadcastArgs {
 }
 
 #[derive(Debug, Deserialize)]
-struct Manifest {
-    bundles: Vec<ManifestBundle>,
+pub(super) struct Manifest {
+    pub(super) bundles: Vec<ManifestBundle>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ManifestBundle {
-    file: String,
+pub(super) struct ManifestBundle {
+    pub(super) file: String,
     index: u32,
-    target: Address,
+    #[serde(deserialize_with = "deserialize_target")]
+    pub(super) target: Address,
+}
+
+// The deploy summary compares targets as text. Require the same prefix before
+// Address parsing can erase the difference between `0x`, `0X` and no prefix.
+fn deserialize_target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Address, D::Error> {
+    let target = String::deserialize(deserializer)?;
+    if !target.starts_with("0x") {
+        return Err(serde::de::Error::custom("bundle target must start with 0x"));
+    }
+    target.parse().map_err(serde::de::Error::custom)
 }
 
 pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
@@ -126,12 +143,12 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     }
 
     let key_map = if args.unlocked {
-        if !args.keys.is_empty() {
-            logger::info("--unlocked is set; ignoring --key flags".to_string());
+        if !args.keys.is_empty() || !args.key_envs.is_empty() {
+            logger::info("--unlocked is set; ignoring --key / --key-env flags".to_string());
         }
         HashMap::new()
     } else {
-        parse_keys(&args.keys)?
+        parse_keys(&args.keys, &args.key_envs, |name| std::env::var(name).ok())?
     };
 
     // Pre-flight: in keyed mode every required signer must have a key
@@ -230,35 +247,164 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Parse `--key 0xADDR=0xHEX` args into an `Address → key` map. Validates
-/// each key by deriving the address it controls and checking it matches the
-/// declared address — catches the common mistake of pasting the wrong
-/// signer's key (the broadcast would otherwise produce txs from an
-/// unauthorized sender, all of which would silently fail their auth checks
-/// on real L1).
-fn parse_keys(raw: &[String]) -> anyhow::Result<HashMap<Address, String>> {
-    let mut map: HashMap<Address, String> = HashMap::new();
-    for entry in raw {
+/// Parse `--key 0xADDR=0xHEX` and `--key-env 0xADDR=VAR` args into an
+/// `Address → key` map (`env` reads a variable). Validates each key by
+/// deriving the address it controls and checking it matches the declared
+/// address — catches the common mistake of pasting the wrong signer's key (the
+/// broadcast would otherwise produce txs from an unauthorized sender, all of
+/// which would silently fail their auth checks on real L1). No error repeats a
+/// key.
+fn parse_keys(
+    raw: &[String],
+    from_env: &[String],
+    env: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<HashMap<Address, String>> {
+    // Errors name an entry by its flag and position, never by its text: an
+    // operator who expands the key into the flag (`--key-env "$ADDR=$KEY"`) or
+    // swaps its halves would otherwise see the key printed.
+    let mut entries: Vec<(String, &str, String)> = Vec::new();
+    for (i, entry) in raw.iter().enumerate() {
+        let label = format!("--key #{}", i + 1);
         let (addr_str, key_str) = entry
             .split_once('=')
-            .ok_or_else(|| anyhow::anyhow!("--key must be in form `0xADDR=0xHEX`, got: {entry}"))?;
+            .ok_or_else(|| anyhow::anyhow!("{label} must be in form `0xADDR=0xHEX`"))?;
+        entries.push((label, addr_str, key_str.to_string()));
+    }
+    for (i, entry) in from_env.iter().enumerate() {
+        let label = format!("--key-env #{}", i + 1);
+        let (addr_str, var) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("{label} must be in form `0xADDR=VAR`"))?;
+        // Checked before `var` appears in any message. A key, with or without
+        // `0x`, never passes for a name: it starts with a digit or is all hex.
+        let is_name = var
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !var.chars().all(|c| c.is_ascii_hexdigit());
+        anyhow::ensure!(
+            is_name,
+            "{label} takes a variable name after `=`, not a value"
+        );
+        let key = env(var).filter(|key| !key.is_empty()).ok_or_else(|| {
+            anyhow::anyhow!("{label}: environment variable {var} is unset or empty")
+        })?;
+        entries.push((label, addr_str, key));
+    }
+    let mut map: HashMap<Address, String> = HashMap::new();
+    for (label, addr_str, key_str) in entries {
         let declared: Address = addr_str
             .parse()
-            .with_context(|| format!("--key address `{addr_str}` is not a valid address"))?;
-        let pk_b256: B256 = key_str
-            .parse()
-            .with_context(|| format!("--key for {declared:#x} is not a valid 32-byte hex"))?;
-        let wallet = PrivateKeySigner::from_bytes(&pk_b256)
-            .with_context(|| format!("--key for {declared:#x} is not a valid signer"))?;
+            .map_err(|_| anyhow::anyhow!("{label} does not start with a valid address"))?;
+        let pk_b256: B256 = key_str.parse().map_err(|_| {
+            anyhow::anyhow!("{label}: the key for {declared:#x} is not a valid 32-byte hex")
+        })?;
+        let wallet = PrivateKeySigner::from_bytes(&pk_b256).map_err(|_| {
+            anyhow::anyhow!("{label}: the key for {declared:#x} is not a valid signer")
+        })?;
         let derived = wallet.address();
         if derived != declared {
             anyhow::bail!(
                 "--key for {declared:#x} actually signs as {derived:#x}; refuse to broadcast under the wrong sender",
             );
         }
-        if map.insert(declared, key_str.to_string()).is_some() {
+        if map.insert(declared, key_str).is_some() {
             anyhow::bail!("duplicate --key for {declared:#x}");
         }
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::signers::local::PrivateKeySigner;
+
+    use super::parse_keys;
+
+    /// A fresh signer: its address and its key as `0x` hex.
+    fn signer() -> (String, String) {
+        let signer = PrivateKeySigner::random();
+        (
+            format!("{:#x}", signer.address()),
+            format!("0x{}", alloy::hex::encode(signer.to_bytes())),
+        )
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn key_env_reads_the_key_from_the_named_variable() {
+        let (addr, key) = signer();
+        let env = |name: &str| (name == "DEPLOYER_KEY").then(|| key.clone());
+        let map = parse_keys(&[], &[format!("{addr}=DEPLOYER_KEY")], env).unwrap();
+        let addr: alloy::primitives::Address = addr.parse().unwrap();
+        assert_eq!(map[&addr], key);
+    }
+
+    #[test]
+    fn an_unset_or_empty_key_variable_is_refused() {
+        let (addr, _) = signer();
+        let entry = [format!("{addr}=DEPLOYER_KEY")];
+        let unset = parse_keys(&[], &entry, no_env).unwrap_err().to_string();
+        assert!(unset.contains("DEPLOYER_KEY is unset or empty"), "{unset}");
+        let empty = parse_keys(&[], &entry, |_| Some(String::new())).unwrap_err();
+        assert!(empty.to_string().contains("unset or empty"), "{empty}");
+    }
+
+    /// The key must sign as the declared address, from either flag; the error
+    /// names both addresses and never the key.
+    #[test]
+    fn a_key_for_another_address_is_refused_without_repeating_it() {
+        let (addr, _) = signer();
+        let (_, other_key) = signer();
+        let by_value = parse_keys(&[format!("{addr}={other_key}")], &[], no_env).unwrap_err();
+        let env = |_: &str| Some(other_key.clone());
+        let by_env = parse_keys(&[], &[format!("{addr}=K")], env).unwrap_err();
+        for err in [by_value, by_env] {
+            let err = format!("{err:#}");
+            assert!(err.contains("actually signs as"), "{err}");
+            assert!(!err.contains(other_key.trim_start_matches("0x")), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_key_flag_does_not_repeat_the_key() {
+        let (_, key) = signer();
+        let err = parse_keys(std::slice::from_ref(&key), &[], no_env).unwrap_err();
+        assert!(
+            !err.to_string().contains(key.trim_start_matches("0x")),
+            "{err}"
+        );
+    }
+
+    /// The key expanded into `--key-env`, or either flag with its halves
+    /// swapped, is refused without printing it.
+    #[test]
+    fn a_misplaced_key_is_refused_without_repeating_it() {
+        let (addr, key) = signer();
+        let env = |_: &str| Some(key.clone());
+        let bare = key.trim_start_matches("0x");
+        let errors = [
+            parse_keys(&[], &[format!("{addr}={key}")], env).unwrap_err(),
+            parse_keys(&[], &[format!("{addr}={bare}")], env).unwrap_err(),
+            parse_keys(&[format!("{key}={addr}")], &[], no_env).unwrap_err(),
+            parse_keys(&[], &[format!("{key}=DEPLOYER_KEY")], env).unwrap_err(),
+        ];
+        for err in errors {
+            let err = format!("{err:#}");
+            assert!(err.contains("#1"), "{err}");
+            assert!(!err.contains(bare), "{err}");
+        }
+    }
+
+    #[test]
+    fn one_signer_given_by_both_flags_is_a_duplicate() {
+        let (addr, key) = signer();
+        let env = |_: &str| Some(key.clone());
+        let err = parse_keys(&[format!("{addr}={key}")], &[format!("{addr}=K")], env).unwrap_err();
+        assert!(err.to_string().contains("duplicate --key"), "{err}");
+    }
 }

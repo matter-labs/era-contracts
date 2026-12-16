@@ -178,18 +178,6 @@ pub struct GeneratedBy {
     pub runner_os: Option<String>,
 }
 
-/// `prepare/manifest.json` as `upgrade-prepare-all` writes it, as far as the bundle needs it.
-#[derive(Debug, Deserialize)]
-struct BundleManifest {
-    bundles: Vec<ManifestBundle>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestBundle {
-    file: String,
-    target: Address,
-}
-
 /// Facts about the generation run that the bundle records but cannot derive from its files.
 #[derive(Debug, Default, Clone)]
 pub struct BundleProvenance {
@@ -205,8 +193,8 @@ fn sha256_file(path: &Path) -> anyhow::Result<String> {
     Ok(hex::encode(Sha256::digest(bytes)))
 }
 
-fn read_manifest(path: &Path) -> anyhow::Result<BundleManifest> {
-    let manifest: BundleManifest = crate::common::files::read_json_file(path)?;
+fn read_manifest(path: &Path) -> anyhow::Result<broadcast::Manifest> {
+    let manifest: broadcast::Manifest = crate::common::files::read_json_file(path)?;
     // No bundles is a valid result: the prepare skips every contract that already exists at its
     // CREATE2 address, so a regeneration after the deployment has nothing to send. The checks
     // that follow still verify the deployed contracts.
@@ -559,6 +547,17 @@ struct BundlePaths {
     manifest: PathBuf,
     ecosystem_toml: PathBuf,
     work_dir: PathBuf,
+}
+
+/// Where `replay-bundle` keeps its journal and receipts. A rehearsal gets its own
+/// directory, so a real broadcast (and the `--verify-only` run after it) never
+/// reads fork transactions as its own.
+fn replay_work_dir(out_dir: &Path, rehearse: bool) -> PathBuf {
+    out_dir.join(if rehearse {
+        "replay-rehearsal"
+    } else {
+        "replay"
+    })
 }
 
 /// Replay the whole manifest under impersonation (fork only).
@@ -1298,11 +1297,21 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
         .or(metadata.zk_governance_commit.clone())
         .unwrap_or_else(|| DEFAULT_ZK_GOVERNANCE_COMMIT.to_string());
     // Replay state goes next to the env's other outputs, never into the bundle (the handoff artifact).
+    let rehearse = matches!(mode, ReplayMode::Rehearse { .. });
     let paths = BundlePaths {
         manifest: bundle_dir.join(MANIFEST_FILE),
         ecosystem_toml: bundle_dir.join("ecosystem.toml"),
-        work_dir: protocol_ops_out_dir(&metadata.upgrade, &env_cfg.env)?.join("replay"),
+        work_dir: replay_work_dir(
+            &protocol_ops_out_dir(&metadata.upgrade, &env_cfg.env)?,
+            rehearse,
+        ),
     };
+    // Every rehearsal forks the same block, so its transactions get the same hashes each
+    // time: a journal kept from an earlier fork would repeat them and prove nothing on this one.
+    if rehearse && paths.work_dir.exists() {
+        fs::remove_dir_all(&paths.work_dir)
+            .with_context(|| format!("clear {}", paths.work_dir.display()))?;
+    }
     logger::info(format!(
         "Env {} | bundle {} | deployer {deployer:#x}",
         env_cfg.env,
@@ -1313,7 +1322,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     // env name. Confirm the endpoint agrees BEFORE anything is signed: the deployer address
     // is baked into some init code, so the same key is valid on every chain and a wrong
     // `--rpc` would otherwise receive real, correctly signed transactions. Mirrors the
-    // `cast chain-id` preflight the Deploy workflow runs before it exports any secret.
+    // `eth_chainId` preflight the Deploy workflow runs before it reads the deployer key.
     if let ReplayMode::Broadcast { rpc_url, .. } | ReplayMode::Verify { rpc_url } = &mode {
         let actual = get_provider(rpc_url)?
             .get_chain_id()
@@ -1514,15 +1523,19 @@ mod tests {
     }
 
     fn valid_bundle() -> tempfile::TempDir {
+        bundle_with_entry(TARGET, 1)
+    }
+
+    fn bundle_with_entry(target: &str, index: impl Serialize) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         write(
             &dir.path().join("prepare/01.safe.json"),
             r#"{"transactions":[]}"#,
         );
-        write(
-            &dir.path().join(MANIFEST_FILE),
-            &format!(r#"{{"bundles":[{{"index":1,"file":"01.safe.json","target":"{TARGET}"}}]}}"#),
-        );
+        let manifest = serde_json::json!({
+            "bundles": [{"index": index, "file": "01.safe.json", "target": target}]
+        });
+        write(&dir.path().join(MANIFEST_FILE), &manifest.to_string());
         write(
             &dir.path().join("ecosystem.toml"),
             "old_protocol_version = 1\n",
@@ -1586,6 +1599,30 @@ mod tests {
         let dir = valid_bundle();
         let metadata = verify_bundle_integrity(dir.path()).unwrap();
         assert_eq!(metadata.files.len(), 3);
+    }
+
+    #[test]
+    fn manifest_targets_require_lowercase_0x_but_allow_mixed_case_digits() {
+        let mixed = "0xaBcDef0000000000000000000000000000000000";
+        verify_bundle_integrity(bundle_with_entry(mixed, 1).path()).unwrap();
+        for target in [TARGET.to_uppercase(), TARGET[2..].to_string()] {
+            let dir = bundle_with_entry(&target, 1);
+            assert!(error_of(verify_bundle_integrity(dir.path()))
+                .contains("bundle target must start with 0x"));
+        }
+    }
+
+    #[test]
+    fn manifest_indices_must_fit_the_broadcast_index_type() {
+        verify_bundle_integrity(bundle_with_entry(TARGET, u32::MAX).path()).unwrap();
+        for index in [
+            serde_json::json!("1"),
+            serde_json::json!(-1),
+            serde_json::json!(u64::from(u32::MAX) + 1),
+        ] {
+            let dir = bundle_with_entry(TARGET, index);
+            assert!(error_of(verify_bundle_integrity(dir.path())).contains("u32"));
+        }
     }
 
     #[test]
@@ -1833,5 +1870,14 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("deploy-result/transactions.txt"), "{msg}");
         assert!(msg.contains("--transactions-log"), "{msg}");
+    }
+
+    /// Rehearsals repeat their transaction hashes from fork to fork, so their journal
+    /// lives apart from the one a real broadcast resumes from and `--verify-only` reads.
+    #[test]
+    fn a_rehearsal_keeps_its_journal_apart_from_a_broadcast() {
+        let out = Path::new("out");
+        assert_eq!(replay_work_dir(out, false), out.join("replay"));
+        assert_ne!(replay_work_dir(out, true), replay_work_dir(out, false));
     }
 }

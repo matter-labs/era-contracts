@@ -7,6 +7,10 @@ on:
     branches:
       - main
 
+# Builds and checks only: no write access.
+permissions:
+  contents: read
+
 jobs:
   check-dead-links:
     name: Check Dead Links in Markdown Files

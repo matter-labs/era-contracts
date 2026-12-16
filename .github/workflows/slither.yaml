@@ -2,6 +2,10 @@ name: Slither scanner
 
 on: pull_request
 
+# Builds and checks only: no write access.
+permissions:
+  contents: read
+
 jobs:
   slither:
     name: Slither check

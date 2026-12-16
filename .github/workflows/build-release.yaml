@@ -12,6 +12,10 @@ on:
       - "v*" # for main releases
       - "zkos*" # for zk releases
 
+# softprops/action-gh-release attaches the build to the tag's release.
+permissions:
+  contents: write
+
 jobs:
   build-contracts:
     runs-on: ubuntu-latest
@@ -19,29 +23,38 @@ jobs:
     steps:
       - name: Resolve tag
         id: vars
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "TAG=${{ inputs.tag }}" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
           else
             # For push/create on a tag, github.ref looks like 'refs/tags/<tag>'
-            echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            TAG="${GITHUB_REF#refs/tags/}"
           fi
-          echo "Resolved TAG=${{ steps.vars.outputs.TAG }}"
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+            echo "::error::not a tag name: '$TAG'"; exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved TAG=$TAG"
 
       - name: Checkout the repository
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.vars.outputs.TAG }}
           submodules: recursive
+          persist-credentials: false
 
       - name: Install foundry-zksync
         uses: ./.github/actions/install-zksync-foundry
 
+      # No dependency cache: PR jobs can write the cache this would restore, and this
+      # build becomes the release's assets.
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: yarn
 
       - name: Init
         id: init

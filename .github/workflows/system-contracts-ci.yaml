@@ -3,6 +3,10 @@ name: System contracts CI
 on:
   pull_request:
 
+# Builds and checks only: no write access.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

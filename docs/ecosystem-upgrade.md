@@ -114,8 +114,8 @@ The `generate-upgrade-calldata-*` workflows and the per-chain
 under `.github/workflows/` still drive the previous `protocol_ops` CLI (`--ecosystem`,
 `--chain <name>`, `--governance-toml-out`, `--new-protocol-version`, none of which exist any more)
 and have to be updated before they can run these phases; until then the commands are run by hand.
-`generate-chain-init-calldata` and `execute-deployer-safe-bundles` already use the current flags,
-but read the Bridgehub and the deployer from `environments/<env>/ecosystem.yaml`, which is
+`generate-chain-init-calldata` already uses the current flags,
+but reads the Bridgehub and the deployer from `environments/<env>/ecosystem.yaml`, which is
 committed only for `stage-interop-tests` (with a placeholder deployer).
 
 `l1-contracts/test/anvil-interop/regen-upgrade-calldata.sh <env>` chains phases 1 and 3 (prepare,
