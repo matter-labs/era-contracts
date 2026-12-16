@@ -13,6 +13,7 @@ import {IMailboxImpl} from "contracts/state-transition/chain-interfaces/IMailbox
 
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {UtilsCallMockerTest} from "foundry-test/l1/unit/concrete/Utils/UtilsCallMocker.t.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
@@ -73,7 +74,7 @@ contract MailboxOnGatewayTest is UtilsCallMockerTest {
         );
 
         address testnetVerifier = address(
-            new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0)))
+            new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0)))
         );
         mockChainTypeManagerVerifier(testnetVerifier);
         address diamondProxy = Utils.makeDiamondProxy(facetCuts, bridgehub);

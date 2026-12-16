@@ -42,6 +42,7 @@ import {ValidiumL1DAValidator} from "contracts/state-transition/data-availabilit
 import {EraVerifierFflonk} from "contracts/state-transition/verifiers/EraVerifierFflonk.sol";
 import {EraMultiProofTestnetVerifier} from "contracts/state-transition/verifiers/EraMultiProofTestnetVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 
 import {DiamondInit} from "contracts/state-transition/chain-deps/DiamondInit.sol";
@@ -144,7 +145,7 @@ contract GatewayCTMDeployerTest is Test {
 
         // Verifier contracts
         new EraVerifierFflonk();
-        new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0)));
+        new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0)));
 
         // CTM contracts
         new ServerNotifier();

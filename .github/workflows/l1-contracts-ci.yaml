@@ -193,6 +193,29 @@ jobs:
       - name: Check selectors
         run: yarn l1 selectors --check
 
+  check-airbender-v3-verifier:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+
+      - name: Install foundry-zksync
+        uses: ./.github/actions/install-zksync-foundry
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Rebuild the imported Airbender v3 verifier from upstream
+        working-directory: ./l1-contracts
+        run: yarn check-airbender-v3-verifier
+
   check-legacy-bridge-sol:
     runs-on: ubuntu-latest
 
@@ -344,6 +367,13 @@ jobs:
 
       - name: Compare ZKsyncOSVerifierFflonk.sol
         run: diff tools/verifier-gen/data/ZKsyncOSVerifierFflonk.sol l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifierFflonk.sol
+
+      - name: Generate the Era Airbender v3 chain hashes
+        working-directory: tools/verifier-gen
+        run: cargo run --bin zksync_verifier_contract_generator --release -- --variant era-airbender-v3
+
+      - name: Compare EraAirbenderV3ChainHashes.sol
+        run: diff tools/verifier-gen/data/EraAirbenderV3ChainHashes.sol l1-contracts/contracts/state-transition/verifiers/EraAirbenderV3ChainHashes.sol
 
   coverage:
     defaults:

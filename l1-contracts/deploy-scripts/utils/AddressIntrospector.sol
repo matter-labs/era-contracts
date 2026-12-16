@@ -294,7 +294,9 @@ library AddressIntrospector {
         });
         info.l1Specific = L1SpecificStateTransitionAddresses({
             legacyValidatorTimelock: ctm.validatorTimelock(),
-            eraDiamondProxy: address(0)
+            eraDiamondProxy: address(0),
+            gkrWhirVerifierSetupData: address(0),
+            gkrWhirVerifier: address(0)
         });
         info.admin = CTMAdminAddresses({
             transparentProxyAdmin: Utils.getProxyAdminAddress(_ctmAddr),
@@ -579,7 +581,7 @@ library AddressIntrospector {
         if (_isMultiProof(_verifier)) {
             IEraMultiProofVerifier multiProof = IEraMultiProofVerifier(_verifier);
             verifiers.verifierFflonk = address(multiProof.BOOJUM_VERIFIER());
-            verifiers.airbenderVerifierPlonk = address(multiProof.AIRBENDER_VERIFIER());
+            verifiers.airbenderVerifier = address(multiProof.AIRBENDER_VERIFIER());
         } else if (!_isV29) {
             (verifiers.verifierFflonk, verifiers.verifierPlonk) = _getSubVerifiers(_verifier, _isZKsyncOS);
         }
