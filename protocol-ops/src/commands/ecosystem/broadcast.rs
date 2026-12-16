@@ -21,7 +21,7 @@ use alloy::primitives::{Address, B256};
 use alloy::signers::local::PrivateKeySigner;
 use anyhow::Context;
 use clap::Parser;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::commands::dev::execute_safe::{
     execute_one_bundle, execute_one_bundle_unlocked, ResumeJournal,
@@ -95,15 +95,26 @@ pub struct UpgradeBroadcastArgs {
 }
 
 #[derive(Debug, Deserialize)]
-struct Manifest {
-    bundles: Vec<ManifestBundle>,
+pub(super) struct Manifest {
+    pub(super) bundles: Vec<ManifestBundle>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ManifestBundle {
-    file: String,
+pub(super) struct ManifestBundle {
+    pub(super) file: String,
     index: u32,
-    target: Address,
+    #[serde(deserialize_with = "deserialize_target")]
+    pub(super) target: Address,
+}
+
+// The deploy summary compares targets as text. Require the same prefix before
+// Address parsing can erase the difference between `0x`, `0X` and no prefix.
+fn deserialize_target<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Address, D::Error> {
+    let target = String::deserialize(deserializer)?;
+    if !target.starts_with("0x") {
+        return Err(serde::de::Error::custom("bundle target must start with 0x"));
+    }
+    target.parse().map_err(serde::de::Error::custom)
 }
 
 pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {

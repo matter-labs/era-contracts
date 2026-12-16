@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
+const { createRequire } = require("node:module");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
@@ -140,6 +141,45 @@ test("every workflow declares its token permissions", () => {
 const GENERATION = ".github/workflows/generate-ecosystem-upgrade-calldata.yaml";
 const DEPLOY = ".github/workflows/deploy-ecosystem-upgrade.yaml";
 const gateScript = resolve.steps[0].with.script;
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+
+test("generation and deploy accept only a full governance SHA on the upstream release branch", async (t) => {
+  const { regen } = readWorkflow("generate-ecosystem-upgrade-calldata.yaml").jobs;
+  const check = stepOf(regen, "Check the governance commit");
+  const checkout = stepOf(regen, "Checkout zk-governance at the reviewed commit");
+  assert.ok(regen.steps.indexOf(check) < regen.steps.indexOf(checkout));
+  assert.equal(check.env.ZK_GOVERNANCE_COMMIT, "${{ inputs.zk_governance_commit }}");
+  assert.equal(checkout.with.ref, check.env.ZK_GOVERNANCE_COMMIT);
+
+  const dir = mkdtempSync(join(tmpdir(), "governance-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workspaceRequire = createRequire(join(workflowsDir, "../../package.json"));
+  for (const step of [check, stepOf(resolve, "Check the governance commit")]) {
+    const script = new AsyncFunction("github", "process", "require", step.with.script);
+    const run = (sha, compare) => {
+      writeFileSync(join(dir, "bundle-metadata.json"), JSON.stringify({ zk_governance_commit: sha }));
+      const env = step === check ? { ZK_GOVERNANCE_COMMIT: sha } : { DEPLOY_BUNDLE_DIR: dir };
+      return script({ rest: { repos: { compareCommitsWithBasehead: compare } } }, { env }, workspaceRequire);
+    };
+    for (const invalid of ["master", SHA_A.slice(0, 7), SHA_A.toUpperCase(), SHA_A + "\n", undefined, [SHA_A]]) {
+      await assert.rejects(run(invalid), /full lowercase commit SHA/);
+    }
+    let compared = false;
+    await run(SHA_A, async ({ owner, repo, basehead }) => {
+      assert.equal(`${owner}/${repo}`, checkout.with.repository);
+      assert.equal(basehead, `${SHA_A}...master`);
+      compared = true;
+      return { data: { merge_base_commit: { sha: SHA_A } } };
+    });
+    assert.ok(compared);
+    const diverged = async () => ({ data: { merge_base_commit: { sha: SHA_A } } });
+    await assert.rejects(run(SHA_B, diverged), /not on zk-governance/);
+    const unavailable = async () => {
+      throw new Error("comparison unavailable");
+    };
+    await assert.rejects(run(SHA_A, unavailable), /comparison unavailable/);
+  }
+});
 
 async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
   const generation = {
@@ -149,8 +189,11 @@ async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
     head_sha: SHA_A,
     head_branch: "release/x",
     html_url: "https://github.com/o/r/actions/runs/10",
+    actor: { type: "User", login: "bob" },
+    triggering_actor: { type: "User", login: "carol" },
+    ...runs[10],
   };
-  const allRuns = { 10: generation, ...runs };
+  const allRuns = { ...runs, 10: generation };
   const failures = [];
   const exported = {};
   const github = {
@@ -192,7 +235,6 @@ async function runGate({ env = {}, runs = {}, jobs, diff, reviews = [] } = {}) {
       ...env,
     },
   };
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   await new AsyncFunction("github", "context", "core", "process", gateScript)(github, context, core, fakeProcess);
   return { failure: failures.join("\n"), exported };
 }
@@ -208,6 +250,25 @@ test("a generation run of this commit passes the gate", async () => {
   assert.equal(failure, "");
   assert.equal(exported.GENERATE_HEAD_SHA, SHA_A);
   assert.equal(exported.GENERATE_RUN_URL, "https://github.com/o/r/actions/runs/10");
+  assert.equal(exported.GENERATE_ACTOR, "bob");
+  assert.equal(exported.GENERATE_TRIGGERING_ACTOR, "carol");
+});
+
+test("both the original and triggering generation actors must be people", async () => {
+  for (const field of ["actor", "triggering_actor"]) {
+    for (const actor of [null, { type: "Bot", login: "bot" }, { type: "User", login: "actions[bot]" }, { type: "User" }]) {
+      const { failure } = await runGate({ runs: { 10: { [field]: actor } } });
+      assert.match(failure, /generation run 10 must be dispatched and re-run by a person/, field);
+    }
+  }
+});
+
+test("only verification may use a different branch and the commit check still applies", async () => {
+  const env = { GITHUB_REF_NAME: "historical", VERIFY_ONLY: "true" };
+  assert.equal((await runGate({ env })).failure, "");
+  assert.match((await runGate({ env: { ...env, VERIFY_ONLY: "false" } })).failure, /Generate on the branch/);
+  const changed = await runGate({ env: { ...env, GITHUB_SHA: SHA_B }, diff: { status: "diverged" } });
+  assert.match(changed.failure, /not an ancestor/);
 });
 
 test("commits after the generation commit may only add generated outputs", async () => {
@@ -239,9 +300,7 @@ test("commits after the generation commit may only add generated outputs", async
 });
 
 test("only a successful, proven generation run is accepted", async () => {
-  const generation = (fields) => ({
-    runs: { 10: { path: GENERATION, event: "workflow_dispatch", conclusion: "success", head_sha: SHA_A, head_branch: "release/x", ...fields } },
-  });
+  const generation = (fields) => ({ runs: { 10: fields } });
   for (const [options, reason] of [
     [generation({ path: DEPLOY }), /expected .*generate-ecosystem-upgrade-calldata/],
     [generation({ event: "push" }), /successful workflow_dispatch run/],
@@ -329,7 +388,7 @@ function runSummary(change = () => {}) {
       },
       manifest: {
         bundles: [
-          { file: "01_deployer.safe.json", index: 1, target: A1 },
+          { file: "01_deployer.safe.json", index: 1, target: "0x" + "ab".repeat(20) },
           { file: "02_governance.safe.json", index: 2, target: A2 },
         ],
       },
@@ -354,12 +413,14 @@ function runSummary(change = () => {}) {
         GITHUB_STEP_SUMMARY: summary,
         RUNNER_TEMP: directory,
         L1_NETWORK: "mainnet",
-        DEPLOYER_ADDR: A1.toUpperCase().replace("0X", "0x"),
+        DEPLOYER_ADDR: "0x" + "AB".repeat(20),
         BUNDLE_DIGEST: "d".repeat(64),
         PROTOCOL_OPS_SHA256: "e".repeat(64),
         RESUME_RUN_ID: "",
         GENERATE_RUN_URL: "https://github.com/o/r/actions/runs/10",
         GENERATE_HEAD_SHA: SHA_A,
+        GENERATE_ACTOR: "bob",
+        GENERATE_TRIGGERING_ACTOR: "carol",
       },
     });
     return { ...result, summary: readFileSync(summary, "utf8") };
@@ -370,6 +431,7 @@ test("the reviewer sees the bundle's provenance and every call the deployer key 
   const ok = runSummary();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   for (const expected of [
+    "| Generation dispatcher | `bob` (triggered by `carol`) |",
     `| Contracts commit | \`${SHA_A}\` |`,
     `| zk-governance commit | \`${SHA_B}\` |`,
     "| Forked at L1 block | `21000000` (pinned: `false`) |",
@@ -380,6 +442,16 @@ test("the reviewer sees the bundle's provenance and every call the deployer key 
     assert.ok(ok.summary.includes(expected), `missing ${expected}\n${ok.summary}`);
   }
   assert.ok(!ok.summary.includes("0xdeadbeef"), "governance calls are not the deployer's");
+});
+
+test("the summary follows numeric broadcast indices even when the manifest is out of order", () => {
+  const result = runSummary(({ manifest }) => {
+    const [later, first] = manifest.bundles;
+    later.index = 10;
+    first.target = later.target;
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.summary, /0xdeadbeef[\s\S]+0x69340beb[\s\S]+3 call\(s\) from the deployer/);
 });
 
 test("a field the reviewer could not see as it is stops the run", () => {

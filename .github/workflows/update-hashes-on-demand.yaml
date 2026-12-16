@@ -21,13 +21,22 @@ jobs:
   update:
     runs-on: ubuntu-latest
 
+    outputs:
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # We need full history to fetch PR branch
+          fetch-depth: 0
           submodules: recursive
-          persist-credentials: false # the commit below goes through the API with an App token
+          persist-credentials: false
+
+      # The target PR may predate the workflow's collection script.
+      - name: Save the change collector before switching to the PR
+        run: cp .github/scripts/collect_regeneration_changes.py "$RUNNER_TEMP/"
 
       - name: Get PR branch info
         id: pr
@@ -35,7 +44,7 @@ jobs:
         # Inputs and the PR's branch name reach scripts through env, never `${{ }}`: an
         # interpolated value becomes script text (a branch may be named `a;curl${IFS}x|sh`).
         env:
-          PR_NUMBER: ${{ github.event.inputs.pr_number || inputs.pr_number }}
+          PR_NUMBER: ${{ inputs.pr_number }}
         with:
           script: |
             if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) {
@@ -48,19 +57,26 @@ jobs:
               pull_number: Number(process.env.PR_NUMBER),
             });
             core.setOutput("head_ref", pr.data.head.ref);
-            core.setOutput("head_repo", pr.data.head.repo.full_name);
+            core.setOutput("head_sha", pr.data.head.sha);
 
             // We only want to allow updating PRs from this repo, not from forks
             if (pr.data.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
               core.setFailed(`PR head repo is ${pr.data.head.repo.full_name}, expected ${context.repo.owner}/${context.repo.repo}`);
             }
 
+      # The full checkout already fetched every branch. After persist-credentials: false
+      # a second fetch would be anonymous. Fail if the PR moved since that checkout.
       - name: Checkout PR branch
         env:
-          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          PR_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          PR_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
         run: |
-          git fetch origin "refs/heads/$HEAD_REF"
-          git checkout -B "$HEAD_REF" FETCH_HEAD
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify "refs/remotes/origin/$PR_HEAD_REF")" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::PR head changed during checkout. Re-run regeneration."
+            exit 1
+          fi
+          git checkout --detach "$PR_HEAD_SHA"
 
       - name: Use Node.js
         uses: actions/setup-node@v6
@@ -76,7 +92,7 @@ jobs:
 
       - name: Run command
         env:
-          PR_NUMBER: ${{ github.event.inputs.pr_number || inputs.pr_number }}
+          PR_NUMBER: ${{ inputs.pr_number }}
           HEAD_REF: ${{ steps.pr.outputs.head_ref }}
         run: |
           set -euo pipefail
@@ -105,44 +121,27 @@ jobs:
           # Scoped to the generated files so this cannot sweep unrelated formatting into the commit.
           npx prettier --write "l1-contracts/zkstack-out/**/*.json" "AllContractsHashes.json"
 
-      # ghcommit-action lists changes with `git status --porcelain` without `-uall`, which collapses a
-      # wholly untracked directory into one entry (a new zkstack-out/<Contract>/ is exactly that).
-      # Staging first makes git report the files individually.
-      - name: Stage generated artifacts
-        id: stage
-        run: |
-          set -euo pipefail
-          git add -A -- AllContractsHashes.json l1-contracts/zkstack-out l1-contracts/selectors
-          if git diff --cached --quiet; then
-            echo "No generated-artifact changes to commit"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            # Report what moved, so the dispatch log says which checks this should clear.
-            git --no-pager diff --cached --stat
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Collect generated changes
+        run: python3 "$RUNNER_TEMP/collect_regeneration_changes.py" AllContractsHashes.json l1-contracts/zkstack-out l1-contracts/selectors
 
-      # Minted only after the PR's own build scripts have run, so no write-capable credential exists
-      # while they execute. Scoped to this repository's contents, valid for an hour, revoked at job end.
-      - name: Mint GitHub App token
-        if: steps.stage.outputs.changed == 'true'
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      - name: Upload generated changes
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          app-id: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
-          private-key: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}
-          permission-contents: write
+          name: hashes-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/changes.json
+          if-no-files-found: error
+          retention-days: 1
 
-      # Committed through the GitHub API, so GitHub signs the commit (Verified) and the org's
-      # required-signatures rule no longer blocks the PR. The App token, unlike GITHUB_TOKEN, also
-      # triggers the PR's workflows on the new commit.
-      - name: Commit and push changes (signed by GitHub)
-        if: steps.stage.outputs.changed == 'true'
-        uses: planetscale/ghcommit-action@a6b150b81dca5dd027baa898604418eec9e11465 # v0.2.22
-        with:
-          commit_message: "chore: Updated generated artifacts from CI (hashes, zkstack-out, selectors)"
-          repo: ${{ github.repository }}
-          branch: ${{ steps.pr.outputs.head_ref }}
-          file_pattern: AllContractsHashes.json l1-contracts/zkstack-out l1-contracts/selectors
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+  commit:
+    needs: update
+    uses: ./.github/workflows/commit-regeneration.yaml
+    with:
+      kind: hashes
+      pr_number: ${{ inputs.pr_number }}
+      head_ref: ${{ needs.update.outputs.head_ref }}
+      head_sha: ${{ needs.update.outputs.head_sha }}
+      artifact_id: ${{ needs.update.outputs.artifact_id }}
+    secrets:
+      MATTERLABS_BOTS_APP_ID: ${{ secrets.MATTERLABS_BOTS_APP_ID }}
+      MATTERLABS_BOTS_PRIVATE_KEY: ${{ secrets.MATTERLABS_BOTS_PRIVATE_KEY }}

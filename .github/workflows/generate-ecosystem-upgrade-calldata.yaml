@@ -87,8 +87,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #
 # Dispatch it on the branch this workflow ran on, at the commit it ran (or that commit
 # plus commits that touch only upgrade-envs/*/output/); anything else is refused. For
-# mainnet that branch is a protected one an admin allows in `deploy-mainnet`, where
-# `commit_outputs` is refused: land the outputs through a PR, then deploy. The L1 it signs
+# mainnet an admin must restrict who can create the branch and list its exact name
+# in `deploy-mainnet`. Land the outputs through a PR, then deploy. The L1 it signs
 # against is read from the bundle's `l1.chain_id`, NOT inferred from the env name.
 # The key's address must be the deployer the bundle was prepared for, or the job
 # stops.
@@ -288,7 +288,7 @@ on:
         default: "v0.1.5"
         type: string
       zk_governance_commit:
-        description: "Full zk-governance commit SHA for checkout and PUVT bytecode metadata (PUH/Guardians/SecurityCouncil/EmergencyUpgradeBoard)."
+        description: "Full lowercase commit SHA on zksync-association/zk-governance's master branch for checkout and PUVT bytecode metadata."
         required: false
         default: "9b06a16159cd58add109f25598e79731450d1772"
         type: string
@@ -334,6 +334,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Check the governance commit
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          ZK_GOVERNANCE_COMMIT: ${{ inputs.zk_governance_commit }}
+        with:
+          script: |
+            const checkCommit = require("./.github/scripts/check_governance_commit.js");
+            await checkCommit(github, process.env.ZK_GOVERNANCE_COMMIT);
 
       - name: Checkout zk-governance at the reviewed commit
         uses: actions/checkout@v4
@@ -407,7 +416,7 @@ jobs:
 
       - name: Build protocol_ops
         working-directory: protocol-ops
-        run: cargo build --release
+        run: cargo build --release --locked
 
       # Pick the per-network L1 RPC (secret), mask it, and resolve the deployer
       # EOA address. stage + testnet fork Sepolia; mainnet forks mainnet.
@@ -644,6 +653,7 @@ jobs:
         uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.8.5
+          cache: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -652,7 +662,7 @@ jobs:
 
       - name: Build protocol_ops
         working-directory: protocol-ops
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Show the bundle's provenance
         run: |

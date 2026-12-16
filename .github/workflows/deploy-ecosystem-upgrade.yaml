@@ -49,8 +49,8 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 #     it that differs only in generated outputs
 #     (`l1-contracts/upgrade-envs/<upgrade>/output/`, what step 1's
 #     `commit_outputs` commits). Anything else: regenerate on this commit.
-#   - A person dispatched this run, not a bot, so the environment reviewer is a
-#     second person (the environments prevent self-review).
+#   - People dispatched both runs. The reviewer checks who started generation
+#     and deployment. Signing requires the same branch as generation.
 #   - A resumed journal comes from a run whose deploy job a reviewer approved
 #     for the same environment.
 #
@@ -73,8 +73,8 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 #
 # Only the environments sit outside this file: the checks in `resolve` are the
 # dispatched branch's own code. `deploy-mainnet` admits only branches an admin
-# lists (protected ones), so its gate is reviewed code; `deploy-sepolia` admits
-# any branch and relies on its reviewers.
+# lists by exact name with restricted creation and reviewed updates. For
+# `deploy-sepolia`, follow the branch review in docs/ecosystem-upgrade-deploy.md.
 #
 # Optional:
 #   ETHERSCAN_API_KEY                         — for the Etherscan verify job
@@ -197,9 +197,14 @@ jobs:
                     `event=${run.event}, conclusion=${run.conclusion}`,
                 );
               }
-              // Same branch, not only the same commit: a run elsewhere builds with that
-              // branch's caches, and the environment's branch policy admits only this one.
-              if (run.head_branch !== env.GITHUB_REF_NAME) {
+              for (const actor of [run.actor, run.triggering_actor]) {
+                if (actor?.type !== "User" || !/^[a-zA-Z0-9_-]+$/.test(actor.login ?? "")) {
+                  refuse(`generation run ${generateRunId} must be dispatched and re-run by a person`);
+                }
+              }
+              // Only signing needs the environment's branch policy. A historical
+              // verification can use another branch at the same commit.
+              if (env.VERIFY_ONLY !== "true" && run.head_branch !== env.GITHUB_REF_NAME) {
                 refuse(
                   `generation run ${generateRunId} ran on '${run.head_branch}', this deploy on ` +
                     `'${env.GITHUB_REF_NAME}'. Generate on the branch you deploy from.`,
@@ -250,6 +255,8 @@ jobs:
               }
               core.exportVariable("GENERATE_HEAD_SHA", run.head_sha);
               core.exportVariable("GENERATE_RUN_URL", run.html_url);
+              core.exportVariable("GENERATE_ACTOR", run.actor.login);
+              core.exportVariable("GENERATE_TRIGGERING_ACTOR", run.triggering_actor.login);
 
               if (env.RESUME_DEPLOY_RUN_ID) {
                 const resumeRunId = runIdOf(env.RESUME_DEPLOY_RUN_ID, "resume_deploy_run_id");
@@ -371,6 +378,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "DEPLOY_BUNDLE_DIR=$GITHUB_WORKSPACE/deploy-inputs/$BUNDLE_DIR" >> "$GITHUB_ENV"
 
+      - name: Check the governance commit
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const checkCommit = require("./.github/scripts/check_governance_commit.js");
+            const metadata = require("node:path").join(process.env.DEPLOY_BUNDLE_DIR, "bundle-metadata.json");
+            const { zk_governance_commit } = JSON.parse(require("node:fs").readFileSync(metadata, "utf8"));
+            await checkCommit(github, zk_governance_commit);
+
       # Which L1 to broadcast to comes from the BUNDLE, not from the env's name:
       # `bundle-metadata.json` records the `l1.chain_id` the calldata was computed
       # against, avoiding a name-based selection of the wrong chain and key.
@@ -437,13 +453,12 @@ jobs:
           fits '^https://github\.com/[A-Za-z0-9._/-]+$' "generation run URL" "$GENERATE_RUN_URL"
           fits '^[0-9]*$' "resume run id" "$RESUME_RUN_ID"
 
-          # Each deployer call as `bundle, to, value, first 4 bytes, calldata bytes`, in the
-          # manifest's order, the order the broadcast sends them. No field is ever empty:
-          # `read` would merge two tabs and shift the fields after it.
+          # verify-bundle requires 0x-prefixed targets. Match upgrade-broadcast's
+          # numeric index order and preserve transaction order within each bundle.
           rows="$RUNNER_TEMP/deployer-calls.tsv"
           : > "$rows"
           others=0
-          jq -r '.bundles[] | [.file, .target] | @tsv' "$MANIFEST" > "$RUNNER_TEMP/bundles.tsv"
+          jq -r '.bundles | sort_by(.index)[] | [.file, .target] | @tsv' "$MANIFEST" > "$RUNNER_TEMP/bundles.tsv"
           deployer_lc="$(echo "$DEPLOYER_ADDR" | tr 'A-F' 'a-f')"
           while IFS=$'\t' read -r file target; do
             if [ "$(echo "$target" | tr 'A-F' 'a-f')" != "$deployer_lc" ]; then
@@ -464,6 +479,7 @@ jobs:
             echo "| L1 | \`$L1_NETWORK\` (environment \`deploy-$L1_NETWORK\`) |"
             echo "| Upgrade / env | \`$upgrade\` / \`$env_name\` |"
             echo "| Generation run | $GENERATE_RUN_URL |"
+            echo "| Generation dispatcher | \`$GENERATE_ACTOR\` (triggered by \`$GENERATE_TRIGGERING_ACTOR\`) |"
             echo "| Contracts commit | \`$GENERATE_HEAD_SHA\` |"
             echo "| zk-governance commit | \`$zk_gov\` |"
             echo "| Forked at L1 block | \`$fork_block\` (pinned: \`$fork_pinned\`) |"

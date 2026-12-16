@@ -178,18 +178,6 @@ pub struct GeneratedBy {
     pub runner_os: Option<String>,
 }
 
-/// `prepare/manifest.json` as `upgrade-prepare-all` writes it, as far as the bundle needs it.
-#[derive(Debug, Deserialize)]
-struct BundleManifest {
-    bundles: Vec<ManifestBundle>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestBundle {
-    file: String,
-    target: Address,
-}
-
 /// Facts about the generation run that the bundle records but cannot derive from its files.
 #[derive(Debug, Default, Clone)]
 pub struct BundleProvenance {
@@ -205,8 +193,8 @@ fn sha256_file(path: &Path) -> anyhow::Result<String> {
     Ok(hex::encode(Sha256::digest(bytes)))
 }
 
-fn read_manifest(path: &Path) -> anyhow::Result<BundleManifest> {
-    let manifest: BundleManifest = crate::common::files::read_json_file(path)?;
+fn read_manifest(path: &Path) -> anyhow::Result<broadcast::Manifest> {
+    let manifest: broadcast::Manifest = crate::common::files::read_json_file(path)?;
     // No bundles is a valid result: the prepare skips every contract that already exists at its
     // CREATE2 address, so a regeneration after the deployment has nothing to send. The checks
     // that follow still verify the deployed contracts.
@@ -1535,15 +1523,19 @@ mod tests {
     }
 
     fn valid_bundle() -> tempfile::TempDir {
+        bundle_with_entry(TARGET, 1)
+    }
+
+    fn bundle_with_entry(target: &str, index: impl Serialize) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         write(
             &dir.path().join("prepare/01.safe.json"),
             r#"{"transactions":[]}"#,
         );
-        write(
-            &dir.path().join(MANIFEST_FILE),
-            &format!(r#"{{"bundles":[{{"index":1,"file":"01.safe.json","target":"{TARGET}"}}]}}"#),
-        );
+        let manifest = serde_json::json!({
+            "bundles": [{"index": index, "file": "01.safe.json", "target": target}]
+        });
+        write(&dir.path().join(MANIFEST_FILE), &manifest.to_string());
         write(
             &dir.path().join("ecosystem.toml"),
             "old_protocol_version = 1\n",
@@ -1607,6 +1599,30 @@ mod tests {
         let dir = valid_bundle();
         let metadata = verify_bundle_integrity(dir.path()).unwrap();
         assert_eq!(metadata.files.len(), 3);
+    }
+
+    #[test]
+    fn manifest_targets_require_lowercase_0x_but_allow_mixed_case_digits() {
+        let mixed = "0xaBcDef0000000000000000000000000000000000";
+        verify_bundle_integrity(bundle_with_entry(mixed, 1).path()).unwrap();
+        for target in [TARGET.to_uppercase(), TARGET[2..].to_string()] {
+            let dir = bundle_with_entry(&target, 1);
+            assert!(error_of(verify_bundle_integrity(dir.path()))
+                .contains("bundle target must start with 0x"));
+        }
+    }
+
+    #[test]
+    fn manifest_indices_must_fit_the_broadcast_index_type() {
+        verify_bundle_integrity(bundle_with_entry(TARGET, u32::MAX).path()).unwrap();
+        for index in [
+            serde_json::json!("1"),
+            serde_json::json!(-1),
+            serde_json::json!(u64::from(u32::MAX) + 1),
+        ] {
+            let dir = bundle_with_entry(TARGET, index);
+            assert!(error_of(verify_bundle_integrity(dir.path())).contains("u32"));
+        }
     }
 
     #[test]

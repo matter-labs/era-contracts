@@ -26,8 +26,8 @@ jobs:
       - name: Lint errors
         run: yarn l1 errors-lint --check
 
-      - name: Test the deploy workflow's guards
-        run: node --test .github/tests/deploy-verify-only.test.cjs
+      - name: Test the deployment and regeneration workflows
+        run: node --test .github/tests/deploy-verify-only.test.cjs .github/tests/regeneration.test.cjs
 
   codespell:
     runs-on: ubuntu-latest
@@ -79,7 +79,7 @@ jobs:
         run: cargo test --locked
         working-directory: protocol-ops
 
-  # The deploy pipeline's workflows, checked with actionlint (and the shellcheck the runner
+  # The deploy and regeneration workflows, checked with actionlint (and the shellcheck the runner
   # ships, for their scripts). The other workflows join once they pass. `go install` of a
   # tagged version is checked against the Go checksum database.
   actionlint:
@@ -97,6 +97,10 @@ jobs:
           "$(go env GOPATH)/bin/actionlint" \
             .github/workflows/deploy-ecosystem-upgrade.yaml \
             .github/workflows/generate-ecosystem-upgrade-calldata.yaml \
+            .github/workflows/update-hashes-on-demand.yaml \
+            .github/workflows/regenerate-chain-states.yaml \
+            .github/workflows/commit-regeneration.yaml \
+            .github/workflows/update-generated-artifacts.yaml \
             .github/workflows/lint.yaml
 
   typos:

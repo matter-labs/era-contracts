@@ -91,8 +91,13 @@ OUT=l1-contracts/upgrade-envs/v0.31.0-interopB/output/mainnet
 ```
 
 **In CI:** run the **`Ecosystem Upgrade Calldata: Regenerate + Verify (v31)`**
-workflow (`generate-ecosystem-upgrade-calldata.yaml`). It does 1a + 1b and
-uploads two artifacts: `ecosystem-upgrade-calldata-<env>` (the review set) and
+workflow (`generate-ecosystem-upgrade-calldata.yaml`). Set `zk_governance_commit`
+to the full 40-character lowercase SHA of a commit on zk-governance's default
+branch, `master`.
+Both generation and the deploy workflow check this pin.
+
+The workflow does 1a + 1b and uploads two artifacts,
+`ecosystem-upgrade-calldata-<env>` (the review set) and
 `ecosystem-upgrade-deploy-inputs-<env>` (the deploy bundle for step 2 / for a
 local deploy + PUVT). Its second job, `verify-bundle-handoff`, then re-deploys
 and re-verifies that bundle from scratch **with no contract build**, which is the
@@ -206,18 +211,17 @@ grep 'forge verify-contract' \
 the deploy bundle from. It uploads `transactions.txt` as
 `ecosystem-upgrade-deploy-result-<env>`.
 
-- **Dispatch it on the branch and commit step 1 ran**, or on that commit plus
-  commits that change only `l1-contracts/upgrade-envs/*/output/` (what step 1's
-  `commit_outputs` commits). Any other change since the generation, or another
-  branch, is refused: regenerate on the new commit.
+- **Deploy from the branch and commit used in step 1.** Later commits may
+  change only `l1-contracts/upgrade-envs/*/output/`. Regenerate after any
+  other change.
 - **A person dispatches it, and a second person approves it.** Only the `deploy`
   job reads a deployer key, and it runs in the `deploy-mainnet` or
   `deploy-sepolia` GitHub environment, which waits for a reviewer other than the
-  dispatcher. A run dispatched or re-run by a bot is refused, and so is a re-run
-  of the same run (resume instead, below). The reviewer approves what the
-  `resolve` job's summary shows: where the bundle came from (generation run,
-  commits, toolchain, fork block, digests) and every call the deployer key
-  will sign, with its target, value and first four bytes.
+  dispatcher. The workflow rejects bot dispatches or bot re-runs of either
+  step and all re-runs of step 2 (resume instead, below). Before approving,
+  check the `resolve` summary for the generation run and dispatcher, commits,
+  toolchain, fork block, digests and each deployer call's target, value and
+  first four bytes.
 - **The selected generation run must be a successful manual run** of
   `generate-ecosystem-upgrade-calldata.yaml`, and its `verify-bundle-handoff` job
   must have succeeded. The downloaded bundle's strict metadata must also identify
@@ -240,11 +244,10 @@ as the deployer the bundle was prepared for, since `--skip-unkeyed` would
 otherwise drop every bundle and report success having deployed nothing.
 `ETHERSCAN_API_KEY` is optional (verify only).
 
-**Mainnet runs from a protected branch.** The checks above are the dispatched
-branch's own code, so only the environment's branch policy holds them in place:
-`deploy-mainnet` admits only the branches an admin lists for it, which are
-protected `release/**` or `deploy/**` branches. `commit_outputs` refuses a
-protected branch, so for mainnet:
+**Mainnet runs from a protected branch.** An admin must list each approved
+branch by its exact name in `deploy-mainnet`. Restrict creation and deletion of
+those branches and require reviewed PRs for updates, with no ruleset bypass.
+The dispatched branch supplies the workflow and all its checks.
 
 1. Generate on the listed branch without `commit_outputs`.
 2. Land the step-1 outputs on it through a PR. They change only
@@ -252,8 +255,18 @@ protected branch, so for mainnet:
    commit.
 3. Dispatch the deploy on that branch with the step-1 run's ID.
 
-`deploy-sepolia` admits any branch; its reviewers are what stands between a
-branch's edited workflow and the Sepolia key.
+**Sepolia requires independent review.** `deploy-sepolia` admits any branch.
+The branch supplies both the bot check and the summary. Before approving,
+compare `.github/`, `protocol-ops/` and any `.cargo/` directories at the
+dispatched commit against `main`. GitHub blocks self-review only for the
+account that started the run. Check “Triggered by” and approve only if
+another person started it.
+
+**To verify an existing deployment on Etherscan**, use the original
+`generate_run_id`, set `verify_only=true` and `run_verify=true`, and leave
+`resume_deploy_run_id` empty. If the original branch has moved on, use a
+new branch at the generation commit. The same commit check applies, but
+verification skips the branch check and never loads a deployer key.
 
 > A single deployer bundle can revert mid-way (e.g. RPC 429). The broadcast is
 > idempotent, so retry it with the same journal — already-deployed /
