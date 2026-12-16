@@ -12,7 +12,7 @@ available: the plan is to keep sending one proof per batch.
 | Environment                | Status                                                      |
 | -------------------------- | ----------------------------------------------------------- |
 | stage (Sepolia, chain 499) | Executed 2026-12-14 as one Emergency Upgrade Board proposal |
-| mainnet (chain 324)        | Generated; not deployed                                     |
+| mainnet (chain 324)        | Bundle deployed 2026-12-16; governance not executed         |
 
 - stage: `output/stage/` is generate run [48861964983](https://github.com/matter-labs/era-contracts/actions/runs/48861964983)
   (Sepolia block 12317737), deployed by run [48869778269](https://github.com/matter-labs/era-contracts/actions/runs/48869778269);
@@ -20,10 +20,10 @@ available: the plan is to keep sending one proof per batch.
   [49260756700](https://github.com/matter-labs/era-contracts/actions/runs/49260756700). Governance executed at Sepolia
   block 12336551. Chain 499 was upgraded the same day by its operator through the multisig validator (block 12337878)
   and has been proven with v3 proofs since.
-- mainnet: `output/mainnet/` is generate run [49797329033](https://github.com/matter-labs/era-contracts/actions/runs/49797329033)
-  (block 26642956, on `4bbd242e25`, after ZIP-20 executed). Run
-  [49595817822](https://github.com/matter-labs/era-contracts/actions/runs/49595817822), made before it with ZIP-20's
-  stages sent on the fork, gave the same outputs.
+- mainnet: `output/mainnet/` is generate run [49862866363](https://github.com/matter-labs/era-contracts/actions/runs/49862866363)
+  (block 26642956, after ZIP-20 executed, on `b985ca586b`). Its bundle is run
+  [49797329033](https://github.com/matter-labs/era-contracts/actions/runs/49797329033)'s, deployed by run
+  [49823748720](https://github.com/matter-labs/era-contracts/actions/runs/49823748720) (blocks 26643632-26643635).
 
 Generated at `45d6af73b6`, on #2760's `7d9e2dd77d`, whose contracts are what #2760 merged as `95c168fb1`: the verifier with the chain
 hashes of `eravm-airbender-verifier-v31.7.0-alpha.3`, the aggregated chain hashes of an aggregator that isn't released
