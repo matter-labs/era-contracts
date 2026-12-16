@@ -135,9 +135,9 @@ its bare pause and unpause stages repeat v0.34.1's proposal ids, so check that t
 
 ## Mainnet
 
-In order: ZIP-20 (v0.34.1's L1 part: the Era CTM from v0.33.0 to v0.34.1, and its ServerNotifier upgrade), then this
-patch as one Emergency Upgrade Board proposal, then chain 324 from v0.33.0 to v0.34.1 to v0.34.2. The CTM's other
-chains can take v0.34.2 later.
+ZIP-20 (v0.34.1's L1 part: the Era CTM from v0.33.0 to v0.34.1) has executed. This patch follows as one Emergency
+Upgrade Board proposal. Chain 324 stays on v0.33.0 for now; later, ZIP-20's ServerNotifier upgrade goes out and chain
+324 goes from v0.33.0 to v0.34.1 to v0.34.2. The CTM's other chains can take v0.34.2 later.
 
 `mainnet.toml` differs from stage's input by:
 
@@ -157,10 +157,9 @@ chains can take v0.34.2 later.
 the signature encodings, and for each signer Safe its threshold and `safe_message_hash`, read on chain. The owners sign
 that hash: the Safe message is the raw 32-byte digest, not text.
 
-Before the first signature: ZIP-20's stage 2 is done (`PUH.upgradeState(<its id>)` = 6), `verify_chain` passes at the
-tip with nothing skipped, `PUH.emergencyUpgradeBoard()` = `executor`, and `PUH.upgradeState(proposal_id)` = 0.
-Executing the proposal unfreezes every chain and unpauses the bridges and migrations, so nothing may be paused on
-purpose then.
+Before the first signature: `verify_chain` passes at the tip with nothing skipped, `PUH.emergencyUpgradeBoard()` =
+`executor`, and `PUH.upgradeState(proposal_id)` = 0. Executing the proposal unfreezes every chain and unpauses the
+bridges and migrations, so nothing may be paused on purpose then.
 
 Then anyone sends `Board.executeEmergencyUpgrade(calls, salt, scSigs, zkfSigs)`. Afterwards: `CTM.protocolVersion()` =
 146028888066, `protocolVersionVerifier(146028888066)` = the output's `verifier`, and chain 324 is still on v0.33.0.
@@ -232,8 +231,5 @@ that time. Both also work between the hops. Once v3 proving works again: `airben
 
 ### The checks on mainnet
 
-Until ZIP-20 executes, `upgrade.toml`'s `[pending_governance]` makes the generate and replay forks send its stages 1
-and 2 as the PUH before anything else. Once it has, the table goes and a regeneration must give the same outputs. If the
-fork lacks ZIP-20's ServerNotifier upgrade, the rehearsal sends it first.
-`replay-bundle` skips the check of `sim-inputs/chain-324-txs.json`, which a bundle doesn't carry. `verify_chain` needs
-ZIP-20's stage 1 on chain.
+The rehearsal sends ZIP-20's ServerNotifier upgrade first if the fork lacks it; only chain 324's fallback needs it.
+`replay-bundle` skips the check of `sim-inputs/chain-324-txs.json`, which a bundle doesn't carry.
