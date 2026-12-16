@@ -21,9 +21,9 @@ struct CTMCoreDeploymentConfig {
     address eip7702Checker;
     address verifierFflonk;
     address verifierPlonk;
-    /// @notice Address of the Airbender PLONK verifier. `address(0)` when Airbender support is not
+    /// @notice Address of `EraAirbenderV3Verifier`. `address(0)` when Airbender support is not
     ///         requested (or for ZKsyncOS, which registers sub-verifiers differently).
-    address airbenderVerifierPlonk;
+    address airbenderVerifier;
     address verifierOwner;
     address permissionlessValidator;
 }
@@ -114,7 +114,7 @@ library DeployCTML1OrGateway {
         } else if (
             _contractName == CTMContract.MultiProofVerifier || _contractName == CTMContract.MultiProofTestnetVerifier
         ) {
-            return abi.encode(_config.verifierFflonk, _config.airbenderVerifierPlonk);
+            return abi.encode(_config.verifierFflonk, _config.airbenderVerifier);
         } else if (_contractName == CTMContract.ChainTypeManager) {
             return
                 abi.encode(

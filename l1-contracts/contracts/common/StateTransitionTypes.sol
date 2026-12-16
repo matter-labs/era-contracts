@@ -31,8 +31,9 @@ struct Verifiers {
     address verifierFflonk;
     /// @notice Address of the VerifierPlonk contract. ZKsync OS only.
     address verifierPlonk;
-    /// @notice Address of the Airbender PLONK verifier. `address(0)` when Airbender support was not requested.
-    address airbenderVerifierPlonk;
+    /// @notice Address of the Airbender verifier, `EraAirbenderV3Verifier`. `address(0)` when Airbender support was not
+    /// requested.
+    address airbenderVerifier;
     /// @notice Address of the main Verifier contract. For Era chains this is `EraMultiProofVerifier`.
     address verifier;
 }

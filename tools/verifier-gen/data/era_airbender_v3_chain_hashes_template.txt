@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT
+
+pragma solidity 0.8.28;
+
+// GENERATED FILE, DO NOT EDIT. `cargo run -- --variant era-airbender-v3` in `tools/verifier-gen/` generates it from
+// `tools/verifier-gen/data/EraAirbenderV3_chain_hashes.json`, see `docs/era-airbender-v3-verifier.md`.
+//
+// The recursion chain hashes `EraAirbenderV3Verifier` accepts. A zero hash accepts no proof. Computed with
+// zksync-airbender's `cli l1-chain-hashes`.
+//
+// `CHAIN_HASH_0..2`, single-batch proofs, on the EraVM program:
+// - eravm-airbender-verifier release: {{eravm_airbender_verifier_tag}}
+// - program sha256: {{program_sha256}}
+// - zksync-airbender commit: {{zksync_airbender_commit}}
+// - soundness mode: {{soundness_mode}}
+// - --zk-compression-exit: {{zk_compression_exit}}
+//
+// `AGGREGATED_CHAIN_HASH_0..2`, aggregated proofs, on the aggregator program:
+// - eravm-airbender-verifier release: {{aggregated_eravm_airbender_verifier_tag}}
+// - program sha256: {{aggregated_program_sha256}}
+// - zksync-airbender commit: {{aggregated_zksync_airbender_commit}}
+// - soundness mode: {{aggregated_soundness_mode}}
+// - --zk-compression-exit: {{aggregated_zk_compression_exit}}
+
+{{chain_hash_constants}}
+
+{{aggregated_chain_hash_constants}}

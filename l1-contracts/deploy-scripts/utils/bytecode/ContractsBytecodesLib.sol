@@ -72,6 +72,8 @@ library ContractsBytecodesLib {
             return Utils.readBytecodeL1(true, "Committer.sol", "CommitterFacet");
         } else if (Utils.compareStrings(contractIdentifier, "BridgedTokenBeacon")) {
             return Utils.readBytecodeL1(true, "UpgradeableBeacon.sol", "UpgradeableBeacon");
+        } else if (Utils.compareStrings(contractIdentifier, "GkrWhirVerifierSetupData")) {
+            return Utils.readAirbenderV3SetupDataBytecode();
         }
 
         // Default: read from l1-contracts/out/ using standard naming
