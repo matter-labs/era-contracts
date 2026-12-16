@@ -11,6 +11,7 @@ import {IUpgradeExecutorBase} from "contracts/governance/IUpgradeExecutorBase.so
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 
 import {L2_DA_COMMITMENT_SCHEME, Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
 import {ISelfDescribingFacet} from "contracts/state-transition/chain-interfaces/ISelfDescribingFacet.sol";
@@ -115,13 +116,20 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
             .sig(IL1MessageRoot.v31UpgradeChainBatchNumber.selector)
             .with_key(chainId)
             .checked_write(uint256(1));
+        // No chain here enables interop: the sender is mocked to report every feature off.
+        address chainRegistrationSender = makeAddr("chainRegistrationSender");
+        vm.mockCall(
+            chainRegistrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.isChainFeatureEnabled.selector),
+            abi.encode(false)
+        );
         vm.prank(governor);
         bridgehub.setAddresses(
             sharedBridge,
             ICTMDeploymentTracker(address(0)),
             messageroot,
             address(chainAssetHandler),
-            address(0)
+            chainRegistrationSender
         );
         vm.prank(governor);
         chainAssetHandler.setAddresses();

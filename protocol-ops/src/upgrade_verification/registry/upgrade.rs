@@ -40,13 +40,13 @@
 
 use std::collections::BTreeMap;
 
-use alloy::primitives::{keccak256, Address, B256, U256};
+use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;
 use alloy::sol_types::{SolCall, SolValue};
 
 use crate::common::external_actions::{ExternalAction, GOVERNANCE_PHASE};
 use crate::common::governance_calls::GovernanceCall;
-use crate::upgrade_verification::constants::L1_ECOSYSTEM_CONTRACTS;
+use crate::upgrade_verification::constants::{INTEROP_FEATURE, L1_ECOSYSTEM_CONTRACTS};
 use crate::upgrade_verification::report::VerificationResult;
 
 use super::construction::{expect_canonical_construction, ReviewedBuild};
@@ -60,7 +60,7 @@ use super::lifecycle::{
 use super::member_construction::{MemberReview, ReviewedEnv};
 use super::members::{
     verify_engine_and_l2_plan, verify_proxy_upgrade_engine, verify_release_members,
-    DepartingMembers, DEFAULT_PROXY_UPGRADE_ENGINE,
+    DepartingMembers, DEFAULT_PROXY_UPGRADE_ENGINE, INTEROP_DA_EDGE_ENGINE,
 };
 use super::package::{LegKind, UpgradePackage};
 use super::provenance::{expect_code_identity, expect_code_present, tolerate};
@@ -711,7 +711,7 @@ async fn verify_live_chain_feature_sender<P: Provider>(
     };
     let sender_view = ChainRegistrationSenderView::new(sender, provider);
     if let Err(error) = sender_view
-        .isChainFeatureEnabled(U256::ZERO, keccak256(b"Interop"))
+        .isChainFeatureEnabled(U256::ZERO, INTEROP_FEATURE)
         .call()
         .await
     {
@@ -778,7 +778,7 @@ async fn verify_live_chain_feature_sender<P: Provider>(
         };
         if legacy {
             match sender_view
-                .isChainFeatureEnabled(chain_id, keccak256(b"Interop"))
+                .isChainFeatureEnabled(chain_id, INTEROP_FEATURE)
                 .call()
                 .await
             {
@@ -1291,7 +1291,7 @@ pub(super) async fn verify_transition<P: Provider>(
         release_proof_mode(provider, manifest.fromRelease).await,
         release_proof_mode(provider, manifest.newRelease).await,
     );
-    verify_engine_and_l2_plan(
+    let engine = verify_engine_and_l2_plan(
         provider,
         build,
         result,
@@ -1318,11 +1318,57 @@ pub(super) async fn verify_transition<P: Provider>(
     ) else {
         return Ok(None);
     };
+    if let Some(engine) = engine {
+        judge_edge_engine(result, old_version, new_version, engine);
+    }
     Ok(Some(TransitionEdge {
         manifest,
         old_version,
         new_version,
     }))
+}
+
+/// `ProtocolVersionFeatures.ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS`: the first minor version whose
+/// AdminFacet checks an interop chain's DA validator pair after every cut.
+const ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS: u64 = 36;
+
+/// The minor component of a packed protocol version (`major << 64 | minor << 32 | patch`).
+fn minor_of(packed: U256) -> u64 {
+    let minor: U256 = (packed >> 32) & U256::from(u32::MAX);
+    minor.to::<u64>()
+}
+
+/// An edge from below [`ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS`] to it or past it must pin
+/// [`INTEROP_DA_EDGE_ENGINE`], which runs the check the departing AdminFacet does not, and no
+/// other edge may pin it ({docs/interop-gating.md#publishing-da-requirement}). A replacement of
+/// the edge's transition is held to the same engine.
+pub(super) fn judge_edge_engine(
+    result: &mut VerificationResult,
+    old_version: U256,
+    new_version: U256,
+    engine: &str,
+) {
+    let enters = minor_of(old_version) < ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS
+        && minor_of(new_version) >= ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS;
+    match (enters, engine == INTEROP_DA_EDGE_ENGINE) {
+        (true, true) => result.report_ok(&format!(
+            "the transition pins {INTEROP_DA_EDGE_ENGINE}, which checks an interop chain's DA \
+             pair after the cut, as the departing AdminFacet does not"
+        )),
+        (true, false) => result.report_error(&format!(
+            "the transition pins {engine}, but an edge into v0.{ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS} \
+             must pin {INTEROP_DA_EDGE_ENGINE} (`CTMUpgrade_v36` and `TransitionReplacement_v36` \
+             deploy it): the \
+             departing AdminFacet does not check an interop chain's DA pair after the cut, so a \
+             chain could cross onto a pair its RollupDAManager does not allow"
+        )),
+        (false, true) => result.report_error(&format!(
+            "the transition pins {INTEROP_DA_EDGE_ENGINE}, which only an edge into \
+             v0.{ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS} runs: this edge's departing AdminFacet checks \
+             an interop chain's DA pair after the cut itself"
+        )),
+        (false, false) => {}
+    }
 }
 
 /// `ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE` (`Config.sol`): what a multi-proof verifier with no
@@ -2012,6 +2058,59 @@ mod tests {
             (unknown_departure.errors, unknown_departure.warnings),
             (0, 1)
         );
+    }
+
+    fn version(minor: u64, patch: u64) -> U256 {
+        U256::from((minor << 32) | patch)
+    }
+
+    fn judge_engine(old: U256, new: U256, engine: &str) -> VerificationResult {
+        let mut result = VerificationResult::default();
+        judge_edge_engine(&mut result, old, new, engine);
+        result
+    }
+
+    /// The departing AdminFacet does not check an interop chain's DA pair after the cut, so only
+    /// the edge's engine can refuse a chain on a pair its RollupDAManager does not allow.
+    #[test]
+    fn an_edge_into_the_admin_check_needs_its_engine() {
+        let (old, new) = (version(35, 2), version(36, 0));
+        let result = judge_engine(old, new, "DefaultUpgrade");
+        assert_eq!(result.errors, 1);
+        assert!(result.has_error(INTEROP_DA_EDGE_ENGINE));
+        assert_eq!(judge_engine(old, new, INTEROP_DA_EDGE_ENGINE).errors, 0);
+        // An edge skipping the version enters it too.
+        assert_eq!(
+            judge_engine(old, version(37, 0), "DefaultUpgrade").errors,
+            1
+        );
+    }
+
+    #[test]
+    fn edges_past_the_admin_check_run_the_default_engine() {
+        for (old, new) in [
+            (version(36, 0), version(36, 1)),
+            (version(36, 1), version(37, 0)),
+            (version(35, 1), version(35, 2)),
+        ] {
+            assert_eq!(judge_engine(old, new, "DefaultUpgrade").errors, 0);
+            let result = judge_engine(old, new, INTEROP_DA_EDGE_ENGINE);
+            assert_eq!(result.errors, 1);
+            assert!(result.has_error("only an edge into"));
+        }
+    }
+
+    /// The edge the rule names is where the version scripts switch engines.
+    #[test]
+    fn the_edge_engine_rule_starts_where_the_scripts_do() {
+        const FEATURES: &str = include_str!(
+            "../../../../l1-contracts/deploy-scripts/utils/ProtocolVersionFeatures.sol"
+        );
+        assert!(FEATURES.contains(&format!(
+            "uint32 internal constant ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS = \
+             {ADMIN_CHECKS_INTEROP_DA_AFTER_CUTS};"
+        )));
+        assert_eq!(minor_of(U256::from((1u128 << 64) | (36 << 32) | 5)), 36);
     }
 
     fn leg_call(kind: LegKind, executor: Address, object: Address) -> GovernanceCall {
@@ -3843,6 +3942,9 @@ mod tests {
         core: bool,
         infrastructure: bool,
         transition: bool,
+        /// The reviewed engine whose runtime the transition's `chainUpgradeEngine` runs, if it
+        /// has code at all.
+        engine: Option<&'static str>,
     }
 
     impl ReviewedEcosystemRun {
@@ -3867,6 +3969,7 @@ mod tests {
                 core: true,
                 infrastructure: true,
                 transition: true,
+                engine: None,
             }
         }
 
@@ -4036,6 +4139,9 @@ mod tests {
                 CTMTransitionView::newProtocolVersionCall {},
                 V36,
             );
+            if let Some(name) = self.engine {
+                l1.code(engine(), &chain_engine_runtime(name));
+            }
 
             // The CTM: registered on the reviewed Bridgehub or not, built over `built_over`,
             // owned by its executor with nobody nominated, at the transition's departure, and
@@ -4109,7 +4215,7 @@ mod tests {
                     SENDER_PROXY,
                     ChainRegistrationSenderView::isChainFeatureEnabledCall {
                         _chainId: U256::ZERO,
-                        _feature: keccak256(b"Interop"),
+                        _feature: INTEROP_FEATURE,
                     },
                     false,
                 );
@@ -4117,7 +4223,7 @@ mod tests {
                     SENDER_PROXY,
                     ChainRegistrationSenderView::isChainFeatureEnabledCall {
                         _chainId: U256::from(CHAIN_ID),
-                        _feature: keccak256(b"Interop"),
+                        _feature: INTEROP_FEATURE,
                     },
                     self.sender_interop_enabled,
                 );
@@ -4167,7 +4273,24 @@ mod tests {
             .collect();
             verify(
                 &l1.provider(),
-                &ReviewedBuild::from_parts(&[]),
+                &ReviewedBuild::from_artifacts(
+                    CodeIdentity::empty(),
+                    [
+                        ("DefaultUpgrade.sol", "DefaultUpgrade"),
+                        ("V36Upgrade.sol", INTEROP_DA_EDGE_ENGINE),
+                    ]
+                    .into_iter()
+                    .map(|(file, name)| {
+                        (
+                            file,
+                            name,
+                            Vec::new(),
+                            chain_engine_runtime(name),
+                            Vec::new(),
+                        )
+                    })
+                    .collect(),
+                ),
                 &unread_genesis(),
                 &package(calls, Vec::new()),
                 Some(GOVERNANCE),
@@ -4179,6 +4302,48 @@ mod tests {
             .unwrap();
             (result, l1)
         }
+    }
+
+    /// The runtime the reviewed build holds for the chain upgrade engine `name`.
+    fn chain_engine_runtime(name: &str) -> Vec<u8> {
+        format!("the reviewed {name} runtime").into_bytes()
+    }
+
+    /// The v0.35.0 -> v0.36.0 edge through `verify` itself: a transition pinning `DefaultUpgrade`
+    /// fails, one pinning `V36Upgrade` passes.
+    #[tokio::test]
+    async fn an_edge_into_v36_must_pin_the_interop_da_engine() {
+        let run = |engine: &'static str| {
+            ReviewedEcosystemRun {
+                engine: Some(engine),
+                ..ReviewedEcosystemRun::control()
+            }
+            .verify()
+        };
+        let (control, _) = run(INTEROP_DA_EDGE_ENGINE).await;
+        // Only an identified engine has its construction held to a record.
+        let identified = format!("chainUpgradeEngine at {} is new", engine());
+        assert!(
+            control.has_error(&identified) && !control.has_error("must pin"),
+            "{:?}",
+            control.error_messages
+        );
+
+        let (default, _) = run("DefaultUpgrade").await;
+        assert_eq!(
+            default.errors,
+            control.errors + 1,
+            "{:?}",
+            default.error_messages
+        );
+        assert!(
+            default.has_error(&format!(
+                "the transition pins DefaultUpgrade, but an edge into v0.36 must pin \
+                 {INTEROP_DA_EDGE_ENGINE}"
+            )),
+            "{:?}",
+            default.error_messages
+        );
     }
 
     /// Either new reader can be installed without the sender's row, but a v0.35.0 sender does

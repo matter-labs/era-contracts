@@ -13,6 +13,8 @@ import {IProxyUpgradeInitializable} from "../../upgrades/registry/IUpgradeInit.s
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../bridgehub/IBridgehubBase.sol";
 import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {IGetters} from "../../state-transition/chain-interfaces/IGetters.sol";
+import {IAdmin} from "../../state-transition/chain-interfaces/IAdmin.sol";
+import {RollupDAManager} from "../../state-transition/data-availability/RollupDAManager.sol";
 import {IL1MessageRoot} from "../message-root/IL1MessageRoot.sol";
 import {IMessageRootBase} from "../message-root/IMessageRoot.sol";
 import {IOwnable} from "../../common/interfaces/IOwnable.sol";
@@ -20,6 +22,8 @@ import {IOwnable} from "../../common/interfaces/IOwnable.sol";
 import {L2_BRIDGEHUB_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {
     ERC1967_ADMIN_SLOT,
+    INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+    L2DACommitmentScheme,
     TWO_BRIDGES_MAGIC_VALUE,
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../common/Config.sol";
@@ -27,6 +31,7 @@ import {
 import {NotMultiProofMode, Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
+    DAValidatorPairNotAllowed,
     InteropAlreadyEnabled,
     InteropCannotBeDisabled,
     InteropNotEnabled,
@@ -34,6 +39,7 @@ import {
     InteropPeerNotAllowed,
     InvalidInteropPeer,
     NoEthAllowed,
+    ProtocolVersionTooLowForInterop,
     SecondProofSystemNotRequired,
     UnknownChainFeature,
     ZKChainNotRegistered
@@ -230,12 +236,23 @@ contract ChainRegistrationSender is
         return abi.encodeCall(IL2Bridgehub.allowInteropPeer, (_peerChainId, baseTokenAssetId));
     }
 
-    /// @notice Reverts unless the chain permanently requires its second proof system in multi-proof mode,
-    /// unless it has the waiver.
-    /// See {docs/interop-gating.md#enabling-interop}.
+    /// @notice Reverts unless the chain runs facets that keep it on a publishing DA pair, uses a DA validator pair its
+    /// RollupDAManager allows, and permanently requires its second proof system in multi-proof mode unless it has the
+    /// waiver. See {docs/interop-gating.md#enabling-interop}.
     /// @param _chainId The chain.
     /// @param _zkChain The chain's diamond proxy.
     function _checkInteropPreconditions(uint256 _chainId, address _zkChain) internal view {
+        // slither-disable-next-line unused-return
+        (, uint32 minorVersion, ) = IGetters(_zkChain).getSemverProtocolVersion();
+        require(
+            minorVersion >= INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+            ProtocolVersionTooLowForInterop(_chainId, minorVersion)
+        );
+        (address l1DAValidator, L2DACommitmentScheme l2DACommitmentScheme) = IGetters(_zkChain).getDAValidatorPair();
+        require(
+            RollupDAManager(IAdmin(_zkChain).getRollupDAManager()).isPairAllowed(l1DAValidator, l2DACommitmentScheme),
+            DAValidatorPairNotAllowed(_chainId)
+        );
         if (!isChainFeatureEnabled[_chainId][INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE]) {
             require(IGetters(_zkChain).isSecondProofSystemRequired(), SecondProofSystemNotRequired(_chainId));
             uint256 proofMode = IGetters(_zkChain).getProofMode();

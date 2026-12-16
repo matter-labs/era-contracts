@@ -1,10 +1,11 @@
 use alloy::primitives::Address;
+use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::abi::admin_functions::IAdminFunctions::ChainUpgradeParams;
-use crate::common::abi::AdminFunctionsAbi;
+use crate::common::abi::{AdminFunctionsAbi, IChainTypeManagerAbi, ZkChainAbi};
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
 use crate::common::tx_origin;
@@ -19,6 +20,16 @@ const PRICING_MODE_VALIDIUM: u8 = 1;
 /// validium-priced chain may publish its pubdata through blobs or calldata. Below it, such a chain
 /// can only commit the empty no-DA scheme.
 const MIN_MINOR_VERSION_WITH_PUBDATA_CONTENT: u64 = 33;
+
+/// First minor protocol version whose facets keep a chain with interop enabled on a DA validator
+/// pair its `RollupDAManager` allows (`INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION` in
+/// `Config.sol`). Every cut to it or past it reverts (`PublishingDANotAllowed`) on such a chain
+/// whose pair the manager does not allow, and it checks before the bundle's own DA calls run.
+const MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK: u64 = 36;
+
+/// First minor protocol version whose CTM commits each chain upgrade as a transition
+/// (`upgradeTransition`), whose `facetCuts()` the chain's cut applies.
+const MIN_MINOR_VERSION_WITH_UPGRADE_TRANSITIONS: u64 = 35;
 
 #[derive(Serialize)]
 struct ChainUpgradeOutput {
@@ -74,7 +85,7 @@ impl DaMove {
 
 /// The DA validator pair a chain commits through.
 #[derive(Clone, Copy, Debug, Serialize)]
-struct DaPair {
+pub(crate) struct DaPair {
     l1_da_validator: Address,
     l2_da_commitment_scheme: L2DACommitmentScheme,
 }
@@ -99,11 +110,16 @@ struct DaPair {
 /// nothing (it does not prove), that commits full pubdata through an L1 DA validator that does not
 /// check its delivery, that commits the log region and delivers nothing L1 checks (unless
 /// `--acknowledge-unrecommended-noda`), or that commits full pubdata on a validium-priced chain.
-/// An L1 DA validator checks a blobs or calldata scheme when the chain's `RollupDAManager` allows
-/// the pair; for `pubdata-keccak256` any external DA validator is taken on trust, except a rollup
+/// An L1 DA validator checks a blobs or calldata scheme when the `RollupDAManager` of the Admin
+/// facet its cut installs allows the pair; for `pubdata-keccak256` any external DA validator is taken on trust, except a rollup
 /// one or the no-DA validator the chain runs today. A chain already at or past v33 whose upgrade
 /// sets no DA keeps the setup it runs today; `--acknowledge-unrecommended-noda` then accepts it,
 /// whatever it is.
+///
+/// From v36 on, a chain with interop enabled is also refused unless the `RollupDAManager` of the
+/// Admin facet its cut installs allows the pair it commits through today, which the cut checks
+/// before the bundle's DA calls run (move it with `chain set-da-validator-pair` first), and the
+/// pair the bundle sets.
 ///
 /// `--l1-tx-filtering` is always given: `enable` makes the same multicall also
 /// enable L1 transaction filtering, `unchanged` leaves the chain's setting alone.
@@ -137,8 +153,8 @@ pub struct ChainUpgradeArgs {
 
     /// L1 DA validator to run after the upgrade — the one the ecosystem upgrade deployed for
     /// `--da-mode`. Only meaningful together with it. On an upgrade to v33 or later it must check
-    /// the scheme's delivery: for blobs and calldata schemes, a pair the chain's `RollupDAManager`
-    /// allows; for `pubdata-keccak256`, an external DA validator.
+    /// the scheme's delivery: for blobs and calldata schemes, a pair the `RollupDAManager` of the
+    /// Admin facet the cut installs allows; for `pubdata-keccak256`, an external DA validator.
     #[clap(long, requires = "da_mode", help_heading = "DA")]
     pub l1_da_validator: Option<Address>,
 
@@ -385,8 +401,11 @@ async fn resolve_da_move(
         crate::common::l1_contracts::resolve_ctm_minor_protocol_version(l1_rpc_url, ctm).await?;
     let live = read_live_da(l1_rpc_url, chain_address).await?;
     let da_move = requested.skipping_unchanged_content(live.content);
+    let provider = crate::common::ethereum::get_provider(l1_rpc_url)?;
     let rollup_pairs = read_rollup_pairs(
-        l1_rpc_url,
+        &provider,
+        ctm,
+        new_minor,
         chain_address,
         EffectiveDa::after(&da_move, live).l1_da_validator,
     )
@@ -399,7 +418,186 @@ async fn resolve_da_move(
         rollup_pairs,
         args.acknowledge_unrecommended_noda,
     )?;
+    ensure_interop_da_pairs_allowed(
+        &provider,
+        bridgehub,
+        ctm,
+        chain_id,
+        chain_address,
+        new_minor,
+        da_move.pair,
+    )
+    .await?;
     Ok(da_move)
+}
+
+/// Whether a cut to minor version `new_minor` refuses a chain with interop enabled on a DA
+/// validator pair its `RollupDAManager` does not allow.
+fn checks_interop_da_pair(new_minor: u64) -> bool {
+    new_minor >= MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK
+}
+
+/// Refuse to prepare a step of chain `chain_id`'s upgrade to `new_minor` that its cut would revert
+/// on ([`MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK`]), or that sets a pair (`moved_to`) its
+/// `RollupDAManager` does not allow ([`check_interop_da_pairs`]). Both answer to the manager of the
+/// Admin facet the cut installs ([`rollup_da_manager_after_cut`]); `ctm` is the chain's CTM.
+pub(crate) async fn ensure_interop_da_pairs_allowed<P: Provider>(
+    provider: &P,
+    bridgehub: Address,
+    ctm: Address,
+    chain_id: u64,
+    chain_address: Address,
+    new_minor: u64,
+    moved_to: Option<DaPair>,
+) -> anyhow::Result<()> {
+    use crate::common::l1_contracts as l1;
+
+    if !checks_interop_da_pair(new_minor)
+        || !l1::resolve_interop_enabled(provider, bridgehub, chain_id).await?
+    {
+        return Ok(());
+    }
+    let managers = DaManagers {
+        after_cut: rollup_da_manager_after_cut(provider, ctm, new_minor, chain_address).await?,
+        live: crate::common::l1_contracts::resolve_rollup_da_manager(provider, chain_address)
+            .await?,
+    };
+    let allowed = |pair: DaPair| {
+        l1::is_rollup_da_pair_allowed(
+            provider,
+            managers.after_cut,
+            pair.l1_da_validator,
+            pair.l2_da_commitment_scheme,
+        )
+    };
+    let (l1_da_validator, l2_da_commitment_scheme) =
+        l1::resolve_da_validator_pair(provider, chain_address).await?;
+    let live = DaPair {
+        l1_da_validator,
+        l2_da_commitment_scheme,
+    };
+    let live_allowed = allowed(live).await?;
+    let moved = match moved_to {
+        Some(pair) => Some((pair, allowed(pair).await?)),
+        None => None,
+    };
+    check_interop_da_pairs(chain_id, managers, live, live_allowed, moved)
+}
+
+/// The `RollupDAManager`s a chain's DA pair answers to around its cut.
+#[derive(Clone, Copy, Debug)]
+struct DaManagers {
+    /// The manager of the Admin facet the cut installs, which the cut and the bundle's DA calls
+    /// check the pair against.
+    after_cut: Address,
+    /// The manager of the Admin facet the chain runs today, which `chain set-da-validator-pair`
+    /// goes through before the cut.
+    live: Address,
+}
+
+/// Refuse a chain with interop enabled that its `RollupDAManager` after the cut does not let
+/// cross: `live` is the pair it commits through today and `live_allowed` whether that manager
+/// allows it; `moved` the pair the bundle sets after the cut, if any, and whether it allows that
+/// one.
+fn check_interop_da_pairs(
+    chain_id: u64,
+    managers: DaManagers,
+    live: DaPair,
+    live_allowed: bool,
+    moved: Option<(DaPair, bool)>,
+) -> anyhow::Result<()> {
+    // The cut checks the pair before any DA call of the bundle runs, so moving in the same
+    // multicall comes too late.
+    anyhow::ensure!(
+        live_allowed,
+        "chain {chain_id} has interop enabled and commits through L1 DA validator {:#x} with DA \
+         scheme {}, a pair RollupDAManager {:#x}, that of the Admin facet its cut installs, does \
+         not allow, so its cut reverts (`PublishingDANotAllowed`), and the upgrade bundle's own DA \
+         calls run too late. Move it to a pair that manager allows with `chain \
+         set-da-validator-pair` first{}",
+        live.l1_da_validator,
+        live.l2_da_commitment_scheme,
+        managers.after_cut,
+        if managers.live == managers.after_cut {
+            String::new()
+        } else {
+            format!(
+                ", which goes through the Admin facet the chain runs today, over RollupDAManager \
+                 {:#x}",
+                managers.live
+            )
+        }
+    );
+    if let Some((pair, allowed)) = moved {
+        anyhow::ensure!(
+            allowed,
+            "chain {chain_id} has interop enabled, so after the cut `setDAValidatorPair` takes only \
+             a pair RollupDAManager {:#x}, that of the Admin facet the cut installs, allows \
+             (`PublishingDANotAllowed`), and L1 DA validator {:#x} with DA scheme {} is not one. \
+             Pass `--l1-da-validator` (and `--l2-da-commitment-scheme`, when the mode's default is \
+             not it) for a pair the manager allows",
+            managers.after_cut,
+            pair.l1_da_validator,
+            pair.l2_da_commitment_scheme
+        );
+    }
+    Ok(())
+}
+
+/// The `RollupDAManager` of the Admin facet chain `chain_address` runs once its next cut has run.
+/// From [`MIN_MINOR_VERSION_WITH_UPGRADE_TRANSITIONS`] on (`ctm_minor`, that of its CTM `ctm`), the
+/// cut applies the `facetCuts()` of the transition the CTM committed for the chain's version. The
+/// chain keeps its live Admin facet when they leave `getRollupDAManager()` where it is, or when no
+/// transition is committed (the cut then reverts anyway).
+async fn rollup_da_manager_after_cut<P: Provider>(
+    provider: &P,
+    ctm: Address,
+    ctm_minor: u64,
+    chain_address: Address,
+) -> anyhow::Result<Address> {
+    use crate::common::l1_contracts::resolve_rollup_da_manager;
+    use crate::upgrade_verification::registry::views::CTMTransitionView;
+    use alloy::sol_types::SolCall;
+
+    if ctm_minor < MIN_MINOR_VERSION_WITH_UPGRADE_TRANSITIONS {
+        return resolve_rollup_da_manager(provider, chain_address).await;
+    }
+    let version = ZkChainAbi::new(chain_address, provider)
+        .getProtocolVersion()
+        .call()
+        .await
+        .context("chain.getProtocolVersion() call failed")?;
+    let transition = IChainTypeManagerAbi::new(ctm, provider)
+        .upgradeTransition(version)
+        .call()
+        .await
+        .with_context(|| format!("CTM {ctm:#x} upgradeTransition({version}) call failed"))?;
+    if transition.is_zero() {
+        return resolve_rollup_da_manager(provider, chain_address).await;
+    }
+    let cuts = CTMTransitionView::new(transition, provider)
+        .facetCuts()
+        .call()
+        .await
+        .with_context(|| format!("transition {transition:#x} facetCuts() call failed"))?;
+    let getter = ZkChainAbi::getRollupDAManagerCall::SELECTOR;
+    // A `Remove` cut names the zero facet.
+    let Some(admin_facet) = cuts
+        .iter()
+        .rev()
+        .find(|cut| cut.selectors.iter().any(|selector| selector.0 == getter))
+        .map(|cut| cut.facet)
+    else {
+        return resolve_rollup_da_manager(provider, chain_address).await;
+    };
+    anyhow::ensure!(
+        !admin_facet.is_zero(),
+        "transition {transition:#x} removes `getRollupDAManager()` from the chain and routes it to \
+         no facet"
+    );
+    resolve_rollup_da_manager(provider, admin_facet)
+        .await
+        .with_context(|| format!("reading the RollupDAManager of Admin facet {admin_facet:#x}"))
 }
 
 /// The DA half of the bundle as the flags ask for it.
@@ -457,8 +655,11 @@ async fn read_live_da(l1_rpc_url: &str, chain_address: Address) -> anyhow::Resul
 
     let validium_priced =
         l1::resolve_pubdata_pricing_mode(l1_rpc_url, chain_address).await? == PRICING_MODE_VALIDIUM;
-    let (l1_da_validator, scheme) =
-        l1::resolve_da_validator_pair(l1_rpc_url, chain_address).await?;
+    let (l1_da_validator, scheme) = l1::resolve_da_validator_pair(
+        &crate::common::ethereum::get_provider(l1_rpc_url)?,
+        chain_address,
+    )
+    .await?;
     let chain_minor = l1::resolve_chain_minor_protocol_version(l1_rpc_url, chain_address).await?;
     let stores_content = stores_pubdata_content(chain_minor);
     let content = if stores_content {
@@ -481,7 +682,8 @@ fn stores_pubdata_content(chain_minor: u64) -> bool {
     chain_minor >= MIN_MINOR_VERSION_WITH_PUBDATA_CONTENT
 }
 
-/// The L1-delivery schemes the chain's `RollupDAManager` allows an L1 DA validator for.
+/// The L1-delivery schemes the chain's `RollupDAManager` after the cut allows an L1 DA validator
+/// for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RollupPairs {
     /// `isPairAllowed(validator, BLOBS_ZKSYNC_OS)`.
@@ -490,18 +692,20 @@ struct RollupPairs {
     calldata: bool,
 }
 
-/// Read [`RollupPairs`] for `l1_da_validator` from the manager the chain's Admin facet pins today.
-/// The ecosystem upgrade pins the same one into the new facet unless its config overrides it.
-async fn read_rollup_pairs(
-    l1_rpc_url: &str,
+/// Read [`RollupPairs`] for `l1_da_validator` from the `RollupDAManager` chain `chain_address`
+/// answers to after the cut ([`rollup_da_manager_after_cut`]).
+async fn read_rollup_pairs<P: Provider>(
+    provider: &P,
+    ctm: Address,
+    ctm_minor: u64,
     chain_address: Address,
     l1_da_validator: Address,
 ) -> anyhow::Result<RollupPairs> {
     use crate::common::l1_contracts as l1;
 
-    let manager = l1::resolve_rollup_da_manager(l1_rpc_url, chain_address).await?;
+    let manager = rollup_da_manager_after_cut(provider, ctm, ctm_minor, chain_address).await?;
     let allowed =
-        |scheme| l1::is_rollup_da_pair_allowed(l1_rpc_url, manager, l1_da_validator, scheme);
+        |scheme| l1::is_rollup_da_pair_allowed(provider, manager, l1_da_validator, scheme);
     Ok(RollupPairs {
         blobs: allowed(L2DACommitmentScheme::BlobsZKSyncOS).await?,
         calldata: allowed(L2DACommitmentScheme::BlobsAndPubdataKeccak256).await?,
@@ -536,7 +740,8 @@ impl EffectiveDa {
         }
     }
 
-    /// `rollup_pairs` is what the chain's `RollupDAManager` allows `self.l1_da_validator` for.
+    /// `rollup_pairs` is what the chain's `RollupDAManager` after the cut allows
+    /// `self.l1_da_validator` for.
     fn delivery(self, rollup_pairs: RollupPairs) -> Delivery {
         use L2DACommitmentScheme as S;
 
@@ -661,7 +866,8 @@ fn check_da_after_upgrade(
              {scheme}, but L1 DA validator {validator:#x} does not check that delivery, so L1 would \
              accept batches whose pubdata was never delivered — whatever \
              `--acknowledge-unrecommended-noda` says. For a blobs or calldata scheme the validator \
-             must be a pair the chain's RollupDAManager allows; for pubdata-keccak256, an external \
+             must be a pair the RollupDAManager of the Admin facet the cut installs allows; for \
+             pubdata-keccak256, an external \
              DA validator (not a rollup one, nor the no-DA validator the chain runs today). Pass \
              `--l1-da-validator` with the one the ecosystem deployed for the scheme"
         ),
@@ -1403,5 +1609,332 @@ mod tests {
             ..past
         };
         check(&left_as_is, arriving, true).expect_err("arriving, not left as it is");
+    }
+
+    /// An interop chain crosses only on a pair its `RollupDAManager` allows: the one it runs
+    /// today, which the cut checks before the bundle moves it, and the one the bundle sets.
+    #[test]
+    fn an_interop_chain_crosses_only_on_allowed_pairs() {
+        let pair = |l1_da_validator| DaPair {
+            l1_da_validator,
+            l2_da_commitment_scheme: L2DACommitmentScheme::BlobsZKSyncOS,
+        };
+        let live = pair(live_l1_da_validator());
+        let moved = pair(l1_da_validator());
+        let managers = DaManagers {
+            after_cut: Address::repeat_byte(0xD1),
+            live: Address::repeat_byte(0xD1),
+        };
+        let check = |live_allowed, moved| {
+            check_interop_da_pairs(CHAIN_ID, managers, live, live_allowed, moved)
+        };
+
+        check(true, None).expect("stays on an allowed pair");
+        check(true, Some((moved, true))).expect("moves between allowed pairs");
+
+        let stays = check(false, None).expect_err("the cut refuses the live pair");
+        assert!(stays.to_string().contains("chain set-da-validator-pair"));
+        // Moving in the same bundle comes after the cut's check.
+        let moves_away = check(false, Some((moved, true))).expect_err("the cut checks first");
+        assert!(moves_away
+            .to_string()
+            .contains("chain set-da-validator-pair"));
+
+        let moves_to = check(true, Some((moved, false))).expect_err("`setDAValidatorPair` refuses");
+        assert!(moves_to.to_string().contains("--l1-da-validator"));
+    }
+
+    /// The check starts with the version whose facets refuse an interop chain's disallowed pair,
+    /// the Solidity constant.
+    #[test]
+    fn the_interop_da_check_starts_where_the_contracts_do() {
+        const CONFIG: &str = include_str!("../../../../l1-contracts/contracts/common/Config.sol");
+        assert!(CONFIG.contains(&format!(
+            "uint32 constant INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION = \
+             {MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK};"
+        )));
+        assert!(!checks_interop_da_pair(
+            MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK - 1
+        ));
+        assert!(checks_interop_da_pair(
+            MIN_MINOR_VERSION_WITH_INTEROP_DA_CHECK
+        ));
+    }
+
+    /// The DA pair check against a mocked L1. The contracts' side, that the cut checks the
+    /// manager of the Admin facet it installs, is `InteropPublishingDA.t.sol`'s.
+    mod against_the_manager_after_the_cut {
+        use alloy::primitives::{FixedBytes, U256};
+        use alloy::sol_types::SolCall;
+
+        use super::*;
+        use crate::common::abi::{BridgehubAbi, RollupDAManagerAbi};
+        use crate::upgrade_verification::constants::INTEROP_FEATURE;
+        use crate::upgrade_verification::registry::keyed_l1::KeyedL1;
+        use crate::upgrade_verification::registry::views::{
+            CTMTransitionView, ChainRegistrationSenderView, FacetCut,
+        };
+
+        const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
+        const SENDER: Address = Address::repeat_byte(0x5E);
+        const CTM: Address = Address::repeat_byte(0xC0);
+        const CHAIN: Address = Address::repeat_byte(0xC4);
+        const TRANSITION: Address = Address::repeat_byte(0x7A);
+        const NEW_ADMIN_FACET: Address = Address::repeat_byte(0xAF);
+        const OTHER_FACET: Address = Address::repeat_byte(0xEF);
+        const LIVE_MANAGER: Address = Address::repeat_byte(0xD0);
+        const RELEASE_MANAGER: Address = Address::repeat_byte(0xD1);
+        const VALIDATOR: Address = Address::repeat_byte(0x11);
+        const MOVED_VALIDATOR: Address = Address::repeat_byte(0x12);
+        const CHAIN_VERSION: u64 = 35 << 32;
+        const CTM_MINOR: u64 = 36;
+        const SCHEME: L2DACommitmentScheme = L2DACommitmentScheme::BlobsZKSyncOS;
+
+        /// `Diamond.Action`.
+        const ADD: u8 = 0;
+        const REMOVE: u8 = 2;
+
+        fn cut(facet: Address, action: u8, selectors: &[[u8; 4]]) -> FacetCut {
+            FacetCut {
+                facet,
+                action,
+                isFreezable: false,
+                selectors: selectors.iter().copied().map(FixedBytes).collect(),
+            }
+        }
+
+        /// How a release swaps the Admin facet: remove the old routing, add the new one.
+        fn swaps_the_admin_facet() -> Vec<FacetCut> {
+            let getter = ZkChainAbi::getRollupDAManagerCall::SELECTOR;
+            let other = ZkChainAbi::getDAValidatorPairCall::SELECTOR;
+            vec![
+                cut(Address::ZERO, REMOVE, &[getter, other]),
+                cut(OTHER_FACET, ADD, &[other]),
+                cut(NEW_ADMIN_FACET, ADD, &[getter]),
+            ]
+        }
+
+        /// A chain with interop enabled, committing through `VALIDATOR`, whose Admin facet answers
+        /// to `LIVE_MANAGER`, and whose CTM committed `TRANSITION` with `cuts` for its version.
+        /// `NEW_ADMIN_FACET` answers to `RELEASE_MANAGER`, and each manager allows the validators
+        /// it is given.
+        fn l1(cuts: Vec<FacetCut>, live_allows: &[Address], release_allows: &[Address]) -> KeyedL1 {
+            let l1 = KeyedL1::default();
+            l1.answer(
+                BRIDGEHUB,
+                BridgehubAbi::chainRegistrationSenderCall {},
+                SENDER,
+            );
+            l1.answer(
+                SENDER,
+                ChainRegistrationSenderView::isChainFeatureEnabledCall {
+                    _chainId: U256::from(CHAIN_ID),
+                    _feature: INTEROP_FEATURE,
+                },
+                true,
+            );
+            l1.answer(
+                CHAIN,
+                ZkChainAbi::getDAValidatorPairCall {},
+                // `uint8` encodes as a full word.
+                (VALIDATOR, U256::from(SCHEME as u8)),
+            );
+            l1.answer(
+                CHAIN,
+                ZkChainAbi::getProtocolVersionCall {},
+                U256::from(CHAIN_VERSION),
+            );
+            l1.answer(CHAIN, ZkChainAbi::getRollupDAManagerCall {}, LIVE_MANAGER);
+            l1.answer(
+                NEW_ADMIN_FACET,
+                ZkChainAbi::getRollupDAManagerCall {},
+                RELEASE_MANAGER,
+            );
+            l1.answer(
+                CTM,
+                IChainTypeManagerAbi::upgradeTransitionCall {
+                    _oldProtocolVersion: U256::from(CHAIN_VERSION),
+                },
+                TRANSITION,
+            );
+            l1.answer(TRANSITION, CTMTransitionView::facetCutsCall {}, cuts);
+            for (manager, allows) in [
+                (LIVE_MANAGER, live_allows),
+                (RELEASE_MANAGER, release_allows),
+            ] {
+                for validator in [VALIDATOR, MOVED_VALIDATOR] {
+                    l1.answer(
+                        manager,
+                        RollupDAManagerAbi::isPairAllowedCall {
+                            _l1DAValidator: validator,
+                            _l2DACommitmentScheme: SCHEME as u8,
+                        },
+                        allows.contains(&validator),
+                    );
+                }
+            }
+            l1
+        }
+
+        async fn manager_after_cut(l1: &KeyedL1, ctm_minor: u64) -> anyhow::Result<Address> {
+            rollup_da_manager_after_cut(&l1.provider(), CTM, ctm_minor, CHAIN).await
+        }
+
+        async fn check(l1: &KeyedL1, moved_to: Option<Address>) -> anyhow::Result<()> {
+            ensure_interop_da_pairs_allowed(
+                &l1.provider(),
+                BRIDGEHUB,
+                CTM,
+                CHAIN_ID,
+                CHAIN,
+                CTM_MINOR,
+                moved_to.map(|l1_da_validator| DaPair {
+                    l1_da_validator,
+                    l2_da_commitment_scheme: SCHEME,
+                }),
+            )
+            .await
+        }
+
+        #[tokio::test]
+        async fn the_manager_is_that_of_the_admin_facet_the_transition_installs() {
+            let swaps = l1(swaps_the_admin_facet(), &[], &[]);
+            assert_eq!(
+                manager_after_cut(&swaps, CTM_MINOR).await.unwrap(),
+                RELEASE_MANAGER
+            );
+
+            // Same routing: the chain keeps its live Admin facet.
+            let keeps = l1(vec![], &[], &[]);
+            assert_eq!(
+                manager_after_cut(&keeps, CTM_MINOR).await.unwrap(),
+                LIVE_MANAGER
+            );
+
+            // Nothing committed for the chain's version: its cut reverts before any check.
+            let uncommitted = l1(swaps_the_admin_facet(), &[], &[]);
+            uncommitted.answer(
+                CTM,
+                IChainTypeManagerAbi::upgradeTransitionCall {
+                    _oldProtocolVersion: U256::from(CHAIN_VERSION),
+                },
+                Address::ZERO,
+            );
+            assert_eq!(
+                manager_after_cut(&uncommitted, CTM_MINOR).await.unwrap(),
+                LIVE_MANAGER
+            );
+
+            // A CTM from before transitions has no `upgradeTransition` to ask.
+            let before = l1(swaps_the_admin_facet(), &[], &[]);
+            assert_eq!(
+                manager_after_cut(&before, MIN_MINOR_VERSION_WITH_UPGRADE_TRANSITIONS - 1)
+                    .await
+                    .unwrap(),
+                LIVE_MANAGER
+            );
+            assert!(!before.called::<IChainTypeManagerAbi::upgradeTransitionCall>(CTM));
+            let first = l1(swaps_the_admin_facet(), &[], &[]);
+            assert_eq!(
+                manager_after_cut(&first, MIN_MINOR_VERSION_WITH_UPGRADE_TRANSITIONS)
+                    .await
+                    .unwrap(),
+                RELEASE_MANAGER
+            );
+
+            let unset = l1(swaps_the_admin_facet(), &[], &[]);
+            unset.answer(
+                NEW_ADMIN_FACET,
+                ZkChainAbi::getRollupDAManagerCall {},
+                Address::ZERO,
+            );
+            let error = manager_after_cut(&unset, CTM_MINOR).await.unwrap_err();
+            assert!(format!("{error:#}").contains("returned zero address"));
+
+            let removes = l1(
+                vec![cut(
+                    Address::ZERO,
+                    REMOVE,
+                    &[ZkChainAbi::getRollupDAManagerCall::SELECTOR],
+                )],
+                &[],
+                &[],
+            );
+            let error = manager_after_cut(&removes, CTM_MINOR).await.unwrap_err();
+            assert!(error.to_string().contains("routes it to no facet"));
+        }
+
+        /// `chain upgrade` judges the DA the chain runs after the cut by what that manager allows.
+        #[tokio::test]
+        async fn the_rollup_pairs_are_those_the_manager_after_the_cut_allows() {
+            let l1 = l1(swaps_the_admin_facet(), &[], &[VALIDATOR]);
+            for (manager, allowed) in [(LIVE_MANAGER, true), (RELEASE_MANAGER, false)] {
+                l1.answer(
+                    manager,
+                    RollupDAManagerAbi::isPairAllowedCall {
+                        _l1DAValidator: VALIDATOR,
+                        _l2DACommitmentScheme: L2DACommitmentScheme::BlobsAndPubdataKeccak256 as u8,
+                    },
+                    allowed,
+                );
+            }
+            let pairs = read_rollup_pairs(&l1.provider(), CTM, CTM_MINOR, CHAIN, VALIDATOR)
+                .await
+                .unwrap();
+            assert_eq!(
+                pairs,
+                RollupPairs {
+                    blobs: true,
+                    calldata: false
+                }
+            );
+        }
+
+        /// The cut checks the pair against the manager of the Admin facet it installs, whatever the
+        /// live one says.
+        #[tokio::test]
+        async fn the_live_pair_answers_to_the_manager_after_the_cut() {
+            let only_live_allows = l1(swaps_the_admin_facet(), &[VALIDATOR], &[]);
+            let error = check(&only_live_allows, None)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("PublishingDANotAllowed"));
+            assert!(error.contains(&format!("{RELEASE_MANAGER:#x}")));
+            // The preliminary move goes through the live Admin facet: name its manager too.
+            assert!(error.contains(&format!("{LIVE_MANAGER:#x}")));
+
+            let only_release_allows = l1(swaps_the_admin_facet(), &[], &[VALIDATOR]);
+            check(&only_release_allows, None)
+                .await
+                .expect("the cut takes the pair");
+
+            // The chain keeps its Admin facet: one manager, named once.
+            let keeps = l1(vec![], &[], &[VALIDATOR]);
+            let error = check(&keeps, None).await.unwrap_err().to_string();
+            assert!(error.contains(&format!("{LIVE_MANAGER:#x}")));
+            assert!(!error.contains(&format!("{RELEASE_MANAGER:#x}")));
+            assert!(!error.contains("Admin facet the chain runs today"));
+        }
+
+        #[tokio::test]
+        async fn the_moved_pair_answers_to_the_manager_after_the_cut() {
+            let only_live_allows_it = l1(
+                swaps_the_admin_facet(),
+                &[VALIDATOR, MOVED_VALIDATOR],
+                &[VALIDATOR],
+            );
+            let error = check(&only_live_allows_it, Some(MOVED_VALIDATOR))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("--l1-da-validator"));
+            assert!(error.contains(&format!("{RELEASE_MANAGER:#x}")));
+
+            let release_allows_it = l1(swaps_the_admin_facet(), &[], &[VALIDATOR, MOVED_VALIDATOR]);
+            check(&release_allows_it, Some(MOVED_VALIDATOR))
+                .await
+                .expect("`setDAValidatorPair` takes the pair");
+        }
     }
 }

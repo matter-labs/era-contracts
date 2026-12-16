@@ -342,11 +342,11 @@ pub async fn resolve_chain_admin(
 }
 
 /// Resolve `zkChain.getRollupDAManager()` → RollupDAManager address.
-pub async fn resolve_rollup_da_manager(
-    l1_rpc_url: &str,
+pub async fn resolve_rollup_da_manager<P: Provider>(
+    provider: &P,
     zk_chain: Address,
 ) -> anyhow::Result<Address> {
-    let chain = ZkChainAbi::new(zk_chain, provider(l1_rpc_url)?);
+    let chain = ZkChainAbi::new(zk_chain, provider);
     let manager = chain
         .getRollupDAManager()
         .call()
@@ -389,13 +389,11 @@ pub async fn resolve_pubdata_pricing_mode(
 
 /// Resolve `chain.getDAValidatorPair()`: the L1 DA validator and the L2 DA commitment scheme the
 /// chain currently commits with.
-pub async fn resolve_da_validator_pair(
-    l1_rpc_url: &str,
+pub async fn resolve_da_validator_pair<P: Provider>(
+    provider: &P,
     chain_address: Address,
 ) -> anyhow::Result<(Address, crate::types::L2DACommitmentScheme)> {
-    use crate::common::abi::ZkChainAbi;
-
-    let pair = ZkChainAbi::new(chain_address, provider(l1_rpc_url)?)
+    let pair = ZkChainAbi::new(chain_address, provider)
         .getDAValidatorPair()
         .call()
         .await
@@ -406,20 +404,46 @@ pub async fn resolve_da_validator_pair(
 }
 
 /// Resolve `RollupDAManager(rollup_da_manager).isPairAllowed(l1_da_validator, scheme)`.
-pub async fn is_rollup_da_pair_allowed(
-    l1_rpc_url: &str,
+pub async fn is_rollup_da_pair_allowed<P: Provider>(
+    provider: &P,
     rollup_da_manager: Address,
     l1_da_validator: Address,
     scheme: crate::types::L2DACommitmentScheme,
 ) -> anyhow::Result<bool> {
     use crate::common::abi::RollupDAManagerAbi;
 
-    RollupDAManagerAbi::new(rollup_da_manager, provider(l1_rpc_url)?)
+    RollupDAManagerAbi::new(rollup_da_manager, provider)
         .isPairAllowed(l1_da_validator, scheme as u8)
         .call()
         .await
         .with_context(|| {
             format!("RollupDAManager({rollup_da_manager:#x}).isPairAllowed() call failed")
+        })
+}
+
+/// Resolve whether governance enabled interop for `chain_id`: `isChainFeatureEnabled(chainId,
+/// INTEROP_FEATURE)` on `bridgehub.chainRegistrationSender()`. Only senders from v0.36.0 on have the
+/// getter; against an older one the call fails.
+pub async fn resolve_interop_enabled<P: Provider>(
+    provider: &P,
+    bridgehub: Address,
+    chain_id: u64,
+) -> anyhow::Result<bool> {
+    use crate::upgrade_verification::constants::INTEROP_FEATURE;
+    use crate::upgrade_verification::registry::views::ChainRegistrationSenderView;
+
+    let sender = BridgehubAbi::new(bridgehub, provider)
+        .chainRegistrationSender()
+        .call()
+        .await
+        .context("bridgehub.chainRegistrationSender() call failed")?;
+    let sender = ensure_nonzero(sender, "bridgehub.chainRegistrationSender()")?;
+    ChainRegistrationSenderView::new(sender, provider)
+        .isChainFeatureEnabled(U256::from(chain_id), INTEROP_FEATURE)
+        .call()
+        .await
+        .with_context(|| {
+            format!("ChainRegistrationSender({sender:#x}).isChainFeatureEnabled() call failed")
         })
 }
 

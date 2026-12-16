@@ -78,8 +78,12 @@ pub(crate) const VERIFIERS: &[&str] = &[
     "ZKsyncOSTestnetVerifier",
     "ZKsyncOSVerifier",
 ];
-/// The engine a `CTMTransition` pins (`DefaultCTMUpgrade.deployUsedUpgradeContract`).
-pub(crate) const TRANSITION_ENGINES: &[&str] = &["DefaultUpgrade"];
+/// The engine a `CTMTransition` pins (`DefaultCTMUpgrade.deployUsedUpgradeContract`, or a version
+/// script's override of it): `DefaultUpgrade` or a version's subclass of it.
+pub(crate) const TRANSITION_ENGINES: &[&str] = &["DefaultUpgrade", INTEROP_DA_EDGE_ENGINE];
+/// The engine an edge into the first version whose AdminFacet checks an interop chain's DA pair
+/// after the cut runs, and only that edge (`judge_edge_engine`).
+pub(crate) const INTEROP_DA_EDGE_ENGINE: &str = "V36Upgrade";
 /// The engine a `ProxyUpgradeTransition` pins, which its domain's executor delegatecalls to apply
 /// the rows (`DefaultCoreUpgrade` / `DefaultCTMUpgrade.deployProxyUpgradeEngine`). A release whose
 /// proxy upgrade needs follow-up calls deploys a `DefaultProxyUpgradeEngine` subclass instead, and
@@ -123,6 +127,7 @@ pub(crate) const MEMBER_ARTIFACTS: &[(&str, &str)] = &[
     ("ZiskVerifier.sol", "ZiskVerifier"),
     ("PilfflonkVerifier.sol", "PilfflonkVerifier"),
     ("DefaultUpgrade.sol", "DefaultUpgrade"),
+    ("V36Upgrade.sol", "V36Upgrade"),
     ("DefaultProxyUpgradeEngine.sol", "DefaultProxyUpgradeEngine"),
     (
         "L2DefaultDelegateCalldataComposer.sol",
@@ -578,6 +583,7 @@ fn judge_l2_table(
 /// A transition's upgrade engine and the authored L2 plan beside it against the reviewed build:
 /// the engine's and the composer's code and
 /// construction (the prepare deploys both, so neither is carried over), and the L2 bytecodes.
+/// Returns the reviewed engine the engine's runtime was identified as, if any.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn verify_engine_and_l2_plan<P: Provider>(
     provider: &P,
@@ -587,7 +593,7 @@ pub(super) async fn verify_engine_and_l2_plan<P: Provider>(
     label: &str,
     engine: Address,
     plan: &AuthoredL2Plan,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<&'static str>> {
     let mut named = vec![(
         format!("{label}: chainUpgradeEngine"),
         engine,
@@ -606,12 +612,16 @@ pub(super) async fn verify_engine_and_l2_plan<P: Provider>(
             "the prepare deploys the composer its plan names",
         ));
     }
+    let mut engine_identified = None;
     for (member_label, address, admitted, new_because) in named {
         let Some(identified) =
             expect_code_identity(provider, build, result, &member_label, address, admitted).await?
         else {
             continue;
         };
+        if address == engine {
+            engine_identified = Some(identified);
+        }
         expect_member_construction(
             provider,
             build,
@@ -630,7 +640,7 @@ pub(super) async fn verify_engine_and_l2_plan<P: Provider>(
         .await?;
     }
     judge_authored_l2_bytecodes(build, result, label, plan);
-    Ok(())
+    Ok(engine_identified)
 }
 
 /// The `proxyUpgradeEngine` a `ProxyUpgradeTransition` pins against [`PROXY_UPGRADE_ENGINES`]: its
@@ -895,6 +905,28 @@ mod tests {
         assert!(ctm_utils.contains("\"L1GenesisUpgrade\","));
         let default_ctm = read("deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol");
         assert!(default_ctm.contains("return deploySimpleContract(\"DefaultUpgrade\");"));
+        // A version's engine is deployed by its version script's override.
+        fn scripts(dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    scripts(&path, out);
+                } else if path.extension().is_some_and(|e| e == "sol") {
+                    out.push_str(&std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let mut upgrade_scripts = String::new();
+        scripts(
+            &std::path::Path::new(L1_CONTRACTS).join("deploy-scripts/upgrade"),
+            &mut upgrade_scripts,
+        );
+        for engine in TRANSITION_ENGINES {
+            assert!(
+                upgrade_scripts.contains(&format!("deploySimpleContract(\"{engine}\")")),
+                "no upgrade prepare deploys {engine}"
+            );
+        }
     }
 
     /// The L2 table pins each member's own contract (`CoreOnGatewayHelper._resolveContractName`
@@ -1801,12 +1833,12 @@ mod tests {
     }
 
     /// The engine's code, then the composer's when the plan names one. The engine sits where the
-    /// prepare deploys `DefaultUpgrade`.
+    /// prepare deploys `DefaultUpgrade`. Returns the engine it was identified as beside the report.
     async fn run_engine_with(
         answers: &[&[u8]],
         plan: &AuthoredL2Plan,
         records: &MemberDeployments,
-    ) -> VerificationResult {
+    ) -> (VerificationResult, Option<&'static str>) {
         let asserter = Asserter::new();
         for answer in answers {
             asserter.push_success(&Bytes::copy_from_slice(answer));
@@ -1814,7 +1846,7 @@ mod tests {
         let provider = ProviderBuilder::new().connect_mocked_client(asserter.clone());
         let mut result = VerificationResult::default();
         let env = ReviewedEnv::default();
-        verify_engine_and_l2_plan(
+        let identified = verify_engine_and_l2_plan(
             &provider,
             &member_build(),
             &mut result,
@@ -1826,11 +1858,11 @@ mod tests {
         .await
         .unwrap();
         assert!(asserter.read_q().is_empty());
-        result
+        (result, identified)
     }
 
     async fn run_engine(answers: &[&[u8]], plan: &AuthoredL2Plan) -> VerificationResult {
-        run_engine_with(answers, plan, &engine_records()).await
+        run_engine_with(answers, plan, &engine_records()).await.0
     }
 
     #[tokio::test]
@@ -1840,8 +1872,14 @@ mod tests {
             encoded(DELEGATE_INFO),
             vec![encoded(OTHER_INFO)],
         );
-        let result = run_engine(&[DEFAULT_UPGRADE_RUNTIME, COMPOSER_RUNTIME], &full).await;
+        let (result, identified) = run_engine_with(
+            &[DEFAULT_UPGRADE_RUNTIME, COMPOSER_RUNTIME],
+            &full,
+            &engine_records(),
+        )
+        .await;
         assert_eq!(result.errors, 0, "{:?}", result.error_messages);
+        assert_eq!(identified, Some("DefaultUpgrade"));
         // An L1-only edge: no composer, no delegate — the engine alone is read.
         let empty = plan(Address::ZERO, Bytes::new(), Vec::new());
         let result = run_engine(&[DEFAULT_UPGRADE_RUNTIME], &empty).await;
@@ -1853,7 +1891,7 @@ mod tests {
     #[tokio::test]
     async fn an_unrecorded_engine_or_composer_fails() {
         let full = plan(composer(), encoded(DELEGATE_INFO), Vec::new());
-        let result = run_engine_with(
+        let (result, _) = run_engine_with(
             &[DEFAULT_UPGRADE_RUNTIME, COMPOSER_RUNTIME],
             &full,
             &MemberDeployments::new(),
@@ -1869,8 +1907,9 @@ mod tests {
     #[tokio::test]
     async fn an_engine_of_another_kind_fails() {
         let empty = plan(Address::ZERO, Bytes::new(), Vec::new());
-        let result = run_engine(&[COMPOSER_RUNTIME], &empty).await;
-        assert_eq!(result.errors, 1);
+        let (result, identified) =
+            run_engine_with(&[COMPOSER_RUNTIME], &empty, &engine_records()).await;
+        assert_eq!((result.errors, identified), (1, None));
         let result = run_engine(&[UNKNOWN_RUNTIME], &empty).await;
         assert_eq!(result.errors, 1);
     }

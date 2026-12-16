@@ -237,7 +237,7 @@ impl<'a> UpgradeInner<'a> {
                 .await
                 .context("Failed to resolve ZK chain diamond proxy from bridgehub")?;
                 let resolved = crate::common::l1_contracts::resolve_rollup_da_manager(
-                    &runner.rpc_url,
+                    &crate::common::ethereum::get_provider(&runner.rpc_url)?,
                     zk_chain,
                 )
                 .await

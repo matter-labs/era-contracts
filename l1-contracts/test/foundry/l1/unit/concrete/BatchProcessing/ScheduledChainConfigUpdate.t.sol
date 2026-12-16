@@ -11,15 +11,23 @@ import {
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT
 } from "contracts/common/Config.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
+import {AdminFacet} from "contracts/state-transition/chain-deps/facets/Admin.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IChainConfig} from "contracts/state-transition/chain-interfaces/IChainConfig.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {MultisigCommitter} from "contracts/state-transition/validators/MultisigCommitter.sol";
-import {L1DAValidatorAddressIsZero, NotSettlementLayer} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {
     ChainConfigHashMismatch,
     ChainConfigUpdateAlreadyScheduled,
@@ -353,6 +361,60 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
 
         _schedule(update, block.timestamp + DELAY);
         _assertPending(update, block.timestamp + DELAY);
+    }
+
+    function test_RevertWhen_scheduleNonPublishingDAPairWithInteropEnabled() public {
+        dummyBridgehub.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true);
+        bytes[] memory update = _list(
+            _daPairChange(makeAddr("validiumL1DAValidator"), L2DACommitmentScheme.EMPTY_NO_DA)
+        );
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+        _assertNoPending();
+    }
+
+    /// @dev Scheduling checks a DA pair against the RollupDAManager of the AdminFacet the chain runs, which
+    /// `setDAValidatorPair` checks it against when the update is applied.
+    function test_scheduleChecksADAPairAgainstTheAdminFacetsRollupDAManager() public {
+        _makePermanentRollup();
+        address l1DAValidator = makeAddr("pairOfAnotherRollupDAManager");
+        RollupDAManager otherRollupDAManager = new RollupDAManager();
+        otherRollupDAManager.updateDAPair(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS, true);
+        bytes[] memory update = _list(_daPairChange(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS));
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(InvalidDAForPermanentRollup.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, update, block.timestamp + DELAY);
+
+        _replaceAdminFacet(new AdminFacet(block.chainid, otherRollupDAManager), getAdminSelectors());
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+        _applyThroughTimelock(update);
+
+        (address installedL1DAValidator, ) = getters.getDAValidatorPair();
+        assertEq(installedL1DAValidator, l1DAValidator);
+    }
+
+    /// @dev A cut routing only `getRollupDAManager()` to an AdminFacet over another RollupDAManager: the update
+    /// scheduled against that manager still applies, as `setDAValidatorPair` reads the same one.
+    function test_applyADAPairScheduledAfterAGetterOnlyCut() public {
+        _makePermanentRollup();
+        address l1DAValidator = makeAddr("pairOfAnotherRollupDAManager");
+        RollupDAManager otherRollupDAManager = new RollupDAManager();
+        otherRollupDAManager.updateDAPair(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS, true);
+        bytes[] memory update = _list(_daPairChange(l1DAValidator, L2DACommitmentScheme.BLOBS_ZKSYNC_OS));
+        bytes4[] memory getterSelector = new bytes4[](1);
+        getterSelector[0] = IAdmin.getRollupDAManager.selector;
+
+        _replaceAdminFacet(new AdminFacet(block.chainid, otherRollupDAManager), getterSelector);
+        _schedule(update, block.timestamp + DELAY);
+        vm.warp(block.timestamp + DELAY);
+        _applyThroughTimelock(update);
+
+        (address installedL1DAValidator, ) = getters.getDAValidatorPair();
+        assertEq(installedL1DAValidator, l1DAValidator);
     }
 
     /// @dev Only the fields an update lists are checked: a permanent rollup whose DA pair the RollupDAManager
@@ -1202,6 +1264,25 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         executor.proveBatchesSharedBridge(address(0), from, to, data);
         assertEq(getters.getTotalBatchesVerified(), 1);
         return batches[0];
+    }
+
+    /// @dev Routes `_selectors` to `_adminFacet`, as an upgrade installing it for those selectors does.
+    function _replaceAdminFacet(AdminFacet _adminFacet, bytes4[] memory _selectors) internal {
+        Diamond.FacetCut[] memory facetCuts = new Diamond.FacetCut[](1);
+        facetCuts[0] = Diamond.FacetCut({
+            facet: address(_adminFacet),
+            action: Diamond.Action.Replace,
+            isFreezable: true,
+            selectors: _selectors
+        });
+        Diamond.DiamondCutData memory cutData = Diamond.DiamondCutData({
+            facetCuts: facetCuts,
+            initAddress: address(0),
+            initCalldata: ""
+        });
+        vm.prank(getters.getChainTypeManager());
+        admin.executeUpgrade(cutData);
+        assertEq(admin.getRollupDAManager(), address(_adminFacet.getRollupDAManager()));
     }
 
     function _makePermanentRollup() internal {

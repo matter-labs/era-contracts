@@ -18,11 +18,17 @@ import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "contracts/cor
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
+import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IMailbox} from "contracts/state-transition/chain-interfaces/IMailbox.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {L2_BRIDGEHUB_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {
+    INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+    L2DACommitmentScheme,
+    TWO_BRIDGES_MAGIC_VALUE
+} from "contracts/common/Config.sol";
 import {Unauthorized, UnsupportedEncodingVersion} from "contracts/common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
@@ -436,11 +442,26 @@ contract ChainRegistrationSenderUnitTest is Test {
         );
     }
 
-    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions tested in
+    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions, the chain is mocked
+    /// on current facets, and the mocked RollupDAManager allows its DA validator pair; all are tested in
     /// `ChainRegistrationSenderFeatures.t.sol`.
     function _enableInterop(uint256 _chainId) internal {
         address governance = makeAddr("governance");
+        address zkChain = IBridgehubBase(bridgehub).getZKChain(_chainId);
+        address rollupDAManager = makeAddr("rollupDAManager");
         vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
+        vm.mockCall(
+            zkChain,
+            abi.encodeCall(IGetters.getDAValidatorPair, ()),
+            abi.encode(makeAddr("l1DAValidator"), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256)
+        );
+        vm.mockCall(zkChain, abi.encodeCall(IAdmin.getRollupDAManager, ()), abi.encode(rollupDAManager));
+        vm.mockCall(rollupDAManager, abi.encodeWithSelector(RollupDAManager.isPairAllowed.selector), abi.encode(true));
+        vm.mockCall(
+            zkChain,
+            abi.encodeCall(IGetters.getSemverProtocolVersion, ()),
+            abi.encode(uint32(0), INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION, uint32(0))
+        );
         vm.startPrank(governance);
         sender.setChainFeatureEnabled(_chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
         sender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);

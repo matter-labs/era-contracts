@@ -128,11 +128,13 @@ construction is established ("Provenance and validation" in the architecture doc
 `verify-bootstrap` (alias `verify-package`, `upgrade_verification/registry/`; the name predates the
 removal of the bootstrap edge in v36) verifies a registry-driven package against live L1 and
 decides from the package itself which kind it is: an upgrade driven through the domain executors'
-legs, or the replacement of a committed transition (prepared by `DefaultTransitionReplacement`). It
+legs, or the replacement of a committed transition (prepared by `DefaultTransitionReplacement` or a release's
+subclass of it). It
 checks every object's construction (the write-once objects from their manifests — under the salts each prepare leg records in its output
 (`create2_factory_salt`) — and the executors from the `[upgrade_executors]` record of the run that
 deployed them, without which an executor is unverified), that every object and every member it
-names runs the reviewed build's code for its role, that every member the package newly installs
+names runs the reviewed build's code for its role (a transition's engine the one its edge needs), that every member
+the package newly installs
 re-derives from its `[member_deployments]` record with each constructor argument equal to the live or
 env value the prepare took it from (without a record it is unverified), that `ZiskVerifier`'s
 `SNARK_VERIFIER()` runs the reviewed `PilfflonkVerifier` build, that every proxy row names its slot's proxy,
@@ -279,14 +281,18 @@ would record. After it executes, the admin of every chain that had scheduled tha
 **DA during a crossing.** `chain upgrade` leaves the chain's DA setup as it is unless
 `--da-mode <mode> --l1-da-validator <address>` names the one it moves to, set in the same multicall;
 `--l2-da-commitment-scheme` overrides the scheme the mode derives and is refused without
-`--da-mode`. The bundle sets the pubdata content only when the mode changes it, so a permanent rollup
+`--da-mode`. The multicall sets the DA after the cut, so a chain with interop enabled on a pair the
+`RollupDAManager` of the AdminFacet its cut installs doesn't allow, which the cut refuses, moves with `chain set-da-validator-pair` first
+([publishing DA requirement](../../../docs/interop-gating.md#publishing-da-requirement)):
+`chain set-upgrade-timestamp` and `chain upgrade` refuse it until it has, and `chain upgrade` refuses
+a bundle that moves such a chain to a pair the manager doesn't allow. The bundle sets the pubdata content only when the mode changes it, so a permanent rollup
 can move its pair in the same multicall. From v33 on, `chain upgrade` refuses to prepare a crossing
 after which the chain (with what the bundle sets, and its live DA pair and `getPubdataContent()` for
 the rest) commits full pubdata and delivers nothing, which does not prove; commits full pubdata
 through an L1 DA validator that does not check its delivery; commits the log region and delivers
 nothing L1 checks, unless `--acknowledge-unrecommended-noda` is passed; or commits full pubdata
-while priced as a validium. A blobs or calldata scheme is checked only through a pair the chain's
-`RollupDAManager` allows; `pubdata-keccak256` takes any external DA validator on trust, but not a
+while priced as a validium. A blobs or calldata scheme is checked only through a pair the
+`RollupDAManager` of the AdminFacet the cut installs allows; `pubdata-keccak256` takes any external DA validator on trust, but not a
 rollup one or the no-DA validator the chain runs today. The one exception is a chain already at or
 past v33 whose crossing sets no DA: with `--acknowledge-unrecommended-noda` it keeps the setup it
 runs today, whichever of these it is; a crossing that sets the DA is refused as above.

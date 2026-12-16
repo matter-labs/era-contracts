@@ -28,6 +28,11 @@ struct SetUpgradeTimestampOutput {
 /// against a forked anvil, emits a Gnosis Safe Transaction Builder JSON bundle
 /// via `--out`, and never broadcasts. Apply the bundle via
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor).
+///
+/// Scheduling is the point of no return for the chain's node, so from v36 on a chain with interop
+/// enabled is refused while the `RollupDAManager` of the Admin facet its cut installs does not
+/// allow its DA validator pair: its cut would revert (move it with `chain set-da-validator-pair`
+/// first).
 #[derive(Debug, Clone, Serialize, Deserialize, Parser)]
 pub struct ChainSetUpgradeTimestampArgs {
     #[clap(flatten)]
@@ -67,6 +72,9 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         crate::common::l1_contracts::resolve_chain_admin(&runner.rpc_url, bridgehub, chain_id)
             .await
             .context("resolving chain admin from L1")?;
+    ensure_cut_takes_da_pair(&runner.rpc_url, bridgehub, chain_id)
+        .await
+        .context("checking the chain's DA pair against the upgrade")?;
     // The Solidity helper executes through ChainAdmin, but broadcasts from
     // ChainAdmin.owner() inside adminExecuteCalls.
     let sender = runner
@@ -122,4 +130,32 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
 
     logger::success("Set upgrade timestamp prepared");
     Ok(())
+}
+
+/// Refuse to schedule an upgrade whose cut reverts on the chain's DA pair, for the version its CTM
+/// upgrades chains to.
+async fn ensure_cut_takes_da_pair(
+    l1_rpc_url: &str,
+    bridgehub: Address,
+    chain_id: u64,
+) -> anyhow::Result<()> {
+    use crate::common::l1_contracts as l1;
+
+    let ctm = l1::resolve_ctm_proxy(l1_rpc_url, bridgehub, chain_id)
+        .await
+        .context("resolving CTM from L1")?;
+    let new_minor = l1::resolve_ctm_minor_protocol_version(l1_rpc_url, ctm).await?;
+    let chain_address = l1::resolve_zk_chain(l1_rpc_url, bridgehub, chain_id)
+        .await
+        .context("resolving chain diamond proxy from L1")?;
+    super::upgrade::ensure_interop_da_pairs_allowed(
+        &crate::common::ethereum::get_provider(l1_rpc_url)?,
+        bridgehub,
+        ctm,
+        chain_id,
+        chain_address,
+        new_minor,
+        None,
+    )
+    .await
 }

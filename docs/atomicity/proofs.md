@@ -125,7 +125,8 @@ versa: a flow is either finalizable or refund-authorizable, never both.
 
 ## Completeness
 
-If a required commitment is absent past the deadline, a valid timeout proof can **always** be produced from
+If a required commitment is absent past the deadline and the
+[leaf data is available](./security.md#data-availability), a valid timeout proof can be produced from
 _any_ aggregated root with `T > deadline`, even if the commitment's chain inserts the value later:
 
 - if the root contains a batch with `t > deadline`, the **first** such batch works — its begin root

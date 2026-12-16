@@ -198,9 +198,12 @@ calldata (`MalformedChainConfigChange` for trailing or missing bytes), so the ch
 whatever its decoder, read the same update from the same bytes.
 
 Scheduling runs the setters' checks for each field the update lists, through the chain's
-`validateChainConfigUpdate`; applying calls the setters, which run them again, because the chain's
+`validateChainConfigUpdate`, which checks a DA pair against the `RollupDAManager` the chain's
+`getRollupDAManager()` returns, as `setDAValidatorPair` does; applying calls the setters, which run them again, because the chain's
 state may have changed in between (for example, priority mode allowed after filtering was scheduled,
-or the chain made a permanent rollup after a pubdata change was scheduled). A field the update does
+the chain made a permanent rollup after a pubdata change was scheduled, interop enabled after a change to
+a DA pair the `RollupDAManager` doesn't allow was scheduled, or an upgrade installed an AdminFacet over
+another `RollupDAManager`). A field the update does
 not list is not checked: a permanent rollup whose DA pair the `RollupDAManager` has since disallowed
 can still change its other fields. Applying an update that lists a field of the configuration hash
 requires all committed batches to be verified, as the setters do

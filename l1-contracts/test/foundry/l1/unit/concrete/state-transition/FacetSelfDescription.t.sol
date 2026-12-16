@@ -80,6 +80,6 @@ contract FacetSelfDescriptionTest is Test {
     }
 
     function test_chainConfigFacetSelfDescription() public {
-        _assertSelfDescription(new ChainConfigFacet(RollupDAManager(address(0))), "ChainConfigFacet");
+        _assertSelfDescription(new ChainConfigFacet(), "ChainConfigFacet");
     }
 }

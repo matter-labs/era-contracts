@@ -647,7 +647,7 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         ExecutorFacet executorFacet = new ExecutorFacet();
         MigratorFacet migratorFacet = new MigratorFacet(1, false);
         CommitterFacet committerFacet = new CommitterFacet(1);
-        ChainConfigFacet chainConfigFacet = new ChainConfigFacet(RollupDAManager(address(0)));
+        ChainConfigFacet chainConfigFacet = new ChainConfigFacet();
         bytes4[] memory adminFacetSelectors = Utils.getAllSelectors(address(adminFacet).code);
         bytes4[] memory gettersFacetSelectors = Utils.getAllSelectors(address(gettersFacet).code);
         bytes4[] memory mailboxFacetSelectors = Utils.getAllSelectors(address(mailboxFacet).code);

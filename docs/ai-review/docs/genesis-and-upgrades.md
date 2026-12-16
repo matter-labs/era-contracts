@@ -42,7 +42,9 @@ pipeline through that version's `CoreUpgrade_v<minor>` / `CTMUpgrade_v<minor>`. 
 upgrade contract is:
 
 - DefaultUpgrade.sol (composes the per-chain L2 upgrade transaction once, from the delegate
-  composer the transition names, with the executing chain's ID and Bridgehub)
+  composer the transition names, with the executing chain's ID and Bridgehub), or the subclass of it
+  that the version's `CTMUpgrade_v<minor>.deployUsedUpgradeContract` deploys on an edge, which
+  `protocol-ops ecosystem verify-package` holds to that edge
 
 And the corresponding L2 upgrade contract that should be used is the release-agnostic:
 

@@ -72,6 +72,10 @@ uint256 constant ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE = 126;
 /// We are allowed to jump at most 100 minor versions at a time. The major version is always expected to be 0.
 uint256 constant MAX_ALLOWED_MINOR_VERSION_DELTA = 100;
 
+/// @dev The first protocol minor version whose facets keep a chain with interop enabled on a publishing DA pair, so
+/// the first one interop can be enabled on. See {docs/interop-gating.md#enabling-interop}.
+uint32 constant INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION = 36;
+
 /// @dev By convention, tokens native to a chain are treated as if an infinite amount was deposited at the
 /// chain's inception, so their tracked balances start at this value and decrease as tokens are bridged out.
 /// Load-bearing on L1 as well: the removed pre-v33 asset tracker's L1 entry is read as the complement of
