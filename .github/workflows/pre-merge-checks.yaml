@@ -2,7 +2,7 @@
 # l1-contracts/selectors, l1-contracts/zkstack-out, configs/genesis/zksync-os,
 # anvil-interop chain-state snapshots). Any bytecode change invalidates them and the fix is a regen +
 # commit, so they skip on draft PRs and run once the PR is ready for review.
-# Flow: see "CI tiers" in docs/ai-review/docs/ci-green.md.
+# Flow: see "CI tiers" in .github/workflows/README.md.
 #
 # `pre-merge-verified` is the job to add to the base branch's required checks:
 # it always runs and fails unless every check below either passed or was

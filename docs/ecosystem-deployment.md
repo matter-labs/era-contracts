@@ -74,7 +74,8 @@ compiled L2 built-ins as factory dependencies.
 
 It then wires them: the asset router and nullifier learn the vault and the interop handler, the
 vault registers ETH, and `L1Bridgehub.setAddresses` records the asset router, CTM deployment
-tracker, message root, chain asset handler and chain registration sender. Finally it starts the
+tracker, message root, chain asset handler and chain registration sender, which the vault then
+stores (`syncChainRegistrationSender`). Finally it starts the
 ownership hand-off: the Bridgehub, asset router, nullifier, native token vault, interop handler,
 CTM deployment tracker, chain asset handler and chain registration sender are transferred
 (two-step) to `Governance`, and `ChainAdminOwnable` is set as the Bridgehub's pending admin. It
@@ -87,10 +88,9 @@ above on behalf of `Governance`, the core executor's included. Nothing stays wit
 In particular, only `Governance` can call `ChainRegistrationSender.deregisterInteropPairs` for any pair (a
 chain's admin can for its own chain's pairs).
 
-Two inputs are immutable once deployed and therefore must be right the first time: the L1 WETH
+One input is immutable once deployed and therefore must be right the first time: the L1 WETH
 address (baked into the asset router and vault implementations; resolved from the L1 chain id when
-omitted, so `hub init` needs `--token-weth-address` on any other network) and the Era chain id
-(default `270`). Note that `ctm init` and `ecosystem init` currently resolve the L1 network from
+omitted, so `hub init` needs `--token-weth-address` on any other network). Note that `ctm init` and `ecosystem init` currently resolve the L1 network from
 its chain id unconditionally and refuse to run on any L1 other than mainnet, Sepolia, Holesky or a
 local Anvil (`L1Network::from_l1_rpc`); a private L1 needs a tooling change first.
 
@@ -109,20 +109,17 @@ deploys one CTM for one VM type (`--vm-type zksyncos|eravm`):
 - **Verifiers.** The PLONK verifier and the main verifier for the VM; with `testnet_verifier` the
   main verifier is the testnet variant, which accepts unproven batches and must never be used on
   mainnet.
-- **Upgrade contracts.** The VM's `DefaultUpgrade` (stored on the CTM via `setDefaultUpgrade`;
-  verifier-only upgrades run it) and `L1GenesisUpgrade` (runs the genesis upgrade of every new
-  chain).
+- **Upgrade contracts.** `DefaultUpgrade` is deployed for future transitions, which pin their own
+  engine. `L1GenesisUpgrade` runs the genesis upgrade of every new chain.
 - **Operator infrastructure.** `ValidatorTimelock`, `PermissionlessValidator`, `BytecodesSupplier`
   (all proxies) and `ServerNotifier` (proxy; pointed at the CTM), plus `EIP7702Checker` and
   `Multicall3` if the network lacks it.
 - **Data availability.** `RollupDAManager` and the L1 DA validators a chain can pick from:
   `RollupL1DAValidator`, `BlobsL1DAValidatorZKsyncOS` (ZKsync OS only), `ValidiumL1DAValidator`,
   and an Avail validator (a real one when `avail_l1_da_validator` is configured, a dummy
-  otherwise). The rollup pairs are whitelisted in the DA manager, which is what
-  `makePermanentRollup` later restricts a chain to. They are whitelisted with the
-  `BLOBS_AND_PUBDATA_KECCAK256` commitment scheme only, also on ZKsync OS, while a ZKsync OS chain
-  in rollup mode commits with `BlobsZKSyncOS`. A ZKsync OS chain created with the default flags
-  therefore cannot become a permanent rollup (see "Chain" below).
+  otherwise). The rollup pairs are whitelisted in the DA manager: `RollupL1DAValidator` with
+  `BLOBS_AND_PUBDATA_KECCAK256` and `BlobsL1DAValidatorZKsyncOS` with `BLOBS_ZKSYNC_OS`.
+  `makePermanentRollup` and enabling interop restrict a chain to them.
 
 The chain creation parameters the CTM stores (`setChainCreationParams`: genesis upgrade, genesis
 root, initial diamond cut, force deployment data) are built from `configs/genesis/<vm>/latest.json`
@@ -132,14 +129,14 @@ tooling) and is what the operator's node must be started with; deploying a CTM f
 do not match it produces chains whose genesis the node cannot reproduce.
 
 `DeployCTM.s.sol` ends by handing ownership out. It nominates `owner_address` on the
-`ValidatorTimelock` and `Governance` on the `RollupDAManager`, and sets `ChainAdminOwnable` as the
-CTM's pending admin. It then deploys the CTM's `CTMUpgradeExecutor`, bound to the CTM and its
-`ProxyAdmin`, hands it the CTM (accepted with `acceptCTMOwnership`), the `ProxyAdmin` (one-step) and
-the `ServerNotifier` (accepted through `forward`), and nominates the ecosystem governance, read off
-the `CoreUpgradeExecutor`, as the executor's owner.
+`ValidatorTimelock` and sets `ChainAdminOwnable` as the CTM's pending admin. It then deploys the
+CTM's `CTMUpgradeExecutor`, bound to the CTM and its `ProxyAdmin`, hands it the CTM (accepted with
+`acceptCTMOwnership`), the `ProxyAdmin` (one-step), the `ServerNotifier` and the `RollupDAManager`
+(both accepted through `forward`), and nominates the ecosystem governance, read off the
+`CoreUpgradeExecutor`, as the executor's owner.
 
-`ctm init` then accepts the remaining nominations as their owners (the CTM executor and the
-`RollupDAManager` for `Governance`, the CTM admin role for `ChainAdminOwnable`, the
+`ctm init` then accepts the remaining nominations as their owners (the CTM executor for
+`Governance`, the CTM admin role for `ChainAdminOwnable`, the
 `ValidatorTimelock` for `owner_address`) and registers the CTM on the Bridgehub with
 `RegisterCTM.s.sol`, a `Governance` operation of three calls: `L1Bridgehub.addChainTypeManager`,
 `L1AssetRouter.setAssetDeploymentTracker` for the CTM's asset id, and
@@ -162,7 +159,7 @@ zero, so the CTM deployment script rejects a zero id up front.
 `RegisterZKChain.s.sol`, run as the deployer, performs the L1 side of chain creation:
 
 1. Deploys the chain's administration contracts: a `ChainAdminOwnable` owned by the chain owner
-   (with no access-control restriction) and a `ProxyAdmin`, plus a per-chain `Governance`.
+   and a `ProxyAdmin`, plus a per-chain `Governance`.
 2. Registers the base token: on the `L1NativeTokenVault` if it is an ERC20 that is not registered
    yet, and its asset id on the Bridgehub through the Bridgehub admin (`addTokenAssetId`).
 3. Calls `L1Bridgehub.createNewChain` through the Bridgehub admin. This is the transaction
@@ -176,17 +173,16 @@ zero, so the CTM deployment script rejects a zero id up front.
    executor. Without it, and always on EraVM, the prove operator executes too.
 5. Sets the base-token price multiplier and, for a validium-priced chain, the validium pricing
    mode.
-6. Sets the chain's pending admin to the new `ChainAdmin`.
+6. Sets the chain's pending admin to the new `ChainAdminOwnable`.
 
-`FinalizeChainInit.s.sol`, run as the chain owner through that `ChainAdmin`, then accepts the admin
+`FinalizeChainInit.s.sol`, run as the chain owner through that `ChainAdminOwnable`, then accepts the admin
 role and configures what only the chain admin can set: it unpauses deposits (unless
 `--pause-deposits`), sets the token multiplier setter for a custom base token, sets the DA validator
 pair (`--l1-da-validator`, one of the validators the CTM deployed, plus the L2 commitment scheme
 derived from `--da-mode`), sets the pubdata content when the mode implies a non-default one, and
 optionally makes the chain a permanent rollup (`--make-permanent-rollup`, irreversible; incompatible
-with logs-only pubdata). On ZKsync OS, `--make-permanent-rollup` with the default `--da-mode rollup`
-currently reverts with `InvalidDAForPermanentRollup`: the chain commits with `BlobsZKSyncOS`, a
-scheme the CTM's `RollupDAManager` has not whitelisted (see "CTM" above). See
+with logs-only pubdata). A rollup's `--l1-da-validator` must make a whitelisted rollup pair with the
+derived scheme (on ZKsync OS, `BlobsL1DAValidatorZKsyncOS`; see "CTM" above). See
 [Data availability](./system/contracts/settlement_contracts/data_availability/README.md) for what the
 DA choices mean and [Chain administration](./system/contracts/chain_management/admin_role.md) for the
 admin role.
@@ -202,8 +198,9 @@ block.
 Creating a chain does not make it reachable for interop, and no deployment command makes it so: which
 chains of a production ecosystem may talk to each other is a decision, not a side effect of creating
 one. A chain joins interop through the steps in
-[Order per chain](./interop-gating.md#order-per-chain): its admin permanently requires the second proof system,
-governance enables interop for it on `L1MessageRoot`, and its admin allows each peer on
+[Order per chain](./interop-gating.md#order-per-chain): its admin sets a publishing DA pair and permanently requires
+the second proof system, governance enables interop for it through `ChainRegistrationSender`
+([Chain features](./chain-features.md)), and its admin allows each peer on
 `ChainRegistrationSender`. The checks the sender applies are described in
 [Interop registration](./chain-lifecycle.md#interop-registration-chainregistrationsender).
 
@@ -212,20 +209,20 @@ governance enables interop for it on `L1MessageRoot`, and its admin allows each 
 | Input                                    | Source                                                                                                                  |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | L1 RPC, deployer EOA                     | `--l1-rpc-url`, `--deployer-address` (the bundle's signer; no key is given to the simulation)                           |
-| Owner, Era chain id, ZK token asset id   | flags; `ecosystem init` and `ctm init` also take `--env <name>` (see below)                                             |
-| Bridgehub (for `ctm init`, `chain init`) | `--bridgehub`, or the env preset (`--env`)                                                                              |
-| CTM (for `chain init`)                   | `--ctm-proxy`, or discovered from L1 (see below)                                                                        |
+| Owner, ZK token asset id                 | flags; `ecosystem init` and `ctm init` also take `--env <name>` (see below)                                             |
+| Bridgehub (for `ctm init`, `chain init`) | `--bridgehub` (required by `chain init`), or the env preset for `ctm init`                                              |
+| CTM (for `chain init`)                   | `--ctm-proxy`; pass it explicitly (see below)                                                                           |
 | VM type, testnet verifier                | `--vm-type`, `--with-testnet-verifier` (defaults to true; pass `false` for a production ecosystem)                      |
 | CREATE2 salt                             | `--create2-factory-salt` (random by default; the same salt and init code return the existing contract, never a new one) |
 | Genesis and L2 bytecodes                 | `configs/genesis/{era,zksync-os}/latest.json` (committed) and the locally built artifacts (not committed)               |
 | Chain parameters                         | chain id, owner, operators, base token and price ratio, `--da-mode`, `--l1-da-validator`, pubdata delivery overrides    |
 
-`--env <name>` exists on `ecosystem init`, `ctm init` and `chain init` (which takes the bridgehub
-and the CTMs from it); `hub init` takes flags only. For the first two it reads two files: the owner
-and the Era chain id come from the release input `l1-contracts/upgrade-envs/<release>/<name>.toml`,
-the ZK token asset id from `l1-contracts/upgrade-envs/permanent-values/<name>.toml`. Since
-`permanent-values` requires `bridgehub_proxy_addr`, `--env` cannot be used for an ecosystem that
-does not exist yet; a fresh ecosystem is deployed with flags.
+`--env <name>` exists only on `ecosystem init` and `ctm init`; `hub init` and `chain init` take
+flags only. It reads two files: the owner comes from the release input
+`l1-contracts/upgrade-envs/<release>/<name>.toml`, the ZK token asset id from
+`l1-contracts/upgrade-envs/permanent-values/<name>.toml`. Since `permanent-values` requires
+`bridgehub_proxy_addr`, `--env` cannot be used for an ecosystem that does not exist yet; a fresh
+ecosystem is deployed with flags.
 
 When `--ctm-proxy` is omitted, `chain init` takes the ZKsync OS CTM from L1: the one CTM the
 Bridgehub still registers (`chainTypeManagerIsRegistered`) whose `isZKsyncOS()` is true, among the
@@ -240,24 +237,24 @@ so that the upgrade tooling can address it by name later.
 
 ## Ownership after deployment
 
-| Role                  | Contract                                                                                                                  | Powers                                                                                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ecosystem governance  | `Governance`: owner of the core proxies, each `RollupDAManager`, the `CoreUpgradeExecutor` and every `CTMUpgradeExecutor` | protocol upgrades through the executors, CTM registration, freezing chains, pausing migrations; see [the authority map](./registry-driven-upgrades.md#authority)                                |
-| Core upgrade executor | `CoreUpgradeExecutor`, owned by `Governance`                                                                              | owns the ecosystem `ProxyAdmin`: every core implementation swap (`applyL1Upgrade`, or `forward`)                                                                                                |
-| CTM upgrade executor  | one `CTMUpgradeExecutor` per CTM, owned by `Governance`                                                                   | owns its CTM, the CTM-domain `ProxyAdmin` and the `ServerNotifier`: version upgrades and CTM-domain swaps (`applyCTMUpgrade`, `applyInfrastructureUpgrade`), every CTM owner method (`forward`) |
-| Bridgehub admin       | `ChainAdminOwnable`                                                                                                       | `createNewChain`, registering base-token asset ids                                                                                                                                              |
-| CTM admin             | `ChainAdminOwnable` (reused from the hub)                                                                                 | the CTM's `admin` role, which gates only its own succession (`setPendingAdmin`)                                                                                                                 |
-| Chain admin           | the chain's `ChainAdmin`                                                                                                  | the per-chain settings listed in [Chain administration](./system/contracts/chain_management/admin_role.md), applying published upgrades                                                         |
-| Validator owner       | `owner_address`, owner of the `ValidatorTimelock` (a `MultisigCommitter`)                                                 | the execution delay, ecosystem-wide and per chain; the shared commit signing set and threshold, and which chains use a custom one                                                               |
-| Operators             | `ValidatorTimelock` roles                                                                                                 | committing, proving, executing and reverting batches                                                                                                                                            |
+| Role                  | Contract                                                                                          | Powers                                                                                                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ecosystem governance  | `Governance`: owner of the core proxies, the `CoreUpgradeExecutor` and every `CTMUpgradeExecutor` | protocol upgrades through the executors, CTM registration, freezing chains, pausing migrations; see [the authority map](../docs/registry-driven-upgrades.md#authority)                                                                          |
+| Core upgrade executor | `CoreUpgradeExecutor`, owned by `Governance`                                                      | owns the ecosystem `ProxyAdmin`: every core implementation swap (`applyL1Upgrade`, or `forward`)                                                                                                                                                |
+| CTM upgrade executor  | one `CTMUpgradeExecutor` per CTM, owned by `Governance`                                           | owns its CTM, the CTM-domain `ProxyAdmin`, the `ServerNotifier` and the `RollupDAManager`: version upgrades and CTM-domain swaps (`applyCTMUpgrade`, `applyInfrastructureUpgrade`), every CTM owner method and the allowed DA pairs (`forward`) |
+| Bridgehub admin       | `ChainAdminOwnable`                                                                               | `createNewChain`, registering base-token asset ids                                                                                                                                                                                              |
+| CTM admin             | `ChainAdminOwnable` (reused from the hub)                                                         | the CTM's `admin` role, which gates only its own succession (`setPendingAdmin`)                                                                                                                                                                 |
+| Chain admin           | the chain's `ChainAdminOwnable`                                                                   | the per-chain settings listed in [Chain administration](./system/contracts/chain_management/admin_role.md), applying published upgrades                                                                                                         |
+| Validator owner       | `owner_address`, owner of the `ValidatorTimelock` (a `MultisigCommitter`)                         | the execution delay, ecosystem-wide and per chain; the shared commit signing set and threshold, and which chains use a custom one                                                                                                               |
+| Operators             | `ValidatorTimelock` roles                                                                         | committing, proving, executing and reverting batches                                                                                                                                                                                            |
 
 The public ecosystems do not keep `Governance` as the owner: ownership is moved to the
 `ProtocolUpgradeHandler` of the `zk-governance` repository (Security Council, Guardians, and the
 emergency upgrade board), which is what `governance_kind = "puh"` in the env preset refers to. A
 fresh ecosystem starts under `Governance` owned by `owner_address`; moving it under a different
 governance is a two-step transfer, through the current `Governance`, of everything it owns directly:
-the core proxies, each `RollupDAManager`, the `CoreUpgradeExecutor` and every `CTMUpgradeExecutor`,
-each accepted by the new governance. The CTMs, the `ProxyAdmin`s and the `ServerNotifier`s stay
+the core proxies, the `CoreUpgradeExecutor` and every `CTMUpgradeExecutor`, each accepted by the
+new governance. The CTMs, the `ProxyAdmin`s, the `ServerNotifier`s and the `RollupDAManager`s stay
 with their executors and move with them.
 `AdminFunctions.ensureCtmsAndProxyAdminsOwnedByGovernanceWithWraps` does not do this: it leaves a
 domain an executor holds as it is, and refuses an executor that another governance owns. How the
@@ -282,10 +279,10 @@ flows from it.
   on any other L1, run those lines with that explorer's verifier settings.
 - Check ownership once `hub init` and `ctm init` have run. `owner()` must be the governance
   contract for the Bridgehub, asset router, nullifier, native token vault, interop handler, CTM
-  deployment tracker, chain asset handler, `ChainRegistrationSender`, each `RollupDAManager`, the
+  deployment tracker, chain asset handler, `ChainRegistrationSender`, the
   `CoreUpgradeExecutor` and every `CTMUpgradeExecutor`; the `CoreUpgradeExecutor` for the
-  ecosystem `ProxyAdmin`; a CTM's `CTMUpgradeExecutor` for that CTM, its `ProxyAdmin` and its
-  `ServerNotifier`; `owner_address` for the `ValidatorTimelock` (the upgrade verifier reports that
+  ecosystem `ProxyAdmin`; a CTM's `CTMUpgradeExecutor` for that CTM, its `ProxyAdmin`, its
+  `ServerNotifier` and its `RollupDAManager`; `owner_address` for the `ValidatorTimelock` (the upgrade verifier reports that
   as a warning, since `owner_address` owns `Governance`, and any other owner as an error). Each
   executor must be bound to
   what it owns (`PROXY_ADMIN`; `CHAIN_TYPE_MANAGER` and `CTM_PROXY_ADMIN`). No `pendingOwner()` may

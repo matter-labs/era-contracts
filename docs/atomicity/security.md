@@ -8,28 +8,27 @@ release. The proof-level soundness/completeness arguments live in
 ## Guarantees
 
 - **Finalizability and refundability are mutually exclusive.** For a given flow, exactly one of the two
-  outcomes is ever provable: either every leg is proven committed before the deadline (so any leg's
-  destination _may_ execute), or a leg is proven absent past it (so committed legs _may_ be refunded) —
-  never both. This follows from the mutual exclusivity of the finality and timeout conditions
-  ({docs/atomicity/proofs.md#soundness}), and it is the guarantee the protocol actually
-  enforces.
+  outcomes is ever provable. Finality proves every required commitment in time and permits execution.
+  Timeout proves a required commitment absent past the deadline and permits refunds for committed legs.
+  The preimage version determines which [commitments](./acceptance.md#commitments) the proof checks.
+  The [proof conditions](./proofs.md#soundness) make these outcomes mutually exclusive.
 
   This is deliberately weaker than "every destination call executes". The atomicity gate governs
-  **whether execution is permitted**, not whether it happens: `requireFlowFinalized` proves all legs
-  committed, but each destination is then driven independently by whoever submits
+  **whether execution is permitted**, not whether it happens: `requireFlowFinalized` proves the flow
+  met its finality conditions, but each destination is then driven independently by whoever submits
   `executeAtomicBundle`, and a bundle that only reached `Verified` can still be partially executed or
   have individual calls `Cancelled` through `unbundleBundle`
   ({docs/interop.md#unbundling-unbundlebundle}). What atomicity rules out is the dangerous
   asymmetry — a leg being burned on one chain while the flow is refunded on another — not
   under-execution by a passive or adversarial destination caller.
 
-- **No back-dating.** A batch's settlement inclusion time `t` only ever rises, so a commit that lands
+- **No back-dating.** A batch's settlement inclusion time `t` only ever rises, so a commitment that lands
   late cannot be made to look in-time; the deadline check is monotone.
 - **Timeout-proof liveness.** If a flow genuinely times out, a valid timeout proof can always be
-  produced from any post-deadline aggregated root — including for a source chain that halts
-  ({docs/atomicity/proofs.md#completeness}), provided the preconditions below hold. Note this is
-  liveness of the _proof_, hence of `authorizeRefund`: it guarantees the legs become `Revertable`, not
-  that `claimRefund` then succeeds in returning the assets (see the recovery non-guarantees below).
+  produced from any post-deadline aggregated root — including for a chain that halts
+  ({docs/atomicity/proofs.md#completeness}), provided the preconditions below hold and the
+  claimant has the [leaf data](#data-availability). The proof lets `authorizeRefund` make the legs
+  `Revertable`. Asset recovery depends on `claimRefund` (see the recovery non-guarantees below).
 - **No trusted coordinator.** There is no L1 atomic contract and no global-root registry; finality and
   timeout are both proven against the ordinary interop-root channel. Nothing the tree emits is on the
   critical path either: the per-leaf L2->L1 logs exist purely for data availability (see
@@ -87,8 +86,10 @@ The timeout proof relies on three preconditions, each enforced on chain:
    timeout — can be verified against it: every proof path terminates in the chain's chain-id leaf inside
    an imported aggregation root. Interop towards a chain must therefore only be enabled once the chain is
    registered (has its `sharedTree` leaf) AND has a batch in its chain tree (precondition 1) — exactly
-   what the `ChainRegistrationSender` gate checks, and what `AtomicFlowManager.append` re-checks for
-   every co-leg's declared source chain (see {docs/atomicity/flow.md#1-atomic-send-append}).
+   what the `ChainRegistrationSender` gate checks before allowing a peer. `AtomicFlowManager.append` and
+   `accept` require every chain of the flow to be an allowed peer or the chain itself (the
+   [receive filter](../interop-gating.md#receive-filter), see
+   {docs/atomicity/flow.md#1-atomic-send-append}).
 
 3. **Every batch leaf carries the timestamp at which it entered the shared root.** Enforced by
    `MessageRootBase.addChainBatchRootV32`, which folds the settlement-layer `block.timestamp` into the
@@ -116,7 +117,7 @@ The timeout proof relies on three preconditions, each enforced on chain:
 1. **Pre-v33 counterparty chains can still brick funds.** Atomic interop requires protocol version
    v33 or newer on every participating chain. If pre-v33 chains are allowed into the ecosystem, it is
    the **user's responsibility** to pick a counterparty chain that supports atomic interop (v33 or
-   newer). The on-chain checks (`append`'s registered-source-chain check, the timeout-protocol
+   newer). The on-chain checks (the receive filter `append` applies to every chain of the flow, the timeout-protocol
    preconditions above) may make it look like the protocol aims for funds never bricking — that is
    NOT the case: a leg sent towards, or declared from, a chain that never gained atomic-interop
    support can strand its funds.
@@ -139,14 +140,7 @@ The timeout proof relies on three preconditions, each enforced on chain:
    can accept the transfer; the leg stays `Revertable` the whole time. Hard to fix without a
    pull-based escrow, but a potential footgun for contract senders.
 
-4. **Bundle version is checked at verification, call versions only at execution.** `verifyBundle` /
-   the atomic finality gate validate `InteropBundle.version`, but the per-call
-   `InteropCall.version` fields are validated only when a call is actually executed
-   (`_executeCalls`). A bundle whose calls carry a wrong version can therefore be verified — and
-   cancelled via unbundling — yet never executed. This is considered acceptable: such a bundle can
-   only be produced by a malformed sender, and cancellation remains available.
-
-5. **Rotating an asset handler strands in-flight atomic burns.** Timeout recovery
+4. **Rotating an asset handler strands in-flight atomic burns.** Timeout recovery
    (`L2AssetRouter.recoverAtomicCall`) resolves the handler for the burned asset through the mutable
    `assetHandlerAddress` mapping at CLAIM time, while the burn used the handler registered at SEND
    time. If the registration is overwritten between the two (`setAssetHandlerAddress` /
@@ -173,20 +167,30 @@ The timeout proof relies on three preconditions, each enforced on chain:
 ## Data availability
 
 Only the IMT **root** travels through the chain batch root, but a refund claimant needs the tree's
-**contents**: an inclusion or non-inclusion proof is built from the leaf set. If a source chain halts or
-its operator withholds state, that leaf set must still be recoverable from L1 alone — otherwise a
-halted chain could strand flows precisely in the case the timeout protocol exists to cover.
+**contents**: an inclusion or non-inclusion proof is built from the leaf set. To authorize a refund
+if a source chain halts or its operator withholds state, the claimant needs an independent source of
+the leaf data.
 
-The IMT leaves are therefore published unconditionally: every `L2InteropCommitmentTree.insert` records
-the inserted value as an L2->L1 log through `INTEROP_COMMITMENT_LEAF_HOOK`
-({docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}). The mandatory L2->L1
-log region is part of every batch's committed pubdata, so this does not depend on the chain's DA
-configuration — neither on the commitment _mechanism_ (`L2DACommitmentScheme`: calldata-keccak vs blobs)
-nor on the committed _scope_ (`PubdataContent`). Even a chain running `PubdataContent.LOGS_ONLY`, which
-commits only the log region and leaves state diffs and message preimages to the operator's discretion,
-keeps its full leaf set on L1. Both enums live in `l1-contracts/contracts/common/Config.sol`; `pubdataContent` is held in the chain's diamond storage
-and committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer
-enforces the configured mode rather than trusting the operator.
+Every `L2InteropCommitmentTree.insert` therefore records the inserted value as an L2->L1 log through
+`INTEROP_COMMITMENT_LEAF_HOOK` ({docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}).
+The L2->L1 log region is part of every batch's committed pubdata, whatever the committed _scope_
+(`PubdataContent`): a chain running `PubdataContent.LOGS_ONLY` commits only the log region and leaves state diffs
+and message preimages to the operator's discretion. `pubdataContent` is held in the chain's diamond storage and
+committed into the ZKsync OS batch public input via the chain-config hash, so the settlement layer enforces the
+configured mode rather than trusting the operator.
+
+Committed data reaches L1 only through a DA validator pair that publishes it; a validium pair publishes nothing.
+A chain with interop enabled is restricted to [DA pairs allowed by the
+`RollupDAManager`](../interop-gating.md#publishing-da-requirement). Chains enabled before v36 inherited
+their interop flag and may have used a non-publishing pair until their v36 upgrade. Leaf data for batches
+settled without publishing DA must come from outside L1.
+
+For batches that publish calldata, the leaf logs are in L1 transaction history. For batches that
+publish blobs, Ethereum makes the blob data available for a limited retention period. Refund
+authorization has no upper time bound, so a claimant building a proof after that period needs a
+retained copy of the relevant leaf data, such as one they recorded themselves or can fetch from
+a blob archive. Availability of that copy is a liveness assumption for late refunds. The proof
+still authenticates against the settled IMT roots.
 
 The tree structure itself adds nothing to publish: the values are logged in insertion order, and the
 `nextIndex`/`nextValue` links of an indexed tree are a function of the sorted value set, so replaying the
@@ -194,12 +198,11 @@ logs reproduces the tree — and hence every root snapshot the proofs authentica
 
 ## Edge cases
 
-- **Halted source chain.** A chain that stops settling after the deadline cannot block the _refund
-  authorization_: the end-branch timeout proof anchors on the chain's last batch inside a post-deadline
-  aggregated root, which precondition 1 guarantees exists, so `authorizeRefund` stays available and the
-  legs on live chains become `Revertable`. Note this does not by itself return the assets — `claimRefund`
-  is a separate conditional step, and legs committed on the halted chain itself cannot be claimed while
-  it is down (its `AtomicFlowManager` is unreachable).
+- **Halted source chain.** If a chain stops settling, the end-branch timeout proof can anchor on its
+  last batch in a post-deadline aggregated root. Precondition 1 guarantees a batch to anchor on. With
+  the [leaf data](#data-availability), `authorizeRefund` can make the legs on live chains
+  `Revertable`. Returning assets requires a separate `claimRefund` call. Legs committed on the halted
+  chain itself remain unclaimable while its `AtomicFlowManager` is unreachable.
 - **Reserved address `0x10013`.** Intentionally empty — it formerly held a global-root importer removed
   when atomic interop moved to the interop-root channel. It must stay reserved.
 - **Stale bundle-hash prediction.** If an off-chain `bundleHash` preview goes stale (e.g. an upgrade

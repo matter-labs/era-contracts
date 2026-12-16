@@ -27,7 +27,8 @@ import {DataEncoding} from "../common/libraries/DataEncoding.sol";
 import {
     L2_BOOTLOADER_ADDRESS,
     L2_ATOMIC_FLOW_MANAGER_ADDR,
-    L2_INTEROP_ATTRIBUTE_PARSER_ADDR
+    L2_INTEROP_ATTRIBUTE_PARSER_ADDR,
+    L2_INTEROP_HANDLER_ADDR
 } from "../common/l2-helpers/L2ContractAddresses.sol";
 import {
     BUNDLE_IDENTIFIER,
@@ -55,12 +56,14 @@ import {
     IndirectCallValueMismatch,
     InteropBundleSaltAlreadyUsed,
     InteropCallToL1NotToAssetRouter,
+    InteropHandlerCallCannotCarryValue,
     InteroperableAddressChainReferenceNotEmpty,
     InteroperableAddressNotEmpty,
     FeeWithdrawalFailed,
     InteropToSelfNotSupported,
     MultiCallToL1NotSupported,
     NonZeroValueToL1NotSupported,
+    PreviewHashFromIndirectCall,
     ZKTokenNotAvailable
 } from "./InteropErrors.sol";
 
@@ -75,7 +78,7 @@ import {IAssetRouterShared} from "../bridge/asset-router/IAssetRouterShared.sol"
 import {IL2NativeTokenVault} from "../bridge/ntv/IL2NativeTokenVault.sol";
 
 /// @dev Default fixed ZK fee per interop call; intentionally above the intended dynamic fee to
-/// incentivize the dynamic path. See {protocol-docs/interop.md#fee-model}.
+/// incentivize the dynamic path. See {docs/interop.md#fee-model}.
 uint256 constant DEFAULT_ZK_INTEROP_FEE = 10e18;
 
 /// @title InteropCenter
@@ -83,7 +86,7 @@ uint256 constant DEFAULT_ZK_INTEROP_FEE = 10e18;
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Primary entry point for interop between chains: forms interop bundles and dispatches them
 /// (L2->L1 message, or IMT commit for atomic bundles). Deployed on L2s only as of v31.
-/// See {protocol-docs/interop.md#zksync-interop-protocol}.
+/// See {docs/interop.md#zksync-interop-protocol}.
 contract InteropCenter is
     IInteropCenter,
     IERC7786GatewaySource,
@@ -105,7 +108,7 @@ contract InteropCenter is
     uint256 public interopProtocolFee;
 
     /// @notice Fixed fee amount in ZK tokens per interop call (when useFixedFee=true). Provides Stage 1
-    ///      protection; see {protocol-docs/interop.md#fee-model}.
+    ///      protection; see {docs/interop.md#fee-model}.
     /// @dev Not changeable at runtime; a storage variable (not a constant) only so a protocol upgrade
     ///      can change the value without redeploying.
     uint256 public ZK_INTEROP_FEE;
@@ -113,7 +116,7 @@ contract InteropCenter is
     /// @notice ZK token asset ID for resolving token address via native token vault.
     bytes32 public ZK_TOKEN_ASSET_ID;
 
-    /// @notice Cached ZK token contract address (resolved from asset ID).
+    /// @notice Cached address of the token the fixed ZK fee is charged in; see {getZKTokenAddress}.
     IERC20 public zkToken;
 
     /// @notice Accumulated protocol fees (base token) per coinbase, claimable via claimProtocolFees().
@@ -124,7 +127,7 @@ contract InteropCenter is
 
     /// @notice Tracks which salts a sender has already used; a (sender, salt) pair may be used at most
     ///      once, which makes every emitted bundle hash unique. See
-    ///      {protocol-docs/interop.md#replay-protection-and-bundle-uniqueness}.
+    ///      {docs/interop.md#replay-protection-and-bundle-uniqueness}.
     mapping(address user => mapping(bytes32 salt => bool hasBeenUsed)) public isInteropBundleSaltUsed;
 
     modifier onlySettlementLayerRelayedSender() {
@@ -149,13 +152,20 @@ contract InteropCenter is
         if (address(zkToken) != address(0)) {
             return address(zkToken);
         }
-        return IL2NativeTokenVault(L2_NATIVE_TOKEN_VAULT).tokenAddress(ZK_TOKEN_ASSET_ID);
+        IL2NativeTokenVault nativeTokenVault = IL2NativeTokenVault(L2_NATIVE_TOKEN_VAULT);
+        // The base token is not an ERC-20, so a chain whose base token is ZK charges the fee in its
+        // wrapped base token; see {docs/interop.md#fee-model}.
+        if (ZK_TOKEN_ASSET_ID == nativeTokenVault.BASE_TOKEN_ASSET_ID()) {
+            return nativeTokenVault.WETH_TOKEN();
+        }
+        return nativeTokenVault.tokenAddress(ZK_TOKEN_ASSET_ID);
     }
 
-    /// @notice Resolves the ZK token address from its asset ID (via the NTV), caching the result.
+    /// @notice Resolves the token the fixed ZK fee is charged in (see {getZKTokenAddress}), caching the
+    ///         result.
     /// @dev Reverts with `ZKTokenNotAvailable` if the ZK token has not been bridged to this chain yet,
     ///      so useFixedFee=true only works after it is.
-    /// @return The ZK token contract interface.
+    /// @return The fee token contract interface.
     function _getZKToken() internal returns (IERC20) {
         address tokenAddress = getZKTokenAddress();
         require(tokenAddress != address(0), ZKTokenNotAvailable());
@@ -213,7 +223,7 @@ contract InteropCenter is
 
         // Default the unbundler to the original sender pinned to this (source) chain — deliberately not
         // a chain wildcard, which would let a same-address clone on another chain unbundle. See
-        // {protocol-docs/interop.md#bundle-attributes-bundleattributes}.
+        // {docs/interop.md#bundle-attributes-bundleattributes}.
         if (bundleAttributes.unbundlerAddress.length == 0) {
             bundleAttributes.unbundlerAddress = InteroperableAddress.formatEvmV1(block.chainid, msg.sender);
         }
@@ -240,7 +250,7 @@ contract InteropCenter is
             _atomicSend: atomicSend
         });
 
-        // The sendId of the single call in the bundle (see {protocol-docs/interop.md#identifiers-and-hashes}).
+        // The sendId of the single call in the bundle (see {docs/interop.md#identifiers-and-hashes}).
         sendId = keccak256(abi.encodePacked(bundleHash, uint256(0)));
     }
 
@@ -285,7 +295,7 @@ contract InteropCenter is
         bytes calldata _destinationChainId,
         InteropCallStarter[] calldata _callStarters,
         bytes[] calldata _bundleAttributes
-    ) external {
+    ) external payable {
         _ensureEmptyAddress(_destinationChainId);
         // slither-disable-next-line unused-return
         (uint256 destinationChainId, ) = InteroperableAddress.parseEvmV1Calldata(_destinationChainId);
@@ -308,7 +318,7 @@ contract InteropCenter is
         bytes calldata _recipient,
         bytes calldata _payload,
         bytes[] calldata _attributes
-    ) external {
+    ) external payable {
         // slither-disable-next-line unused-return
         (uint256 recipientChainId, address recipientAddress) = InteroperableAddress.parseEvmV1Calldata(_recipient);
         _ensureL2ToL2(recipientChainId);
@@ -406,8 +416,8 @@ contract InteropCenter is
 
     /// @notice Ensures `msg.value` matches the expected total for the bundle and burns/deposits the
     /// call value; charges the base-token protocol fee unless useFixedFee is set or the destination is
-    /// L1 (L2->L1 bundles are free). See {protocol-docs/interop.md#fee-model} and
-    /// {protocol-docs/interop.md#send-flow}.
+    /// L1 (L2->L1 bundles are free). See {docs/interop.md#fee-model} and
+    /// {docs/interop.md#send-flow}.
     /// @param _destinationChainId Destination chain ID.
     /// @param _destinationBaseTokenAssetId The destination chain's base-token asset id (drives the
     /// same-vs-cross-base-token branch).
@@ -523,7 +533,7 @@ contract InteropCenter is
     }
 
     /// @notice Constructs, funds and dispatches an InteropBundle (both entry points funnel here).
-    /// See {protocol-docs/interop.md#send-flow}.
+    /// See {docs/interop.md#send-flow}.
     /// @param _destinationChainId Chain ID to send to.
     /// @param _callStarters Array of InteropCallStarterInternal structs, corresponding to the calls in bundle.
     /// @param _bundleAttributes Attributes of the bundle.
@@ -541,7 +551,7 @@ contract InteropCenter is
         // or value burn (both `sendMessage` and `sendBundle` funnel through here). Exactly one destination is
         // valid per atomicity:
         //  - Atomic  => an L2 destination. An atomic bundle can never target L1: it is not published as an
-        //    L2->L1 message (its commit value goes to the IMT instead) and L1 has no atomic execution, so
+        //    L2->L1 message (it is committed as an atomic leg instead) and L1 has no atomic execution, so
         //    its only possible outcome would be a timeout refund — but L2->L1 withdrawals must never be
         //    revertable (their `totalWithdrawalsToL1` accounting must stay append-only for a future
         //    settlement-layer migration, see {L2AssetTracker}).
@@ -556,7 +566,7 @@ contract InteropCenter is
         }
 
         // Deliberately no gateway-mode requirement on the send side; correctness is enforced by the
-        // receive-side proofs (see {protocol-docs/interop.md#send-flow}).
+        // receive-side proofs (see {docs/interop.md#send-flow}).
 
         // A unique (sender, salt) pair guarantees a unique bundle hash.
         require(
@@ -593,8 +603,8 @@ contract InteropCenter is
             _callCount: callStartersLength
         });
 
-        // Hash the bundle and dispatch it. For an L2->L2 bundle this appends the commit value to the interop
-        // IMT via the AtomicFlowManager (atomic-only); for an L2->L1 withdrawal it publishes the bundle to L1.
+        // Hash the bundle and dispatch it. For an L2->L2 bundle this commits the leg in the AtomicFlowManager
+        // (atomic-only); for an L2->L1 withdrawal it publishes the bundle to L1.
         // The atomic send metadata travels out-of-band (`_atomicSend`), not embedded in the bundle, so
         // `bundleHash` does not depend on `flowId` (a circular dependency). `msgHash` is the L2->L1 message
         // hash for a withdrawal, or `bytes32(0)` for an atomic L2->L2 bundle.
@@ -634,7 +644,7 @@ contract InteropCenter is
             sourceChainId: block.chainid,
             destinationChainId: _destinationChainId,
             destinationBaseTokenAssetId: destinationBaseTokenAssetId,
-            // See {protocol-docs/interop.md#replay-protection-and-bundle-uniqueness} for the salt scheme.
+            // See {docs/interop.md#replay-protection-and-bundle-uniqueness} for the salt scheme.
             interopBundleSalt: keccak256(abi.encodePacked(msg.sender, _bundleAttributes.salt)),
             calls: new InteropCall[](_callStarters.length),
             bundleAttributes: _bundleAttributes
@@ -645,7 +655,7 @@ contract InteropCenter is
         for (uint256 i = 0; i < callStartersLength; ++i) {
             if (_destinationChainId == L1_CHAIN_ID) {
                 // Interop to L1 is restricted to a single indirect, zero-value asset-router call (a
-                // withdrawal) for this release. See {protocol-docs/interop.md#restrictions}.
+                // withdrawal) for this release. See {docs/interop.md#restrictions}.
                 require(_callStarters[i].callAttributes.indirectCall, DirectCallToL1NotSupported());
                 require(
                     _callStarters[i].to == L2_ASSET_ROUTER_ADDR,
@@ -660,7 +670,7 @@ contract InteropCenter is
                 // Indirect calls are restricted to the L2 asset router for this release: the atomic
                 // timeout-recovery hook is dispatched to the asset router only, so pinning the starter
                 // guarantees every indirect burn is reachable by recovery. See
-                // {protocol-docs/interop.md#restrictions}. (For L1 destinations the more specific
+                // {docs/interop.md#restrictions}. (For L1 destinations the more specific
                 // `InteropCallToL1NotToAssetRouter` above fires first — keep that ordering.)
                 require(
                     _callStarters[i].to == L2_ASSET_ROUTER_ADDR,
@@ -674,6 +684,14 @@ contract InteropCenter is
                 require(
                     _callStarters[i].callAttributes.interopCallValue == 0,
                     IndirectCallCannotCarryValue(_callStarters[i].callAttributes.interopCallValue)
+                );
+            }
+            // A call to the destination's interop handler (a rescue call) consumes no value, and the handler rejects
+            // value, so such a call could never execute.
+            if (_callStarters[i].to == L2_INTEROP_HANDLER_ADDR) {
+                require(
+                    _callStarters[i].callAttributes.interopCallValue == 0,
+                    InteropHandlerCallCannotCarryValue(_callStarters[i].callAttributes.interopCallValue)
                 );
             }
             InteropCall memory interopCall = _processCallStarter(_callStarters[i], _destinationChainId);
@@ -705,8 +723,8 @@ contract InteropCenter is
 
     /// @notice Handles base-token value collection for the bundle.
     /// @notice Hashes the bundle and dispatches it along one of two paths, keyed on the destination:
-    /// - **L2->L2 interop (atomic):** the bundle's commit value is appended to the interop IMT via the
-    ///   {AtomicFlowManager} and is NOT published to L1 — source-side funds were already collected earlier in
+    /// - **L2->L2 interop (atomic):** the bundle is committed as a leg in the {AtomicFlowManager} and is
+    ///   NOT published to L1 — source-side funds were already collected earlier in
     ///   the send (`initiateIndirectCall` for indirect asset-transfer calls, `_ensureCorrectTotalValue` for a
     ///   direct call's value; a fund-free direct call collects nothing), and the destination executes it via
     ///   {L2InteropHandler.executeAtomicBundle}.
@@ -737,10 +755,11 @@ contract InteropCenter is
         }
 
         // L2->L2 interop: atomic-only (`_sendBundle` already guaranteed `isAtomic` for a non-L1 destination
-        // and rejected atomic-to-L1). Append the leg's commit value to the interop IMT. The AtomicFlowManager
-        // recomputes `flowId` from the out-of-band preimage and requires `bundleHash` to be one of its legs.
+        // and rejected atomic-to-L1). Commit the leg. The AtomicFlowManager recomputes `flowId` from the
+        // out-of-band preimage and requires `bundleHash` to be one of its legs.
         IAtomicFlowManager(L2_ATOMIC_FLOW_MANAGER_ADDR).append({
             _bundleHash: bundleHash,
+            _destinationChainId: _bundle.destinationChainId,
             _lowNullifierIndex: _atomicSend.lowNullifierIndex,
             _flowPreimage: _atomicSend.flowPreimage
         });
@@ -772,7 +791,7 @@ contract InteropCenter is
     }
 
     /// @notice Turns a call starter into an `InteropCall` — as-is for direct calls, via the target's
-    /// `initiateIndirectCall` for indirect ones. See {protocol-docs/interop.md#direct-vs-indirect-calls}.
+    /// `initiateIndirectCall` for indirect ones. See {docs/interop.md#direct-vs-indirect-calls}.
     function _processCallStarter(
         InteropCallStarterInternal memory _callStarter,
         uint256 _destinationChainId
@@ -784,10 +803,11 @@ contract InteropCenter is
             // `IndirectCallCannotCarryValue` check in `_buildInteropBundle`); it is still forwarded so the
             // returned starter can be checked against it (`IndirectCallValueMismatch`). Only
             // `indirectCallMessageValue` (source-side `msg.value`) actually moves value here.
-            // slither-disable-next-line arbitrary-send-eth
-            InteropCallStarter memory actualCallStarter = IL2CrossChainSender(recipientAddress).initiateIndirectCall{
-                value: _callStarter.callAttributes.indirectCallMessageValue
-            }(_destinationChainId, msg.sender, _callStarter.callAttributes.interopCallValue, _callStarter.data);
+            InteropCallStarter memory actualCallStarter = _initiateIndirectCall(
+                recipientAddress,
+                _callStarter,
+                _destinationChainId
+            );
             // slither-disable-next-line unused-return
             (CallAttributes memory indirectCallAttributes, ) = _parser().parseAttributes(
                 actualCallStarter.callAttributes,
@@ -829,6 +849,37 @@ contract InteropCenter is
                 from: msg.sender
             });
         }
+    }
+
+    /// @notice Calls `initiateIndirectCall` on `_recipient` and returns the call starter it builds.
+    /// @dev The call runs code the sender picks: the token being bridged (e.g. an ERC-777 `tokensToSend` hook)
+    /// or a custom asset handler. A revert from that code would reach a preview caller unchanged, so one that
+    /// carries `InteropPreviewHash` would pass for the preview's own result. Every other revert is re-raised
+    /// byte for byte; only that selector becomes `PreviewHashFromIndirectCall`. This is a low-level call
+    /// rather than try/catch because no failure is swallowed.
+    function _initiateIndirectCall(
+        address _recipient,
+        InteropCallStarterInternal memory _callStarter,
+        uint256 _destinationChainId
+    ) private returns (InteropCallStarter memory) {
+        // slither-disable-next-line arbitrary-send-eth
+        (bool success, bytes memory returnData) = _recipient.call{
+            value: _callStarter.callAttributes.indirectCallMessageValue
+        }(
+            abi.encodeCall(
+                IL2CrossChainSender.initiateIndirectCall,
+                (_destinationChainId, msg.sender, _callStarter.callAttributes.interopCallValue, _callStarter.data)
+            )
+        );
+        if (!success) {
+            if (bytes4(returnData) == InteropPreviewHash.selector) {
+                revert PreviewHashFromIndirectCall();
+            }
+            assembly {
+                revert(add(returnData, 0x20), mload(returnData))
+            }
+        }
+        return abi.decode(returnData, (InteropCallStarter));
     }
 
     /*//////////////////////////////////////////////////////////////

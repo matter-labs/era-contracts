@@ -14,7 +14,7 @@ import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 import {TestnetERC20Token} from "contracts/dev-contracts/TestnetERC20Token.sol";
 
 /// @notice The interop fee through a real diamond and a real `L1InteropFeeManager`: commits record each batch's count,
-/// execution charges it, and the chain admin withdraws. See {protocol-docs/interop-fee.md}.
+/// execution charges it, and the chain admin withdraws. See {docs/interop-fee.md}.
 contract InteropFeeTest is ExecutorTest {
     uint256 internal constant FEE_PER_UNIT = 0.001 ether;
 

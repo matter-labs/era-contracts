@@ -3,30 +3,49 @@
 pragma solidity 0.8.28;
 
 import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/access/Ownable2StepUpgradeable.sol";
+import {StorageSlot} from "@openzeppelin/contracts-v4/utils/StorageSlot.sol";
 
 import {IChainRegistrationSender} from "./IChainRegistrationSender.sol";
 import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 import {IL1CrossChainSender} from "../../bridge/interfaces/IL1CrossChainSender.sol";
+import {IProxyUpgradeInitializable} from "../../upgrades/registry/IUpgradeInit.sol";
 
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../bridgehub/IBridgehubBase.sol";
 import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {IGetters} from "../../state-transition/chain-interfaces/IGetters.sol";
+import {IAdmin} from "../../state-transition/chain-interfaces/IAdmin.sol";
+import {RollupDAManager} from "../../state-transition/data-availability/RollupDAManager.sol";
 import {IL1MessageRoot} from "../message-root/IL1MessageRoot.sol";
+import {IMessageRootBase} from "../message-root/IMessageRoot.sol";
+import {IOwnable} from "../../common/interfaces/IOwnable.sol";
 
 import {L2_BRIDGEHUB_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
-import {TWO_BRIDGES_MAGIC_VALUE} from "../../common/Config.sol";
+import {
+    ERC1967_ADMIN_SLOT,
+    INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+    L2DACommitmentScheme,
+    TWO_BRIDGES_MAGIC_VALUE,
+    ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
+} from "../../common/Config.sol";
 
-import {Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
+import {NotMultiProofMode, Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
+    DAValidatorPairNotAllowed,
+    InteropAlreadyEnabled,
+    InteropCannotBeDisabled,
     InteropNotEnabled,
     InteropPeerAlreadyAllowed,
     InteropPeerNotAllowed,
     InvalidInteropPeer,
     NoEthAllowed,
+    ProtocolVersionTooLowForInterop,
+    SecondProofSystemNotRequired,
+    UnknownChainFeature,
     ZKChainNotRegistered
 } from "../bridgehub/L1BridgehubErrors.sol";
 import {IL2Bridgehub} from "../bridgehub/IL2Bridgehub.sol";
+import {INTEROP_FEATURE, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE} from "./ChainFeatures.sol";
 
 /// @dev The encoding version of `bridgehubDeposit` data that re-sends the registration of an allowed pair.
 /// The retired version `0x01` registered any pair without consent.
@@ -35,14 +54,18 @@ bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
-/// the chain admins whitelisted. See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+/// the chain admins whitelisted, and holds each chain's features. See
+/// {docs/interop-gating.md#interop-peer-whitelist} and {docs/chain-features.md}.
 contract ChainRegistrationSender is
     IChainRegistrationSender,
     IL1CrossChainSender,
+    IProxyUpgradeInitializable,
     ReentrancyGuard,
     Ownable2StepUpgradeable
 {
     IBridgehubBase public immutable BRIDGE_HUB;
+
+    IL1MessageRoot public immutable MESSAGE_ROOT;
 
     /// @dev Written by the retired consent-free registration and read by nothing.
     mapping(uint256 chainToBeRegistered => mapping(uint256 chainRegisteredOn => bool isRegistered))
@@ -50,6 +73,9 @@ contract ChainRegistrationSender is
 
     /// @inheritdoc IChainRegistrationSender
     mapping(uint256 chainId => mapping(uint256 peerChainId => bool allowed)) public interopPeerAllowed;
+
+    /// @inheritdoc IChainRegistrationSender
+    mapping(uint256 chainId => mapping(bytes32 feature => bool enabled)) public isChainFeatureEnabled;
 
     /// @notice Checks that the message sender is the bridgehub.
     modifier onlyBridgehub() {
@@ -61,9 +87,10 @@ contract ChainRegistrationSender is
 
     /// @dev Contract is expected to be used as proxy implementation on L1.
     /// @notice to avoid parity hack
-    constructor(IBridgehubBase _bridgehub) reentrancyGuardInitializer {
+    constructor(IBridgehubBase _bridgehub, IL1MessageRoot _messageRoot) reentrancyGuardInitializer {
         _disableInitializers();
         BRIDGE_HUB = _bridgehub;
+        MESSAGE_ROOT = _messageRoot;
     }
 
     /// @notice Used to initialize the contract.
@@ -71,6 +98,29 @@ contract ChainRegistrationSender is
     /// @param _owner the owner of the contract
     function initialize(address _owner) external reentrancyGuardInitializer {
         _transferOwnership(_owner);
+    }
+
+    /// @inheritdoc IProxyUpgradeInitializable
+    /// @dev Copies the interop flags that the `L1MessageRoot` kept before v0.36.0, once; a later call changes nothing.
+    /// See {docs/chain-features.md#upgrading-to-v0360}.
+    /// @dev Only the proxy admin, i.e. through `upgradeToAndCall`: a sender deployed after the upgrade is at version 0.
+    function initializeUpgrade() external {
+        require(msg.sender == StorageSlot.getAddressSlot(ERC1967_ADMIN_SLOT).value, Unauthorized(msg.sender));
+        if (_getInitializedVersion() < 2) {
+            _copyLegacyInteropFlags();
+        }
+    }
+
+    function _copyLegacyInteropFlags() private reinitializer(2) {
+        uint256[] memory chainIds = BRIDGE_HUB.getAllZKChainChainIDs();
+        uint256 chainIdsLength = chainIds.length;
+        for (uint256 i = 0; i < chainIdsLength; ++i) {
+            uint256 chainId = chainIds[i];
+            if (MESSAGE_ROOT.__DEPRECATED_interopEnabled(chainId)) {
+                isChainFeatureEnabled[chainId][INTEROP_FEATURE] = true;
+                emit ChainFeatureSet(chainId, INTEROP_FEATURE, true);
+            }
+        }
     }
 
     /// @inheritdoc IChainRegistrationSender
@@ -81,15 +131,34 @@ contract ChainRegistrationSender is
         _checkPeerPair(_chainId, _peerChainId);
         require(BRIDGE_HUB.getZKChain(_peerChainId) != address(0), ZKChainNotRegistered());
         require(!interopPeerAllowed[_chainId][_peerChainId], InteropPeerAlreadyAllowed(_chainId, _peerChainId));
-        IL1MessageRoot messageRoot = IL1MessageRoot(address(BRIDGE_HUB.messageRoot()));
-        require(messageRoot.isInteropEnabled(_chainId), InteropNotEnabled(_chainId));
-        require(messageRoot.isInteropEnabled(_peerChainId), InteropNotEnabled(_peerChainId));
+        require(isChainFeatureEnabled[_chainId][INTEROP_FEATURE], InteropNotEnabled(_chainId));
+        require(isChainFeatureEnabled[_peerChainId][INTEROP_FEATURE], InteropNotEnabled(_peerChainId));
 
         interopPeerAllowed[_chainId][_peerChainId] = true;
         emit InteropPeerAllowed(_chainId, _peerChainId);
 
         // slither-disable-next-line unused-return
         IMailbox(zkChain).requestL2ServiceTransaction(L2_BRIDGEHUB_ADDR, _getL2RegistrationCalldata(_peerChainId));
+    }
+
+    /// @inheritdoc IChainRegistrationSender
+    function setChainFeatureEnabled(uint256 _chainId, bytes32 _feature, bool _enabled) external nonReentrant {
+        if (_feature != INTEROP_FEATURE && _feature != INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
+            revert UnknownChainFeature(_feature);
+        }
+        require(msg.sender == IOwnable(address(BRIDGE_HUB)).owner(), Unauthorized(msg.sender));
+        address zkChain = BRIDGE_HUB.getZKChain(_chainId);
+        require(zkChain != address(0), ZKChainNotRegistered());
+
+        if (_feature == INTEROP_FEATURE) {
+            require(_enabled, InteropCannotBeDisabled(_chainId));
+            require(!isChainFeatureEnabled[_chainId][INTEROP_FEATURE], InteropAlreadyEnabled(_chainId));
+            _checkInteropPreconditions(_chainId, zkChain);
+        } else if (_feature == INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE) {
+            require(!isChainFeatureEnabled[_chainId][INTEROP_FEATURE], InteropAlreadyEnabled(_chainId));
+        }
+        isChainFeatureEnabled[_chainId][_feature] = _enabled;
+        emit ChainFeatureSet(_chainId, _feature, _enabled);
     }
 
     /// @inheritdoc IChainRegistrationSender
@@ -154,17 +223,41 @@ contract ChainRegistrationSender is
 
     /// @notice Returns the L2 Bridgehub calldata allowing interop with `_peerChainId`.
     /// @dev Also enforces the atomic-interop timeout precondition: the peer must already have at least
-    /// one batch inside this layer's message root. See {protocol-docs/chain-lifecycle.md#interop-registration-chainregistrationsender}.
+    /// one batch inside this layer's message root. See {docs/chain-lifecycle.md#interop-registration-chainregistrationsender}.
     /// @param _peerChainId The chain to register.
     function _getL2RegistrationCalldata(uint256 _peerChainId) internal view returns (bytes memory) {
         bytes32 baseTokenAssetId = BRIDGE_HUB.baseTokenAssetId(_peerChainId);
         if (baseTokenAssetId == bytes32(0)) {
             revert ZKChainNotRegistered();
         }
-        if (BRIDGE_HUB.messageRoot().chainTreeLeafCount(_peerChainId) == 0) {
+        if (IMessageRootBase(address(MESSAGE_ROOT)).chainTreeLeafCount(_peerChainId) == 0) {
             revert ChainHasNoBatchesInMessageRoot(_peerChainId);
         }
         return abi.encodeCall(IL2Bridgehub.allowInteropPeer, (_peerChainId, baseTokenAssetId));
+    }
+
+    /// @notice Reverts unless the chain runs facets that keep it on a publishing DA pair, uses a DA validator pair its
+    /// RollupDAManager allows, and permanently requires its second proof system in multi-proof mode unless it has the
+    /// waiver. See {docs/interop-gating.md#enabling-interop}.
+    /// @param _chainId The chain.
+    /// @param _zkChain The chain's diamond proxy.
+    function _checkInteropPreconditions(uint256 _chainId, address _zkChain) internal view {
+        // slither-disable-next-line unused-return
+        (, uint32 minorVersion, ) = IGetters(_zkChain).getSemverProtocolVersion();
+        require(
+            minorVersion >= INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+            ProtocolVersionTooLowForInterop(_chainId, minorVersion)
+        );
+        (address l1DAValidator, L2DACommitmentScheme l2DACommitmentScheme) = IGetters(_zkChain).getDAValidatorPair();
+        require(
+            RollupDAManager(IAdmin(_zkChain).getRollupDAManager()).isPairAllowed(l1DAValidator, l2DACommitmentScheme),
+            DAValidatorPairNotAllowed(_chainId)
+        );
+        if (!isChainFeatureEnabled[_chainId][INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE]) {
+            require(IGetters(_zkChain).isSecondProofSystemRequired(), SecondProofSystemNotRequired(_chainId));
+            uint256 proofMode = IGetters(_zkChain).getProofMode();
+            require(proofMode == ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE, NotMultiProofMode(proofMode));
+        }
     }
 
     /// @notice Rejects pairs whose L2 Bridgehub entry must never change: the chain itself, L1, and a chain

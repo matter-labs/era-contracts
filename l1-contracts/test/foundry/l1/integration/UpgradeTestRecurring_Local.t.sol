@@ -4,17 +4,21 @@ pragma solidity ^0.8.24;
 // solhint-disable no-console, gas-custom-errors
 
 import {stdToml} from "forge-std/StdToml.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {DefaultCoreUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {DefaultCTMUpgrade} from "deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol";
+import {CoreUpgrade_v36} from "deploy-scripts/upgrade/v36/CoreUpgrade_v36.s.sol";
 import {UpgradeKind} from "deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
-import {Utils as DeployScriptUtils} from "deploy-scripts/utils/Utils.sol";
+import {IChainAdminMulticall, Utils as DeployScriptUtils} from "deploy-scripts/utils/Utils.sol";
 
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {ICoreUpgradeExecutor} from "contracts/upgrades/registry/executors/ICoreUpgradeExecutor.sol";
 import {ICTMUpgradeExecutor} from "contracts/upgrades/registry/executors/ICTMUpgradeExecutor.sol";
 import {IProxyUpgradeTransition} from "contracts/upgrades/registry/objects/IProxyUpgradeTransition.sol";
@@ -24,39 +28,67 @@ import {ProxyUpgradeDomain, ProxyUpgradeRow} from "contracts/upgrades/registry/R
 import {ProxyUpgradeRowLib} from "contracts/upgrades/registry/libraries/ProxyUpgradeRowLib.sol";
 import {IL1InteropFeeManager} from "contracts/core/interop-fee/IL1InteropFeeManager.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
-import {
-    CTMContract,
-    L1EcosystemContract,
-    L2_ECOSYSTEM_CONTRACT_COUNT
-} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+import {CTMContract, L1EcosystemContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
 
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {IServerNotifier} from "contracts/governance/IServerNotifier.sol";
 import {Call} from "contracts/governance/Common.sol";
 import {IAdminFunctions} from "contracts/script-interfaces/IAdminFunctions.sol";
-import {AdminFunctions, IChainAdminMulticall} from "deploy-scripts/AdminFunctions.s.sol";
+import {AdminFunctions} from "deploy-scripts/AdminFunctions.s.sol";
 
-import {UpgradeIntegrationBootstrapFixture} from "./UpgradeTest_Local.t.sol";
+import {UpgradeIntegrationReleaseFixture} from "./UpgradeTest_Local.t.sol";
+import {LiveL2Table} from "./UpgradeTestFresh_Local.t.sol";
+import {RegistryPostState} from "../unit/concrete/Upgrades/registry/RegistryPostState.sol";
 
 /*//////////////////////////////////////////////////////////////
             THE VERSION SCRIPTS THE RECURRING HOPS RUN
 //////////////////////////////////////////////////////////////*/
 
 /// @notice The shared base of every recurring hop in this file: the real `DefaultCTMUpgrade`
-///         pipeline with the two bytecode-table reads the local fixture cannot afford substituted,
-///         plus read access to the objects the prepare deployed.
-/// @dev The substitution is not a convenience: the fixture's LIVE release was pinned with the same
-///      empty table (see `CTMUpgradeForLocalTest`), so a hop reading the real one would pin a
-///      different manifest and publish a new release for a hop that changes nothing. Everything
-///      this file tests — the declaration, the objects, the version and release invariants — runs
-///      unmocked.
+///         pipeline with the L2 table read off the live release, as the local fixture cannot afford
+///         rebuilding it from every L2 artifact (see `CTMUpgradeForLocalTest`), plus read access to the
+///         objects the prepare deployed. Everything this file tests — the declaration, the objects, the
+///         version and release invariants — runs unmocked.
 abstract contract RecurringCTMUpgradeForTests is DefaultCTMUpgrade {
-    function getL2BytecodeInfoTable() internal pure override returns (bytes[] memory) {
-        return new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT);
+    /// @dev The fixture's release edge is L1-only and keeps the live genesis upgrade (see `CTMUpgradeForLocalTest`),
+    ///      so a recurring edge over it keeps that one too rather than reading it as an undeclared change.
+    function _canReuseReleaseMember(string memory _name, address _live) internal virtual override returns (bool) {
+        if (compareStrings(_name, "L1GenesisUpgrade")) {
+            return true;
+        }
+        return super._canReuseReleaseMember(_name, _live);
     }
 
-    function getL2SystemProxyBytecodeInfo() internal pure override returns (bytes memory) {
-        return "";
+    function getL2BytecodeInfoTable() internal view override returns (bytes[] memory) {
+        return LiveL2Table.table(newConfig.ctm);
+    }
+
+    function getL2SystemProxyBytecodeInfo() internal view override returns (bytes memory) {
+        return LiveL2Table.shell(newConfig.ctm);
+    }
+
+    /// @dev Keeps the live genesis batch with the live table: the genesis config may already describe new L2 code.
+    function initializeConfigFromArgs(
+        address _ctmProxy,
+        address _rollupDAManager,
+        bytes32 _create2FactorySalt,
+        string memory _newConfigPath,
+        address _governance,
+        bytes32 _zkTokenAssetId,
+        bool _testnetVerifier
+    ) internal override {
+        super.initializeConfigFromArgs({
+            ctmProxy: _ctmProxy,
+            rollupDAManager: _rollupDAManager,
+            create2FactorySalt: _create2FactorySalt,
+            newConfigPath: _newConfigPath,
+            governance: _governance,
+            zkTokenAssetId: _zkTokenAssetId,
+            testnetVerifier: _testnetVerifier
+        });
+        (bytes32 batchHash, uint64 leafIndex) = LiveL2Table.genesisBatch(_ctmProxy);
+        config.contracts.chainCreationParams.genesisRoot = batchHash;
+        config.contracts.chainCreationParams.genesisRollupLeafIndex = leafIndex;
     }
 
     /// @notice The transition this prepare deployed, zero when it deployed none.
@@ -195,6 +227,16 @@ contract CoreUpgradeDeclaredInteropAndRegistration is CoreUpgradeNoEcosystemLeg 
     }
 }
 
+/// @notice A v0.36.x patch replacing the `ChainRegistrationSender` through the v0.36.0 core script, whose sender row
+///         calls `initializeUpgrade`.
+// solhint-disable-next-line contract-name-capwords
+contract CoreUpgradeV36PatchOfTheSender is CoreUpgrade_v36 {
+    function changedEcosystemImplementations() internal pure override returns (string[] memory names) {
+        names = new string[](1);
+        names[0] = "ChainRegistrationSender";
+    }
+}
+
 /// @notice The ecosystem counterpart of `CTMUpgradeOrphanedDeployment`: a fresh
 ///         `ChainRegistrationSender` implementation whose row builder this version script dropped —
 ///         the shape of a row builder nobody wrote, which the check exists to catch.
@@ -216,18 +258,18 @@ contract CoreUpgradeOrphanedDeployment is DefaultCoreUpgrade {
 //////////////////////////////////////////////////////////////*/
 
 /// @notice RECURRING prepares run through the real production pipeline, on the registry-driven
-///         ecosystem the v35 bootstrap fixture leaves behind. The subject is what preparation can
+///         ecosystem the release fixture leaves behind. The subject is what preparation can
 ///         EMIT: an infrastructure-only upgrade (the fleet-wide saving the model exists for — see
-///         "Infrastructure-only upgrades" in {protocol-docs/ecosystem-upgrade-coordination.md}),
+///         "Infrastructure-only upgrades" in {docs/ecosystem-upgrade-coordination.md}),
 ///         a chain-release one, a mixed one, and the shapes it must refuse. Each prepared hop is
 ///         executed as the canonical ordered bundle of its legs (see {_upgradeBundle}).
 /// @dev Everything here drives `DefaultCoreUpgrade`/`DefaultCTMUpgrade` themselves; the object
 ///      layer is covered separately by `RegistryIndividualUpgrade.t.sol`, which cannot show that
 ///      PREPARATION can produce these shapes.
-contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixture {
+contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationReleaseFixture, RegistryPostState {
     using stdToml for string;
 
-    /// @dev The upgrade input whose target EQUALS the version the bootstrap left live (the genesis
+    /// @dev The upgrade input whose target EQUALS the version the release edge left live (the genesis
     ///      version, as it names none): what an infrastructure-only hop must be given.
     string internal constant SAME_VERSION_INPUT = RELEASE_UPGRADE_INPUT;
     /// @dev The upgrade input naming the next minor: what a chain-release hop is given.
@@ -477,13 +519,13 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
     /// @notice A validator holding `UPGRADER_ROLE` crosses a registry-driven edge through the
     ///         timelock once the chain's upgrade timestamp has passed: the timelock forwards the
     ///         cut-reading call the v35+ Admin facet serves.
-    /// @dev The fixture's pre-bootstrap timelock is built from current source, so this shows the
-    ///      forwarding, not that the bootstrap's timelock swap is needed; `UpgradeTest_Local`
-    ///      asserts the swap row.
+    /// @dev The fixture's timelock is the previous release's, so this shows that a timelock of that
+    ///      release forwards the cut-reading call. The hop keeps the live verifier: the fixture's
+    ///      chains require their second proof system, which the hops' single-proof verifier lacks.
     function test_chainReleaseEdge_isCrossedByAValidatorThroughTheTimelock() public {
         uint256 liveVersion = IChainTypeManager(inputs.ctm).protocolVersion();
         CoreUpgradeNoEcosystemLeg core = new CoreUpgradeNoEcosystemLeg();
-        RecurringCTMUpgradeForTests hop = new CTMUpgradeVerifierRelease();
+        RecurringCTMUpgradeForTests hop = new CTMUpgradeVersionOnly();
         _prepareHop(core, hop, NEXT_VERSION_INPUT, "recurring-validator-crossing");
         _runUpgrade(core, hop);
 
@@ -673,6 +715,58 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
         }
     }
 
+    /// @notice A v0.36.x patch that replaces the sender after the release edge calls its `initializeUpgrade` again: the
+    ///         swap applies and copies nothing. See {docs/chain-features.md#upgrading-to-v0360}.
+    function test_v36PatchReplacingTheSender_appliesAndCopiesNothing() public {
+        CoreUpgradeV36PatchOfTheSender core = new CoreUpgradeV36PatchOfTheSender();
+        core.initializeWithArgs(
+            inputs.bridgehub,
+            HOP_SALT,
+            SAME_VERSION_INPUT,
+            "/script-out/foundry-upgrade/recurring-v36-patch-sender-core.toml"
+        );
+        core.prepareEcosystemUpgrade();
+
+        IChainRegistrationSender sender = IChainRegistrationSender(
+            IBridgehubBase(inputs.bridgehub).chainRegistrationSender()
+        );
+        ProxyUpgradeRow[] memory rows = core.coreTransition().rows();
+        assertEq(rows.length, 1, "the sender is the only row");
+        assertEq(rows[0].proxy, address(sender), "on the sender's proxy");
+        assertTrue(rows[0].callInitializeUpgrade, "the row calls initializeUpgrade");
+
+        uint256[] memory chainIds = IBridgehubBase(inputs.bridgehub).getAllZKChainChainIDs();
+        bool[] memory enabledBefore = new bool[](chainIds.length);
+        bool anyEnabled = false;
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            enabledBefore[i] = sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE);
+            anyEnabled = anyEnabled || enabledBefore[i];
+        }
+        assertTrue(anyEnabled, "fixture: the release edge copied a chain's interop flag");
+
+        Call[] memory bundle = new Call[](1);
+        bundle[0] = Call({
+            target: address(core.getCoreUpgradeExecutor()),
+            value: 0,
+            data: abi.encodeCall(ICoreUpgradeExecutor.applyL1Upgrade, (core.coreTransition()))
+        });
+        vm.recordLogs();
+        _runBundle(bundle);
+
+        assertEq(DeployScriptUtils.getImplementation(address(sender)), rows[0].implNew, "the core executor swapped it");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            assertFalse(
+                logs[i].emitter == address(sender) &&
+                    logs[i].topics[0] == IChainRegistrationSender.ChainFeatureSet.selector,
+                "nothing is copied again"
+            );
+        }
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            assertEq(sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE), enabledBefore[i], "flags unchanged");
+        }
+    }
+
     /// @notice A replacement the version did not declare is refused: it is either an unintended
     ///         scope change or a local build that differs from the one that produced the live code.
     function test_corePrepare_refusesAnUndeclaredReplacement() public {
@@ -719,14 +813,12 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
         assertEq(rows[0].implNew.codehash, rows[0].expectedOldImpl.codehash, "of the same runtime code");
     }
 
-    /// @notice A recurring CTM prepare finds its executor on the CTM (the CTM's owner, bound to it)
-    ///         and ignores the core executor input, which only the bootstrap edge reads; the output
-    ///         names both objects the merge derives the executor call from.
+    /// @notice A recurring CTM prepare finds its executor on the CTM (the CTM's owner, bound to it);
+    ///         the output names both objects the merge derives the executor call from.
     function test_recurringPrepare_findsItsExecutorOnTheCTM() public {
         CoreUpgradeNoEcosystemLeg core = new CoreUpgradeNoEcosystemLeg();
         RecurringCTMUpgradeForTests hop = new CTMUpgradeValidatorTimelockOnly();
         _initHop(core, hop, SAME_VERSION_INPUT, "recurring-found-executor");
-        hop.setCoreUpgradeExecutor(makeAddr("staleCoreExecutorInput"));
         _finishPrepare(core, hop);
 
         address ctmExecutor = IOwnable(inputs.ctm).owner();
@@ -873,7 +965,7 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
 
     // ───────────────────────────── helpers ─────────────────────────────
 
-    /// @dev Initializes the CTM side of a hop against the live (post-bootstrap) ecosystem exactly
+    /// @dev Initializes the CTM side of a hop against the live (upgraded) ecosystem exactly
     ///      as `protocol-ops` does. Kept separate from `_initHop` so a test can put
     ///      `vm.expectRevert` immediately before THIS call.
     function _initCTMHop(
@@ -898,7 +990,7 @@ contract UpgradeIntegrationTestRecurringLocal is UpgradeIntegrationBootstrapFixt
             _input,
             string.concat("/script-out/foundry-upgrade/", _outName, "-ctm.toml"),
             inputs.governance,
-            bytes32(uint256(1)),
+            previousRelease.zkTokenAssetId,
             true
         );
         _hop.setEIP7702Checker(inputs.eip7702Checker);

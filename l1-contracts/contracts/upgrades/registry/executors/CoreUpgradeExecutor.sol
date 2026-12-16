@@ -14,7 +14,7 @@ import {ProxyUpgradeDomain} from "../RegistryTypes.sol";
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Domain executor BOUND to the ecosystem `ProxyAdmin`: it owns that admin and applies the
 ///         shared-singleton implementation swaps pinned in write-once Core-domain
-///         `ProxyUpgradeTransition` objects; see {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         `ProxyUpgradeTransition` objects; see {docs/ecosystem-upgrade-coordination.md}.
 /// @dev Fixed logic. Its one delegatecall is into the engine an approved transition pins
 ///      ({ProxyUpgradeExecutorBase}); there is no generic one.
 contract CoreUpgradeExecutor is ProxyUpgradeExecutorBase, ICoreUpgradeExecutor {

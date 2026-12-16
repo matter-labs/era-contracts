@@ -1627,6 +1627,19 @@
     "stateMutability": "nonpayable"
   },
   {
+    "type": "function",
+    "name": "validateChainConfigUpdate",
+    "inputs": [
+      {
+        "name": "_changes",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "view"
+  },
+  {
     "type": "event",
     "name": "BlockCommit",
     "inputs": [

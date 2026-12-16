@@ -23,8 +23,18 @@ import { ANVIL_DEFAULT_PRIVATE_KEY } from "../core/const";
 import { getAbi } from "../core/contracts";
 import type { DeploymentState } from "../core/types";
 import { createProvider, impersonateAndRun } from "../core/utils";
-import { deployChainAdmins, executeSafeBundles, runProtocolOps, transferL1Ownership } from "./pipeline-upgrade-runner";
-import { selectUpgradeChains } from "./upgrade-test-utils";
+import {
+  deployChainAdmins,
+  executeSafeBundles,
+  fixtureCreate2Contract,
+  fixtureEip7702Checker,
+  protocolOpsStatus,
+  readFixtureDeploymentSalt,
+  runProtocolOps,
+  transferL1Ownership,
+  writeFixtureExecutorRecords,
+} from "./pipeline-upgrade-runner";
+import { discoverDomainExecutors, readProxyAdmin, selectUpgradeChains } from "./upgrade-test-utils";
 
 const ENV = "anvil-interop";
 const UPGRADE_TIMESTAMP = 1_900_000_000;
@@ -45,6 +55,7 @@ const words = (command: string) => command.trim().split(/\s+/);
 function envConfigs(
   upgrade: string,
   l1ChainId: number,
+  eip7702Checker: string,
   { l1Addresses, ctmAddresses, chainAddresses, zkToken }: Required<DeploymentState>
 ): Record<string, string> {
   const ctm = ctmAddresses.chainTypeManager;
@@ -65,6 +76,7 @@ function envConfigs(
       `era_chain_id = ${chainAddresses[0].chainId}`,
       `owner_address = "${l1Addresses.governance}"`,
       "[contracts]",
+      `eip7702_checker = "${eip7702Checker}"`,
       `create2_factory_salt = "${ethers.utils.id(`${ENV} release flow`)}"`,
       "[create2_factory_salts]",
       `"${ctm}" = "${ethers.utils.id(`${ENV} release flow ${ctm}`)}"`
@@ -82,18 +94,16 @@ export async function runReleaseFlow(): Promise<void> {
   const l1Config = config.chains.find((chain) => chain.role === "l1")!;
   // The partner's chain: one that settles on L1, so its operations are L1 bundles.
   const [chain] = selectUpgradeChains(chainAddresses, config.chains, ["directSettled"]);
-  const upgrade = fs
+  const version = readStateVersion("stateVersion");
+  const releases = fs
     .readdirSync(upgradeEnvsDir)
-    .filter((dir) => dir.startsWith("v") && fs.existsSync(path.join(upgradeEnvsDir, dir, "upgrade.toml")))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    .pop()!;
+    .filter((dir) => dir.startsWith(`${version}-`) && fs.existsSync(path.join(upgradeEnvsDir, dir, "upgrade.toml")));
+  if (releases.length !== 1) {
+    throw new Error(`Expected one upgrade descriptor for ${version}, found ${releases.join(", ")}`);
+  }
+  const [upgrade] = releases;
   // Relative to the checkout: in the image, the upgrade's output directory is mounted at the same place.
   const out = `l1-contracts/upgrade-envs/${upgrade}/output/${ENV}`;
-  const configs = envConfigs(upgrade, l1Config.chainId, state);
-  const configMounts = Object.keys(configs).map(
-    (file) => `${path.join(upgradeEnvsDir, file)}:/contracts/l1-contracts/upgrade-envs/${file}:ro`
-  );
-
   const anvilManager = new AnvilManager();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "release-flow-"));
   // The deploy workflow's downloaded bundle, mounted read-only, and its results.
@@ -101,16 +111,8 @@ export async function runReleaseFlow(): Promise<void> {
   const result = path.join(work, "result");
   fs.mkdirSync(bundle);
   fs.mkdirSync(result);
-  // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
-  // env's configs over the image's.
-  const po = (command: string) =>
-    runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
-      EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
-    });
+  const configFiles: string[] = [];
   try {
-    for (const [file, contents] of Object.entries(configs)) {
-      fs.writeFileSync(path.join(upgradeEnvsDir, file), contents);
-    }
     const l1StatePath = path.join(work, "l1-state.json");
     fs.writeFileSync(l1StatePath, zlib.gunzipSync(fs.readFileSync(path.join(fixture, `${l1Config.chainId}.json.gz`))));
     await anvilManager.startChain({ ...l1Config, loadStatePath: l1StatePath, blockTime: 0 });
@@ -118,19 +120,50 @@ export async function runReleaseFlow(): Promise<void> {
     const provider = createProvider(l1);
     const deployer = new ethers.Wallet(ANVIL_DEFAULT_PRIVATE_KEY, provider);
     // Production-shaped ownership, and the ChainAdmin a chain gets at registration, as the upgrade test's.
-    await transferL1Ownership(provider, deployer, l1Addresses, ctmAddresses);
+    const executors = await discoverDomainExecutors(
+      provider,
+      ctmAddresses.chainTypeManager,
+      await readProxyAdmin(provider, l1Addresses.messageRoot)
+    );
+    const rollupDAManager: string = await new ethers.Contract(
+      chain.diamondProxy,
+      getAbi("AdminFacet"),
+      provider
+    ).getRollupDAManager();
+    await transferL1Ownership(provider, deployer, l1Addresses, executors, rollupDAManager);
     await deployChainAdmins(provider, deployer, [chain]);
+
+    const salt = readFixtureDeploymentSalt();
+    const checker = await fixtureEip7702Checker(provider, salt, fixture);
+    const configs = envConfigs(upgrade, l1Config.chainId, checker, state);
+    for (const [file, contents] of Object.entries(configs)) {
+      const config = path.join(upgradeEnvsDir, file);
+      fs.writeFileSync(config, contents);
+      configFiles.push(config);
+    }
+    const configMounts = Object.keys(configs).map(
+      (file) => `${path.join(upgradeEnvsDir, file)}:/contracts/l1-contracts/upgrade-envs/${file}:ro`
+    );
+    const executorRecord = path.join(result, "fixture-executor-records.toml");
+    await writeFixtureExecutorRecords(provider, executorRecord, executors, salt);
+
+    // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
+    // env's configs over the image's.
+    const po = (command: string) =>
+      runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
+        EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
+      });
 
     console.log(`\n── generate: ${upgrade} ──`);
     po(`ecosystem rehearse-upgrade --upgrade ${upgrade} --env ${ENV} --fork-url ${l1}
-        --deployer-address ${deployer.address}`);
+        --deployer-address ${deployer.address} --executor-record ${executorRecord}`);
     po(`ecosystem governance-toml-to-simulator --env ${ENV} --include-manifest ${out}/prepare/manifest.json
         --camp-a-signers ${deployer.address} --emit-sim-inputs ${out}/sim-inputs`);
     po(`ecosystem governance-toml-to-simulator --env ${ENV} --out ${out}/transaction-simulator.json`);
 
     console.log("\n── handoff ──");
     fs.cpSync(path.join(contractsRootDir, out, "deploy-bundle"), bundle, { recursive: true });
-    po(`ecosystem replay-bundle --bundle ${bundle} --fork-url ${l1}`);
+    po(`ecosystem replay-bundle --bundle ${bundle} --fork-url ${l1} --executor-record ${executorRecord}`);
     if (tag) {
       const metadata = JSON.parse(fs.readFileSync(path.join(bundle, "bundle-metadata.json"), "utf8"));
       const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: contractsRootDir, encoding: "utf8" }).stdout.trim();
@@ -153,7 +186,7 @@ export async function runReleaseFlow(): Promise<void> {
     }
     po(`ecosystem upgrade-broadcast --manifest ${bundle}/prepare/manifest.json --l1-rpc-url ${l1} --skip-unkeyed
         --key ${deployer.address}=${deployer.privateKey} --max-gas-price-gwei 500 --out ${result}/deploy-executed.json`);
-    po(`ecosystem replay-bundle --bundle ${bundle} --rpc ${l1} --verify-only`);
+    po(`ecosystem replay-bundle --bundle ${bundle} --rpc ${l1} --verify-only --executor-record ${executorRecord}`);
 
     console.log("\n── govern ──");
     const calls = JSON.parse(
@@ -172,26 +205,40 @@ export async function runReleaseFlow(): Promise<void> {
     }
 
     console.log(`\n── chain ${chain.chainId} ──`);
-    // A partner's chain command, then its bundles sent.
-    const chainOp = async (command: string) => {
+    // A partner's chain command, its bundles written to a new directory; that directory, or undefined when
+    // protocol-ops refused the command.
+    const runChainCommand = (command: string): string | undefined => {
       const dir = fs.mkdtempSync(path.join(work, "chain-"));
       const chainCommand = `chain ${command} --env ${ENV} --chain-id ${chain.chainId} --l1-rpc-url ${l1}`;
       if (!image) {
-        runProtocolOps(words(`${chainCommand} --out ${dir}`));
-      } else {
-        const mounts = configMounts.map((mount) => `-v ${mount}`).join(" ");
-        const docker = words(`run --rm --platform linux/amd64 --network=host -v ${dir}:/out ${mounts} ${image}
-          protocol_ops ${chainCommand} --out /out`);
-        if (spawnSync("docker", docker, { stdio: "inherit" }).status !== 0) {
-          throw new Error(`docker ${docker.join(" ")} failed`);
-        }
+        return protocolOpsStatus(words(`${chainCommand} --out ${dir}`)) === 0 ? dir : undefined;
+      }
+      const mounts = configMounts.map((mount) => `-v ${mount}`).join(" ");
+      const docker = words(`run --rm --platform linux/amd64 --network=host -v ${dir}:/out ${mounts} ${image}
+        protocol_ops ${chainCommand} --out /out`);
+      return spawnSync("docker", docker, { stdio: "inherit" }).status === 0 ? dir : undefined;
+    };
+    // A partner's chain command, then its bundles sent.
+    const chainOp = async (command: string) => {
+      const dir = runChainCommand(command);
+      if (!dir) {
+        throw new Error(`protocol-ops chain ${command} failed`);
       }
       await executeSafeBundles(dir, l1, "chain-operation");
     };
     const ctm = new ethers.Contract(ctmAddresses.chainTypeManager, getAbi("IChainTypeManager"), provider);
 
+    // The fixture enabled interop on the chain before it had a DA pair, and the v36 cut takes such a chain only on
+    // a pair its RollupDAManager allows ({docs/interop-gating.md#publishing-da-requirement}), so scheduling the
+    // upgrade is refused until the chain has moved to one.
+    const schedule = `set-upgrade-timestamp --upgrade-timestamp ${UPGRADE_TIMESTAMP}`;
+    if (runChainCommand(schedule)) {
+      throw new Error(`chain ${chain.chainId}'s upgrade was scheduled on a DA pair its cut reverts on`);
+    }
+    const blobsValidator = await fixtureCreate2Contract(provider, salt, fixture, "BlobsL1DAValidatorZKsyncOS");
+    await chainOp(`set-da-validator-pair --l1-da-validator ${blobsValidator}`);
     // INC-38's call: the timestamp must land on the version the chain upgrades from.
-    await chainOp(`set-upgrade-timestamp --upgrade-timestamp ${UPGRADE_TIMESTAMP}`);
+    await chainOp(schedule);
     const version: ethers.BigNumber = await ctm.getProtocolVersion(chain.chainId);
     const serverNotifier = new ethers.Contract(await ctm.serverNotifierAddress(), getAbi("ServerNotifier"), provider);
     const scheduled: ethers.BigNumber = await serverNotifier.protocolVersionToUpgradeTimestamp(chain.chainId, version);
@@ -210,8 +257,8 @@ export async function runReleaseFlow(): Promise<void> {
   } finally {
     await anvilManager.stopAll();
     fs.rmSync(work, { recursive: true, force: true });
-    for (const file of Object.keys(configs)) {
-      fs.rmSync(path.join(upgradeEnvsDir, file), { force: true });
+    for (const file of configFiles) {
+      fs.rmSync(file, { force: true });
     }
   }
 }

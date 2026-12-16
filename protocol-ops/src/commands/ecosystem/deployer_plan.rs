@@ -10,18 +10,15 @@
 //!   of a contract the deploy checkout's reviewed build produces at that address: a
 //!   `[member_deployments]` record (creation code ++ recorded constructor arguments), an
 //!   `[upgrade_executors]` record, an object the package names (creation code ++ constructor
-//!   arguments that are exactly an ABI encoding of the constructor's parameters), the bootstrap
-//!   sequence over the package's migration and core transition, a reviewed proxy in front of a
-//!   recorded implementation, or the `Create2AndTransfer` that creates the CTM-domain `ProxyAdmin`
-//!   a `[ctms.<key>.ctm_proxy_admin_split]` names and hands it to governance; or
+//!   arguments that are exactly an ABI encoding of the constructor's parameters), or a reviewed
+//!   proxy in front of a recorded implementation; or
 //! * it matches an entry of [`ALLOWLIST`], at a target holding that entry's role in the package
 //!   and with that entry's argument constraint.
 //!
 //! A role that belongs to one CTM is taken only from that CTM's `[ctms.<key>]` table, and the CTM
 //! must be one the env declares. The CTM's ProxyAdmin, BytecodesSupplier and ValidatorTimelock are
 //! also read from L1 ([`CtmFacts`]) before anything is signed, as is the ecosystem ProxyAdmin (the
-//! EIP-1967 admin of the env's Bridgehub), so a bundle cannot name its own. The one CTM ProxyAdmin
-//! L1 does not hold yet is the CTM-domain one the plan itself deploys for that CTM.
+//! EIP-1967 admin of the env's Bridgehub), so a bundle cannot name its own.
 //!
 //! What it does not establish: the package's other addresses and records come from the bundle.
 //! The constructor arguments, a proxy's initializer and a published bytecode are not judged here;
@@ -44,19 +41,18 @@ use crate::commands::ecosystem::bundle::{
     contract_source_pathspecs, image_contracts_commit, verify_bundle_integrity,
     DeployBundleMetadata, MANIFEST_FILE,
 };
-use crate::common::env_config::{EnvConfig, DEFAULT_UPGRADE};
+use crate::common::env_config::{default_upgrade, EnvConfig};
 use crate::common::ethereum::get_provider;
 use crate::common::forge::scripts::member_deployments::MemberDeployments;
 use crate::common::forge::scripts::upgrade_executors::UpgradeExecutorsRecord;
-use crate::common::governance_calls::CtmProxyAdminSplit;
 use crate::common::upgrade_descriptor::{validate_upgrade_name, UpgradeDescriptor};
 use crate::common::{logger, paths};
 use crate::upgrade_verification::constants::EIP1967_PROXY_ADMIN_SLOT;
 use crate::upgrade_verification::contract_hashes::contract_hashes_path;
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::registry::construction::{
-    constructor_args, ctm_proxy_admin_salt, ReviewedArtifact, ReviewedBuild, CREATE2_AND_TRANSFER,
-    DETERMINISTIC_CREATE2_FACTORY, REVIEWED_PROXY, REVIEWED_PROXY_ADMIN,
+    constructor_args, ReviewedArtifact, ReviewedBuild, DETERMINISTIC_CREATE2_FACTORY,
+    REVIEWED_PROXY,
 };
 use crate::upgrade_verification::registry::provenance::CodeIdentity;
 use crate::upgrade_verification::registry::records;
@@ -64,20 +60,13 @@ use crate::upgrade_verification::registry::views::CtmView;
 
 mod abi {
     alloy::sol! {
-        struct Call {
-            address target;
-            uint256 value;
-            bytes data;
-        }
         function transferOwnership(address newOwner);
-        function changeProxyAdmin(address proxy, address newAdmin);
         function publishEVMBytecodes(bytes[] _bytecodes);
-        function multicall(Call[] _calls, bool _requireSuccess);
     }
 }
 
 /// The package's write-once objects by `[registry]` key, with the contract each must be.
-const OBJECT_KEYS: [(&str, &str); 6] = [
+const OBJECT_KEYS: [(&str, &str); 5] = [
     ("core_transition_addr", "ProxyUpgradeTransition"),
     (
         "ctm_infrastructure_transition_addr",
@@ -86,13 +75,9 @@ const OBJECT_KEYS: [(&str, &str); 6] = [
     ("ctm_transition_addr", "CTMTransition"),
     ("replacement_transition_addr", "CTMTransition"),
     ("ctm_release_addr", "CTMRelease"),
-    ("bootstrap_migration_addr", "RegistryBootstrapMigration"),
 ];
 const CORE_EXECUTOR: &str = "CoreUpgradeExecutor";
 const CTM_EXECUTOR: &str = "CTMUpgradeExecutor";
-const BOOTSTRAP_SEQUENCE: &str = "RegistryBootstrapSequence";
-/// `[[external_actions]] phase` of the calls an admin (not governance) performs.
-const ADMIN_PHASE: &str = "admin";
 /// Where a `[ctms.<key>]` table names its CTM proxy.
 const CTM_PROXY_PATH: [&str; 2] = ["state_transition", "chain_type_manager_proxy"];
 /// Where the core prepare names the Bridgehub.
@@ -116,17 +101,13 @@ pub(crate) enum Role {
     EcosystemProxyAdmin,
     /// `[ctms.*.state_transition] bytecodes_supplier_addr`.
     BytecodesSupplier,
-    /// `[ctms.*.ctm_admin_calls] chain_admin`.
-    ChainAdmin,
-    /// The target of an `admin`-phase `[[external_actions]]` entry.
-    AdminActionTarget,
 }
 
 impl Role {
     /// Whether the role belongs to one CTM, so that only a `[ctms.<key>]` table naming that CTM
     /// can grant it.
     fn per_ctm(self) -> bool {
-        !matches!(self, Self::EcosystemProxyAdmin | Self::AdminActionTarget)
+        self != Self::EcosystemProxyAdmin
     }
 }
 
@@ -138,8 +119,6 @@ impl fmt::Display for Role {
             Self::CtmProxyAdmin => "the CTM-domain ProxyAdmin",
             Self::EcosystemProxyAdmin => "the ecosystem ProxyAdmin",
             Self::BytecodesSupplier => "the CTM's BytecodesSupplier",
-            Self::ChainAdmin => "the ChainAdmin of the CTM admin calls",
-            Self::AdminActionTarget => "the target of a declared admin action",
         })
     }
 }
@@ -151,13 +130,6 @@ pub(crate) enum Constraint {
     NewOwnerIsGovernance,
     /// None: publishing bytecode is permissionless and moves no authority.
     Publication,
-    /// The call is a declared admin action, and the authority it hands over lands on the CTM
-    /// executor this plan deploys (owned by governance) or on the ProxyAdmin that administers that
-    /// executor's CTM on L1 or that the plan deploys for it.
-    HandoverToPlannedExecutor,
-    /// `multicall(calls, true)` whose every call sends no value and is admitted as
-    /// [`Self::HandoverToPlannedExecutor`].
-    HandoverMulticall,
 }
 
 /// One reviewed deployer call shape other than a CREATE2 deployment.
@@ -167,7 +139,7 @@ pub(crate) struct AllowedCall {
     pub(crate) selector: [u8; 4],
     pub(crate) roles: &'static [Role],
     pub(crate) constraint: Constraint,
-    /// Which prepare step emits it, as seen in the v35 bootstrap prepare's deployer bundle.
+    /// Which prepare step emits it.
     pub(crate) source: &'static str,
 }
 
@@ -194,56 +166,15 @@ pub(crate) const ALLOWLIST: &[AllowedCall] = &[
         constraint: Constraint::Publication,
         source: "BytecodePublisher.publishAndProcessFactoryDeps in the CTM prepare",
     },
-    AllowedCall {
-        signature: "multicall((address,uint256,bytes)[],bool)",
-        selector: abi::multicallCall::SELECTOR,
-        roles: &[Role::ChainAdmin],
-        constraint: Constraint::HandoverMulticall,
-        source: "AdminFunctions.executeOwnableCallsWithWraps through a ChainAdmin the deployer \
-                 owns: the bootstrap's ServerNotifier handover",
-    },
-    AllowedCall {
-        signature: "transferOwnership(address)",
-        selector: abi::transferOwnershipCall::SELECTOR,
-        roles: &[Role::AdminActionTarget],
-        constraint: Constraint::HandoverToPlannedExecutor,
-        source: "AdminFunctions.executeOwnableCallsWithWraps when the deployer owns the \
-                 ServerNotifier: the bootstrap's ServerNotifier handover",
-    },
-    AllowedCall {
-        signature: "changeProxyAdmin(address,address)",
-        selector: abi::changeProxyAdminCall::SELECTOR,
-        roles: &[Role::AdminActionTarget],
-        constraint: Constraint::HandoverToPlannedExecutor,
-        source: "AdminFunctions.executeOwnableCallsWithWraps when the deployer owns the \
-                 ServerNotifier's old ProxyAdmin: the bootstrap's ServerNotifier handover",
-    },
 ];
 
 // ─── The package ────────────────────────────────────────────────────────────────
-
-/// A call the package declares in `[[external_actions]]` with `phase = "admin"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct AdminAction {
-    target: Address,
-    value: U256,
-    data: Bytes,
-    label: String,
-}
 
 /// An object the package names under a `[registry]` key.
 #[derive(Debug, Clone)]
 struct PackageObject {
     address: Address,
     contract: &'static str,
-    location: String,
-}
-
-/// A `[ctms.<key>.ctm_proxy_admin_split]` table and the CTM its `[ctms.<key>]` table names.
-#[derive(Debug, Clone)]
-struct PackageSplit {
-    ctm: Address,
-    split: CtmProxyAdminSplit,
     location: String,
 }
 
@@ -264,8 +195,6 @@ pub(crate) struct PackageView {
     /// Every non-zero address the package's tables name.
     named: BTreeSet<Address>,
     roles: BTreeMap<Role, BTreeMap<Address, Vec<Holder>>>,
-    admin_actions: Vec<AdminAction>,
-    splits: Vec<PackageSplit>,
     /// Tables the check refuses outright.
     faults: Vec<String>,
     /// The Bridgehub the core prepare names, which stands in for the env's without one.
@@ -356,7 +285,7 @@ impl PackageView {
             ..Self::default()
         };
         collect_addresses(root, &mut view.named);
-        let role_paths: [(Role, &[&str]); 6] = [
+        let role_paths: [(Role, &[&str]); 5] = [
             (Role::CtmProxy, &CTM_PROXY_PATH),
             (
                 Role::ValidatorTimelock,
@@ -374,7 +303,6 @@ impl PackageView {
                 Role::BytecodesSupplier,
                 &["state_transition", "bytecodes_supplier_addr"],
             ),
-            (Role::ChainAdmin, &["ctm_admin_calls", "chain_admin"]),
         ];
         let location_of = |prefix: &str, path: &[&str]| {
             format!(
@@ -403,24 +331,6 @@ impl PackageView {
             }
             let ctm = address_at(table, &CTM_PROXY_PATH)
                 .with_context(|| format!("{source}: {}", location_of(&prefix, &CTM_PROXY_PATH)))?;
-            if let (true, Some(split)) = (is_ctm, table.get("ctm_proxy_admin_split")) {
-                let location = format!("[{prefix}ctm_proxy_admin_split]");
-                let split: CtmProxyAdminSplit = split
-                    .clone()
-                    .try_into()
-                    .with_context(|| format!("{source}: {location}"))?;
-                match ctm {
-                    Some(ctm) => view.splits.push(PackageSplit {
-                        ctm,
-                        split,
-                        location,
-                    }),
-                    None => view.faults.push(format!(
-                        "{location} splits a CTM domain, but its table names no \
-                         chain_type_manager_proxy"
-                    )),
-                }
-            }
             for (role, path) in role_paths {
                 let location = location_of(&prefix, path);
                 let Some(address) =
@@ -449,46 +359,6 @@ impl PackageView {
                         ctm: if is_ctm { ctm } else { None },
                     });
             }
-        }
-        for (i, action) in root
-            .get("external_actions")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if action.get("phase").and_then(toml::Value::as_str) != Some(ADMIN_PHASE) {
-                continue;
-            }
-            let field = |key: &str| {
-                action
-                    .get(key)
-                    .and_then(toml::Value::as_str)
-                    .with_context(|| format!("{source}: external_actions[{i}] has no {key}"))
-            };
-            let target: Address = field("target")?
-                .parse()
-                .with_context(|| format!("{source}: external_actions[{i}].target"))?;
-            let admin_action = AdminAction {
-                target,
-                value: field("value")?
-                    .parse()
-                    .with_context(|| format!("{source}: external_actions[{i}].value"))?,
-                data: field("data")?
-                    .parse()
-                    .with_context(|| format!("{source}: external_actions[{i}].data"))?,
-                label: field("label").unwrap_or("(no label)").to_string(),
-            };
-            view.roles
-                .entry(Role::AdminActionTarget)
-                .or_default()
-                .entry(target)
-                .or_default()
-                .push(Holder {
-                    location: format!("admin action `{}`", admin_action.label),
-                    ctm: None,
-                });
-            view.admin_actions.push(admin_action);
         }
         Ok(view)
     }
@@ -662,22 +532,13 @@ enum Deployed {
         contract: String,
     },
     CoreExecutor,
-    /// Governance-owned, so authority handed to it stays governance's.
-    CtmExecutor {
-        chain_type_manager: Address,
-        ctm_proxy_admin: Address,
-    },
+    CtmExecutor,
     Object {
         contract: &'static str,
         location: String,
     },
-    BootstrapSequence,
     Proxy {
         logic: Address,
-    },
-    /// Created by a `Create2AndTransfer` that hands it to governance.
-    CtmProxyAdmin {
-        chain_type_manager: Address,
     },
 }
 
@@ -686,14 +547,8 @@ impl fmt::Display for Deployed {
         match self {
             Self::Member { contract } => write!(f, "the recorded member deployment of {contract}"),
             Self::CoreExecutor => write!(f, "the recorded {CORE_EXECUTOR}, owned by governance"),
-            Self::CtmExecutor { .. } => {
-                write!(f, "the recorded {CTM_EXECUTOR}, owned by governance")
-            }
+            Self::CtmExecutor => write!(f, "the recorded {CTM_EXECUTOR}, owned by governance"),
             Self::Object { contract, location } => write!(f, "the {contract} at {location}"),
-            Self::BootstrapSequence => write!(
-                f,
-                "the {BOOTSTRAP_SEQUENCE} over the package's migration and core transition"
-            ),
             Self::Proxy { logic } => {
                 write!(
                     f,
@@ -701,12 +556,6 @@ impl fmt::Display for Deployed {
                     REVIEWED_PROXY.1
                 )
             }
-            Self::CtmProxyAdmin { chain_type_manager } => write!(
-                f,
-                "the CTM-domain {} of the CTM {chain_type_manager}, created by a {} that hands it \
-                 to governance",
-                REVIEWED_PROXY_ADMIN.1, CREATE2_AND_TRANSFER.1
-            ),
         }
     }
 }
@@ -748,8 +597,6 @@ struct PlanChecker<'a> {
     inputs: &'a ReviewedInputs,
     /// The env's CTMs, or the package's without an env.
     admitted_ctms: BTreeSet<Address>,
-    /// The CTM-domain ProxyAdmins the plan deploys, each with its CTM.
-    ctm_proxy_admins: BTreeMap<Address, Address>,
 }
 
 impl PlanChecker<'_> {
@@ -767,7 +614,7 @@ impl PlanChecker<'_> {
     }
 
     /// Holds a holder of a role L1 also fixes to what L1 says about its CTM, or about the
-    /// Bridgehub. A CTM's ProxyAdmin may also be the CTM-domain one the plan deploys for it.
+    /// Bridgehub.
     fn bound_on_l1(&self, role: Role, target: Address, holder: &Holder) -> Result<(), String> {
         if role == Role::EcosystemProxyAdmin {
             return match self.inputs.ecosystem_proxy_admin {
@@ -798,15 +645,6 @@ impl PlanChecker<'_> {
         let on_l1 = fact(self.facts_of(ctm)?);
         if on_l1 == target {
             Ok(())
-        } else if role == Role::CtmProxyAdmin {
-            if self.ctm_proxy_admins.get(&target) == Some(&ctm) {
-                Ok(())
-            } else {
-                Err(format!(
-                    "{target} is neither the {what} of the CTM {ctm} on L1, which is {on_l1}, nor \
-                     the CTM-domain ProxyAdmin this plan deploys for it"
-                ))
-            }
         } else {
             Err(format!(
                 "{target} is not the {what} of the CTM {ctm} on L1, which is {on_l1}"
@@ -907,13 +745,7 @@ impl PlanChecker<'_> {
                     record.ctm_proxy_admin,
                 ),
             )?;
-            return Ok((
-                address,
-                Deployed::CtmExecutor {
-                    chain_type_manager: record.chain_type_manager,
-                    ctm_proxy_admin: record.ctm_proxy_admin,
-                },
-            ));
+            return Ok((address, Deployed::CtmExecutor));
         }
         if let Some(object) = self.package.objects.iter().find(|o| o.address == address) {
             let artifact = self.artifact(object.contract)?;
@@ -939,21 +771,6 @@ impl PlanChecker<'_> {
                 },
             ));
         }
-        for migration in self.objects_of("RegistryBootstrapMigration") {
-            for core_transition in self.objects_at("core_transition_addr") {
-                let args =
-                    constructor_args::registry_bootstrap_sequence(migration, core_transition);
-                let artifact = self.artifact(BOOTSTRAP_SEQUENCE)?;
-                let mut expected = artifact.creation_code().to_vec();
-                expected.extend_from_slice(&args);
-                if expected == init {
-                    return Ok((address, Deployed::BootstrapSequence));
-                }
-            }
-        }
-        if let Some(outcome) = self.ctm_proxy_admin(address, salt, init) {
-            return outcome;
-        }
         if let Ok(proxy) = self.build.get(REVIEWED_PROXY.1) {
             if init.starts_with(proxy.creation_code()) && self.package.named.contains(&address) {
                 return self.proxy(address, proxy, &init[proxy.creation_code().len()..]);
@@ -963,76 +780,6 @@ impl PlanChecker<'_> {
             "deploys {address} under salt {salt}: it is neither a [member_deployments] record nor an \
              executor, object or proxy the package names"
         ))
-    }
-
-    /// A `Create2AndTransfer` deployed at `address` under `salt` that creates, under
-    /// [`ctm_proxy_admin_salt`], the CTM-domain ProxyAdmin a split of an admitted CTM names, and
-    /// hands it to governance; `None` when `init` is not a `Create2AndTransfer` at all.
-    fn ctm_proxy_admin(
-        &self,
-        address: Address,
-        salt: B256,
-        init: &[u8],
-    ) -> Option<Result<(Address, Deployed), String>> {
-        let creator = self.build.get(CREATE2_AND_TRANSFER.1).ok()?;
-        if !init.starts_with(creator.creation_code()) {
-            return None;
-        }
-        let proxy_admin = match self.artifact(REVIEWED_PROXY_ADMIN.1) {
-            Ok(artifact) => artifact,
-            Err(why) => return Some(Err(why)),
-        };
-        for PackageSplit {
-            ctm,
-            split,
-            location,
-        } in &self.package.splits
-        {
-            if !self.admitted_ctms.contains(ctm) {
-                continue;
-            }
-            let inner_salt = ctm_proxy_admin_salt(salt, *ctm);
-            let args = constructor_args::create2_and_transfer(
-                proxy_admin.creation_code(),
-                inner_salt,
-                split.governance,
-            );
-            if init[creator.creation_code().len()..] != args[..] {
-                continue;
-            }
-            if split.governance != self.inputs.governance {
-                return Some(Err(format!(
-                    "deploys {address}, which creates the CTM-domain ProxyAdmin of the CTM {ctm} \
-                     ({location}) for owner {}, not for governance {}",
-                    split.governance, self.inputs.governance
-                )));
-            }
-            let created = address.create2(inner_salt, keccak256(proxy_admin.creation_code()));
-            if created != split.ctm_proxy_admin {
-                return Some(Err(format!(
-                    "deploys {address}, which creates the CTM-domain ProxyAdmin of the CTM {ctm} \
-                     at {created}, but {location} names ctm_proxy_admin {}",
-                    split.ctm_proxy_admin
-                )));
-            }
-            return Some(Ok((
-                created,
-                Deployed::CtmProxyAdmin {
-                    chain_type_manager: *ctm,
-                },
-            )));
-        }
-        Some(Err(format!(
-            "deploys {address}, a {creator_name} ({}), but it creates no CTM-domain ProxyAdmin a \
-             [ctms.<key>.ctm_proxy_admin_split] names for one of {}: its init code is not the \
-             reviewed {creator_name} over the reviewed {} ({}), that CTM's salt and the split's \
-             governance",
-            creator.artifact_file(),
-            self.admitted_ctms_label(),
-            REVIEWED_PROXY_ADMIN.1,
-            proxy_admin.artifact_file(),
-            creator_name = CREATE2_AND_TRANSFER.1,
-        )))
     }
 
     fn executor_owner(
@@ -1063,24 +810,6 @@ impl PlanChecker<'_> {
         } else {
             "the CTMs the package's [ctms.<key>] tables drive"
         }
-    }
-
-    fn objects_of(&self, contract: &str) -> Vec<Address> {
-        self.package
-            .objects
-            .iter()
-            .filter(|o| o.contract == contract)
-            .map(|o| o.address)
-            .collect()
-    }
-
-    fn objects_at(&self, key: &str) -> Vec<Address> {
-        self.package
-            .objects
-            .iter()
-            .filter(|o| o.location.ends_with(&format!("] {key}")))
-            .map(|o| o.address)
-            .collect()
     }
 
     /// A reviewed proxy the package names, over a recorded implementation and a package
@@ -1143,13 +872,7 @@ impl PlanChecker<'_> {
     }
 
     /// Judges a call other than a deployment against [`ALLOWLIST`].
-    fn allowlisted(
-        &self,
-        target: Address,
-        data: &[u8],
-        planned: &BTreeMap<Address, Deployed>,
-        roles: &[Role],
-    ) -> Result<String, String> {
+    fn allowlisted(&self, target: Address, data: &[u8]) -> Result<String, String> {
         let Some(selector) = data.get(..4) else {
             return Err(
                 "carries no function selector: not an allowlisted deployer call".to_string(),
@@ -1157,9 +880,7 @@ impl PlanChecker<'_> {
         };
         let entries: Vec<&AllowedCall> = ALLOWLIST
             .iter()
-            .filter(|entry| {
-                entry.selector == selector && entry.roles.iter().any(|r| roles.contains(r))
-            })
+            .filter(|entry| entry.selector == selector)
             .collect();
         if entries.is_empty() {
             return Err(format!(
@@ -1172,7 +893,6 @@ impl PlanChecker<'_> {
             let held: Vec<(Role, &Holder)> = entry
                 .roles
                 .iter()
-                .filter(|role| roles.contains(role))
                 .flat_map(|role| {
                     self.package
                         .holders_of(*role, target)
@@ -1184,7 +904,6 @@ impl PlanChecker<'_> {
                 let allowed = entry
                     .roles
                     .iter()
-                    .filter(|role| roles.contains(role))
                     .map(|role| {
                         let holders = self
                             .package
@@ -1209,7 +928,7 @@ impl PlanChecker<'_> {
                 let at = &holder.location;
                 let outcome = self
                     .bound_on_l1(role, target, holder)
-                    .and_then(|()| self.constraint(entry, target, data, planned));
+                    .and_then(|()| self.constraint(entry, data));
                 match outcome {
                     Ok(what) => return Ok(format!("{} on {role} ({at}): {what}", entry.signature)),
                     Err(why) => {
@@ -1221,13 +940,7 @@ impl PlanChecker<'_> {
         Err(reasons.join("; "))
     }
 
-    fn constraint(
-        &self,
-        entry: &AllowedCall,
-        target: Address,
-        data: &[u8],
-        planned: &BTreeMap<Address, Deployed>,
-    ) -> Result<String, String> {
+    fn constraint(&self, entry: &AllowedCall, data: &[u8]) -> Result<String, String> {
         match entry.constraint {
             Constraint::NewOwnerIsGovernance => {
                 let call = decode_strict::<abi::transferOwnershipCall>(data)
@@ -1246,115 +959,7 @@ impl PlanChecker<'_> {
                     .ok_or("the calldata is not exactly publishEVMBytecodes(bytes[])")?;
                 Ok(format!("publishes {} bytecode(s)", call._bytecodes.len()))
             }
-            Constraint::HandoverToPlannedExecutor => self.handover(target, data, planned),
-            Constraint::HandoverMulticall => {
-                let call = decode_strict::<abi::multicallCall>(data).ok_or(
-                    "the calldata is not exactly multicall((address,uint256,bytes)[],bool)",
-                )?;
-                if !call._requireSuccess {
-                    return Err("does not require every call to succeed".to_string());
-                }
-                if call._calls.is_empty() {
-                    return Err("carries no call".to_string());
-                }
-                let mut admitted = Vec::new();
-                for (i, inner) in call._calls.iter().enumerate() {
-                    if !inner.value.is_zero() {
-                        return Err(format!("its call {i} sends {} wei", inner.value));
-                    }
-                    let what = self
-                        .allowlisted(
-                            inner.target,
-                            &inner.data,
-                            planned,
-                            &[Role::AdminActionTarget],
-                        )
-                        .map_err(|why| format!("its call {i} to {}: {why}", inner.target))?;
-                    admitted.push(what);
-                }
-                Ok(format!("runs {}", admitted.join("; ")))
-            }
         }
-    }
-
-    /// A declared admin action that hands authority to the CTM executor this plan deploys, or to
-    /// the ProxyAdmin that administers that executor's CTM on L1. The executor's own
-    /// `ctm_proxy_admin` record is the bundle's, so it is held to L1 too.
-    fn handover(
-        &self,
-        target: Address,
-        data: &[u8],
-        planned: &BTreeMap<Address, Deployed>,
-    ) -> Result<String, String> {
-        let Some(action) = self
-            .package
-            .admin_actions
-            .iter()
-            .find(|a| a.target == target && a.value.is_zero() && a.data[..] == *data)
-        else {
-            return Err(format!(
-                "it is not one of the package's declared admin actions on {target}"
-            ));
-        };
-        let executors: Vec<(Address, Address, Address)> = planned
-            .iter()
-            .filter_map(|(address, deployed)| match deployed {
-                Deployed::CtmExecutor {
-                    chain_type_manager,
-                    ctm_proxy_admin,
-                } => Some((*address, *chain_type_manager, *ctm_proxy_admin)),
-                _ => None,
-            })
-            .collect();
-        if let Some(call) = decode_strict::<abi::transferOwnershipCall>(data) {
-            return match executors.iter().find(|(e, _, _)| *e == call.newOwner) {
-                Some(_) => Ok(format!(
-                    "`{}` nominates the CTM executor this plan deploys",
-                    action.label
-                )),
-                None => Err(format!(
-                    "`{}` nominates {}, which is not a CTM executor this plan deploys",
-                    action.label, call.newOwner
-                )),
-            };
-        }
-        if let Some(call) = decode_strict::<abi::changeProxyAdminCall>(data) {
-            let Some((_, ctm, _)) = executors
-                .iter()
-                .find(|(_, _, admin)| *admin == call.newAdmin)
-            else {
-                return Err(format!(
-                    "`{}` moves {} under {}, which is not the ProxyAdmin of a CTM executor this \
-                     plan deploys",
-                    action.label, call.proxy, call.newAdmin
-                ));
-            };
-            let on_l1 = self.facts_of(*ctm)?.proxy_admin;
-            return if on_l1 == call.newAdmin {
-                Ok(format!(
-                    "`{}` moves {} under the ProxyAdmin that administers the planned CTM \
-                     executor's CTM {ctm} on L1",
-                    action.label, call.proxy
-                ))
-            } else if self.ctm_proxy_admins.get(&call.newAdmin) == Some(ctm) {
-                Ok(format!(
-                    "`{}` moves {} under the CTM-domain ProxyAdmin this plan deploys for the \
-                     planned CTM executor's CTM {ctm}",
-                    action.label, call.proxy
-                ))
-            } else {
-                Err(format!(
-                    "`{}` moves {} under {}, which the planned CTM executor's record names, but \
-                     the CTM {ctm} is administered by {on_l1} on L1 and this plan deploys no \
-                     CTM-domain ProxyAdmin there for it",
-                    action.label, call.proxy, call.newAdmin
-                ))
-            };
-        }
-        Err(format!(
-            "`{}` is neither transferOwnership(address) nor changeProxyAdmin(address,address)",
-            action.label
-        ))
     }
 }
 
@@ -1365,25 +970,12 @@ pub(crate) fn check_plan(
     inputs: &ReviewedInputs,
     calls: &[PlanCall],
 ) -> PlanVerdict {
-    let mut checker = PlanChecker {
+    let checker = PlanChecker {
         build,
         package,
         inputs,
         admitted_ctms: inputs.env_ctms.clone().unwrap_or_else(|| package.ctms()),
-        ctm_proxy_admins: BTreeMap::new(),
     };
-    // A proxy or a handover may name the CTM-domain ProxyAdmin ahead of its deployment.
-    let ctm_proxy_admins = calls
-        .iter()
-        .filter(|call| call.value.is_zero() && call.to == inputs.factory)
-        .filter_map(|call| match checker.deployment(call) {
-            Ok((admin, Deployed::CtmProxyAdmin { chain_type_manager })) => {
-                Some((admin, chain_type_manager))
-            }
-            _ => None,
-        })
-        .collect();
-    checker.ctm_proxy_admins = ctm_proxy_admins;
     let mut verdict = PlanVerdict {
         refused: package.faults.clone(),
         ..PlanVerdict::default()
@@ -1401,38 +993,19 @@ pub(crate) fn check_plan(
             }
         }
     }
-    // Deployments first: a handover is admitted only toward the CTM executor the plan deploys.
-    // `None` marks a call still to be held against the allowlist.
-    let mut planned = BTreeMap::new();
-    let mut outcomes: Vec<Option<Result<String, String>>> = Vec::with_capacity(calls.len());
     for call in calls {
-        outcomes.push(if !call.value.is_zero() {
-            Some(Err(format!(
+        let outcome = if !call.value.is_zero() {
+            Err(format!(
                 "sends {} wei; the deployer sends no value",
                 call.value
-            )))
+            ))
         } else if call.to == inputs.factory {
-            Some(checker.deployment(call).map(|(address, deployed)| {
-                let line = format!("deploys {address}: {deployed}");
-                planned.insert(address, deployed);
-                line
-            }))
+            checker
+                .deployment(call)
+                .map(|(address, deployed)| format!("deploys {address}: {deployed}"))
         } else {
-            None
-        });
-    }
-    let all_roles = [
-        Role::CtmProxy,
-        Role::ValidatorTimelock,
-        Role::CtmProxyAdmin,
-        Role::EcosystemProxyAdmin,
-        Role::BytecodesSupplier,
-        Role::ChainAdmin,
-        Role::AdminActionTarget,
-    ];
-    for (call, outcome) in calls.iter().zip(outcomes) {
-        let outcome = outcome
-            .unwrap_or_else(|| checker.allowlisted(call.to, &call.data, &planned, &all_roles));
+            checker.allowlisted(call.to, &call.data)
+        };
         match outcome {
             Ok(line) => verdict.admitted.push(format!("{call}: {line}")),
             Err(why) => verdict.refused.push(format!("{call}: {why}")),
@@ -1652,9 +1225,10 @@ fn reviewed_build_of(repository_root: &Path) -> anyhow::Result<ReviewedBuild> {
 fn upgrade_env(metadata: &DeployBundleMetadata) -> anyhow::Result<EnvConfig> {
     validate_upgrade_name(&metadata.upgrade)?;
     let descriptor = UpgradeDescriptor::load(&metadata.upgrade)?;
+    let current = default_upgrade()?;
     anyhow::ensure!(
-        !matches!(descriptor, UpgradeDescriptor::PrepareAll) || metadata.upgrade == DEFAULT_UPGRADE,
-        "the bundle was generated for {}, but `prepare-all` here is the {DEFAULT_UPGRADE} flow: \
+        !matches!(descriptor, UpgradeDescriptor::PrepareAll) || metadata.upgrade == current,
+        "the bundle was generated for {}, but `prepare-all` here is the {current} flow: \
          check it with the protocol_ops of the line that generated it",
         metadata.upgrade
     );
@@ -1719,10 +1293,8 @@ pub(crate) async fn check_bundle(
 /// Refuses unless the contracts checkout is exactly the generation's: at the bundle's
 /// `contracts_commit` with its `lib/` submodules at their pins, with no change to the contract
 /// sources and reviewed inputs (`contract_source_pathspecs`), from a bundle generated from a clean
-/// worktree. The protocol-ops image has no repository: there the checkout is the `image_commit` it
-/// was built from. Signing runs the checkout's reviewed inputs (env salts and owner, the allowlist,
-/// the build) against the plan, and Etherscan verification submits and checks the checkout's
-/// sources.
+/// worktree. Signing runs the checkout's reviewed inputs (env salts and owner, the allowlist, the
+/// build) against the plan, and Etherscan verification submits and checks the checkout's sources.
 pub(crate) fn require_checkout_at(
     repository_root: &Path,
     image_commit: Option<&str>,
@@ -1950,9 +1522,6 @@ mod tests {
     const CTM: Address = Address::repeat_byte(0xC7);
     const CTM_PROXY_ADMIN: Address = Address::repeat_byte(0xCA);
     const ECOSYSTEM_PROXY_ADMIN: Address = Address::repeat_byte(0xEA);
-    const NOTIFIER: Address = Address::repeat_byte(0x9E);
-    const OLD_NOTIFIER_ADMIN: Address = Address::repeat_byte(0x6B);
-    const CHAIN_ADMIN: Address = Address::repeat_byte(0x16);
     const STRANGER: Address = Address::repeat_byte(0xEE);
 
     fn creation(name: &str) -> Vec<u8> {
@@ -1972,16 +1541,6 @@ mod tests {
                 REVIEWED_PROXY.0,
                 REVIEWED_PROXY.1,
                 creation(REVIEWED_PROXY.1),
-            ),
-            (
-                REVIEWED_PROXY_ADMIN.0,
-                REVIEWED_PROXY_ADMIN.1,
-                creation(REVIEWED_PROXY_ADMIN.1),
-            ),
-            (
-                CREATE2_AND_TRANSFER.0,
-                CREATE2_AND_TRANSFER.1,
-                creation(CREATE2_AND_TRANSFER.1),
             ),
         ])
         .with_constructor(
@@ -2053,18 +1612,11 @@ mod tests {
         calldata(abi::transferOwnershipCall { newOwner: owner })
     }
 
-    fn change_admin_to(new_admin: Address) -> Bytes {
-        calldata(abi::changeProxyAdminCall {
-            proxy: NOTIFIER,
-            newAdmin: new_admin,
-        })
-    }
-
     fn package_toml() -> String {
         package_toml_for(HONEST)
     }
 
-    /// The bootstrap package of [`clean_plan_for`]`(executor)`.
+    /// The package of [`clean_plan_for`]`(executor)`.
     fn package_toml_for(executor_record: Executor) -> String {
         let executor = landing(SALT, &executor_init_for(executor_record));
         format!(
@@ -2100,25 +1652,6 @@ validator_timelock_addr = "{VALIDATOR_TIMELOCK}"
 
 [ctms.zksync_os.deployed_addresses]
 transparent_proxy_admin = "{CTM_PROXY_ADMIN}"
-
-[ctms.zksync_os.ctm_admin_calls]
-chain_admin = "{CHAIN_ADMIN}"
-
-[[external_actions]]
-phase = "admin"
-label = "move the notifier under the CTM ProxyAdmin"
-authority = "the live owner"
-target = "{OLD_NOTIFIER_ADMIN}"
-value = "0"
-data = "{change_admin}"
-
-[[external_actions]]
-phase = "admin"
-label = "nominate the CTM executor"
-authority = "the live owner"
-target = "{NOTIFIER}"
-value = "0"
-data = "{nominate}"
 "#,
             admin = landing(SALT, &admin_init()),
             factory = DETERMINISTIC_CREATE2_FACTORY,
@@ -2126,8 +1659,6 @@ data = "{nominate}"
             release = landing(SALT, &release_init()),
             executor_ctm = executor_record.ctm,
             executor_admin = executor_record.proxy_admin,
-            change_admin = change_admin_to(executor_record.proxy_admin),
-            nominate = handover_to(executor),
         )
     }
 
@@ -2160,28 +1691,17 @@ data = "{nominate}"
         }
     }
 
-    /// The shapes of the v35 bootstrap prepare's deployer bundle: deployments of a recorded
-    /// member, an object and an executor, an ownership normalization, a bytecode publication and
-    /// the ServerNotifier handover through the ChainAdmin and directly.
+    /// The shapes of a prepare's deployer bundle: deployments of a recorded member, an object and
+    /// an executor, an ownership normalization and a bytecode publication.
     fn clean_plan() -> Vec<(Address, U256, Bytes)> {
         clean_plan_for(HONEST)
     }
 
-    /// [`clean_plan`] with the CTM executor `executor` names, and the ServerNotifier handed to it
-    /// and to the ProxyAdmin its record names.
+    /// [`clean_plan`] with the CTM executor `executor` names.
     fn clean_plan_for(executor: Executor) -> Vec<(Address, U256, Bytes)> {
-        let multicall = abi::multicallCall {
-            _calls: vec![abi::Call {
-                target: OLD_NOTIFIER_ADMIN,
-                value: U256::ZERO,
-                data: change_admin_to(executor.proxy_admin),
-            }],
-            _requireSuccess: true,
-        };
         let (factory, admin) = deploy(SALT, &admin_init());
         let (_, release) = deploy(SALT, &release_init());
         let (_, executor_deploy) = deploy(SALT, &executor_init_for(executor));
-        let executor = landing(SALT, &executor_init_for(executor));
         vec![
             (CTM_PROXY_ADMIN, U256::ZERO, handover_to(GOVERNANCE)),
             (factory, U256::ZERO, admin),
@@ -2194,8 +1714,6 @@ data = "{nominate}"
                     _bytecodes: vec![Bytes::from_static(b"bytecode")],
                 }),
             ),
-            (CHAIN_ADMIN, U256::ZERO, calldata(multicall)),
-            (NOTIFIER, U256::ZERO, handover_to(executor)),
         ]
     }
 
@@ -2243,7 +1761,7 @@ data = "{nominate}"
         ));
         let refusal = refusal_of(plan);
         assert!(
-            refusal.contains("call 8 (01_test.safe.json tx 8)"),
+            refusal.contains("call 6 (01_test.safe.json tx 6)"),
             "{refusal}"
         );
         assert!(refusal.contains(&format!("target {STRANGER}")), "{refusal}");
@@ -2400,40 +1918,6 @@ data = "{nominate}"
         );
     }
 
-    /// The handover is admitted only as the declared admin action and only toward the executor
-    /// the plan itself deploys.
-    #[test]
-    fn a_handover_must_be_declared_and_land_on_the_planned_executor() {
-        let mut plan = clean_plan();
-        let last = plan.len() - 1;
-        plan[last] = (NOTIFIER, U256::ZERO, handover_to(STRANGER));
-        assert!(refusal_of(plan).contains("not one of the package's declared admin actions"));
-
-        let mut plan = clean_plan();
-        plan.remove(3);
-        let verdict = verdict_of(plan);
-        assert!(
-            verdict
-                .refused
-                .iter()
-                .any(|r| r.contains("not a CTM executor this plan deploys")),
-            "{:#?}",
-            verdict.refused
-        );
-
-        let mut plan = clean_plan();
-        let sneaky = abi::multicallCall {
-            _calls: vec![abi::Call {
-                target: CTM,
-                value: U256::ZERO,
-                data: handover_to(STRANGER),
-            }],
-            _requireSuccess: true,
-        };
-        plan[5] = (CHAIN_ADMIN, U256::ZERO, calldata(sneaky));
-        assert!(refusal_of(plan).contains("its call 0 to"));
-    }
-
     #[test]
     fn a_package_ctm_the_env_does_not_name_fails() {
         let mut inputs = inputs();
@@ -2447,52 +1931,12 @@ data = "{nominate}"
             "{:#?}",
             verdict.refused
         );
-        // The executor for that CTM, and the handover to it, go with it.
+        // The executor for that CTM goes with it.
         assert!(
             verdict
                 .refused
                 .iter()
                 .any(|r| r.contains("deploys the CTM executor") && r.contains(&CTM.to_string())),
-            "{:#?}",
-            verdict.refused
-        );
-    }
-
-    /// The executor record's `ctm_proxy_admin` is the bundle's: a ProxyAdmin the deployer owns
-    /// named there would take the ServerNotifier (or any proxy) through the declared handover.
-    /// The handover lands only on the ProxyAdmin that administers the executor's CTM on L1.
-    #[test]
-    fn a_handover_to_a_proxy_admin_l1_does_not_name_fails() {
-        let foreign = Executor {
-            ctm: CTM,
-            proxy_admin: STRANGER,
-        };
-        let verdict = check_plan(
-            &build(),
-            &package_from(&package_toml_for(foreign)),
-            &inputs(),
-            &calls(clean_plan_for(foreign)),
-        );
-        assert_eq!(verdict.refused.len(), 1, "{:#?}", verdict.refused);
-        let refusal = &verdict.refused[0];
-        assert!(refusal.starts_with("call 6 "), "{refusal}");
-        assert!(
-            refusal.contains(&format!(
-                "moves {NOTIFIER} under {STRANGER}, which the planned CTM executor's record \
-                 names, but the CTM {CTM} is administered by {CTM_PROXY_ADMIN} on L1"
-            )),
-            "{refusal}"
-        );
-
-        // Without the CTM's L1 facts nothing binds the record, so the handover is refused too.
-        let mut unread = inputs();
-        unread.ctm_facts.clear();
-        let verdict = check_plan(&build(), &package(), &unread, &calls(clean_plan()));
-        assert!(
-            verdict
-                .refused
-                .iter()
-                .any(|r| r.contains(&format!("no L1 facts were read for the CTM {CTM}"))),
             "{:#?}",
             verdict.refused
         );
@@ -2589,7 +2033,7 @@ data = "{nominate}"
         assert!(
             verdict.refused.iter().any(|r| r.starts_with("call 1 ")
                 && r.contains(&format!(
-                    "{CTM_PROXY_ADMIN} is neither the EIP-1967 admin of the CTM {CTM} on L1"
+                    "{CTM_PROXY_ADMIN} is not the EIP-1967 admin of the CTM {CTM} on L1"
                 ))),
             "{:#?}",
             verdict.refused
@@ -2618,6 +2062,45 @@ data = "{nominate}"
             "{}",
             verdict.refused[0]
         );
+    }
+
+    /// Without the CTM's L1 facts its ProxyAdmin, BytecodesSupplier and ValidatorTimelock have
+    /// nothing to be held to, so a call on any of them is refused rather than admitted.
+    #[test]
+    fn a_ctm_role_without_l1_facts_fails() {
+        let mut plan = clean_plan();
+        plan.push((VALIDATOR_TIMELOCK, U256::ZERO, handover_to(GOVERNANCE)));
+        let plan = calls(plan);
+        let mut unread = inputs();
+        unread.ctm_facts.clear();
+        let verdict = check_plan(&build(), &package(), &unread, &plan);
+        let on_roles = [
+            ("the CTM ProxyAdmin's handover", CTM_PROXY_ADMIN),
+            ("the BytecodesSupplier's publication", SUPPLIER),
+            ("the ValidatorTimelock's handover", VALIDATOR_TIMELOCK),
+        ];
+        assert_eq!(
+            verdict.refused.len(),
+            on_roles.len(),
+            "only the CTM role calls are refused: {:#?}",
+            verdict.refused
+        );
+        let unbound = format!("no L1 facts were read for the CTM {CTM}");
+        for (call, target) in on_roles {
+            let index = plan
+                .iter()
+                .find(|planned| planned.to == target)
+                .unwrap()
+                .index;
+            assert!(
+                verdict
+                    .refused
+                    .iter()
+                    .any(|r| r.starts_with(&format!("call {index} ")) && r.contains(&unbound)),
+                "{call} must be refused: {:#?}",
+                verdict.refused
+            );
+        }
     }
 
     /// The package's ecosystem ProxyAdmin is held to the EIP-1967 admin of the env's Bridgehub.
@@ -2716,257 +2199,6 @@ data = "{nominate}"
             )),
             "{}",
             verdict.refused[0]
-        );
-    }
-
-    /// The `Create2AndTransfer` init code that creates the CTM-domain ProxyAdmin of `ctm` for
-    /// `owner` under [`SALT`], and where that ProxyAdmin lands.
-    fn ctm_admin_deploy(ctm: Address, owner: Address) -> (Vec<u8>, Address) {
-        let inner_salt = ctm_proxy_admin_salt(SALT, ctm);
-        let proxy_admin = creation(REVIEWED_PROXY_ADMIN.1);
-        let init = [
-            creation(CREATE2_AND_TRANSFER.1),
-            (Bytes::from(proxy_admin.clone()), inner_salt, owner).abi_encode_params(),
-        ]
-        .concat();
-        let admin = landing(SALT, &init).create2(inner_salt, keccak256(&proxy_admin));
-        (init, admin)
-    }
-
-    /// The bootstrap package of a [`CTM`] that still shares the ecosystem ProxyAdmin: its
-    /// executor, its `transparent_proxy_admin` and its split all name `admin`, which the split
-    /// hands to `owner`.
-    fn split_package(admin: Address, owner: Address) -> PackageView {
-        let executor = Executor {
-            ctm: CTM,
-            proxy_admin: admin,
-        };
-        package_from(&format!(
-            "{}
-[ctms.zksync_os.ctm_proxy_admin_split]
-             ecosystem_proxy_admin = \"{ECOSYSTEM_PROXY_ADMIN}\"
-             ctm_proxy_admin = \"{admin}\"
-             governance = \"{owner}\"
-             calls = \"0x\"
-",
-            package_toml_for(executor).replace(
-                &format!("transparent_proxy_admin = \"{CTM_PROXY_ADMIN}\""),
-                &format!("transparent_proxy_admin = \"{admin}\""),
-            )
-        ))
-    }
-
-    /// L1 while [`CTM`] shares the ecosystem ProxyAdmin.
-    fn shared_inputs() -> ReviewedInputs {
-        let mut inputs = inputs();
-        inputs.ctm_facts.insert(
-            CTM,
-            CtmFacts {
-                proxy_admin: ECOSYSTEM_PROXY_ADMIN,
-                ..live_ctm()
-            },
-        );
-        inputs
-    }
-
-    /// [`clean_plan_for`] the executor behind `admin`, deploying `init` LAST: the handover names
-    /// the CTM-domain ProxyAdmin before the plan deploys it. Governance already owns that admin,
-    /// so nothing normalizes its ownership.
-    fn split_plan(admin: Address, init: &[u8]) -> Vec<(Address, U256, Bytes)> {
-        let mut plan = clean_plan_for(Executor {
-            ctm: CTM,
-            proxy_admin: admin,
-        });
-        plan.remove(0);
-        plan.push((
-            DETERMINISTIC_CREATE2_FACTORY,
-            U256::ZERO,
-            deploy(SALT, init).1,
-        ));
-        plan
-    }
-
-    /// The CTM-domain ProxyAdmin the split names is admitted as the CTM's own: the handover and a
-    /// proxy may name it although L1 still administers the CTM through the ecosystem's.
-    #[test]
-    fn the_ctm_proxy_admin_a_split_names_is_admitted_and_held_to() {
-        let (init, admin) = ctm_admin_deploy(CTM, GOVERNANCE);
-        let verdict = check_plan(
-            &build(),
-            &split_package(admin, GOVERNANCE),
-            &shared_inputs(),
-            &calls(split_plan(admin, &init)),
-        );
-        assert!(verdict.refused.is_empty(), "{:#?}", verdict.refused);
-        assert!(verdict.admitted.last().unwrap().contains(&format!(
-            "deploys {admin}: the CTM-domain ProxyAdmin of the CTM {CTM}, created by a \
-             Create2AndTransfer that hands it to governance"
-        )));
-        assert!(verdict.admitted.iter().any(|line| line.contains(&format!(
-            "moves {NOTIFIER} under the CTM-domain ProxyAdmin this plan deploys"
-        ))));
-
-        // A proxy the package names behind it.
-        let logic = landing(SALT, &admin_init());
-        let proxy_init = [
-            creation(REVIEWED_PROXY.1),
-            (logic, admin, Bytes::new()).abi_encode_params(),
-        ]
-        .concat();
-        let toml = format!(
-            "{}
-[ctms.zksync_os.ctm_proxy_admin_split]
-             ecosystem_proxy_admin = \"{ECOSYSTEM_PROXY_ADMIN}\"
-             ctm_proxy_admin = \"{admin}\"
-governance = \"{GOVERNANCE}\"
-calls = \"0x\"
-
-             [ctms.zksync_os.proxies]
-proxy_addr = \"{}\"
-",
-            package_toml_for(Executor {
-                ctm: CTM,
-                proxy_admin: admin
-            })
-            .replace(
-                &format!("transparent_proxy_admin = \"{CTM_PROXY_ADMIN}\""),
-                &format!("transparent_proxy_admin = \"{admin}\""),
-            ),
-            landing(SALT, &proxy_init)
-        );
-        let mut plan = split_plan(admin, &init);
-        plan.insert(
-            0,
-            (
-                DETERMINISTIC_CREATE2_FACTORY,
-                U256::ZERO,
-                deploy(SALT, &proxy_init).1,
-            ),
-        );
-        let verdict = check_plan(
-            &build(),
-            &package_from(&toml),
-            &shared_inputs(),
-            &calls(plan),
-        );
-        assert!(verdict.refused.is_empty(), "{:#?}", verdict.refused);
-    }
-
-    /// Without its deployment, the split's admin is not the CTM's: L1 says the ecosystem's.
-    #[test]
-    fn an_undeployed_ctm_proxy_admin_is_not_the_ctms() {
-        let (init, admin) = ctm_admin_deploy(CTM, GOVERNANCE);
-        let mut plan = split_plan(admin, &init);
-        plan.pop();
-        let verdict = check_plan(
-            &build(),
-            &split_package(admin, GOVERNANCE),
-            &shared_inputs(),
-            &calls(plan),
-        );
-        assert_eq!(verdict.refused.len(), 1, "{:#?}", verdict.refused);
-        assert!(
-            verdict.refused[0].contains(&format!(
-                "moves {NOTIFIER} under {admin}, which the planned CTM executor's record names, \
-                 but the CTM {CTM} is administered by {ECOSYSTEM_PROXY_ADMIN} on L1 and this plan \
-                 deploys no CTM-domain ProxyAdmin there for it"
-            )),
-            "{}",
-            verdict.refused[0]
-        );
-    }
-
-    #[test]
-    fn a_ctm_proxy_admin_for_another_owner_fails() {
-        let (init, admin) = ctm_admin_deploy(CTM, STRANGER);
-        let verdict = check_plan(
-            &build(),
-            &split_package(admin, STRANGER),
-            &shared_inputs(),
-            &calls(split_plan(admin, &init)),
-        );
-        assert!(
-            verdict.refused.iter().any(|r| r.contains(&format!(
-                "creates the CTM-domain ProxyAdmin of the CTM {CTM} \
-                 ([ctms.zksync_os.ctm_proxy_admin_split]) for owner {STRANGER}, not for \
-                 governance {GOVERNANCE}"
-            ))),
-            "{:#?}",
-            verdict.refused
-        );
-        // The admin it would create is no CTM's, so the handover onto it is refused too.
-        assert!(
-            verdict
-                .refused
-                .iter()
-                .any(|r| r.contains("deploys no CTM-domain ProxyAdmin there for it")),
-            "{:#?}",
-            verdict.refused
-        );
-    }
-
-    #[test]
-    fn a_ctm_proxy_admin_landing_elsewhere_than_the_split_names_fails() {
-        let (init, admin) = ctm_admin_deploy(CTM, GOVERNANCE);
-        let named = Address::repeat_byte(0xAB);
-        let verdict = check_plan(
-            &build(),
-            &split_package(named, GOVERNANCE),
-            &shared_inputs(),
-            &calls(split_plan(named, &init)),
-        );
-        assert!(
-            verdict.refused.iter().any(|r| r.contains(&format!(
-                "creates the CTM-domain ProxyAdmin of the CTM {CTM} at {admin}, but \
-                 [ctms.zksync_os.ctm_proxy_admin_split] names ctm_proxy_admin {named}"
-            ))),
-            "{:#?}",
-            verdict.refused
-        );
-    }
-
-    /// A `Create2AndTransfer` over anything but the reviewed ProxyAdmin under the split CTM's salt
-    /// is refused, as is one for a CTM the env does not name.
-    #[test]
-    fn a_create2_and_transfer_off_the_split_fails() {
-        let (_, admin) = ctm_admin_deploy(CTM, GOVERNANCE);
-        let (other_ctm, _) = ctm_admin_deploy(STRANGER, GOVERNANCE);
-        let mut tampered = ctm_admin_deploy(CTM, GOVERNANCE).0;
-        *tampered.last_mut().unwrap() ^= 1;
-        for init in [other_ctm, tampered] {
-            let verdict = check_plan(
-                &build(),
-                &split_package(admin, GOVERNANCE),
-                &shared_inputs(),
-                &calls(split_plan(admin, &init)),
-            );
-            assert!(
-                verdict.refused.iter().any(|r| r.contains(
-                    "a Create2AndTransfer (Create2AndTransfer.sol), but it creates no CTM-domain \
-                     ProxyAdmin a [ctms.<key>.ctm_proxy_admin_split] names for one of the env's \
-                     [[ctm_contracts.ctms]]"
-                )),
-                "{:#?}",
-                verdict.refused
-            );
-        }
-
-        let (init, admin) = ctm_admin_deploy(CTM, GOVERNANCE);
-        let mut elsewhere = shared_inputs();
-        elsewhere.env_ctms = Some([STRANGER].into());
-        let verdict = check_plan(
-            &build(),
-            &split_package(admin, GOVERNANCE),
-            &elsewhere,
-            &calls(split_plan(admin, &init)),
-        );
-        assert!(
-            verdict
-                .refused
-                .iter()
-                .any(|r| r.contains("but it creates no CTM-domain ProxyAdmin")),
-            "{:#?}",
-            verdict.refused
         );
     }
 
@@ -3074,15 +2306,16 @@ proxy_addr = \"{}\"
         git(&["submodule", "init"]);
         let mut metadata = DeployBundleMetadata {
             schema: String::new(),
-            upgrade: DEFAULT_UPGRADE.to_string(),
+            upgrade: default_upgrade().unwrap().to_string(),
             env: "stage".to_string(),
             contracts_commit: git(&["rev-parse", "HEAD"]),
             contracts_worktree_dirty: Some(false),
+            protocol_ops_image: None,
             all_contracts_hashes_sha256: String::new(),
             l1: L1Provenance {
+                fork_block_pinned: false,
                 chain_id: Some(11155111),
                 forked_at_block: None,
-                fork_block_pinned: false,
             },
             deployer_address: Some(DEPLOYER),
             zk_governance_commit: None,
@@ -3092,7 +2325,6 @@ proxy_addr = \"{}\"
                 foundry_zksync: None,
             },
             generated_by: None,
-            protocol_ops_image: None,
             files: BTreeMap::new(),
         };
         require_checkout_at(repo.path(), None, &metadata).unwrap();
@@ -3188,19 +2420,6 @@ proxy_addr = \"{}\"
             error.contains("but the bundle was generated from"),
             "{error}"
         );
-
-        // In the image, which has no repository, the checkout is the commit it was built from.
-        let image = tempfile::tempdir().unwrap();
-        require_checkout_at(
-            image.path(),
-            Some(metadata.contracts_commit.as_str()),
-            &metadata,
-        )
-        .unwrap();
-        let error = require_checkout_at(image.path(), Some("abc"), &metadata)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("image was built from abc"), "{error}");
     }
 
     /// The CTM facts are the CTM proxy's EIP-1967 admin slot, its `L1_BYTECODES_SUPPLIER()` and its

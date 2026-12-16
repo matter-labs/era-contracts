@@ -143,7 +143,7 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
         _;
     }
 
-    modifier onlyOwnerOrUpgrader() {
+    modifier onlyOwnerOrUpgrader() virtual {
         if (msg.sender != owner() && msg.sender != L2_COMPLEX_UPGRADER_ADDR) {
             revert Unauthorized(msg.sender);
         }
@@ -215,10 +215,6 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
         address _chainAssetHandler,
         address _chainRegistrationSender
     ) external virtual;
-
-    function setAddressesV31(address _chainRegistrationSender) external onlyOwnerOrUpgrader {
-        chainRegistrationSender = _chainRegistrationSender;
-    }
 
     //// Registry
 
@@ -370,7 +366,7 @@ abstract contract BridgehubBase is IBridgehubBase, ReentrancyGuard, Ownable2Step
     ) internal returns (bytes32 canonicalTxHash) {
         // Although the aliasing might happen in the Mailbox, we still want to determine the refund recipient
         // in the BH, as the Mailbox won't have msg.sender. Dropping the finality flag here is a deliberate
-        // trade-off: the request struct cannot carry it, see {protocol-docs/bridging.md} for the
+        // trade-off: the request struct cannot carry it, see {docs/bridging.md} for the
         // double-alias caveat this leaves open.
         // slither-disable-next-line unused-return
         (address refundRecipient, ) = AddressAliasHelper.actualRefundRecipient(_refundRecipient, msg.sender);

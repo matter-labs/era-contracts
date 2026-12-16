@@ -1,0 +1,57 @@
+{
+  "l1Addresses": {
+    "bridgehub": "0x460482D2C0D7474F507a5034032425476ED8c9A6",
+    "l1SharedBridge": "0x0929384effC3D4a6919a617A1F8666fDce47BfA6",
+    "l1NullifierProxy": "0x4e7748C95cFf9Df7dd53e657ad6214bb33574356",
+    "l1NativeTokenVault": "0x4ba24c6fF5dbAa331B760836972258C4FC74f7AB",
+    "governance": "0xa60F07cAaFA0aE451296c0ca5C261578A390105e",
+    "transparentProxyAdmin": "0xf3c5AC89D38B86703aa71bBEf0523BF5BF9a8852",
+    "messageRoot": "0x42e15d1cC7E0f5B220e666f37fcF19Fc9EB9fBf2",
+    "ctmDeploymentTracker": "0x9A668Fcc93C544bDfffdc3F2f81fD7c921b1e248",
+    "chainRegistrationSender": "0x9c671a77Fb74546D47Cf5DeA4Ace5Cc042EB40C9"
+  },
+  "ctmAddresses": {
+    "chainTypeManager": "0xe504B4128AE87fB18c11Fc5a575a31a2dcfDc063",
+    "chainAdmin": "0x16b5d0b1A5c64195453315C58671A6f847CE1aC2",
+    "verifier": "0xAD52E9710427eeA62616287F76DD2307dc961161",
+    "rollupL1DAValidator": "0xb3b366482f8EE84c1D3De15A2C906099cf847dE5",
+    "interopFeeManager": "0xb4507b55BFA484CA5c458aFd67f7Bea7FD21F00e",
+    "governance": "0x910D82D6C1002DffFc611b8448c9E3083d999Ba2"
+  },
+  "chainAddresses": [
+    {
+      "chainId": 10,
+      "diamondProxy": "0x05AA3dFC4ff6556F377BF119c6a478c631ffeD66"
+    },
+    {
+      "chainId": 11,
+      "diamondProxy": "0x93498E4F9cA345361697343a71909760f30e4cBb"
+    },
+    {
+      "chainId": 12,
+      "diamondProxy": "0x4c17D3454385f3D79772fba6D849ba066A3c9A11"
+    },
+    {
+      "chainId": 13,
+      "diamondProxy": "0x8645605E55C4bFe3EBbe12104f0cf2B8ae3B973d"
+    },
+    {
+      "chainId": 14,
+      "diamondProxy": "0x1497b068fDc182c0081741B8989de629Cedfd5D6"
+    }
+  ],
+  "testTokens": {
+    "10": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "11": "0x0B306BF915C4d645ff596e518fAf3F9669b97016",
+    "12": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "13": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "14": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+  },
+  "customBaseTokens": {
+    "14": "0xD5ac451B0c50B9476107823Af206eD814a2e2580"
+  },
+  "zkToken": {
+    "l1Address": "0x9d4454B023096f34B160D6B654540c56A1F81688",
+    "assetId": "0x8135c4f9c1c24e31f68dfb49e24361809c3a9fc8517a7259f22de2474067d2b9"
+  }
+}

@@ -5,7 +5,7 @@ pragma solidity ^0.8.21;
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The L1 interop fee switch: per-chain prepaid balances that chains are charged from when their batches
-/// execute. See {protocol-docs/interop-fee.md}.
+/// execute. See {docs/interop-fee.md}.
 interface IL1InteropFeeManager {
     /// @notice Emitted when the owner sets the fee token and the fee charged per interop fee unit.
     event NewFee(address oldFeeToken, uint256 oldFeePerUnit, address newFeeToken, uint256 newFeePerUnit);

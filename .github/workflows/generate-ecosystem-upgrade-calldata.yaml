@@ -2,14 +2,9 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 
 # Generic over the `upgrade` input: `upgrade-envs/<upgrade>/upgrade.toml` says how that upgrade is
 # prepared and checked (protocol-ops/src/common/upgrade_descriptor.rs). The notes below describe
-# the default, v0.35.0-upgrade-system (`upgrade-prepare-all` + `verify-bootstrap`, the registry
-# verifier; only the release's own upgrade directory can use `prepare-all`).
-#
-# A verifier-only upgrade (a new ZKsync OS VK, nothing else; an upgrade.toml of
-# `prepare = "prepare-all"` + `verifier_only = true`, see upgrade-envs/v0.33.2-verifier/) cannot be
-# generated from this branch: its prepare script, ZKsyncOSVerifierOnlyUpgrade.s.sol, is not here.
-# The run fails at `dev upgrade-kind`, before anything is forked. Dispatch it from the branch of the release it
-# belongs to (`main` for v0.33.2-verifier).
+# the default, the current release: the one `upgrade-envs/v<major>.<minor>.<patch>-<name>/` of the
+# version in configs/genesis/zksync-os/latest.json (`upgrade-prepare-all` + `verify-bootstrap`,
+# the registry verifier; only the release's own upgrade directory can use `prepare-all`).
 
 # ═════════════════════════════════════════════════════════════════════════════
 # RUNBOOK — from "nothing" to "this chain is upgraded"
@@ -25,7 +20,7 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # `configs/genesis/<flavor>/latest.json`, `AllContractsHashes.json`, and the env
 # config. If committed generated files are stale, refresh them with:
 #
-#   gh workflow run update-generated-artifacts.yaml --ref <branch> -f pr_number=<PR#>
+#   gh workflow run update-generated-artifacts.yaml --ref <base> -f pr_number=<PR#>
 #
 # It builds l1 on a clean runner, runs `calculate-hashes:fix`, refreshes the
 # selectors, zkstack-out and the ZKsync OS genesis, regenerates the anvil-interop
@@ -123,8 +118,8 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 #
 # ── 5. Upgrade an individual chain ────────────────────────────────────────
 # Once the ecosystem is on the new version, per chain (`chain_id` is the numeric
-# chain id; the target version is the one the ecosystem upgrade registered on the
-# chain's CTM with `setNewVersionUpgrade`):
+# chain id; the target version is the one the ecosystem upgrade's `CTMTransition`
+# commits on the chain's CTM):
 #
 #   # a) the chains' upgrade calldata for their ChainAdmins (ids, or `eligible`)
 #   # Choose enable if the upgrade should enable L1 transaction filtering.
@@ -261,9 +256,9 @@ on:
   workflow_dispatch:
     inputs:
       upgrade:
-        description: "Upgrade to generate: a directory under l1-contracts/upgrade-envs/ with an upgrade.toml. v0.35.0-upgrade-system is the release's prepare-all + verify-bootstrap flow; a verifier-only upgrade (verifier_only = true) is refused on this branch, dispatch it from `main`; a forge-script upgrade runs its declared script and checks."
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ with an upgrade.toml. Blank selects the image's current release. Supply the directory explicitly for older images without dev upgrade-kind --current-release."
         required: false
-        default: "v0.35.0-upgrade-system"
+        default: ""
         type: string
       protocol_ops_tag:
         description: "protocol-ops image released by build-docker.yaml: sha256:<digest>, or a tag"
@@ -300,8 +295,9 @@ jobs:
   regen:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      upgrade: ${{ steps.config.outputs.upgrade }}
     env:
-      UPGRADE: ${{ inputs.upgrade }}
       # Every protocol_ops call below runs in this image (protocol-ops.sh
       # docker mode). Pulled once here, so a tag moved mid-run changes nothing.
       PROTOCOL_OPS_TAG: ${{ inputs.protocol_ops_tag }}
@@ -349,10 +345,12 @@ jobs:
       # --auto-impersonate) and nothing is signed, so only the deployer ADDRESS
       # is needed — never a private key: the `deployer_address` input.
       - name: Select L1 RPC + check deployer address
+        id: config
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           # Referenced as shell vars (not `${{ }}`-interpolated into the script
           # body) to avoid shell-injection and metacharacter issues.
+          INPUT_UPGRADE: ${{ inputs.upgrade }}
           INPUT_RPC: ${{ inputs.l1_rpc_url }}
           INPUT_DEPLOYER: ${{ inputs.deployer_address }}
           RPC_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
@@ -360,12 +358,25 @@ jobs:
           GW_RPC_URL: ${{ secrets.GW_RPC_URL }}
         run: |
           set -euo pipefail
-          # The env is just a config-pair basename; fail early and legibly if the
-          # pair isn't committed, before spending a fork on it.
-          # The upgrade is a directory name under upgrade-envs/; never a path.
-          if [[ ! "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
+          # BLANK = the image's current release.
+          UPGRADE="$INPUT_UPGRADE"
+          if [ -z "$UPGRADE" ]; then
+            UPGRADE="$(bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" dev upgrade-kind --current-release)" || {
+              echo "::error::cannot resolve the current release (see the error above)"; exit 1
+            }
+          fi
+          # The upgrade is a directory name under upgrade-envs/; never a path. Matched as a whole
+          # string (no newline either), since it goes into $GITHUB_ENV.
+          if ! [[ "$UPGRADE" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$UPGRADE" = "." ] || [ "$UPGRADE" = ".." ]; then
             echo "::error::invalid upgrade '$UPGRADE': expected a directory name under upgrade-envs/"; exit 1
           fi
+          if ! [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$ENVIRONMENT" = "." ] || [ "$ENVIRONMENT" = ".." ]; then
+            echo "::error::invalid environment '$ENVIRONMENT': expected an upgrade environment name"; exit 1
+          fi
+          echo "UPGRADE=$UPGRADE" >> "$GITHUB_ENV"
+          echo "upgrade=$UPGRADE" >> "$GITHUB_OUTPUT"
+          # The env is just a config-pair basename; fail early and legibly if the
+          # pair isn't committed, before spending a fork on it.
           PV="l1-contracts/upgrade-envs/permanent-values/${ENVIRONMENT}.toml"
           UPGRADE_TOML="l1-contracts/upgrade-envs/${UPGRADE}/upgrade.toml"
           ENV_INPUT="l1-contracts/upgrade-envs/${UPGRADE}/${ENVIRONMENT}.toml"
@@ -374,8 +385,7 @@ jobs:
               echo "::error::No config for upgrade '$UPGRADE' / env '$ENVIRONMENT' at $f — commit it and release an image with it."; exit 1
             fi
           done
-          # Only `prepare-all` emits sim-inputs/ below; a verifier-only upgrade is `prepare-all` +
-          # `verifier_only = true`.
+          # Only `prepare-all` emits sim-inputs/ below.
           PREPARE_KIND="$(bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" dev upgrade-kind --upgrade "$UPGRADE")"
           echo "upgrade=$UPGRADE prepare=$PREPARE_KIND"
           echo "PREPARE_KIND=$PREPARE_KIND" >> "$GITHUB_ENV"
@@ -469,21 +479,20 @@ jobs:
             --ack test_upgrade_chain_zkos --out "$SCENARIO"
           echo "scenario: $SCENARIO"
 
-      # Upload only the calldata deliverables; the verification logs travel in the
-      # deploy bundle below.
+      # Upload the calldata deliverables and Etherscan commands. The deploy bundle is separate.
       - name: Upload calldata artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          # The env dir: everything this run wrote (ecosystem.toml, EXECUTE.md and the
-          # transactions it renders, Etherscan commands, simulator inputs and scenario) next to
-          # the committed files it left alone. The deploy bundle has its own artifact.
           path: |
-            l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/
-            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/deploy-bundle/
-            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/prepare/
-            !l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/fork-rehearsal/
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/ecosystem.toml
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/extra-verification-logs.txt
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/EXECUTE.md
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/execution.json
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/emergency-upgrade-board.json
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/sim-inputs/
+            l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/simulator/
           if-no-files-found: warn
           retention-days: 30
 
@@ -505,7 +514,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ecosystem-upgrade-deploy-inputs-${{ inputs.environment }}
-          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}/deploy-bundle/
+          path: l1-contracts/upgrade-envs/${{ env.UPGRADE }}/output/${{ inputs.environment }}/deploy-bundle/
           if-no-files-found: warn
           # 90 days, matching the deploy workflow's result artifact: this is the
           # operational record of which bytecode was deployed, and it cannot be
@@ -630,8 +639,8 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────────────
   # Opt-in (`commit_outputs`): commit the env dir the regen uploaded to the dispatched
-  # branch, once the bundle hand-off was proven too. The gitignore keeps all but ecosystem.toml
-  # and the Etherscan commands out. Commits with a MatterLabs Bots App token,
+  # branch, once the bundle hand-off was proven too. Copy only ecosystem.toml and the Etherscan
+  # commands. Commits with a MatterLabs Bots App token,
   # so the branch must live in this repository.
   # ─────────────────────────────────────────────────────────────────────────────
   commit-outputs:
@@ -653,7 +662,21 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ecosystem-upgrade-calldata-${{ inputs.environment }}
-          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
+          path: ${{ runner.temp }}/upgrade-calldata
+
+      - name: Copy the outputs to commit
+        env:
+          UPGRADE: ${{ needs.regen.outputs.upgrade }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          SOURCE="$RUNNER_TEMP/upgrade-calldata"
+          DESTINATION="l1-contracts/upgrade-envs/$UPGRADE/output/$ENVIRONMENT"
+          mkdir -p "$DESTINATION"
+          cp "$SOURCE/ecosystem.toml" "$DESTINATION/"
+          if [ -f "$SOURCE/extra-verification-logs.txt" ]; then
+            cp "$SOURCE/extra-verification-logs.txt" "$DESTINATION/"
+          fi
 
       # The MatterLabs Bots GitHub App, scoped to this repository's contents: the org's way to push
       # from CI (RELEASE_TOKEN, the bot user's token, is being retired).
@@ -672,7 +695,7 @@ jobs:
         with:
           token: ${{ steps.app_token.outputs.token }}
           # Only the env dir; the gitignore keeps the scratch and the uncommitted outputs out.
-          path: l1-contracts/upgrade-envs/${{ inputs.upgrade }}/output/${{ inputs.environment }}
-          message: "chore(upgrade): regenerate ${{ inputs.upgrade }} ${{ inputs.environment }} outputs"
+          path: l1-contracts/upgrade-envs/${{ needs.regen.outputs.upgrade }}/output/${{ inputs.environment }}
+          message: "chore(upgrade): regenerate ${{ needs.regen.outputs.upgrade }} ${{ inputs.environment }} outputs"
           body: Generated by the protocol-ops image ${{ inputs.protocol_ops_tag }}, dispatched at ${{ github.sha }}, in ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           branch: ${{ github.ref_name }}

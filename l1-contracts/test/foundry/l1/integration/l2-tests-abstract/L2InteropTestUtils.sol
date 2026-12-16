@@ -15,7 +15,7 @@ import {InteropBundle} from "contracts/common/Messaging.sol";
 import {
     AtomicFinalityProof,
     AtomicFlowPreimage,
-    ATOMIC_FLOW_PREIMAGE_VERSION
+    ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED
 } from "contracts/atomic-interop/IAtomicInterop.sol";
 import {IAtomicFlowManager} from "contracts/atomic-interop/IAtomicFlowManager.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
@@ -58,11 +58,12 @@ abstract contract L2InteropTestUtils is Test, SharedL2ContractDeployer {
             IERC7786Attributes.atomicBundle,
             (
                 AtomicFlowPreimage({
-                    version: ATOMIC_FLOW_PREIMAGE_VERSION,
+                    version: ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED,
                     deadline: type(uint64).max,
                     settlementLayerChainId: 0,
                     legBundleHashes: new bytes32[](0),
-                    legSourceChainIds: new uint256[](0)
+                    legSourceChainIds: new uint256[](0),
+                    legDestinationChainIds: new uint256[](0)
                 }),
                 uint256(0)
             )
@@ -147,9 +148,18 @@ abstract contract L2InteropTestUtils is Test, SharedL2ContractDeployer {
     /// @dev The hash is caller-dependent and feeds `flowId`, so a preview taken as the wrong sender
     /// fails much later as a proof mismatch. Pass `address(this)` when the send is unpranked.
     function _decodePreviewHash(address _sender, bytes memory _callData) internal returns (bytes32 predicted) {
+        return _decodePreviewHash(_sender, _callData, 0);
+    }
+
+    /// @dev Same as above, sending `_value` with the preview, as a bundle with `indirectCallMessageValue` needs.
+    function _decodePreviewHash(
+        address _sender,
+        bytes memory _callData,
+        uint256 _value
+    ) internal returns (bytes32 predicted) {
         vm.prank(_sender);
         // solhint-disable-next-line avoid-low-level-calls
-        (bool ok, bytes memory ret) = address(l2InteropCenter).call(_callData);
+        (bool ok, bytes memory ret) = address(l2InteropCenter).call{value: _value}(_callData);
         require(
             !ok && ret.length == 36 && bytes4(ret) == InteropPreviewHash.selector,
             "preview must revert with InteropPreviewHash (quoter pattern)"

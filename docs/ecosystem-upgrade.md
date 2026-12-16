@@ -60,14 +60,14 @@ genesis-versus-upgrade consistency rules are spelled out in
 
 ## Roles
 
-| Role                 | Who                                                                                                                                                                                                                                              | Signs                                                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Deployer             | any funded EOA                                                                                                                                                                                                                                   | the CREATE2 deployments (implementations and the write-once objects) and bytecode publication                                                       |
-| Post-governance      | any funded EOA (not necessarily the deployer)                                                                                                                                                                                                    | release-specific post-governance steps, if the release has any (v34 has none)                                                                       |
-| Ecosystem governance | the owner of the upgrade executors, which own the core and CTM-domain `ProxyAdmin`s and the CTMs (before the v35 bootstrap edge, governance owns those directly); `ProtocolUpgradeHandler` on the public ecosystems, `Governance` on a fresh one | the one governance bundle: the executor legs (`applyL1Upgrade`, `applyInfrastructureUpgrade`, `applyCTMUpgrade`) plus the declared external actions |
-| CTM admin            | the CTM's `ChainAdmin`                                                                                                                                                                                                                           | operational CTM-side calls emitted by the prepare (on the v35 bootstrap edge, its half of the `ServerNotifier` handover, `[ctm_admin_calls]`)       |
-| Chain admin          | each chain's `ChainAdmin`                                                                                                                                                                                                                        | the chain's upgrade timestamp and the call that applies the cut the CTM serves                                                                      |
-| Chain operator       | the node                                                                                                                                                                                                                                         | nothing on L1; executes the L2 upgrade transaction in the next batch                                                                                |
+| Role                 | Who                                                                                                                                                                              | Signs                                                                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deployer             | any funded EOA                                                                                                                                                                   | the CREATE2 deployments (implementations and the write-once objects) and bytecode publication                                                       |
+| Post-governance      | any funded EOA (not necessarily the deployer)                                                                                                                                    | release-specific post-governance steps, if the release has any (v34 has none)                                                                       |
+| Ecosystem governance | the owner of the upgrade executors, which own the core and CTM-domain `ProxyAdmin`s and the CTMs; `ProtocolUpgradeHandler` on the public ecosystems, `Governance` on a fresh one | the one governance bundle: the executor legs (`applyL1Upgrade`, `applyInfrastructureUpgrade`, `applyCTMUpgrade`) plus the declared external actions |
+| CTM admin            | the CTM's `ChainAdminOwnable`                                                                                                                                                    | operational CTM-side calls a release declares as `admin`-phase external actions, if any                                                             |
+| Chain admin          | each chain's `ChainAdminOwnable`                                                                                                                                                 | the chain's upgrade timestamp and the call that applies the cut the CTM serves                                                                      |
+| Chain operator       | the node                                                                                                                                                                         | nothing on L1; executes the L2 upgrade transaction in the next batch                                                                                |
 
 Deployments by the deployer are inert: nothing it deploys changes anything until governance
 applies the objects that name it. What the deployer deployed is reviewed through the objects'
@@ -83,7 +83,7 @@ signs is the executor legs and the declared external actions.
 | `SystemConfig.json`                                               | the system and fee constants (batch overhead, pubdata and L1 transaction gas parameters) the scripts read                                                                                                                                           |
 | `configs/genesis/<vm>/latest.json`                                | the target protocol version and the chain creation parameters (genesis root, initial contracts) of the release                                                                                                                                      |
 | `l1-contracts/upgrade-envs/permanent-values/<env>.toml`           | the environment's fact sheet: L1 chain id, Bridgehub, CTMs (with VM type), governance kind, testnet-verifier flag, ZK token asset id; independent of the release                                                                                    |
-| `l1-contracts/upgrade-envs/<release>/<env>.toml`                  | the release × environment input: owner, Era chain id, CREATE2 salts, the release's one-off switches; `protocol_ops --env <env>` reads both files                                                                                                    |
+| `l1-contracts/upgrade-envs/<release>/<env>.toml`                  | the release × environment input: owner, CREATE2 salts, the release's one-off switches; `protocol_ops --env <env>` reads both files                                                                                                                  |
 | `l1-contracts/upgrade-envs/<release>/output/<env>/ecosystem.toml` | **the artifact**: every new address, the objects (`[core.registry]`, `[ctms.*.registry]`), the one governance bundle (`[governance_calls] calls`) and the declared `[[external_actions]]`; what reviewers diff and what every downstream tool reads |
 | `…/output/<env>/transactions.txt`                                 | the L1 transaction hashes of the deployer's broadcast, appended on every run; an operational record that verification does not read                                                                                                                 |
 | `…/output/<env>/extra-verification-logs.txt`                      | one `forge verify-contract` line per deployed contract, constructor arguments included                                                                                                                                                              |
@@ -192,8 +192,7 @@ the release's `output/<env>/` directory, sends the deployer's bundles to the rea
 transaction at a time, confirming each, and appends every mined hash to `<out>/transactions.txt`
 (only when `--out` is given; the file is an operational record, which verification does not read).
 It needs a `--key` for every signer in the manifest and refuses to send anything otherwise, so the
-manifest is first filtered down to the deployer's bundles; the CTM admin's bundle (bootstrap edge
-only) is handed to its signer, and the governance bundle is calldata in `ecosystem.toml`, not a Safe
+manifest is first filtered down to the deployer's bundles, and the governance bundle is calldata in `ecosystem.toml`, not a Safe
 bundle. The testnet README shows the filtering step.
 
 A re-run is not fully idempotent: it skips CREATE2 deployments whose target already has code and
@@ -220,7 +219,11 @@ Three independent checks, all read-only:
   implementation slot and implementation code at each member's fixed address), checks the
   executors' bindings and the owner the upgrade is driven by, and checks that the governance calls
   carry the executor legs once, contiguous and in canonical order, and that every other call is a
-  declared external action, one for one and in declared order. It is mandatory before
+  declared external action, one for one and in declared order. When the package lands the v0.36.0
+  CTM on a CTM below v0.36.0 (the edge onto v0.36.0, or an infrastructure row swapping the CTM
+  proxy, also without a transition) it also reports an error for every chain on the CTM below
+  v0.35.0: the v0.36.0 CTM no longer serves the views such a chain's upgrade reads, so each one has
+  to be moved to v0.35.0 before the vote executes. It is mandatory before
   every vote; what it establishes and what it does not is
   [Provenance and validation](./registry-driven-upgrades.md#provenance-and-validation).
 - **The transaction simulator** (`matter-labs/transaction-simulator`) replays the governance call
@@ -235,16 +238,11 @@ Three independent checks, all read-only:
 
 ### 4. The governance call
 
-Governance signs one bundle, `[governance_calls] calls` of `ecosystem.toml`. For a recurring upgrade
-it is the executor legs — `CoreUpgradeExecutor.applyL1Upgrade`,
+Governance signs one bundle, `[governance_calls] calls` of `ecosystem.toml`. For an upgrade it is
+the executor legs — `CoreUpgradeExecutor.applyL1Upgrade`,
 `CTMUpgradeExecutor.applyInfrastructureUpgrade`, `CTMUpgradeExecutor.applyCTMUpgrade`, each when
 its object exists, in that order — plus the declared external actions (the merger's PUH wiring when
-the release redeploys the governance set, and whatever calls the release declared); on the v35
-bootstrap edge it is the run the `RegistryBootstrapSequence` derives, ending with
-`RegistryBootstrapMigration.validateApplied()`, after the merger's `acceptOwnership()` of a
-`ValidatorTimelock` whose pending owner is governance. The CTM is an authority of the edge, so a
-bundle carrying the CTM's `acceptOwnership()` does not verify: a CTM nomination to governance is
-accepted in an earlier governance execution, before the bootstrap is prepared.
+the release redeploys the governance set, and whatever calls the release declared).
 
 The bundle is one atomic transaction: the legs apply the ecosystem proxy rows, then the CTM-domain
 rows, then `setNewVersionUpgradeFromTransition` (which commits the transition and installs the
@@ -283,11 +281,10 @@ calldata, are not covered by the verifier.
 
 ### 6. Per chain
 
-Each chain crosses on its own, normally through its own `ChainAdmin`. The order below is the ZKsync
-OS one (this release upgrades ZKsync OS chains only), and it matters because scheduling the upgrade
-is the point of no return for the node. Both `chain` commands below only write a bundle
-(`ChainAdmin.multicall`, signed by the `ChainAdmin` owner, or by the `AccessControlRestriction`'s
-default admin when `--access-control-restriction` is passed); each step happens when that bundle is
+Each chain crosses on its own, normally through its own `ChainAdminOwnable`. The order below is the
+ZKsync OS one (this release upgrades ZKsync OS chains only), and it matters because scheduling the
+upgrade is the point of no return for the node. Both `chain` commands below only write a bundle
+(`ChainAdminOwnable.multicall`, signed by its owner); each step happens when that bundle is
 executed on L1, and the timestamp bundle must be executed before the upgrade bundle. With `--env`,
 `chain upgrade` writes its bundle to `output/<env>/chain-upgrades/<id>/` by default;
 `chain set-upgrade-timestamp` writes one only when `--out` is given, and produces no bundle
@@ -298,7 +295,12 @@ otherwise.
    committed batch has been executed (the release installs a new verifier, and batches awaiting
    proof under the old one would stop being provable; this is the one step 3 waits for), and, on a
    minor bump, the previous upgrade transaction has been consumed. The generic engine,
-   `DefaultUpgrade`, adds no precondition of its own.
+   `DefaultUpgrade`, adds no precondition of its own. The v35 -> v36 engine, `V36Upgrade`, adds one, which
+   the AdminFacet checks after every cut from v36 on: a chain with interop enabled must use a DA validator
+   pair the `RollupDAManager` of the AdminFacet the cut installs allows
+   ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).
+   The `chain upgrade` bundle sets its DA after the cut, so such a chain runs `chain set-da-validator-pair`
+   first: `chain set-upgrade-timestamp` and `chain upgrade` refuse it until it has.
 2. `protocol_ops chain set-upgrade-timestamp --env <env> --chain-id <id> --upgrade-timestamp <ts>
 --l1-rpc-url <l1> --out <dir>` prepares the call to `ServerNotifier.setUpgradeTimestamp`, keyed on
    the chain's current version ([Upgrade scheduling](./upgrade-scheduling.md)); `1` means
@@ -312,35 +314,28 @@ otherwise.
 3. `tools/upgrade-readiness-checker` waits until the node has the upgrade transaction in block N
    and block N-1 is finalized, that is, every batch before the upgrade has been executed on L1. This
    is the signal that the L1 cut can be sent now, not that the upgrade is done.
-4. Run `protocol_ops chain upgrade --env <env> --chain-id <id> --l1-rpc-url <l1> --l1-tx-filtering unchanged`
-   to keep the chain's current filtering setting. Use `--l1-tx-filtering enable` if the node is
-   configured to enable filtering at the target version. The command emits a single
-   `ChainAdmin.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
+4. `protocol_ops chain upgrade --env <env> --chain-id <id> --l1-rpc-url <l1> --l1-tx-filtering <enable|unchanged>` emits a single
+   `ChainAdminOwnable.multicall` with `upgradeChainFromVersion(chainAddress, oldVersion)` and, when
    `--da-mode` is given, the DA validator pair and pubdata content the chain runs after the upgrade,
    in the same transaction so that the chain never commits a batch under a DA setup its new version
    does not settle. The bundle carries no cut: the chain reads it from its CTM
-   (`upgradeCutForVersion`, derived from the committed transition). A chain that predates v35
-   crosses the bootstrap edge through the legacy cut-taking entrypoint instead, which
-   `AdminFunctions.upgradeChainFromCTM` selects (`UpgradeChainCall.requiresCut`). Governance can
-   also cross a chain itself. A chain at v35 or later crosses with
-   `CTMUpgradeExecutor.upgradeChain(transition, chainId)`, which only the executor's owner or the
+   (`upgradeCutForVersion`, derived from the committed transition); `UpgradeChainCall` refuses a
+   chain below v35, which a v36 CTM no longer brings across. Governance can also cross a chain
+   itself, with `CTMUpgradeExecutor.upgradeChain(transition, chainId)`, which only the executor's owner or the
    chain's own admin may call
-   ([Flow: upgrading](./registry-driven-upgrades.md#flow-upgrading)). A chain that predates
-   v35 departs from a version committed through the legacy path, which has no transition, so
-   governance hands it the committed cut (`RegistryBootstrapMigration.upgradeCut()` on the bootstrap
-   edge) through `ChainTypeManager.upgradeChainFromVersion(chainId, oldVersion, cut)`, sent through
-   `CTMUpgradeExecutor.forward`; the chain refuses a cut whose hash differs from the one its CTM
-   committed, or a version other than its own.
+   ([Flow: upgrading](../docs/registry-driven-upgrades.md#flow-upgrading)).
 5. The batch carrying the upgrade transaction is committed and executed under the new version: the
    built-ins are force-deployed and the L2 upgrade contract initializes them. The chain is on the
    new version for good once that batch has been executed on L1.
 
-`protocol_ops` checks only one of the preconditions explicitly: `chain upgrade` refuses to leave a
+`protocol_ops` checks two of the preconditions explicitly. `chain upgrade` refuses to leave a
 chain in a DA state it should not run, unless acknowledged for a chain at or past v33 whose upgrade
 sets no DA (the [runbook](../l1-contracts/deploy-scripts/upgrade/README.md#7-chain-crossing)
-lists both). Everything
-else is covered only by the fork replay when the bundle is prepared, which reflects the chain's
-state at that moment.
+lists both). From v36 on, `chain set-upgrade-timestamp` and `chain upgrade` refuse a chain with
+interop enabled whose DA validator pair the `RollupDAManager` of the AdminFacet its cut installs
+doesn't allow, and `chain upgrade` a bundle that moves such a chain to one. They read that AdminFacet
+from the transition the chain's CTM committed for its version. Everything else is covered only by the fork replay when the
+bundle is prepared, which reflects the chain's state at that moment.
 
 ### 7. Close-out
 
@@ -363,20 +358,20 @@ does not control can move. Each check of an upgrade therefore has a home, chosen
 protocol-ops may run an on-chain check earlier, so a bad package fails at review rather than at
 execution, but it never replaces it:
 
-| Where                          | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The contracts, live state      | State at execution that can change after review, by governance or by someone else (the CTM admin, a ChainAdmin, validators, the permissionless `migrate` caller): proxy implementations and code at every row's `implNew`, before the first swap; the CTM's `currentRelease`, `protocolVersion` and `upgradeTransition`; bytecode publication; `serverNotifierAddress` and the notifier's CTM; on the bootstrap edge, who owns the CTM, both `ProxyAdmin`s, the notifier and the executors, with no nomination pending, and whether `migrate()` already ran; each chain's batch counters, routing and fee params                                  |
-| The contracts, write-once      | Cheap construction invariants whose failure cannot be undone: the `VersionEdgeLib` edge rules; zero members, a zero genesis batch hash, an empty facet set, repeated facet rows or a wrong L2 table length in a release; a transition built over a release that does not `validate()`; zero, self-edge or duplicate rows, a wrong inventory length or no participating row in a proxy upgrade transition; zero bindings in an executor, a transition or the bootstrap edge; an ownerless executor (a zero initial owner; `renounceOwnership` reverts); code at every address bound into a release or transition when it is installed or committed |
-| protocol-ops, before the vote  | The review-time facts (`verify-package`): code identity, CREATE2 provenance, each new member's construction from its `member_deployments` record with every constructor argument held by value (code identity masks them), the vendored ZiSK `PilfflonkVerifier` against its reviewed build, the manifest contents (zero row fields, self-edges, duplicate proxies, empty inventories), executor bindings (the contracts refuse these too; protocol-ops reports them before the vote), bundle order, the arriving release's `validate()` by `eth_call`, and bytecode publication as an early readiness check                                      |
-| protocol-ops, after the replay | The post-state `ecosystem upgrade-governance` finds on its fork: the CTM's version, release and committed transition, who holds the CTM domain and the notifier, the executors' owners, every row's proxy at its `implNew`                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Tests                          | That the reviewed code is right, including its post-conditions within one transaction: the Foundry tests and the Anvil runners assert them, and the contracts never re-check them, except the bootstrap's `validateApplied()` and the executor's commit check                                                                                                                                                                                                                                                                                                                                                                                     |
+| Where                          | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The contracts, live state      | State at execution that can change after review, by governance or by someone else (the CTM admin, a ChainAdmin, validators): proxy implementations and code at every row's `implNew`, before the first swap; the CTM's `currentRelease`, `protocolVersion` and `upgradeTransition`; bytecode publication; `serverNotifierAddress` and the notifier's CTM; each chain's batch counters, routing and fee params                                                                                                                                                                                                                                                                                                                     |
+| The contracts, write-once      | Cheap construction invariants whose failure cannot be undone: the `VersionEdgeLib` edge rules; zero members, a zero genesis batch hash, an empty facet set, repeated facet rows or a wrong L2 table length in a release; a transition built over a release that does not `validate()`; zero, self-edge or duplicate rows, a wrong inventory length or a zero engine in a proxy upgrade transition; zero bindings in an executor or a transition; an ownerless executor (a zero initial owner; `renounceOwnership` reverts); code at every address bound into a release or transition when it is installed or committed                                                                                                            |
+| protocol-ops, before the vote  | The review-time facts (`verify-package`): code identity, CREATE2 provenance, each new member's construction from its `member_deployments` record with every constructor argument held by value (code identity masks them), the vendored ZiSK `PilfflonkVerifier` against its reviewed build, the manifest contents (zero row fields, self-edges, duplicate proxies, an empty inventory unless its engine is a reviewed one with hooks), executor bindings (the contracts refuse these too; protocol-ops reports them before the vote), bundle order, the arriving release's `validate()` by `eth_call`, bytecode publication as an early readiness check, and when a v0.36.0 CTM lands every chain on the CTM at v0.35.0 or later |
+| protocol-ops, after the replay | The post-state `ecosystem upgrade-governance` finds on its fork: the CTM's version, release and committed transition, who holds the CTM domain and the notifier, the executors' owners, every row's proxy at its `implNew`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Tests                          | That the reviewed code is right, including its post-conditions within one transaction: the Foundry tests and the Anvil runners assert them, and the contracts never re-check them, except the row swaps' post-state reads and the executor's commit check                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 Three rules decide where a check lives:
 
 - **A write-once object checks its own shape before anything is built from it.** A release refuses
   zero members and repeated facet rows at construction. Its `validate()` runs before anything is
-  derived from it or installed: in a transition's constructor, in the bootstrap's `validate()`, and
-  when `ChainTypeManager._setCurrentRelease` installs it. It depends only on the code at the
+  derived from it or installed: in a transition's constructor and when
+  `ChainTypeManager._setCurrentRelease` installs it. It depends only on the code at the
   addresses it names, so its `eth_call` before the vote predicts the install. Once a release is
   installed, nothing validates it again: chain creation, and the `validate()` of a transition
   departing from it, rely on the install-time run.
@@ -425,7 +420,8 @@ and what one release adds:
   a subclass of `DefaultProxyUpgradeEngine`). `yarn new-release` creates them, together with the release's
   `upgrade-envs/<release>/` inputs, and moves protocol-ops' defaults to them.
 - `AdminFunctions.s.sol` drives the per-chain crossing in `protocol_ops`;
-  `default-upgrade/DefaultChainUpgrade.s.sol` is the legacy cut-taking leg the tests use.
+  `default-upgrade/DefaultChainUpgrade.s.sol` is the per-chain leg the tests use (the chain reads
+  its cut from the CTM).
 - `SystemContractsProcessing.s.sol` is the list of L2 built-ins a release force-deploys or
   neutralizes; new ones also go into the genesis generator, so that upgraded and freshly created
   chains match.
@@ -435,7 +431,7 @@ are run by different callers:
 
 - a `CTMTransition`'s `chainUpgradeEngine` is the diamond upgrade every chain delegatecalls when it
   crosses the version: `DefaultUpgrade`, unless the version script overrides
-  `deployUsedUpgradeContract`, as v35's bootstrap edge does with `BootstrapUpgrade`;
+  `deployUsedUpgradeContract` (v36 deploys `V36Upgrade` on the edge from v35);
 - a `ProxyUpgradeTransition`'s `proxyUpgradeEngine` is what the domain's executor delegatecalls to
   swap that domain's L1 proxies and run the release's follow-up calls: `DefaultProxyUpgradeEngine`
   or a release's subclass of it.
@@ -469,7 +465,7 @@ The steps, the rules preparation enforces and the tests every release ships with
 - **Emergency.** Governance can freeze a chain (`freezeChain`, `unfreezeChain`) and execute an
   arbitrary cut for it (`ChainTypeManager.executeUpgrade(chainId, cut)`); both are CTM owner
   methods, reached through `CTMUpgradeExecutor.forward`
-  ([authority matrix](./registry-driven-upgrades.md#authority-matrix-after-bootstrap)), and the
+  ([authority matrix](../docs/registry-driven-upgrades.md#authority-matrix)), and the
   Bridgehub's owner may also freeze and unfreeze directly, which is how the Security Council's freeze
   reaches the chains ([freezing a chain](./ecosystem-upgrade-coordination.md#freezing-a-chain)). On a
   `ProtocolUpgradeHandler` ecosystem a prepared package can also run at once through the emergency
@@ -477,3 +473,6 @@ The steps, the rules preparation enforces and the tests every release ships with
   `EmergencyUpgradeCalldata.s.sol` emits the approvals and the board call, and a fix outside a
   prepared package is a `CTMUpgradeExecutor.forward` call packaged the same way ("Emergency
   execution" in the [runbook](../l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
+  From v0.36.0 on, a cut for a chain with interop enabled reverts unless the chain ends it on a DA
+  validator pair the `RollupDAManager` allows
+  ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).

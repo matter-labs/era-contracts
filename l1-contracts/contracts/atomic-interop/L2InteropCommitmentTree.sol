@@ -19,7 +19,7 @@ import {CommitmentTreeNotAppender, InteropCommitmentLeafHookFailed} from "./Atom
 /// Tree engine ({IndexedMerkleTree}).
 /// @dev The bootloader reads the root directly from this contract's storage at every batch boundary, and
 /// each insert is additionally reported to {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log. See
-/// {protocol-docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}.
+/// {docs/atomicity/imt.md#the-root-is-read-from-storage-never-published}.
 /// @dev STORAGE LAYOUT IS CONSENSUS-CRITICAL. The bootloader reads the engine's root
 /// `_imt.tree._nodes[_imt.tree._height][0]` directly: it loads `_height` from slot 0 and derives the
 /// `_nodes[_height][0]` slot from the `_nodes` base slot 2. An uninitialized tree reads as `bytes32(0)`.
@@ -55,10 +55,8 @@ contract L2InteropCommitmentTree is IL2InteropCommitmentTree {
         // Value / low-nullifier validation (non-zero, no duplicates, correct bracket) is enforced by
         // the engine and surfaces its own `IMT*` errors.
         (newIndex, newRoot) = _imt.insert(_value, _lowNullifierIndex);
-        // Record the inserted value as an L2->L1 log via the system hook, so the full set of inserted
-        // values — and therefore the whole tree — is always reconstructible from L1 DA, independently
-        // of the chain's state-diff DA choice. The values are logged in insertion order (one hook call
-        // per insert); the O(log n) `nextIndex`/`nextValue` links are re-derivable from the sorted set.
+        // Log leaves in insertion order for reconstruction from published data.
+        // See {docs/atomicity/security.md#data-availability}.
         _reportLeaf(_value);
         emit RootUpdated(newIndex, newRoot);
     }

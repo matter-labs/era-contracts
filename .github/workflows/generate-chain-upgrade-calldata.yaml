@@ -17,15 +17,10 @@ on:
         type: string
         default: ""
       chains:
-        description: "Comma-separated chain IDs or `eligible`. A named `upgrade` limits eligibility to its configured CTM, or the environment's CTMs if it names none. If it specifies `old_protocol_version`, eligibility uses that exact version. Otherwise, eligible chains must be behind their CTM with a committed upgrade from their version (a cut hash before v35, a registry transition from v35). Listed IDs must be eligible when `upgrade` is set. With `chains: eligible`, an empty result produces no bundles."
+        description: "Comma-separated chain IDs or `eligible`. A named `upgrade` limits eligibility to its configured CTM, or the environment's CTMs if it names none. If it specifies `old_protocol_version`, eligibility uses that exact version. Otherwise, eligible chains must be behind their CTM with a committed upgrade supported by the image. Listed IDs must be eligible when `upgrade` is set. With `chains: eligible`, an empty result produces no bundles."
         required: true
         type: string
         default: "eligible"
-      access_control_restriction:
-        description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
-        required: false
-        type: string
-        default: "0x0000000000000000000000000000000000000000"
       acknowledge_unrecommended_noda:
         description: "Pass --acknowledge-unrecommended-noda: accept a validium chain's logs-only pubdata that delivers nothing, or, on a chain already at or past v33, any DA setup this upgrade leaves unchanged"
         required: false
@@ -43,7 +38,7 @@ on:
         options: [choose, enable, unchanged]
 
       enable_zisk:
-        description: "Keep ZiSK enabled if this upgrade first installs proof-system controls"
+        description: "Use only with release images whose `chain upgrade-bundles` takes --enable-zisk. Keeps ZiSK enabled when the upgrade first installs proof-system controls."
         required: false
         type: boolean
         default: false
@@ -53,7 +48,7 @@ on:
         type: string
         default: ""
       upgrade:
-        description: "Upgrade directory under l1-contracts/upgrade-envs/ the bundles belong to, e.g. v0.33.2-verifier: picks the eligible chains and names the simulator scenarios. The bundles and scenarios stay in the run's artifact; nothing is committed."
+        description: "Upgrade directory under l1-contracts/upgrade-envs/ for chain eligibility and simulator scenario names. Bundles and scenarios stay in the run's artifact."
         required: false
         type: string
         default: ""
@@ -106,7 +101,6 @@ jobs:
           CHAINS: ${{ inputs.chains }}
           UPGRADE: ${{ inputs.upgrade }}
           UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
-          ACR: ${{ inputs.access_control_restriction }}
           ACKNOWLEDGE_UNRECOMMENDED_NODA: ${{ inputs.acknowledge_unrecommended_noda }}
           ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
           # No default: the dropdown starts on `choose`, which protocol_ops rejects.
@@ -123,7 +117,6 @@ jobs:
             --chains                         "$CHAINS" \
             --upgrade                        "$UPGRADE" \
             --upgrade-timestamp              "$UPGRADE_TIMESTAMP" \
-            --access-control-restriction     "$ACR" \
             --acknowledge-unrecommended-noda "$ACKNOWLEDGE_UNRECOMMENDED_NODA" \
             --assert-tx-origin               "$ASSERT_TX_ORIGIN" \
             --l1-tx-filtering                "$L1_TX_FILTERING" \

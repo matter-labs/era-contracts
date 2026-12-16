@@ -2,7 +2,6 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use alloy::primitives::Address;
 use anyhow::Context;
 use clap::{ArgAction, Parser};
 
@@ -11,7 +10,6 @@ use crate::commands::chain::set_upgrade_timestamp::{self, ChainSetUpgradeTimesta
 use crate::commands::chain::upgrade::{self, ChainUpgradeArgs, L1TxFiltering};
 use crate::commands::dev::check_tx_origin_assertion::{self, DevCheckTxOriginAssertionArgs};
 use crate::commands::ecosystem::chain_upgrade_scenarios::{self, ChainUpgradeScenariosArgs};
-use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeScriptArgs;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
@@ -44,8 +42,8 @@ pub struct ChainUpgradeBundlesArgs {
     #[clap(long)]
     pub chains: Chains,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.33.2-verifier`: picks the
-    /// eligible chains and names the scenarios. Blank: none.
+    /// Upgrade directory under `l1-contracts/upgrade-envs/` for chain eligibility and scenario names.
+    /// Blank: none.
     #[clap(long, default_value = "")]
     pub upgrade: String,
 
@@ -53,10 +51,6 @@ pub struct ChainUpgradeBundlesArgs {
     /// Blank: the upgrade bundle only.
     #[clap(long, default_value = "")]
     pub upgrade_timestamp: String,
-
-    /// AccessControlRestriction address; `0x0…0` for an Ownable ChainAdmin.
-    #[clap(long, default_value = ZERO_ADDRESS)]
-    pub access_control_restriction: Address,
 
     /// `chain upgrade --acknowledge-unrecommended-noda`.
     #[clap(long, action = ArgAction::Set, default_value_t = false)]
@@ -67,11 +61,6 @@ pub struct ChainUpgradeBundlesArgs {
     /// `false` passes `--skip-tx-origin-assertion`.
     #[clap(long, action = ArgAction::Set, default_value_t = true)]
     pub assert_tx_origin: bool,
-
-    /// `chain upgrade --enable-zisk`, for every chain of the run. A flag, as on `chain upgrade`:
-    /// the workflow passes it only when its checkbox is ticked.
-    #[clap(long, default_value_t = false)]
-    pub enable_zisk: bool,
 
     /// `chain upgrade --l1-tx-filtering`, for every chain of the run; there is no default.
     #[clap(long, value_enum)]
@@ -271,7 +260,6 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
                     ecosystem: ecosystem(args),
                     chain_id,
                 },
-                access_control_restriction: args.access_control_restriction,
                 upgrade_timestamp: timestamp.to_string(),
                 skip_tx_origin_assertion,
                 shared: shared.clone(),
@@ -281,12 +269,10 @@ fn chain_steps(args: &ChainUpgradeBundlesArgs, chain_id: u64) -> Vec<ChainStep> 
     steps.push(ChainStep::Upgrade(ChainUpgradeArgs {
         topology: ecosystem(args),
         chain_id: Some(chain_id),
-        access_control_restriction: args.access_control_restriction,
         da_mode: None,
         l1_da_validator: None,
         l2_da_commitment_scheme: None,
         acknowledge_unrecommended_noda: args.acknowledge_unrecommended_noda,
-        enable_zisk: args.enable_zisk,
         l1_tx_filtering: args.l1_tx_filtering,
         skip_tx_origin_assertion,
         shared,
@@ -309,8 +295,6 @@ fn scenario_args(args: &ChainUpgradeBundlesArgs) -> ChainUpgradeScenariosArgs {
 mod tests {
     use super::*;
 
-    const ACR: &str = "0x00000000000000000000000000000000000000aa";
-
     /// The arguments as `generate-chain-upgrade-calldata.yaml` passes them, inputs at their
     /// defaults but for `overrides` (`flag`, `value`).
     fn workflow_args(overrides: &[(&str, &str)]) -> ChainUpgradeBundlesArgs {
@@ -320,7 +304,6 @@ mod tests {
             ("--chains", "eligible"),
             ("--upgrade", ""),
             ("--upgrade-timestamp", ""),
-            ("--access-control-restriction", ZERO_ADDRESS),
             ("--acknowledge-unrecommended-noda", "false"),
             ("--assert-tx-origin", "true"),
             ("--l1-tx-filtering", "unchanged"),
@@ -370,7 +353,6 @@ mod tests {
         };
         assert!(!upgrade.acknowledge_unrecommended_noda);
         assert!(!upgrade.skip_tx_origin_assertion);
-        assert!(!upgrade.enable_zisk);
         assert_eq!(upgrade.l1_tx_filtering, L1TxFiltering::Unchanged);
     }
 
@@ -408,49 +390,14 @@ mod tests {
         }
     }
 
-    /// The workflow appends a bare `--enable-zisk` when its checkbox is ticked, and nothing
-    /// otherwise.
-    #[test]
-    fn the_zisk_opt_in_reaches_every_chain() {
-        let argv = |zisk: &[&'static str]| {
-            let mut argv = vec![
-                "upgrade-bundles",
-                "--env",
-                "testnet",
-                "--l1-rpc-url",
-                "http://l1",
-                "--chains",
-                "5790,61703",
-                "--l1-tx-filtering",
-                "unchanged",
-                "--out",
-                "/contracts/work",
-            ];
-            argv.extend(zisk);
-            argv
-        };
-        for (zisk, enabled) in [(&[][..], false), (&["--enable-zisk"][..], true)] {
-            let args = ChainUpgradeBundlesArgs::try_parse_from(argv(zisk)).unwrap();
-            for chain_id in [5790, 61703] {
-                let steps = chain_steps(&args, chain_id);
-                let [ChainStep::Upgrade(upgrade)] = steps.as_slice() else {
-                    panic!("expected the upgrade step alone");
-                };
-                assert_eq!(upgrade.enable_zisk, enabled);
-            }
-        }
-    }
-
     #[test]
     fn a_chain_gets_its_timestamp_then_its_upgrade_in_its_own_directory() {
         let args = workflow_args(&[
             ("--chains", "5790,61703"),
             ("--upgrade-timestamp", "1767225600"),
-            ("--access-control-restriction", ACR),
             ("--acknowledge-unrecommended-noda", "true"),
             ("--assert-tx-origin", "false"),
         ]);
-        let acr: Address = ACR.parse().unwrap();
         for chain_id in [5790, 61703] {
             let out = PathBuf::from(format!("/contracts/work/chain-upgrades/{chain_id}"));
             let steps = chain_steps(&args, chain_id);
@@ -462,14 +409,12 @@ mod tests {
             assert_eq!(timestamp.topology.ecosystem.env.as_deref(), Some("testnet"));
             assert_eq!(timestamp.topology.chain_id, chain_id);
             assert_eq!(timestamp.upgrade_timestamp, "1767225600");
-            assert_eq!(timestamp.access_control_restriction, acr);
             assert!(timestamp.skip_tx_origin_assertion);
             assert_eq!(timestamp.shared.out.as_ref(), Some(&out));
             assert_eq!(timestamp.shared.l1_rpc_url, "http://l1");
 
             assert_eq!(upgrade.topology.env.as_deref(), Some("testnet"));
             assert_eq!(upgrade.chain_id, Some(chain_id));
-            assert_eq!(upgrade.access_control_restriction, acr);
             assert!(upgrade.acknowledge_unrecommended_noda);
             assert!(upgrade.skip_tx_origin_assertion);
             assert!(upgrade.da_mode.is_none());
@@ -627,7 +572,7 @@ mod tests {
             .join("5790/01_chain.upgrade_0x01.safe.json");
         std::fs::create_dir_all(bundle.parent().unwrap()).unwrap();
         let safe_json = serde_json::json!({"transactions": [
-            {"to": ACR, "data": "0x1234", "value": "0"},
+            {"to": "0x00000000000000000000000000000000000000aa", "data": "0x1234", "value": "0"},
         ]});
         std::fs::write(&bundle, safe_json.to_string()).unwrap();
 

@@ -6,6 +6,7 @@ import {ZKChainBase} from "contracts/state-transition/chain-deps/facets/ZKChainB
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {FeeParams} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
+import {L2DACommitmentScheme} from "contracts/common/Config.sol";
 
 /// @notice Test-only surface over an upgrade engine: diamond-storage setters/getters and routing
 ///         installation. Dummies that drive the shared storage part (`_upgrade`) directly add their
@@ -84,6 +85,15 @@ abstract contract BaseUpgradeUtils is ZKChainBase {
 
     function setChainId(uint256 _chainId) public {
         s.chainId = _chainId;
+    }
+
+    function setSettlementLayer(address _settlementLayer) public {
+        s.settlementLayer = _settlementLayer;
+    }
+
+    function setDAValidatorPair(address _l1DAValidator, L2DACommitmentScheme _l2DACommitmentScheme) public {
+        s.l1DAValidator = _l1DAValidator;
+        s.l2DACommitmentScheme = _l2DACommitmentScheme;
     }
 
     function setZKsyncOS(bool _zksyncOS) public {

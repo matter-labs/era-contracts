@@ -1,6 +1,7 @@
+import { receiverAbi } from "./abi";
 // Part 1: an atomic cross-chain call from chain A to a receiver on chain B.
 import { randomBytes } from "node:crypto";
-import { encodeAbiParameters, parseAbi, toHex } from "viem";
+import { encodeAbiParameters, toHex } from "viem";
 import {
   alice,
   attr,
@@ -24,12 +25,6 @@ import {
   sendMessage,
   waitForInteropRoot,
 } from "./common";
-
-const receiverAbi = parseAbi([
-  "function lastMessage() view returns (string)",
-  "function lastSourceChainId() view returns (uint256)",
-  "function lastSender() view returns (address)",
-]);
 
 export async function main() {
   const b = publicClient(chainB);

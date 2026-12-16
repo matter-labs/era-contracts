@@ -11,7 +11,8 @@ The lifecycle of an interop interaction is:
 1. **Prepare** — for L2 -> L2, preview every leg's bundle hash and construct the shared atomic-flow
    preimage. L2 -> L1 withdrawals need no atomic preimage.
 2. **Send** — `sendMessage` (one call) or `sendBundle` (one or more calls) forms an `InteropBundle`,
-   funds it, and either appends an atomic commit value or publishes the withdrawal to L1.
+   funds it, and either commits an atomic leg, which anyone then accepts on the destination
+   ([acceptance](./atomicity/acceptance.md)), or publishes the withdrawal to L1.
 3. **Settle and import** — chain batch roots enter the settlement-layer `MessageRoot`; L2 bootloaders
    import dependency roots into `L2InteropRootStorage`, and batch execution double-checks them.
 4. **Receive** — the destination handler verifies atomic IMT finality on L2 or message inclusion on L1,
@@ -36,7 +37,7 @@ Messages are **always sent in bundles**, even when there is only one call (`send
 
 A single call within a bundle:
 
-- `version` — `INTEROP_CALL_VERSION` (`0x01`); checked per call at execution time (`InvalidInteropCallVersion`).
+- `version` — `INTEROP_CALL_VERSION` (`0x01`); checked for every call at verification and atomic acceptance, and per executed call at execution (`InvalidInteropCallVersion`).
 - `shadowAccount` — reserved, always `false`. ShadowAccount routing was removed; the slot is kept to preserve the on-wire `InteropBundle` encoding (bundle hash / event topics / pre-generated chain states) and may host a future feature.
 - `to` / `from` — destination contract and original sender.
 - `value` — base-token amount delivered with the call on the destination chain.
@@ -93,7 +94,7 @@ Every user of interop can choose between two fee options per bundle (via `useFix
 - **Dynamic base-token fee** (`useFixedFee = false`, default): `interopProtocolFee` (in the source chain's base token) per call, paid via `msg.value`. The fee value is fully operator-controlled — it is set by the bootloader as a system transaction (`setInteropFee`) and may be 0.
 - **Fixed ZK fee** (`useFixedFee = true`): `ZK_INTEROP_FEE` in ZK tokens per call, pulled via ERC-20 `transferFrom`; no base-token fee is charged. This provides **Stage 1 protection**: users can pay fees independent of chain-operator settings, so interop keeps working even if the operator sets arbitrary dynamic fees. The default (`DEFAULT_ZK_INTEROP_FEE = 10 ZK`) is intentionally higher than the intended dynamic fee to incentivize users to use the dynamic path. `ZK_INTEROP_FEE` is not changeable at runtime; it is a storage variable (not a constant) only so a protocol upgrade can change the value without redeploying.
   - Requires the ZK token to already be bridged to the source chain (resolved from `ZK_TOKEN_ASSET_ID` via the NativeTokenVault and cached in `zkToken`); otherwise the send reverts with `ZKTokenNotAvailable`.
-  - On chains where ZK is the base token, `useFixedFee = true` still requires wrapped ZK (ERC-20 transfer), while `useFixedFee = false` accepts native ZK via `msg.value`. This is intentional.
+  - On chains where ZK is the base token, the NativeTokenVault maps the ZK asset to the base token system contract, which is not an ERC-20. There the fee token is the chain's wrapped base token (`L2NativeTokenVault.WETH_TOKEN`), so `useFixedFee = true` pulls wrapped ZK, while `useFixedFee = false` accepts native ZK via `msg.value`. This is intentional.
 - **L2→L1 bundles are free**: they are withdrawals, not interop, so neither fee is charged.
 
 Fees are **accumulated per `block.coinbase`** (`accumulatedProtocolFees` / `accumulatedZKFees`) rather than pushed, and later claimed by the coinbase via `claimProtocolFees` / `claimZKFees`. Accumulation (instead of direct transfer) prevents a malicious operator from failing sends by supplying a faulty coinbase, and avoids calls to untrusted contracts during a send.
@@ -134,7 +135,7 @@ configuration.
   - the call must carry **zero `interopCallValue`** (`NonZeroValueToL1NotSupported`): the withdrawn amount rides in the transfer data / indirect-call message value, and a value-bearing call could end up in an unfinalizable bundle;
   - an L1-destined bundle must **not be atomic** (`AtomicBundleToL1NotSupported`).
 - **Indirect calls must target the L2 AssetRouter** (`IndirectCallOnlyToAssetRouter`) for this release: the atomic timeout-recovery hook (`recoverAtomicCall`) is dispatched to the asset router only, so pinning the starter guarantees every indirect burn is reachable by recovery. (For L1 destinations this is additionally enforced by the more specific `InteropCallToL1NotToAssetRouter` above.) Lifting the restriction requires first making `AtomicFlowManager._recoverBundle`'s dispatch generic (an indirect-call marker in the bundle encoding, or a registry of recoverable senders) — the manager silently skips any non-router `from`, so a second starter without a manager change would strand its burns.
-- **Indirect calls may not carry `interopCallValue`** (`IndirectCallCannotCarryValue`): recovery returns native value to the call's `InteropCall.from`, which for an indirect call is the asset router rather than the payer, so the value could never reach the original sender. Direct calls may carry value — on timeout it is refunded via `bridgehubRecoverBaseToken`. Everything else is allowed (an atomic bundle may mix recoverable fund calls, e.g. asset-router deposits, with fund-free calls); timeout recovery is best-effort and refund safety of fund-moving legs is the flow author's responsibility.
+- **Indirect calls may not carry `interopCallValue`** (`IndirectCallCannotCarryValue`): recovery returns native value to the call's `InteropCall.from`, which for an indirect call is the asset router rather than the payer, so the value could never reach the original sender. Direct calls may carry value — on timeout it is refunded via `bridgehubRecoverBaseToken` — except a call to the destination's interop handler (the [`receiveMessage` rescue path](#receivemessage-rescue-path)), which must carry none (`InteropHandlerCallCannotCarryValue`). Everything else is allowed (an atomic bundle may mix recoverable fund calls, e.g. asset-router deposits, with fund-free calls); timeout recovery is best-effort and refund safety of fund-moving legs is the flow author's responsibility.
 - **`atomicBundle` is required on every L2→L2 send, `sendMessage` included.** `sendMessage` parses the attribute like any other send and wraps its single call into a one-leg atomic flow; `_sendBundle` then rejects a non-atomic L2→L2 send outright (`NonAtomicSendUnsupported`). So omitting the attribute on `sendMessage` reverts — it is not "a single-call send is never atomic". Conversely an L2→L1 send must **not** carry it (`AtomicBundleToL1NotSupported`), which makes the rule a biconditional: atomic ⟺ L2→L2, non-atomic ⟺ L2→L1.
 
 ## Replay protection and bundle uniqueness
@@ -153,14 +154,17 @@ never be cancelled or executed again.
 Atomic flow construction needs every leg's `bundleHash` before any real send, but the flow preimage
 itself contains those hashes. `previewMessageHash` and `previewBundleHash` solve that dependency by
 running the same bundle assembly as the corresponding send, including indirect-call processing, and
-then reverting with `InteropPreviewHash(bundleHash)`; if assembly fails, they revert with its error
-instead. They must be invoked through a static `eth_call` / `callStatic`; the revert rolls back every
-intermediate state change and burn. Code that assembly reaches, such as a token, its hooks or an asset
-handler, can revert with `InteropPreviewHash` and a hash of its choosing, so a preview proves a leg only to
-someone who trusts that code ({docs/atomic-interop/03-reference.md#building-and-sending-a-flow}).
+then **always reverting**, with `InteropPreviewHash(bundleHash)` once the bundle assembles. They must be
+invoked through a static `eth_call` / `callStatic`; the revert rolls back every intermediate state change
+and burn.
 
-The preview accepts the send inputs without requiring `msg.value`, does not consume the sender's salt,
-and stops before atomic append. The real send must use the same caller and every bundle-affecting input
+The preview collects no value, but an indirect call spends its `indirectCallMessageValue` during the
+preview too, so `msg.value` must cover the bundle's indirect calls; the revert returns it. Pass the send's
+`msg.value`: the preview does not check it against the bundle's total, so a wrong amount that still covers
+the indirect calls fails only the send. Only `InteropPreviewHash` reports a hash; invalid inputs, too little
+value or a failing indirect call revert the preview with another error or with empty revert data. An
+indirect call that reverts with `InteropPreviewHash` surfaces as `PreviewHashFromIndirectCall`. The preview does not consume the sender's salt, and it stops before atomic
+append. The real send must use the same caller and every bundle-affecting input
 (recipient/call starters, payload, salt, permissions, fee mode, and values), adding the `atomicBundle`
 metadata derived from all previewed hashes. `AtomicFlowManager.append` recomputes the flow and requires
 the actual bundle hash to be one of its correctly sourced legs, so a stale or inaccurate preview makes
@@ -214,7 +218,11 @@ only a self-consistency step.
 ### Verification
 
 Verification proves a bundle without executing it, changes `Unreceived` to `Verified`, and enables
-unbundling. It is permissionless and does not move assets.
+unbundling. It is permissionless and does not move assets. It rejects a bundle with any call whose
+header this release cannot execute (`InvalidInteropCallVersion`, `ShadowAccountNotSupported`), since
+unbundling could only cancel or skip such calls. Such a bundle stays `Unreceived`: none of its calls
+can run or be cancelled. Only a non-canonical sender can produce one, since `InteropCenter` always
+writes a supported header.
 
 - `L2InteropHandler.verifyAtomicBundle` calls `AtomicFlowManager.requireFlowFinalized`, proving every
   leg of the flow committed in its declared source-chain tree before the deadline.
@@ -239,7 +247,7 @@ A more flexible processing/cancellation path: the caller provides a desired `Cal
 
 ### `receiveMessage` rescue path
 
-The handler itself implements `IERC7786Recipient.receiveMessage`, callable **only by itself** (i.e. only as a call inside an executing bundle). Its purpose is a rescue mechanism for a contract executor/unbundler pinned to another chain: on the supported L2 -> L2 path it sends another atomic bundle whose call payload is `abi.encodeCall` of `executeAtomicBundle`, `verifyAtomicBundle`, or `unbundleBundle`. The handler validates the cross-chain sender against the bundle's `executionAddress`/`unbundlerAddress` (verification is permissionless) and then self-calls the target function, which skips its own permission check because `msg.sender == address(this)`. The L1 handler retains analogous selector dispatch for compatibility, but the current send restrictions provide no general L2 -> L1 rescue-message path. Previously supported selectors must remain stable so in-flight messages do not become unexecutable.
+The handler itself implements `IERC7786Recipient.receiveMessage`, callable **only by itself** (i.e. only as a call inside an executing bundle). Its purpose is a rescue mechanism for a contract executor/unbundler pinned to another chain: on the supported L2 -> L2 path it sends another atomic bundle whose call payload is `abi.encodeCall` of `executeAtomicBundle`, `verifyAtomicBundle`, or `unbundleBundle`. `receiveMessage` rejects any value (`NonEmptyMsgValue`). The handler validates the cross-chain sender against the bundle's `executionAddress`/`unbundlerAddress` (verification is permissionless) and then self-calls the target function, which skips its own permission check because `msg.sender == address(this)`. The L1 handler retains analogous selector dispatch for compatibility, but the current send restrictions provide no general L2 -> L1 rescue-message path. Changing a dispatched selector makes rescue messages already sent with the old one unexecutable, so a selector may only change while no such message can be in flight. v36 changes the `executeAtomicBundle` and `verifyAtomicBundle` selectors (`AtomicFlowPreimage` gained `legDestinationChainIds`), so no rescue message carrying the old ones may be pending for a chain when it upgrades.
 
 ### L1 specifics (`L1InteropHandler`)
 
@@ -254,8 +262,8 @@ enforced both at send (`NonZeroValueToL1NotSupported`) and receive
 
 An atomic bundle is a leg of an **atomic interop flow** (L2↔L2 only), marked with the `atomicBundle` attribute. The atomic protocol itself (IMT commitments, proofs, timeout) is described in {docs/atomicity/README.md}; this section covers the interop-side integration:
 
-- **Send side**: instead of publishing to L1, `_dispatchBundle` appends the bundle's commit value to the interop IMT via `AtomicFlowManager.append` (source-side funds are still collected by the normal send machinery — `initiateIndirectCall` burns for _indirect_ asset-transfer calls, while a direct call's `interopCallValue` is collected by `_ensureCorrectTotalValue` through the `BaseTokenHolder` or the asset router; a fund-free direct call burns nothing). The `AtomicSend` metadata (`AtomicFlowPreimage` = preimage `version`, deadline, settlement-layer chain ID, leg bundle hashes, leg source chain IDs; plus `lowNullifierIndex` and `isAtomic`) travels out-of-band and never enters the bundle, keeping `bundleHash` independent of the preimage. The `AtomicFlowManager` recomputes `flowId = keccak256(abi.encode(preimage))` and requires the sent bundle's hash to be one of its legs with this chain as the declared source — so if the hash obtained from `previewMessageHash` / `previewBundleHash` was wrong or went stale (e.g. an upgrade changed the bundle encoding), the whole send reverts and nothing is burned, instead of committing a leg under a `flowId` that could neither finalize nor be refunded.
-- **Execution side**: `L2InteropHandler.executeAtomicBundle(bundle, AtomicFinalityProof)` mirrors `executeBundle`, but the L1-message inclusion proof is replaced by the **atomicity gate** `AtomicFlowManager.requireFlowFinalized`: proof that _every_ leg of the flow was committed in its source chain's IMT before the deadline, and that this bundle is one of the legs. Replay is prevented by marking `FullyExecuted` (CEI) before calls run. The source chain ID used for destination-context validation is the bundle's own field; the cross-chain binding comes from the IMT inclusion proofs.
+- **Send side**: instead of publishing to L1, `_dispatchBundle` commits the leg via `AtomicFlowManager.append`: the leg is recorded and the chain's last local step inserts its participation value into the interop IMT ([acceptance](./atomicity/acceptance.md)) (source-side funds are still collected by the normal send machinery — `initiateIndirectCall` burns for _indirect_ asset-transfer calls, while a direct call's `interopCallValue` is collected by `_ensureCorrectTotalValue` through the `BaseTokenHolder` or the asset router; a fund-free direct call burns nothing). The `AtomicSend` metadata (`AtomicFlowPreimage` = preimage `version`, deadline, settlement-layer chain ID, leg bundle hashes, leg source and destination chain IDs; plus `lowNullifierIndex` and `isAtomic`) travels out-of-band and never enters the bundle, keeping `bundleHash` independent of the preimage. The `AtomicFlowManager` recomputes `flowId = keccak256(abi.encode(preimage))` and requires the sent bundle's hash to be one of its legs with this chain as the declared source and the bundle's destination as the declared destination — so if the hash obtained from `previewMessageHash` / `previewBundleHash` was wrong or went stale (e.g. an upgrade changed the bundle encoding), the whole send reverts and nothing is burned, instead of committing a leg under a `flowId` that could neither finalize nor be refunded.
+- **Execution side**: `L2InteropHandler.executeAtomicBundle(bundle, AtomicFinalityProof)` mirrors `executeBundle`, but the L1-message inclusion proof is replaced by the **atomicity gate** `AtomicFlowManager.requireFlowFinalized`: proof that _every_ commitment of the flow (each leg's commit value, or each participating chain's participation value for an accepted flow) was in its chain's IMT before the deadline, and that this bundle is one of the legs. Replay is prevented by marking `FullyExecuted` (CEI) before calls run. The source chain ID used for destination-context validation is the bundle's own field; the cross-chain binding comes from the IMT inclusion proofs.
 - **Atomic verification**: `verifyAtomicBundle(bundle, AtomicFinalityProof)` runs the same atomicity gate without executing the calls, marking the bundle `Verified` and enabling the verify→unbundle flow. `executeAtomicBundle` therefore accepts a bundle that is already `Verified` and **skips** the gate in that case (it was checked at verify time) — the accepted statuses are `Unreceived` and `Verified`, not `Unreceived` alone. Note this is what makes an atomic bundle partially executable: once `Verified`, individual calls can be executed or `Cancelled` via [`unbundleBundle`](#unbundling-unbundlebundle), so the atomicity gate governs whether execution is _permitted_, not that every call runs (see {docs/atomicity/security.md#guarantees}).
 - **Settlement layer**: the IMT proofs are authenticated against the imported interop root, but atomic interop is **L1-only in this release**: `AtomicFlowManager` rejects any flow whose `settlementLayerChainId` is not the L1 chain id (`ManagerSettlementLayerNotL1`) on send, finality and refund alike (see {docs/atomicity/security.md#trust-assumptions}).
 - **Timeouts**: if a flow misses its deadline, recovery is best-effort via `AtomicFlowManager._recoverBundle` / `IAtomicRecoverable.recoverAtomicCall`. This is why _indirect_ calls may not carry `interopCallValue` (see [Restrictions](#restrictions)) — recovery returns value to `InteropCall.from`, the asset router for an indirect call, never the payer; direct calls may carry value and are refunded through `bridgehubRecoverBaseToken`. L1 destinations are banned because L1 has no atomic execution, so the only outcome would be a timeout refund, while L2→L1 withdrawal accounting must stay append-only and never revertable.

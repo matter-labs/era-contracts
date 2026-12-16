@@ -104,6 +104,7 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         facets.executorFacet = _deployReleaseFacet("ExecutorFacet", facets.executorFacet, true);
         facets.migratorFacet = _deployReleaseFacet("MigratorFacet", facets.migratorFacet, false);
         facets.committerFacet = _deployReleaseFacet("CommitterFacet", facets.committerFacet, true);
+        facets.chainConfigFacet = _deployReleaseFacet("ChainConfigFacet", facets.chainConfigFacet, false);
         deployAdditionalReleaseFacets();
         facets.diamondInit = _deployReleaseMember("DiamondInit", facets.diamondInit);
         ctmAddresses.stateTransition.genesisUpgrade = _deployReleaseMember(
@@ -390,8 +391,6 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);
         } else if (compareStrings(contractName, "DefaultUpgrade")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "BootstrapUpgrade")) {
-            return abi.encode();
         } else if (compareStrings(contractName, "DefaultProxyUpgradeEngine")) {
             return abi.encode();
         } else if (compareStrings(contractName, "L1GenesisUpgrade")) {
@@ -405,12 +404,6 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
                 );
         } else if (compareStrings(contractName, "ChainAdminOwnable")) {
             return abi.encode(config.ownerAddress, address(0));
-        } else if (compareStrings(contractName, "AccessControlRestriction")) {
-            return abi.encode(uint256(0), config.ownerAddress);
-        } else if (compareStrings(contractName, "ChainAdmin")) {
-            address[] memory restrictions = new address[](1);
-            restrictions[0] = ctmAddresses.admin.accessControlRestrictionAddress;
-            return abi.encode(restrictions);
         } else if (compareStrings(contractName, "BytecodesSupplier")) {
             return abi.encode();
         } else if (compareStrings(contractName, "PermissionlessValidator")) {
@@ -418,6 +411,8 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         } else if (compareStrings(contractName, "ProxyAdmin")) {
             return abi.encode();
         } else if (compareStrings(contractName, "GettersFacet")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "ChainConfigFacet")) {
             return abi.encode();
         } else if (compareStrings(contractName, "ServerNotifier")) {
             return abi.encode();

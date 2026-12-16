@@ -6,7 +6,12 @@ import { getAbi, getBytecode } from "../../src/core/contracts";
 import type { ContractName } from "../../src/core/contracts";
 import { createProvider, getL2RpcUrl } from "../../src/core/utils";
 import { PREDEPLOY_SYSTEM_CONTRACTS } from "../../src/core/predeploys";
-import { L2_BRIDGEHUB_ADDR, TEST_TOKEN_DECIMALS, TEST_TOKEN_MINT_AMOUNT_UNITS } from "../../src/core/const";
+import {
+  INTEROP_FEATURE,
+  L2_BRIDGEHUB_ADDR,
+  TEST_TOKEN_DECIMALS,
+  TEST_TOKEN_MINT_AMOUNT_UNITS,
+} from "../../src/core/const";
 
 describe("01 - Deployment Verification", function () {
   this.timeout(0);
@@ -101,12 +106,25 @@ describe("01 - Deployment Verification", function () {
     for (const chainConfig of l2ChainConfigs) {
       const interop = chainConfig.interop === true;
 
-      it(`chain ${chainConfig.chainId} (${chainConfig.role}) has ${interop ? "" : "not "}required its second proof system and enabled interop`, async () => {
+      it(`chain ${chainConfig.chainId} (${chainConfig.role}) has ${interop ? "set a publishing DA pair and " : "not "}required its second proof system and enabled interop`, async () => {
         const chainAddr = state.chainAddresses!.find((c) => c.chainId === chainConfig.chainId)!;
         const diamond = new Contract(chainAddr.diamondProxy, getAbi("IZKChain"), l1Provider);
-        const messageRoot = new Contract(state.l1Addresses!.messageRoot, getAbi("L1MessageRoot"), l1Provider);
+        const sender = new Contract(
+          state.l1Addresses!.chainRegistrationSender,
+          getAbi("ChainRegistrationSender"),
+          l1Provider
+        );
+        if (interop) {
+          const [l1DAValidator, l2DACommitmentScheme] = await diamond.getDAValidatorPair();
+          const rollupDAManager = new Contract(
+            await diamond.getRollupDAManager(),
+            getAbi("RollupDAManager"),
+            l1Provider
+          );
+          expect(await rollupDAManager.isPairAllowed(l1DAValidator, l2DACommitmentScheme)).to.equal(true);
+        }
         expect(await diamond.isSecondProofSystemRequired()).to.equal(interop);
-        expect(await messageRoot.isInteropEnabled(chainConfig.chainId)).to.equal(interop);
+        expect(await sender.isChainFeatureEnabled(chainConfig.chainId, INTEROP_FEATURE)).to.equal(interop);
       });
 
       it(`chain ${chainConfig.chainId} (${chainConfig.role}) allows ${interop ? "exactly the other interop chains" : "no chains"} as interop peers`, async () => {

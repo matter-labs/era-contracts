@@ -37,7 +37,7 @@ contract ValidateTargetNew {
 ///         transition's covers only the code it names itself (engine, composer); a proxy upgrade
 ///         transition's rows are code-checked when applied, all of them before the first swap
 ///         (`ProxyUpgradeRowLib.applyRows`). See
-///         {protocol-docs/ecosystem-upgrade.md#where-each-check-lives}.
+///         {docs/ecosystem-upgrade.md#where-each-check-lives}.
 /// @dev The transition under test has a delegate and therefore names its delegate composer, so
 ///      the full list is exercised.
 contract CodePresenceSurfacesTest is CTMUpgradeExecutorFixture {

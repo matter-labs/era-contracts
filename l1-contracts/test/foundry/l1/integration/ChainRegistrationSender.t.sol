@@ -27,7 +27,7 @@ import {InteropGatingDeployer} from "./_SharedInteropGatingDeployer.t.sol";
 import {LogFinder} from "test-utils/LogFinder.sol";
 
 /// @notice The interop peer whitelist of `ChainRegistrationSender`. See
-/// {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+/// {docs/interop-gating.md#interop-peer-whitelist}.
 contract ChainRegistrationSenderTests is InteropGatingDeployer {
     using LogFinder for Vm.Log[];
 
@@ -148,7 +148,7 @@ contract ChainRegistrationSenderTests is InteropGatingDeployer {
     }
 
     /// @notice A peer with an empty tree in the MessageRoot cannot be registered (see
-    /// {protocol-docs/chain-lifecycle.md#interop-registration-chainregistrationsender}). Fresh chains have a
+    /// {docs/chain-lifecycle.md#interop-registration-chainregistrationsender}). Fresh chains have a
     /// seeded genesis leaf; this test mocks the invalid empty-tree state.
     function test_allowInteropPeer_revertWhen_peerHasNoBatchesInMessageRoot() public {
         _enableInterop(chainId);

@@ -241,7 +241,6 @@ pub async fn chain_init(
             .script_call(IFinalizeChainInitAbi::finalizeChainInitCall {
                 _params: IFinalizeChainInitAbi::FinalizeChainInitParams {
                     chainAdmin: chain_admin,
-                    accessControlRestriction: register_output.access_control_restriction_addr,
                     diamondProxy: diamond_proxy,
                     bridgehub: input.bridgehub,
                     chainId: U256::from(input.chain_params.chain_id.as_u64()),
@@ -341,7 +340,6 @@ pub struct FullChainInitOutput {
     pub diamond_proxy_addr: Address,
     pub governance_addr: Address,
     pub chain_admin_addr: Address,
-    pub access_control_restriction_addr: Address,
     pub chain_proxy_admin_addr: Address,
     pub l2_legacy_shared_bridge_addr: Option<Address>,
 }
@@ -352,7 +350,6 @@ impl FullChainInitOutput {
             diamond_proxy_addr: output.diamond_proxy_addr,
             governance_addr: output.governance_addr,
             chain_admin_addr: output.chain_admin_addr,
-            access_control_restriction_addr: output.access_control_restriction_addr,
             chain_proxy_admin_addr: output.chain_proxy_admin_addr,
             l2_legacy_shared_bridge_addr: output.l2_legacy_shared_bridge_addr,
         }
@@ -366,7 +363,6 @@ pub struct ChainInitOutputData {
     pub diamond_proxy_addr: Address,
     pub governance_addr: Address,
     pub chain_admin_addr: Address,
-    pub access_control_restriction_addr: Address,
     pub chain_proxy_admin_addr: Address,
     pub l2_legacy_shared_bridge_addr: Option<Address>,
 }
@@ -377,7 +373,6 @@ impl ChainInitOutputData {
             diamond_proxy_addr: output.diamond_proxy_addr,
             governance_addr: output.governance_addr,
             chain_admin_addr: output.chain_admin_addr,
-            access_control_restriction_addr: output.access_control_restriction_addr,
             chain_proxy_admin_addr: output.chain_proxy_admin_addr,
             l2_legacy_shared_bridge_addr: output.l2_legacy_shared_bridge_addr,
         }

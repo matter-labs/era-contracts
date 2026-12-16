@@ -1,8 +1,8 @@
 //! The enum-indexed proxy inventories an upgrade carries — a Core-domain `ProxyUpgradeTransition`'s
-//! ecosystem rows, a CTM-domain one's or a bootstrap's CTM-domain rows — held against live state,
+//! ecosystem rows or a CTM-domain one's — held against live state,
 //! the same way on every path.
 //!
-//! Each participating row (a non-zero `implNew`) answers three questions:
+//! Each participating row (a non-zero `implNew`) answers these questions:
 //!
 //! 1. Is its proxy the contract its SLOT names? Slot `i` of an inventory is enum member `i`
 //!    (`L1EcosystemContract`, `CTMContract`), and that member's proxy is discovered from live state
@@ -22,12 +22,13 @@
 //!    deployment of the package's own prepare, so each needs a record — as does the
 //!    implementation behind a CTM-domain proxy only the package reports, which a new CTM
 //!    implementation's immutables are held against ([`verify_ctm_immutables`]).
+//! 5. Does it call the new implementation's `initializeUpgrade` exactly when the reviewed release's
+//!    row for its slot does ([`Inventory::reinitializes`])? A missing call leaves out the state the
+//!    release carries over; an extra one runs a reinitializer the release does not intend.
 //!
 //! Before any of that, every participating row must be a real edge ([`row_shape_errors`]). The
 //! row-carrying objects refuse a malformed row at construction too; this reports it before the
 //! vote (`docs/ecosystem-upgrade.md#where-each-check-lives`).
-
-use std::collections::BTreeMap;
 
 use alloy::primitives::Address;
 use alloy::providers::Provider;
@@ -53,8 +54,8 @@ pub(super) enum Inventory {
     /// `L1EcosystemContract`: a Core-domain `ProxyUpgradeTransition`'s `proxyUpgrades`, applied
     /// through the ecosystem `ProxyAdmin`.
     Ecosystem,
-    /// `CTMContract`: a CTM-domain `ProxyUpgradeTransition`'s `proxyUpgrades` or a bootstrap's
-    /// `ctmProxyUpgrades`, applied through the CTM-domain `ProxyAdmin`.
+    /// `CTMContract`: a CTM-domain `ProxyUpgradeTransition`'s `proxyUpgrades`, applied through the
+    /// CTM-domain `ProxyAdmin`.
     CtmDomain,
 }
 
@@ -112,6 +113,21 @@ impl Inventory {
             (Self::CtmDomain, "L1InteropFeeManager") => &["L1InteropFeeManager"],
             _ => &[],
         }
+    }
+
+    /// Whether the reviewed release's row in `member`'s slot calls the new implementation's
+    /// `initializeUpgrade` (`callInitializeUpgrade`): the flag belongs to the release like the row's
+    /// code (`docs/registry-driven-upgrades.md#reinitializers-a-fixed-call-no-data`). A release that
+    /// adds or drops a reinitializing row changes this with its prepare.
+    pub(super) fn reinitializes(self, member: &str) -> bool {
+        // `CoreUpgrade_v36`'s vault and sender rows (`docs/chain-features.md#upgrading-to-v0360`).
+        matches!(
+            (self, member),
+            (
+                Self::Ecosystem,
+                "L1NativeTokenVault" | "ChainRegistrationSender"
+            )
+        )
     }
 }
 
@@ -266,6 +282,30 @@ fn row_shape_errors(row: &ProxyUpgradeRow, earlier: &[(Address, usize)]) -> Vec<
     errors
 }
 
+/// Why a participating row in `member`'s slot calls `initializeUpgrade` when the reviewed release's
+/// row does not, or the other way round ([`Inventory::reinitializes`]). `None` when they agree.
+fn reinitialization_error(
+    inventory: Inventory,
+    member: &str,
+    row: &ProxyUpgradeRow,
+) -> Option<String> {
+    match (inventory.reinitializes(member), row.callInitializeUpgrade) {
+        (true, false) => Some(
+            "does not call `initializeUpgrade`, which the reviewed release's row does \
+             (`Inventory::reinitializes`): the swap would leave out the state the new implementation \
+             carries over"
+                .to_string(),
+        ),
+        (false, true) => Some(
+            "calls `initializeUpgrade`, which the reviewed release's row does not \
+             (`Inventory::reinitializes`): the swap would run a reinitializer the release does not \
+             intend"
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 /// One inventory, as a verifier holds it against live state.
 pub(super) struct InventoryReview<'a> {
     pub(super) inventory: Inventory,
@@ -277,12 +317,6 @@ pub(super) struct InventoryReview<'a> {
     /// CTM for its domain. `None` when it could not be established (already reported); every slot
     /// is then unverified.
     pub(super) anchor: Option<Address>,
-    /// A slot whose proxy is not yet under `domain_admin`, so its departure cannot be read through
-    /// it (the bootstrap's ServerNotifier before its handover, reported by the caller).
-    pub(super) departure_unreadable: Option<usize>,
-    /// Proxies whose departure is read through another admin than `domain_admin`, by proxy: the
-    /// bootstrap's CTM-domain proxies a pending ProxyAdmin split moves only right before the bundle.
-    pub(super) departure_admins: BTreeMap<Address, Address>,
     /// What the package reports for the CTM domain's singletons: the last fallbacks a new
     /// `ChainTypeManager` implementation's immutables are held against.
     pub(super) reported: ReportedSingletons,
@@ -372,23 +406,13 @@ pub(super) async fn verify_inventory<P: Provider>(
             }
             continue;
         }
+        if let Some(why) = reinitialization_error(inventory, member, row) {
+            result.report_error(&format!("{label} {why}"));
+        }
 
         expect_slot_proxy(provider, result, review, &label, member, row.proxy).await;
 
-        if review.departure_unreadable == Some(slot) {
-            result.print_info(&format!(
-                "  {label} is not source-checked: its proxy is not under {} yet, so its \
-                 implementation cannot be read through it",
-                review.domain_admin
-            ));
-        } else {
-            let admin = review
-                .departure_admins
-                .get(&row.proxy)
-                .copied()
-                .unwrap_or(review.domain_admin);
-            verify_departure(provider, result, &label, row, admin).await;
-        }
+        verify_departure(provider, result, &label, row, review.domain_admin).await;
 
         let identified = expect_code_identity(
             provider,
@@ -830,7 +854,6 @@ pub(super) fn participating(rows: &[ProxyUpgradeRow]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::upgrade_verification::constants::CTM_CONTRACT_SERVER_NOTIFIER_SLOT;
     use crate::upgrade_verification::registry::provenance::CodeIdentity;
     use alloy::primitives::Bytes;
     use alloy::providers::ProviderBuilder;
@@ -991,11 +1014,7 @@ mod tests {
     /// Drives the reporting path over a mocked transport: per participating row, the slot's
     /// discovered proxy (`serverNotifierAddress()`), the live implementation through the domain
     /// admin, and the `implNew`'s code.
-    async fn run(
-        rows: &[ProxyUpgradeRow],
-        answers: &[Bytes],
-        departure_unreadable: Option<usize>,
-    ) -> VerificationResult {
+    async fn run(rows: &[ProxyUpgradeRow], answers: &[Bytes]) -> VerificationResult {
         let asserter = Asserter::new();
         for answer in answers {
             asserter.push_success(answer);
@@ -1011,8 +1030,6 @@ mod tests {
                 rows,
                 domain_admin: DOMAIN_ADMIN,
                 anchor: Some(CTM),
-                departure_unreadable,
-                departure_admins: Default::default(),
                 reported: Default::default(),
                 reviewed_bridgehub: None,
             },
@@ -1036,51 +1053,60 @@ mod tests {
                 addr(OLD),
                 Bytes::from_static(NOTIFIER_RUNTIME),
             ],
-            None,
         )
         .await;
         assert_eq!((result.errors, result.warnings), (0, 0));
     }
 
-    /// A proxy a pending split moves only right before the bundle departs through the admin it
-    /// still sits behind, never through the domain admin it is not under yet.
-    #[tokio::test]
-    async fn a_departure_is_read_through_the_admin_a_pending_split_moves_it_off() {
-        const ECOSYSTEM_ADMIN: Address = Address::repeat_byte(0xEA);
-        let l1 = super::super::keyed_l1::KeyedL1::default();
-        l1.answer(CTM, CtmView::serverNotifierAddressCall {}, NOTIFIER);
-        l1.answer(
-            ECOSYSTEM_ADMIN,
-            ProxyAdminView::getProxyImplementationCall { proxy: NOTIFIER },
-            OLD,
+    /// Only the release's reinitializing row may call `initializeUpgrade`, and it must.
+    #[test]
+    fn a_row_calls_initialize_upgrade_exactly_when_the_release_does() {
+        let mut sender = row(NOTIFIER);
+        assert!(
+            reinitialization_error(Inventory::Ecosystem, "ChainRegistrationSender", &sender)
+                .unwrap()
+                .contains("does not call `initializeUpgrade`")
         );
-        l1.code(NEW, NOTIFIER_RUNTIME);
-        let mut result = VerificationResult::default();
-        verify_inventory(
-            &l1.provider(),
-            &build(),
-            &mut result,
-            &InventoryReview {
-                inventory: Inventory::CtmDomain,
-                rows: &inventory("ServerNotifier", NOTIFIER),
-                domain_admin: DOMAIN_ADMIN,
-                anchor: Some(CTM),
-                departure_unreadable: None,
-                departure_admins: BTreeMap::from([(NOTIFIER, ECOSYSTEM_ADMIN)]),
-                reported: Default::default(),
-                reviewed_bridgehub: None,
-            },
-        )
-        .await
-        .unwrap();
+        sender.callInitializeUpgrade = true;
         assert_eq!(
-            (result.errors, result.warnings),
-            (0, 0),
-            "{:?}",
-            result.error_messages
+            reinitialization_error(Inventory::Ecosystem, "ChainRegistrationSender", &sender),
+            None
         );
-        assert!(l1.called::<ProxyAdminView::getProxyImplementationCall>(ECOSYSTEM_ADMIN));
-        assert!(!l1.called::<ProxyAdminView::getProxyImplementationCall>(DOMAIN_ADMIN));
+        assert_eq!(
+            reinitialization_error(Inventory::Ecosystem, "L1NativeTokenVault", &sender),
+            None
+        );
+        assert!(
+            reinitialization_error(Inventory::Ecosystem, "L1NativeTokenVault", &row(NOTIFIER))
+                .unwrap()
+                .contains("does not call `initializeUpgrade`")
+        );
+        assert!(
+            reinitialization_error(Inventory::Ecosystem, "L1MessageRoot", &sender)
+                .unwrap()
+                .starts_with("calls `initializeUpgrade`")
+        );
+        assert_eq!(
+            reinitialization_error(Inventory::Ecosystem, "L1MessageRoot", &row(NOTIFIER)),
+            None
+        );
+    }
+
+    /// The flag is reported and the row is still held to its slot, departure and code.
+    #[tokio::test]
+    async fn a_row_calling_initialize_upgrade_the_release_does_not_fails() {
+        let mut rows = inventory("ServerNotifier", NOTIFIER);
+        rows[slot_of("ServerNotifier")].callInitializeUpgrade = true;
+        let result = run(
+            &rows,
+            &[
+                addr(NOTIFIER),
+                addr(OLD),
+                Bytes::from_static(NOTIFIER_RUNTIME),
+            ],
+        )
+        .await;
+        assert_eq!((result.errors, result.warnings), (1, 0));
     }
 
     /// The slot is the CTM's notifier, the row names another proxy: the implementation would be
@@ -1094,7 +1120,6 @@ mod tests {
                 addr(OLD),
                 Bytes::from_static(NOTIFIER_RUNTIME),
             ],
-            None,
         )
         .await;
         assert_eq!(result.errors, 1);
@@ -1148,8 +1173,6 @@ mod tests {
                 rows: &rows,
                 domain_admin: DOMAIN_ADMIN,
                 anchor: Some(REVIEWED_BRIDGEHUB),
-                departure_unreadable: None,
-                departure_admins: Default::default(),
                 reported: Default::default(),
                 reviewed_bridgehub: None,
             },
@@ -1172,9 +1195,9 @@ mod tests {
             answers.extend(kept_immutables());
             answers
         };
-        let result = run(&inventory("ChainTypeManager", CTM), &answers(), None).await;
+        let result = run(&inventory("ChainTypeManager", CTM), &answers()).await;
         assert_eq!(result.errors, 0);
-        let result = run(&inventory("ChainTypeManager", OTHER), &answers(), None).await;
+        let result = run(&inventory("ChainTypeManager", OTHER), &answers()).await;
         assert_eq!(result.errors, 1);
     }
 
@@ -1270,8 +1293,6 @@ mod tests {
                 rows: &rows,
                 domain_admin: DOMAIN_ADMIN,
                 anchor: Some(CTM),
-                departure_unreadable: None,
-                departure_admins: Default::default(),
                 reported,
                 reviewed_bridgehub: construction.and_then(|(_, env)| env.bridgehub()),
             },
@@ -1415,7 +1436,7 @@ mod tests {
         .collect()
     }
 
-    /// A singleton this upgrade introduces — the v35 bootstrap's `L1InteropFeeManager`: the live
+    /// A singleton this upgrade introduces — e.g. an `L1InteropFeeManager`: the live
     /// CTM does not name it yet and no row upgrades it — is established from the package's
     /// report only when it runs the reviewed proxy, the CTM-domain ProxyAdmin is its admin, and its
     /// implementation runs the reviewed contract of its slot.
@@ -1527,7 +1548,6 @@ mod tests {
             let result = run(
                 &inventory("ServerNotifier", NOTIFIER),
                 &[addr(NOTIFIER), addr(OLD), Bytes::copy_from_slice(code)],
-                None,
             )
             .await;
             assert_eq!(result.errors, 1);
@@ -1543,7 +1563,6 @@ mod tests {
                 addr(NEW),
                 Bytes::from_static(NOTIFIER_RUNTIME),
             ],
-            None,
         )
         .await;
         assert_eq!((result.errors, result.warnings), (0, 1));
@@ -1554,37 +1573,23 @@ mod tests {
                 addr(OTHER),
                 Bytes::from_static(NOTIFIER_RUNTIME),
             ],
-            None,
         )
         .await;
         assert_eq!(result.errors, 1);
-    }
-
-    /// The bootstrap's notifier before its handover: its departure is not read, its slot and
-    /// its implementation still are.
-    #[tokio::test]
-    async fn an_unreadable_departure_still_checks_the_slot_and_the_implementation() {
-        let result = run(
-            &inventory("ServerNotifier", NOTIFIER),
-            &[addr(NOTIFIER), Bytes::from_static(NOTIFIER_RUNTIME)],
-            Some(CTM_CONTRACT_SERVER_NOTIFIER_SLOT),
-        )
-        .await;
-        assert_eq!(result.errors, 0);
     }
 
     /// A row in a slot that names no proxy of the domain can never apply, and nothing is read
     /// for it.
     #[tokio::test]
     async fn a_row_in_a_non_proxy_slot_fails() {
-        let result = run(&inventory("MailboxFacet", OTHER), &[], None).await;
+        let result = run(&inventory("MailboxFacet", OTHER), &[]).await;
         assert_eq!(result.errors, 1);
     }
 
     /// An inventory whose length is not the enum's.
     #[tokio::test]
     async fn an_inventory_of_the_wrong_length_fails() {
-        let result = run(&vec![inert(); 3], &[], None).await;
+        let result = run(&vec![inert(); 3], &[]).await;
         assert_eq!(result.errors, 1);
         assert!(result.has_error("constructor refuses such an inventory"));
     }
@@ -1619,8 +1624,8 @@ mod tests {
             ),
         ] {
             let mut rows = inventory("ServerNotifier", NOTIFIER);
-            rows[CTM_CONTRACT_SERVER_NOTIFIER_SLOT] = bad;
-            let result = run(&rows, &[], None).await;
+            rows[slot_of("ServerNotifier")] = bad;
+            let result = run(&rows, &[]).await;
             assert_eq!(result.errors, 1, "{needle}: {:?}", result.error_messages);
             assert!(result.has_error(needle), "{:?}", result.error_messages);
         }
@@ -1642,7 +1647,6 @@ mod tests {
                 addr(OLD),
                 Bytes::from_static(NOTIFIER_RUNTIME),
             ],
-            None,
         )
         .await;
         assert_eq!(result.errors, 1, "{:?}", result.error_messages);
@@ -1666,8 +1670,6 @@ mod tests {
                 rows: &inventory("ServerNotifier", NOTIFIER),
                 domain_admin: DOMAIN_ADMIN,
                 anchor: None,
-                departure_unreadable: None,
-                departure_admins: Default::default(),
                 reported: Default::default(),
                 reviewed_bridgehub: None,
             },
@@ -1712,7 +1714,10 @@ mod tests {
             for (proxy, errors) in [(DISCOVERED, 0), (OTHER, 1)] {
                 let members = inventory.members();
                 let mut rows = vec![inert(); members.len()];
-                rows[members.iter().position(|m| *m == member).unwrap()] = row(proxy);
+                rows[members.iter().position(|m| *m == member).unwrap()] = ProxyUpgradeRow {
+                    callInitializeUpgrade: inventory.reinitializes(member),
+                    ..row(proxy)
+                };
                 let asserter = Asserter::new();
                 for _ in 0..discovery_reads(member) {
                     asserter.push_success(&addr(DISCOVERED));
@@ -1735,8 +1740,6 @@ mod tests {
                         rows: &rows,
                         domain_admin: DOMAIN_ADMIN,
                         anchor: Some(DISCOVERED),
-                        departure_unreadable: None,
-                        departure_admins: Default::default(),
                         reported: Default::default(),
                         reviewed_bridgehub: None,
                     },
@@ -1810,7 +1813,7 @@ mod tests {
         records: &MemberDeployments,
     ) -> VerificationResult {
         let mut rows = inventory("ServerNotifier", NOTIFIER);
-        rows[CTM_CONTRACT_SERVER_NOTIFIER_SLOT].implNew = implementation;
+        rows[slot_of("ServerNotifier")].implNew = implementation;
         let asserter = Asserter::new();
         for answer in [
             addr(NOTIFIER),
@@ -1830,8 +1833,6 @@ mod tests {
                 rows: &rows,
                 domain_admin: DOMAIN_ADMIN,
                 anchor: Some(CTM),
-                departure_unreadable: None,
-                departure_admins: Default::default(),
                 reported: Default::default(),
                 reviewed_bridgehub: None,
             },
@@ -1963,7 +1964,7 @@ mod tests {
         assert!(result.has_error("ChainTypeManager._bridgehub is"));
     }
 
-    /// The implementation behind a proxy only the package reports — the v35 bootstrap's
+    /// The implementation behind a proxy only the package reports — e.g. an
     /// `L1InteropFeeManager` — is the prepare's deployment like a row's `implNew`: held to its
     /// record, with its `_bridgehub` the reviewed Bridgehub.
     #[tokio::test]

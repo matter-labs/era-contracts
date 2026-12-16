@@ -18,6 +18,7 @@ contract AdminTest is UtilsCallMockerTest {
     UtilsFacet internal utilsFacet;
     address internal testnetVerifier = address(new ZKsyncOSTestnetVerifier(IVerifier(address(0))));
     DummyBridgehub internal dummyBridgehub;
+    RollupDAManager internal rollupDAManager;
     address internal adminFacetImpl;
     address internal utilsFacetImpl;
 
@@ -66,12 +67,15 @@ contract AdminTest is UtilsCallMockerTest {
     }
 
     function setUp() public virtual {
-        adminFacetImpl = address(new AdminFacet(block.chainid, RollupDAManager(address(0))));
+        // Allows no DA pair: tests that need a rollup pair add one.
+        rollupDAManager = new RollupDAManager();
+        adminFacetImpl = address(new AdminFacet(block.chainid, rollupDAManager));
         utilsFacetImpl = address(new UtilsFacet());
 
         dummyBridgehub = new DummyBridgehub();
         mockDiamondInitInteropCenterCallsWithAddress(address(dummyBridgehub), address(0), bytes32(0));
         mockChainTypeManagerVerifier(testnetVerifier);
+        mockServerNotifier(Utils.TEST_CHAIN_TYPE_MANAGER, address(0));
         address diamondProxy = Utils.makeDiamondProxy(diamondRouting(), address(dummyBridgehub));
         adminFacet = IAdmin(diamondProxy);
         utilsFacet = UtilsFacet(diamondProxy);

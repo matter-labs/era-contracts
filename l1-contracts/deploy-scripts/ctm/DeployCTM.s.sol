@@ -33,6 +33,7 @@ import {AdminFacet} from "contracts/state-transition/chain-deps/facets/Admin.sol
 import {MailboxFacet} from "contracts/state-transition/chain-deps/facets/Mailbox.sol";
 import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters.sol";
 import {MigratorFacet} from "contracts/state-transition/chain-deps/facets/Migrator.sol";
+import {ChainConfigFacet} from "contracts/state-transition/chain-deps/facets/ChainConfig.sol";
 import {CommitterFacet} from "contracts/state-transition/chain-deps/facets/Committer.sol";
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
@@ -159,10 +160,6 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         // be the reusable implementation — a one-shot migration like `V32UpgradeZKsyncOS` would be
         // replayed by every upgrade that reused it.
         deployedChainUpgradeEngine = deploySimpleContract("DefaultUpgrade");
-
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        ctmAddresses.admin.accessControlRestrictionAddress = address(0);
 
         // `MultisigCommitter` derives from `ValidatorTimelock` and the v31 upgrade installs it as the
         // validator implementation, so deploying the plain timelock here would leave a fresh ecosystem
@@ -326,8 +323,8 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         }
     }
 
-    /// @dev The CTM, its ProxyAdmin and the ServerNotifier are not handed out here: they go to the
-    ///      CTM executor ({deployCTMUpgradeExecutor}).
+    /// @dev The CTM, its ProxyAdmin, the ServerNotifier and the RollupDAManager are not handed out
+    ///      here: they go to the CTM executor ({deployCTMUpgradeExecutor}).
     function updateOwners() internal {
         vm.startBroadcast(getDeployerAddress());
 
@@ -337,16 +334,14 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         IChainTypeManager ctm = IChainTypeManager(ctmAddresses.stateTransition.proxies.chainTypeManager);
         ctm.setPendingAdmin(ctmAddresses.chainAdmin);
 
-        IOwnable(ctmAddresses.daAddresses.daContracts.rollupDAManager).transferOwnership(ctmAddresses.admin.governance);
-
         vm.stopBroadcast();
         console.log("Owners updated");
     }
 
     /// @notice Deploys the CTM executor and hands it the whole CTM domain — the CTM (whose nomination
-    ///         its `acceptCTMOwnership` completes), the CTM-domain ProxyAdmin and the
-    ///         ServerNotifier (accepted through `forward`) — then nominates the ecosystem governance on
-    ///         it: the CTM half of what the v35 bootstrap ends with. Constructed for the deployer,
+    ///         its `acceptCTMOwnership` completes), the CTM-domain ProxyAdmin, the ServerNotifier and
+    ///         the RollupDAManager (both accepted through `forward`) — then nominates the ecosystem governance on
+    ///         it: the CTM half of the registry-era authority shape. Constructed for the deployer,
     ///         which performs the handover; governance accepts afterwards.
     /// @dev Rides the CREATE2 factory like every deployment of this script.
     function deployCTMUpgradeExecutor() internal {
@@ -373,14 +368,25 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
             ctmProxyAdmin: ctmProxyAdmin
         });
 
-        Call[] memory acceptNotifier = new Call[](1);
-        acceptNotifier[0] = Call({target: notifier, value: 0, data: abi.encodeCall(Ownable2Step.acceptOwnership, ())});
+        address rollupDAManager = ctmAddresses.daAddresses.daContracts.rollupDAManager;
+        Call[] memory acceptOwnerships = new Call[](2);
+        acceptOwnerships[0] = Call({
+            target: notifier,
+            value: 0,
+            data: abi.encodeCall(Ownable2Step.acceptOwnership, ())
+        });
+        acceptOwnerships[1] = Call({
+            target: rollupDAManager,
+            value: 0,
+            data: abi.encodeCall(Ownable2Step.acceptOwnership, ())
+        });
         vm.startBroadcast(deployer);
         IOwnable(ctm).transferOwnership(address(executor));
         executor.acceptCTMOwnership();
         ProxyAdmin(ctmProxyAdmin).transferOwnership(address(executor));
         IOwnable(notifier).transferOwnership(address(executor));
-        executor.forward(acceptNotifier);
+        IOwnable(rollupDAManager).transferOwnership(address(executor));
+        executor.forward(acceptOwnerships);
         executor.transferOwnership(governance);
         vm.stopBroadcast();
         console.log("CTM upgrade executor deployed and handed the CTM domain");
@@ -641,12 +647,14 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         ExecutorFacet executorFacet = new ExecutorFacet();
         MigratorFacet migratorFacet = new MigratorFacet(1, false);
         CommitterFacet committerFacet = new CommitterFacet(1);
+        ChainConfigFacet chainConfigFacet = new ChainConfigFacet();
         bytes4[] memory adminFacetSelectors = Utils.getAllSelectors(address(adminFacet).code);
         bytes4[] memory gettersFacetSelectors = Utils.getAllSelectors(address(gettersFacet).code);
         bytes4[] memory mailboxFacetSelectors = Utils.getAllSelectors(address(mailboxFacet).code);
         bytes4[] memory executorFacetSelectors = Utils.getAllSelectors(address(executorFacet).code);
         bytes4[] memory migratorFacetSelectors = Utils.getAllSelectors(address(migratorFacet).code);
         bytes4[] memory committerFacetSelectors = Utils.getAllSelectors(address(committerFacet).code);
+        bytes4[] memory chainConfigFacetSelectors = Utils.getAllSelectors(address(chainConfigFacet).code);
 
         string memory root = vm.projectRoot();
         string memory outputPath = string.concat(root, "/script-out/diamond-selectors.toml");
@@ -657,16 +665,18 @@ contract DeployCTMScript is Script, DeployCTMUtils, IDeployCTM {
         bytes memory executorFacetSelectorsBytes = abi.encode(executorFacetSelectors);
         bytes memory migratorFacetSelectorsBytes = abi.encode(migratorFacetSelectors);
         bytes memory committerFacetSelectorsBytes = abi.encode(committerFacetSelectors);
+        bytes memory chainConfigFacetSelectorsBytes = abi.encode(chainConfigFacetSelectors);
 
         vm.serializeBytes("diamond_selectors", "admin_facet_selectors", adminFacetSelectorsBytes);
         vm.serializeBytes("diamond_selectors", "getters_facet_selectors", gettersFacetSelectorsBytes);
         vm.serializeBytes("diamond_selectors", "mailbox_facet_selectors", mailboxFacetSelectorsBytes);
         vm.serializeBytes("diamond_selectors", "executor_facet_selectors", executorFacetSelectorsBytes);
         vm.serializeBytes("diamond_selectors", "migrator_facet_selectors", migratorFacetSelectorsBytes);
+        vm.serializeBytes("diamond_selectors", "committer_facet_selectors", committerFacetSelectorsBytes);
         string memory toml = vm.serializeBytes(
             "diamond_selectors",
-            "committer_facet_selectors",
-            committerFacetSelectorsBytes
+            "chain_config_facet_selectors",
+            chainConfigFacetSelectorsBytes
         );
 
         vm.writeToml(toml, outputPath);

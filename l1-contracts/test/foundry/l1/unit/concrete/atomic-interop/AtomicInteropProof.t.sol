@@ -4,7 +4,9 @@ pragma solidity 0.8.28;
 import {AtomicInteropProofBuilder} from "./AtomicInteropProofBuilder.sol";
 import {AtomicFlowFixtures} from "./AtomicFlowFixtures.sol";
 
-import {ImtProof, ATOMIC_COMMIT_LEAF_TAG} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {ImtProof, LEGACY_ATOMIC_COMMIT_LEAF_TAG} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {L2InteropCommitmentTree} from "contracts/atomic-interop/L2InteropCommitmentTree.sol";
+import {L2_COMPLEX_UPGRADER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {ChainBatchRootTree} from "contracts/common/libraries/ChainBatchRootTree.sol";
 import {L2_MESSAGE_VERIFICATION} from "contracts/common/l2-helpers/L2ContractInterfaces.sol";
 import {
@@ -23,7 +25,7 @@ import {
 import {IMTLeafValueMismatch, IMTLowLeafNextTooSmall} from "contracts/common/L1ContractErrors.sol";
 
 /// @notice Covers the {AtomicInteropProof} library — cross-chain authentication and clock logic of the
-/// atomic finalize/timeout proofs. See {protocol-docs/atomicity/proofs.md}. Atomicity is deployed only on
+/// atomic finalize/timeout proofs. See {docs/atomicity/proofs.md}. Atomicity is deployed only on
 /// L1-settled ecosystems, so every fixture uses a single L1 settlement layer.
 /// @dev Every proof authenticates through the REAL {L2MessageVerification} against a root imported into the
 /// REAL {L2InteropRootStorage}. The happy paths aggregate the commit value into a REAL {L1MessageRoot} (the
@@ -67,13 +69,13 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     /// expectation from the constant itself, so only this catches a change to the tag preimage.
     function test_commitValueDomainTag_isPinned() public pure {
         // solhint-disable-next-line quotes
-        assertEq(ATOMIC_COMMIT_LEAF_TAG, bytes4(0x3445134c), 'keccak("AtomicInterop.commit.v1")[0:4]');
+        assertEq(LEGACY_ATOMIC_COMMIT_LEAF_TAG, bytes4(0x3445134c), 'keccak("AtomicInterop.commit.v1")[0:4]');
     }
 
     function testFuzz_commitValue_matchesSpec(bytes32 _flowId, bytes32 _bundleHash) public view {
         assertEq(
             proofLib.commitValue(_flowId, _bundleHash),
-            uint256(keccak256(abi.encode(ATOMIC_COMMIT_LEAF_TAG, _flowId, _bundleHash)))
+            uint256(keccak256(abi.encode(LEGACY_ATOMIC_COMMIT_LEAF_TAG, _flowId, _bundleHash)))
         );
     }
 
@@ -254,6 +256,43 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     /// means the value was never committed in time.
     function test_verifyTimeoutAbsence_lateBatch_happy() public {
         ImtProof memory absence = _realTimeoutBeginProof(SOURCE_CHAIN_ID, absentValue, uint256(DEADLINE) + 1);
+        _expectRootAuthentication(absence, ChainBatchRootTree.IMT_BEGIN_ROOT_LEAF_INDEX);
+        proofLib.verifyTimeoutAbsence(absence, absentValue, DEADLINE, SETTLEMENT_LAYER_CHAIN_ID);
+    }
+
+    /// @dev The batch whose genesis or upgrade transaction seeds the commitment tree snapshots its begin root
+    /// as `bytes32(0)`. That unseeded tree holds no value, so absence is proven against the seeded empty tree.
+    /// See {docs/atomicity/proofs.md#unseeded-tree-snapshot}.
+    function test_verifyTimeoutAbsence_unseededBeginSnapshot() public {
+        L2InteropCommitmentTree emptyTree = new L2InteropCommitmentTree();
+        vm.prank(L2_COMPLEX_UPGRADER_ADDR);
+        emptyTree.initL2();
+        assertEq(emptyTree.root(), ChainBatchRootTree.EMPTY_IMT_ROOT, "a freshly seeded tree has the empty root");
+
+        (bytes32[] memory settlementProof, bytes32 aggregatedRoot) = _settlementProof({
+            _sourceChainId: SOURCE_CHAIN_ID,
+            _batchNumber: BATCH_N,
+            _imtRoot: bytes32(0),
+            _imtRootLeafIndex: ChainBatchRootTree.IMT_BEGIN_ROOT_LEAF_INDEX,
+            _otherImtRoot: OTHER_IMT_ROOT,
+            _slChainId: SETTLEMENT_LAYER_CHAIN_ID,
+            _slBlock: SL_BLOCK,
+            _l1Timestamp: uint256(DEADLINE) + 1,
+            _batchLeafProofMask: 0,
+            _batchLeafSiblings: new bytes32[](0)
+        });
+        _importRoot(aggregatedRoot);
+        ImtProof memory absence = ImtProof({
+            sourceChainId: SOURCE_CHAIN_ID,
+            batchNumber: BATCH_N,
+            chainImtRoot: bytes32(0),
+            provesAgainstBeginRoot: true,
+            settlementProof: settlementProof,
+            leaf: emptyTree.leafAt(0),
+            imtLeafIndex: 0,
+            imtProof: emptyTree.merklePath(0)
+        });
+
         _expectRootAuthentication(absence, ChainBatchRootTree.IMT_BEGIN_ROOT_LEAF_INDEX);
         proofLib.verifyTimeoutAbsence(absence, absentValue, DEADLINE, SETTLEMENT_LAYER_CHAIN_ID);
     }
@@ -599,7 +638,7 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     /// @dev Library-level anti-double-mint: a present value's predecessor leaf has `nextValue == value`,
     /// so the bracketing (absence) claim is rejected — a leg cannot be both finalizable and refundable.
     /// Binding an absence proof to the leg's own source chain is the caller's job
-    /// (`AtomicFlowManager.authorizeRefund`) and out of scope here. See {protocol-docs/atomicity/proofs.md#soundness}.
+    /// (`AtomicFlowManager.authorizeRefund`) and out of scope here. See {docs/atomicity/proofs.md#soundness}.
     /// The inclusion half runs end-to-end (real aggregation); the illegitimate absence half
     /// forward-computes a begin-root proof from the real tree's predecessor leaf and imports its root.
     function test_includedValueCannotBeProvenAbsent() public {
@@ -642,7 +681,7 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
     }
 
     /// @dev The begin/end leaf binding the end branch's soundness rests on
-    /// ({protocol-docs/atomicity/proofs.md#soundness}): an in-time batch commits the value, so its begin
+    /// ({docs/atomicity/proofs.md#soundness}): an in-time batch commits the value, so its begin
     /// root excludes it, its end root includes it, and the leg is finalizable from that batch. Absence
     /// from the begin root then proves nothing: the begin branch is closed by the clock, and the end
     /// branch by the verifier, because the proof words authenticate the begin root as leaf 2 only.

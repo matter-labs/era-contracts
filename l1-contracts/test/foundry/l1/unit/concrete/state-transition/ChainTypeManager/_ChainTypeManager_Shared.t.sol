@@ -11,8 +11,9 @@ import {IUpgradeExecutorBase} from "contracts/governance/IUpgradeExecutorBase.so
 import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 
-import {Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
+import {L2_DA_COMMITMENT_SCHEME, Utils} from "foundry-test/l1/unit/concrete/Utils/Utils.sol";
 import {ISelfDescribingFacet} from "contracts/state-transition/chain-interfaces/ISelfDescribingFacet.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
@@ -30,6 +31,9 @@ import {L1GenesisUpgrade} from "contracts/upgrades/L1GenesisUpgrade.sol";
 import {ChainTypeManager} from "contracts/state-transition/ChainTypeManager.sol";
 import {IChainTypeManager, ChainTypeManagerInitializeData} from "contracts/state-transition/IChainTypeManager.sol";
 import {ICTMRelease} from "contracts/upgrades/registry/objects/ICTMRelease.sol";
+import {ICTMTransition} from "contracts/upgrades/registry/objects/ICTMTransition.sol";
+import {ICommittedUpgrade} from "contracts/upgrades/registry/objects/ICommittedUpgrade.sol";
+import {L2UpgradePlan} from "contracts/upgrades/registry/RegistryTypes.sol";
 import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsyncOSTestnetVerifier.sol";
 import {BytecodesSupplier} from "contracts/upgrades/BytecodesSupplier.sol";
 
@@ -63,6 +67,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
     L1MessageRoot internal messageroot;
     PermissionlessValidator internal permissionlessValidator;
     address internal rollupL1DAValidator;
+    RollupDAManager internal rollupDAManager;
     address internal diamondInit;
     address internal governor;
     address internal admin;
@@ -111,13 +116,20 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
             .sig(IL1MessageRoot.v31UpgradeChainBatchNumber.selector)
             .with_key(chainId)
             .checked_write(uint256(1));
+        // No chain here enables interop: the sender is mocked to report every feature off.
+        address chainRegistrationSender = makeAddr("chainRegistrationSender");
+        vm.mockCall(
+            chainRegistrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.isChainFeatureEnabled.selector),
+            abi.encode(false)
+        );
         vm.prank(governor);
         bridgehub.setAddresses(
             sharedBridge,
             ICTMDeploymentTracker(address(0)),
             messageroot,
             address(chainAssetHandler),
-            address(0)
+            chainRegistrationSender
         );
         vm.prank(governor);
         chainAssetHandler.setAddresses();
@@ -133,6 +145,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         );
         diamondInit = address(new DiamondInit());
         genesisUpgradeContract = new L1GenesisUpgrade();
+        rollupDAManager = new RollupDAManager();
 
         facetCuts.push(
             Diamond.FacetCut({
@@ -144,7 +157,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         );
         facetCuts.push(
             Diamond.FacetCut({
-                facet: address(new AdminFacet(block.chainid, RollupDAManager(address(0)))),
+                facet: address(new AdminFacet(block.chainid, rollupDAManager)),
                 action: Diamond.Action.Add,
                 isFreezable: false,
                 selectors: Utils.getAdminSelectors()
@@ -249,6 +262,7 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         }
 
         rollupL1DAValidator = Utils.deployL1RollupDAValidatorBytecode();
+        rollupDAManager.updateDAPair(rollupL1DAValidator, L2_DA_COMMITMENT_SCHEME, true);
     }
 
     /// @dev The release the fixture CTM is initialized with — and so the version it starts at and
@@ -261,11 +275,71 @@ contract ChainTypeManagerTest is UtilsCallMockerTest {
         return Utils.TEST_GENESIS_REGISTRY;
     }
 
-    /// @dev A mocked release pinning `_protocolVersion` (see {mockReleaseAt}): what a version edge
-    ///      committed through the cut-taking entrypoint names and installs.
+    /// @dev A mocked release pinning `_protocolVersion` (see {mockReleaseAt}): what a mocked
+    ///      transition ({_mockTransition}) names and installs.
     function _releaseAt(uint256 _protocolVersion) internal returns (address release) {
         release = makeAddr(string.concat("release-", vm.toString(_protocolVersion)));
         mockReleaseAt(release, _protocolVersion);
+    }
+
+    /// @dev A stand-in transition answering exactly the reads `setNewVersionUpgradeFromTransition`
+    ///      makes, so each test can make one of them disagree with the CTM. A real `CTMTransition`
+    ///      is covered in `Upgrades/registry/CTMUpgradeExecutor.t.sol`; here the subject is the
+    ///      CTM's bookkeeping, not the object.
+    function _mockTransition(
+        address _fromRelease,
+        uint256 _oldVersion,
+        uint256 _newVersion,
+        address _newRelease,
+        uint256 _oldVersionDeadline
+    ) internal returns (ICTMTransition transition) {
+        transition = ICTMTransition(
+            makeAddr(string.concat("transition-", vm.toString(_oldVersion), "-", vm.toString(_newVersion)))
+        );
+        vm.etch(address(transition), hex"00");
+        vm.mockCall(address(transition), abi.encodeCall(ICTMTransition.fromRelease, ()), abi.encode(_fromRelease));
+        vm.mockCall(
+            address(transition),
+            abi.encodeCall(ICTMTransition.oldProtocolVersion, ()),
+            abi.encode(_oldVersion)
+        );
+        vm.mockCall(
+            address(transition),
+            abi.encodeCall(ICTMTransition.newProtocolVersion, ()),
+            abi.encode(_newVersion)
+        );
+        vm.mockCall(address(transition), abi.encodeCall(ICTMTransition.newRelease, ()), abi.encode(_newRelease));
+        vm.mockCall(
+            address(transition),
+            abi.encodeCall(ICTMTransition.oldProtocolVersionDeadline, ()),
+            abi.encode(_oldVersionDeadline)
+        );
+        vm.mockCall(
+            address(transition),
+            abi.encodeCall(ICTMTransition.chainUpgradeEngine, ()),
+            abi.encode(makeAddr("chainUpgradeEngine"))
+        );
+        // The commit's own checks: the code the transition names, and an L2 plan with nothing to
+        // publish.
+        vm.mockCall(address(transition), abi.encodeCall(ICTMTransition.validate, ()), "");
+        L2UpgradePlan memory emptyPlan;
+        vm.mockCall(address(transition), abi.encodeCall(ICommittedUpgrade.l2Plan, ()), abi.encode(emptyPlan));
+    }
+
+    /// @dev Moves the fixture CTM from its current version to `_newVersion` through a mocked
+    ///      transition departing its current release, with `_oldVersionDeadline` pinned for the
+    ///      departed version. Returns the release it installed.
+    function _commitMockedEdge(uint256 _newVersion, uint256 _oldVersionDeadline) internal returns (address newRelease) {
+        newRelease = _releaseAt(_newVersion);
+        ICTMTransition transition = _mockTransition(
+            chainContractAddress.currentRelease(),
+            chainContractAddress.protocolVersion(),
+            _newVersion,
+            newRelease,
+            _oldVersionDeadline
+        );
+        vm.prank(governor);
+        chainContractAddress.setNewVersionUpgradeFromTransition(transition);
     }
 
     function getDiamondCutData(address _diamondInit) internal view returns (Diamond.DiamondCutData memory) {

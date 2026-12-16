@@ -215,25 +215,6 @@
   },
   {
     "type": "function",
-    "name": "chainBalanceBackfillPending",
-    "inputs": [
-      {
-        "name": "_chainId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bool",
-        "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "chainBalanceInInteropPool",
     "inputs": [
       {
@@ -252,6 +233,19 @@
         "name": "",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "chainRegistrationSender",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IChainRegistrationSender"
       }
     ],
     "stateMutability": "view"
@@ -381,19 +375,6 @@
   },
   {
     "type": "function",
-    "name": "markBackfilled",
-    "inputs": [
-      {
-        "name": "_chainId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "moveChainBalanceToInteropPool",
     "inputs": [
       {
@@ -507,6 +488,13 @@
         "internalType": "uint256[]"
       }
     ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "syncChainRegistrationSender",
+    "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
   },
@@ -649,13 +637,19 @@
   },
   {
     "type": "event",
-    "name": "ChainMarkedBackfilled",
+    "name": "ChainRegistrationSenderUpdated",
     "inputs": [
       {
-        "name": "chainId",
-        "type": "uint256",
+        "name": "previousSender",
+        "type": "address",
         "indexed": true,
-        "internalType": "uint256"
+        "internalType": "address"
+      },
+      {
+        "name": "sender",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
       }
     ],
     "anonymous": false

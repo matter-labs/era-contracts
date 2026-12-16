@@ -1,8 +1,9 @@
 # The interop commitment tree
 
 Each chain owns one **append-only Indexed Merkle Tree (IMT)**, the `L2InteropCommitmentTree`, a genesis
-built-in at `0x10012`. It is the ledger of every atomic-flow leg that chain has ever committed: one
-`commitValue` leaf per leg. Everything the finality and timeout proofs assert reduces to "this value is
+built-in at `0x10012`. It is the ledger of every atomic-flow commitment that chain has ever made: one
+`commitValue` leaf per leg of a source-only flow, one participation value per accepted flow the chain took part
+in ([acceptance](./acceptance.md#commitments)). Everything the finality and timeout proofs assert reduces to "this value is
 present in / absent from this chain's IMT at this batch" (see {docs/atomicity/proofs.md}).
 
 The **generic** indexed-Merkle-tree data structure — the `{value, nextIndex, nextValue}` leaf, the
@@ -15,8 +16,8 @@ to the atomic-interop use of it.
 
 The atomic flow needs both directions of proof against the same root:
 
-- **Finality** needs to prove a leg's `commitValue` is **present** — a plain Merkle inclusion proof.
-- **Timeout** needs to prove a leg's `commitValue` is **absent** — a non-membership proof.
+- **Finality** needs to prove a commitment value is **present** — a plain Merkle inclusion proof.
+- **Timeout** needs to prove a commitment value is **absent** — a non-membership proof.
 
 A regular Merkle tree gives cheap membership but no cheap non-membership. An indexed tree stores its
 leaves as a sorted singly-linked list (`{value, nextIndex, nextValue}`), so absence of `v` is proven by
@@ -37,8 +38,9 @@ changed. Two consequences the proofs lean on:
   conclusive for "never committed in time."
 
 Leaf-value rules inherited from `IndexedMerkleTree`, relevant here: the zero value is reserved
-(`commitValue` is a keccak digest, so it is never zero in practice), duplicates revert
-(`IMTValueAlreadyExists` — a `(flowId, bundleHash)` pair can be committed at most once), and empty tree
+(every value is a keccak digest, so it is never zero in practice), duplicates revert
+(`IMTValueAlreadyExists` — a chain inserts each flow's participation value, or a `0x01` leg's commit value,
+at most once), and empty tree
 positions are padded with `IMT_EMPTY_LEAF_HASH` rather than `hashLeaf({0,0,0})` so a padded slot can
 never be passed off as the `{0,0,0}` low leaf to forge a non-inclusion proof.
 
@@ -48,9 +50,9 @@ A thin, access-controlled wrapper over one `IMT` in storage:
 
 - `insert(_value, _lowNullifierIndex)` — **appender-gated**: only the `AtomicFlowManager` (the
   `appender()` getter, a canonical fixed address) may insert, otherwise `CommitmentTreeNotAppender`.
-  This is the sole mutator; the manager calls it from `append` with the leg's `commitValue` and the
-  caller-supplied low-nullifier hint. Besides mutating the tree it publishes the leaf for DA and emits
-  `RootUpdated` (see [below](#the-root-is-read-from-storage-never-published)).
+  This is the sole mutator; the manager calls it from `append` or `accept` with the chain's participation
+  value and the caller-supplied low-nullifier hint. Besides mutating the tree it publishes the leaf for DA
+  and emits `RootUpdated` (see [below](#the-root-is-read-from-storage-never-published)).
 - `root()`, `leafCount()`, `leafAt(_index)`, `merklePath(_index)` — read-only accessors used by the
   off-chain proof engine and tests to build inclusion / non-inclusion proofs. `leafCount()` counts the
   index-0 sentinel too.
@@ -76,14 +78,13 @@ position of the single `_imt` field (it reads the engine's `_height` from slot 0
 `_nodes[_height][0]` from the `_nodes` base slot 2), and an uninitialized tree reads as `bytes32(0)`.
 The layout must not be reorganized without a coordinated protocol change.
 
-The **leaves**, by contrast, are published — that is what keeps the tree reconstructible from L1. Every
-`insert` reports the inserted 32-byte value to the `INTEROP_COMMITMENT_LEAF_HOOK` system hook
+Every `insert` reports the inserted 32-byte value to the `INTEROP_COMMITMENT_LEAF_HOOK` system hook
 (`0x7004`, in `l1-contracts/contracts/common/l2-helpers/L2ContractAddresses.sol`), which ZKsync OS
 records as an L2->L1 log; a rejecting hook reverts the insert with `InteropCommitmentLeafHookFailed`.
 Only the values are logged, one per insert in insertion order — the `nextIndex`/`nextValue` links are
-re-derivable from the sorted set, so the whole tree can be rebuilt from the log stream alone. Because
-the mandatory L2->L1 log region is always committed to L1, this holds whatever DA configuration the
-chain runs; the argument is in {docs/atomicity/security.md#data-availability}.
+re-derivable from the sorted set, so the whole tree can be rebuilt from the log stream alone.
+The publishing DA requirement makes these logs available through L1 calldata or blobs. For the
+retention limit and chains enabled before v36, see [Data availability](./security.md#data-availability).
 
 Ahead of the hook call the contract burns the EVM-gas equivalent of recording one log
 (`L1MessageGasLib.estimateLogGas`, mirroring `L1Messenger.sendToL1`) by forwarding it to the self-only

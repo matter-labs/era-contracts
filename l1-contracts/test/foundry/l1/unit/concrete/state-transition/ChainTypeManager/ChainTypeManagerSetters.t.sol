@@ -105,4 +105,27 @@ contract ChainTypeManagerSetters is ChainTypeManagerTest {
 
         assertFalse(utilsFacet.util_getPriorityModeActivated());
     }
+
+    // setPriorityModeTransactionFilterer
+    function test_SuccessfulSetPriorityModeTransactionFilterer() public {
+        address chainAddress = createNewChain(getDiamondCutData(diamondInit));
+        UtilsFacet utilsFacet = UtilsFacet(chainAddress);
+        address filterer = makeAddr("priorityModeFilterer");
+
+        _mockGetZKChainFromBridgehub(chainAddress);
+
+        vm.prank(governor);
+        chainContractAddress.setPriorityModeTransactionFilterer(chainId, filterer);
+
+        assertEq(utilsFacet.util_getPriorityModeTransactionFilterer(), filterer);
+    }
+
+    function test_RevertWhen_SetPriorityModeTransactionFiltererCalledByNonOwner() public {
+        address chainAddress = createNewChain(getDiamondCutData(diamondInit));
+        _mockGetZKChainFromBridgehub(chainAddress);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert("Ownable: caller is not the owner");
+        chainContractAddress.setPriorityModeTransactionFilterer(chainId, makeAddr("priorityModeFilterer"));
+    }
 }

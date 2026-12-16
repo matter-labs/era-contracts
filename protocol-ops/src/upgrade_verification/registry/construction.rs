@@ -22,7 +22,7 @@
 //!
 //! The arguments are a manifest for the write-once objects (read off the object itself, which
 //! the match then proves it was built from) and the binding values for the lifecycle objects —
-//! the executors and the bootstrap sequence — whose constructors set immutables. Those
+//! the executors — whose constructors set immutables. Those
 //! are the objects a runtime codehash cannot identify at all (the artifact's immutable slots are
 //! zero), so construction is the ONLY identity check they get, and its arguments come from the
 //! reviewed package and manifest — for an executor, from the record of the run that deployed it,
@@ -83,11 +83,6 @@ pub(crate) const DETERMINISTIC_CREATE2_FACTORY: Address = ZKSYNC_OS_DETERMINISTI
 /// The objects a registry package names — write-once and lifecycle — as `(artifact file,
 /// contract)` under `l1-contracts/out`. Identified by construction and by runtime.
 const OBJECT_ARTIFACTS: &[(&str, &str)] = &[
-    (
-        "RegistryBootstrapMigration.sol",
-        "RegistryBootstrapMigration",
-    ),
-    ("RegistryBootstrapSequence.sol", "RegistryBootstrapSequence"),
     ("CTMRelease.sol", "CTMRelease"),
     ("ProxyUpgradeTransition.sol", "ProxyUpgradeTransition"),
     ("CTMTransition.sol", "CTMTransition"),
@@ -102,22 +97,6 @@ pub(crate) const REVIEWED_PROXY: (&str, &str) = (
     "TransparentUpgradeableProxy.sol",
     "TransparentUpgradeableProxy",
 );
-
-/// The CTM-domain `ProxyAdmin` the v35 CTM prepare deploys for a CTM still behind the ecosystem
-/// one, and the `Create2AndTransfer` that creates it and hands it to governance, as `(artifact
-/// file, contract)` ([`ctm_proxy_admin_salt`]).
-pub(crate) const REVIEWED_PROXY_ADMIN: (&str, &str) = ("ProxyAdmin.sol", "ProxyAdmin");
-pub(crate) const CREATE2_AND_TRANSFER: (&str, &str) =
-    ("Create2AndTransfer.sol", "Create2AndTransfer");
-
-/// The salt `Create2AndTransfer` creates the CTM-domain `ProxyAdmin` of `ctm` under when its
-/// factory salt is `salt`: `keccak256(abi.encode(salt, keccak256(abi.encode(
-/// CTM_PROXY_ADMIN_SALT_DOMAIN, ctm))))`, as `Create2FactoryUtils.create2WithDeterministicOwner`
-/// derives it.
-pub(crate) fn ctm_proxy_admin_salt(salt: B256, ctm: Address) -> B256 {
-    let domain = keccak256((keccak256("ctm-domain-proxy-admin"), ctm).abi_encode_params());
-    keccak256((salt, domain).abi_encode_params())
-}
 
 /// One contract as the reviewed commit builds it.
 pub(crate) struct ReviewedArtifact {
@@ -187,19 +166,14 @@ pub(crate) struct ReviewedBuild {
 
 impl ReviewedBuild {
     /// Loads the artifact of every object type a registry package can name, of every member
-    /// kind its objects name ([`members::MEMBER_ARTIFACTS`]), of [`REVIEWED_PROXY`] and of
-    /// [`REVIEWED_PROXY_ADMIN`] with its [`CREATE2_AND_TRANSFER`], cross-checking each artifact's
-    /// creation code and deployed bytecode against `identity`.
+    /// kind its objects name ([`members::MEMBER_ARTIFACTS`]) and of [`REVIEWED_PROXY`],
+    /// cross-checking each artifact's creation code and deployed bytecode against `identity`.
     pub(crate) fn load(identity: CodeIdentity) -> Self {
         let mut loaded = HashMap::new();
         for (file, name) in OBJECT_ARTIFACTS
             .iter()
             .chain(members::MEMBER_ARTIFACTS)
-            .chain([
-                &REVIEWED_PROXY,
-                &REVIEWED_PROXY_ADMIN,
-                &CREATE2_AND_TRANSFER,
-            ])
+            .chain([&REVIEWED_PROXY])
         {
             loaded.insert(*name, load_one(&identity, file, name));
         }
@@ -545,7 +519,7 @@ pub(crate) fn expect_canonical_construction(
 
 /// The constructor arguments of the lifecycle objects, ABI-encoded exactly as the deploying run
 /// passes them (`abi.encode(...)` of the constructor's parameter list, in `DeployL1CoreContracts` /
-/// `DeployCTM` / `CoreUpgrade_v35` / `CTMUpgrade_v35` / `DefaultCTMUpgrade.getCreationCalldata`).
+/// `DeployCTM` / `DefaultCTMUpgrade.getCreationCalldata`).
 ///
 /// Every value is a REVIEWED one — the manifest's, the package's or the reviewer's — never a
 /// read off the object: an object answers with whatever it was built from, so a check that took
@@ -568,20 +542,6 @@ pub(crate) mod constructor_args {
         ctm_proxy_admin: Address,
     ) -> Vec<u8> {
         (initial_owner, ctm, ctm_proxy_admin).abi_encode_params()
-    }
-
-    /// `RegistryBootstrapSequence(RegistryBootstrapMigration _migration, IProxyUpgradeTransition
-    /// _coreTransition)` — the core transition a Core-domain `ProxyUpgradeTransition`.
-    pub(crate) fn registry_bootstrap_sequence(
-        migration: Address,
-        core_transition: Address,
-    ) -> Vec<u8> {
-        (migration, core_transition).abi_encode_params()
-    }
-
-    /// `Create2AndTransfer(bytes bytecode, bytes32 salt, address owner)`.
-    pub(crate) fn create2_and_transfer(bytecode: &[u8], salt: B256, owner: Address) -> Vec<u8> {
-        (Bytes::copy_from_slice(bytecode), salt, owner).abi_encode_params()
     }
 }
 
@@ -1013,13 +973,6 @@ mod tests {
         assert_eq!(word_of_address(&encoded, 0), owner);
         assert_eq!(word_of_address(&encoded, 1), ctm);
         assert_eq!(word_of_address(&encoded, 2), proxy_admin);
-
-        let migration = Address::repeat_byte(0x06);
-        let registry = Address::repeat_byte(0x07);
-        let encoded = constructor_args::registry_bootstrap_sequence(migration, registry);
-        assert_eq!(encoded.len(), 64);
-        assert_eq!(word_of_address(&encoded, 0), migration);
-        assert_eq!(word_of_address(&encoded, 1), registry);
     }
 
     /// The owner is an argument like any other: a genuine executor built for a different owner
@@ -1068,59 +1021,5 @@ mod tests {
         .unwrap();
         assert!(identity.creation_code_hash_of(contract).is_some());
         assert!(identity.deployed_code_hash_of(contract).is_some());
-    }
-
-    /// [`ctm_proxy_admin_salt`] is the salt the CTM prepare creates the CTM-domain `ProxyAdmin`
-    /// under, and the reviewed commit records the hashes of both contracts involved.
-    #[test]
-    fn the_ctm_proxy_admin_salt_is_the_one_the_prepare_derives() {
-        const CREATE2_FACTORY_UTILS_SOL: &str = include_str!(
-            "../../../../l1-contracts/deploy-scripts/utils/deploy/Create2FactoryUtils.s.sol"
-        );
-        const CTM_UPGRADE_SOL: &str = include_str!(
-            "../../../../l1-contracts/deploy-scripts/upgrade/v35/CTMUpgrade_v35.s.sol"
-        );
-        assert!(
-            UTILS_SOL.contains(
-                "bytes32 constant CTM_PROXY_ADMIN_SALT_DOMAIN = keccak256(\"ctm-domain-proxy-admin\");"
-            ),
-            "Utils.sol declares another CTM_PROXY_ADMIN_SALT_DOMAIN"
-        );
-        assert!(
-            CTM_UPGRADE_SOL
-                .contains("keccak256(abi.encode(CTM_PROXY_ADMIN_SALT_DOMAIN, ctmProxy))"),
-            "the CTM prepare separates the CTM-domain ProxyAdmin's salt by another domain"
-        );
-        for derivation in [
-            "type(Create2AndTransfer).creationCode",
-            "abi.encode(initCode, keccak256(abi.encode(_create2FactorySalt, _saltDomain)), owner)",
-        ] {
-            assert!(
-                CREATE2_FACTORY_UTILS_SOL.contains(derivation),
-                "create2WithDeterministicOwner no longer reads `{derivation}`"
-            );
-        }
-        let identity = CodeIdentity::from_hashes_file(
-            &crate::upgrade_verification::contract_hashes::contract_hashes_path(None),
-        )
-        .unwrap();
-        for (_, contract) in [REVIEWED_PROXY_ADMIN, CREATE2_AND_TRANSFER] {
-            assert!(identity.creation_code_hash_of(contract).is_some());
-            assert!(identity.deployed_code_hash_of(contract).is_some());
-        }
-
-        let salt = B256::repeat_byte(0x5A);
-        let ctm = Address::repeat_byte(0xC7);
-        let domain = keccak256(
-            [
-                keccak256(b"ctm-domain-proxy-admin").as_slice(),
-                B256::left_padding_from(ctm.as_slice()).as_slice(),
-            ]
-            .concat(),
-        );
-        assert_eq!(
-            ctm_proxy_admin_salt(salt, ctm),
-            keccak256([salt.as_slice(), domain.as_slice()].concat())
-        );
     }
 }

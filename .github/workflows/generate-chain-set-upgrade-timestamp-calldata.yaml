@@ -23,11 +23,6 @@ on:
         description: "Upgrade timestamp (unix seconds)"
         required: true
         type: string
-      access_control_restriction:
-        description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
-        required: false
-        type: string
-        default: "0x0000000000000000000000000000000000000000"
       assert_tx_origin:
         description: "End every bundle with TxOriginAsserter.assertTxOrigin() when the environment configures an asserter (`tx_origin_asserter_addr` in its permanent values; today zksync-os-mainnet), so only an executor the asserter authorizes can send it. Turn off for a chain whose own multisig executes the bundle (e.g. Memento, Xsolla). Needs a protocol-ops image that has the step and `dev check-tx-origin-assertion`."
         required: false
@@ -57,7 +52,6 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           CHAIN_ID: ${{ inputs.chain_id }}
           UPGRADE_TIMESTAMP: ${{ inputs.upgrade_timestamp }}
-          ACR: ${{ inputs.access_control_restriction }}
           ASSERT_TX_ORIGIN: ${{ inputs.assert_tx_origin }}
         run: |
           set -euo pipefail
@@ -70,7 +64,6 @@ jobs:
             --env                        "$ENVIRONMENT" \
             --chain-id                   "$CHAIN_ID" \
             --upgrade-timestamp          "$UPGRADE_TIMESTAMP" \
-            --access-control-restriction "$ACR" \
             "${origin[@]}" \
             --out /contracts/work/safe
       # An image that predates the step would leave the call out without saying so. Runs on the same

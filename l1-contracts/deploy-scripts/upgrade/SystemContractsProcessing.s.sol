@@ -85,7 +85,7 @@ library SystemContractsProcessing {
         ids[i++] = L2EcosystemContract.InteropAttributeParser;
         ids[i++] = L2EcosystemContract.L2InteropHandler;
         // Atomic-interop built-ins, see
-        // {protocol-docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}.
+        // {docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}.
         ids[i++] = L2EcosystemContract.L2InteropCommitmentTree;
         ids[i++] = L2EcosystemContract.AtomicFlowManager;
         // Under-filling would silently leave `L2EcosystemContract(0)` entries; over-filling
@@ -104,7 +104,7 @@ library SystemContractsProcessing {
         ids[0] = L2SystemContract.L2BaseToken;
         ids[1] = L2SystemContract.L1Messenger;
         ids[2] = L2SystemContract.SystemContext;
-        // See {protocol-docs/chain-lifecycle.md} for the ComplexUpgrader transition.
+        // See {docs/chain-lifecycle.md} for the ComplexUpgrader transition.
         ids[3] = L2SystemContract.L2ComplexUpgrader;
     }
 
@@ -139,8 +139,8 @@ library SystemContractsProcessing {
 
     /// @notice Build the base force deployment array.
     /// @dev DERIVED from the release's L2 bytecode table via the SAME function the on-chain
-    ///      transition derivation uses, so the script-composed bootstrap L2 leg and every
-    ///      registry-driven edge after it are one code path. Which contracts participate is
+    ///      transition derivation uses, so the scripts and every registry-driven edge are
+    ///      one code path. Which contracts participate is
     ///      encoded once, in which table rows `buildL2BytecodeInfoTable` fills.
     function getBaseForceDeployments()
         internal

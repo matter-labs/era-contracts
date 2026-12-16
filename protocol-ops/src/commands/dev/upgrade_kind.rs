@@ -1,21 +1,26 @@
 use clap::Parser;
 
+use crate::common::env_config::default_upgrade;
 use crate::common::upgrade_descriptor::UpgradeDescriptor;
 
-/// Print how an upgrade under `upgrade-envs/` is prepared: `prepare-all`, `verifier-only` or
-/// `forge-script`, as `upgrade.toml` declares it. The workflows branch on this. Fails for an upgrade
-/// this checkout cannot run (`UpgradeDescriptor::load_runnable`), so they stop here.
+/// Print `prepare-all` or `forge-script` for a runnable upgrade under `upgrade-envs/`, as
+/// `upgrade.toml` declares it. Workflows use this to reject upgrades that need their release branch.
 #[derive(Debug, Clone, Parser)]
 pub struct DevUpgradeKindArgs {
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.33.2-verifier`.
-    #[clap(long)]
-    pub upgrade: String,
+    /// Upgrade directory under `l1-contracts/upgrade-envs/`.
+    #[clap(long, required_unless_present = "current_release")]
+    pub upgrade: Option<String>,
+
+    /// Print the current release's upgrade directory name instead of its kind.
+    #[clap(long, conflicts_with = "upgrade")]
+    pub current_release: bool,
 }
 
 pub async fn run(args: DevUpgradeKindArgs) -> anyhow::Result<()> {
-    println!(
-        "{}",
-        UpgradeDescriptor::load_runnable(&args.upgrade)?.kind()
-    );
+    if let Some(upgrade) = args.upgrade.as_deref() {
+        println!("{}", UpgradeDescriptor::load_runnable(upgrade)?.kind());
+    } else {
+        println!("{}", default_upgrade()?);
+    }
     Ok(())
 }

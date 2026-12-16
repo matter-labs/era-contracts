@@ -48,8 +48,6 @@ error InvalidUnprocessedIndex(uint256 treeUnprocessedIndex, uint256 commitmentUn
 error L1DAValidatorAddressIsZero();
 // 0x7fbff2dd
 error L1DAValidatorInvalidSender(address msgSender);
-// 0xd798040a
-error LegacyCutForRegistryDrivenVersion(uint256 protocolVersion);
 // 0x9b5f85eb
 error MessageRootIsZero();
 // 0xf148c8da
@@ -88,6 +86,8 @@ error ProtocolVersionNotUpToDate(uint256 currentProtocolVersion, uint256 protoco
 error PubdataInputTooSmall(uint256 pubdataInputLength, uint256 totalBlobsCommitmentSize);
 // 0x9044dff9
 error PubdataLengthTooBig(uint256 pubdataLength, uint256 totalBlobSizeBytes);
+// 0x359e0bf5
+error PublishingDANotAllowed();
 // 0x8d0254d1
 error SecondProofSystemAlreadyRequired();
 // 0x89935a14

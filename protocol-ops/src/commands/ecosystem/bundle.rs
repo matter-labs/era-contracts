@@ -12,7 +12,7 @@
 //!   every bundle under impersonation and run the upgrade's checks. What "prepare" and
 //!   "checks" mean comes from `upgrade-envs/<upgrade>/upgrade.toml`: `prepare-all` is the
 //!   release's `upgrade-prepare-all` + `verify-bootstrap`, the registry verifier (only for
-//!   [`DEFAULT_UPGRADE`]); a `forge-script` upgrade runs one script and its own checks.
+//!   [`default_upgrade`]); a `forge-script` upgrade runs one script and its own checks.
 //!   A `forge-script` upgrade also gets `EXECUTE.md`, the runbook of the txs whoever
 //!   executes sends by hand, checked on the same fork: on a ProtocolUpgradeHandler env from
 //!   its `[execution]` script, on a legacy-`Governance` env from the `[governance_operations]`
@@ -38,14 +38,13 @@ use sha2::{Digest, Sha256};
 use crate::commands::ecosystem::broadcast::{self, UpgradeBroadcastArgs};
 use crate::commands::ecosystem::deployer_plan;
 use crate::commands::ecosystem::upgrade::{self, UpgradePrepareAllArgs};
-use crate::commands::ecosystem::verifier_only_check;
 use crate::commands::ecosystem::verify_bootstrap::{self, VerifyBootstrapArgs};
 use crate::common::anvil::{send_impersonated_tx, set_balance};
-use crate::common::env_config::{protocol_ops_out_dir, EnvConfig, GovernanceKind, DEFAULT_UPGRADE};
+use crate::common::env_config::{default_upgrade, protocol_ops_out_dir, EnvConfig, GovernanceKind};
 use crate::common::ethereum::get_provider;
 use crate::common::execution_runbook;
 use crate::common::private_key::pk_to_address;
-use crate::common::upgrade_descriptor::{verifier_only_input, UpgradeDescriptor, EXECUTION_OUTPUT};
+use crate::common::upgrade_descriptor::{UpgradeDescriptor, EXECUTION_OUTPUT};
 use crate::common::{logger, paths};
 
 // ─── Constants ───────────────────────────────────────────────────────────────────
@@ -707,6 +706,7 @@ fn package_verification_args(
         contract_hashes: None,
         env: Some(env_cfg.env.clone()),
         expected_bridgehub: None,
+        expected_zk_token_asset_id: None,
     })
 }
 
@@ -765,17 +765,12 @@ async fn fund_signers(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckTarget {
     Fork,
-    /// `fork_block_pinned` as the bundle records it.
-    Chain {
-        fork_block_pinned: bool,
-    },
+    Chain,
 }
 
-/// Check the upgrade's effects: `verify-bootstrap` for `prepare-all`, the built-in checks of a
-/// verifier-only upgrade, the upgrade's declared command otherwise.
+/// Check the upgrade's effects using the registry verifier or the upgrade's declared command.
 async fn check_upgrade(
     descriptor: &UpgradeDescriptor,
-    upgrade_name: &str,
     target: CheckTarget,
     env_cfg: &EnvConfig,
     rpc_url: &str,
@@ -787,26 +782,12 @@ async fn check_upgrade(
             verify_package(env_cfg, rpc_url, paths, executor_records).await
         }
         UpgradeDescriptor::VerifierOnly => {
-            let input = verifier_only_input(upgrade_name, &env_cfg.env)?;
-            match target {
-                CheckTarget::Fork => {
-                    verifier_only_check::check_fork(rpc_url, &paths.ecosystem_toml, &input).await
-                }
-                CheckTarget::Chain { fork_block_pinned } => {
-                    verifier_only_check::check_chain(
-                        rpc_url,
-                        &paths.ecosystem_toml,
-                        &input,
-                        fork_block_pinned,
-                    )
-                    .await
-                }
-            }
+            anyhow::bail!("check verifier-only upgrades on their release branch")
         }
         UpgradeDescriptor::ForgeScript(upgrade) => {
             let command = match target {
                 CheckTarget::Fork => &upgrade.verify_fork,
-                CheckTarget::Chain { .. } => &upgrade.verify_chain,
+                CheckTarget::Chain => &upgrade.verify_chain,
             };
             run_upgrade_check(command, &env_cfg.env, rpc_url, &paths.ecosystem_toml)
         }
@@ -856,8 +837,9 @@ pub struct RehearseUpgradeArgs {
     #[clap(long)]
     pub env: String,
     /// The upgrade to generate: a directory under `upgrade-envs/` with an `upgrade.toml`.
-    #[clap(long, default_value = DEFAULT_UPGRADE)]
-    pub upgrade: String,
+    /// Defaults to the current release's.
+    #[clap(long)]
+    pub upgrade: Option<String>,
     /// L1 RPC to fork. Nothing is signed and nothing touches this chain.
     #[clap(long)]
     pub fork_url: String,
@@ -887,6 +869,21 @@ pub struct RehearseUpgradeArgs {
     pub foundry_zksync_version: Option<String>,
 }
 
+/// `prepare-all` is the current release's flow (its `upgrade-prepare-all` and verifier), so only the current
+/// release's upgrade may use it; `message` gets the current release's name. A `forge-script` upgrade does not
+/// read the current release at all.
+fn ensure_prepare_all_is_current(
+    descriptor: &UpgradeDescriptor,
+    upgrade: &str,
+    message: impl FnOnce(&str) -> String,
+) -> anyhow::Result<()> {
+    if matches!(descriptor, UpgradeDescriptor::PrepareAll) {
+        let current = default_upgrade()?;
+        anyhow::ensure!(upgrade == current, message(current));
+    }
+    Ok(())
+}
+
 /// Fork L1, prepare the upgrade, pack the deploy bundle, replay it and run the upgrade's checks.
 pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<()> {
     warn_ignored_gw_rpc_url(args.gw_rpc_url.as_deref());
@@ -895,16 +892,18 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
         env_value(IMAGE_ZK_GOVERNANCE_COMMIT_ENV),
     )?;
     let env_cfg = EnvConfig::load(&args.env)?;
-    let descriptor = UpgradeDescriptor::load_runnable(&args.upgrade)?;
-    anyhow::ensure!(
-        !matches!(descriptor, UpgradeDescriptor::PrepareAll) || args.upgrade == DEFAULT_UPGRADE,
-        "`prepare-all` is the {DEFAULT_UPGRADE} flow; {} cannot use it",
-        args.upgrade
-    );
-    let output_dir = protocol_ops_out_dir(&args.upgrade, &env_cfg.env)?;
+    let upgrade_name = match &args.upgrade {
+        Some(upgrade) => upgrade.clone(),
+        None => default_upgrade()?.to_string(),
+    };
+    let descriptor = UpgradeDescriptor::load_runnable(&upgrade_name)?;
+    ensure_prepare_all_is_current(&descriptor, &upgrade_name, |current| {
+        format!("`prepare-all` is the {current} flow; {upgrade_name} cannot use it")
+    })?;
+    let output_dir = protocol_ops_out_dir(&upgrade_name, &env_cfg.env)?;
     logger::info(format!(
         "Upgrade {} | env {} | bridgehub {:#x} | deployer {:#x} (impersonated)",
-        args.upgrade,
+        upgrade_name,
         env_cfg.env,
         env_cfg.bridgehub(),
         args.deployer_address
@@ -937,6 +936,9 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     logger::info(format!("Forked L1 at block {forked_at_block} on {rpc_url}"));
 
     match &descriptor {
+        UpgradeDescriptor::VerifierOnly => {
+            anyhow::bail!("prepare verifier-only upgrades on their release branch")
+        }
         UpgradeDescriptor::PrepareAll => {
             logger::step("upgrade-prepare-all (this takes ~12 min)");
             let prepare_args = [
@@ -954,28 +956,9 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
             upgrade::run_upgrade_prepare_all(UpgradePrepareAllArgs::try_parse_from(prepare_args)?)
                 .await?;
         }
-        UpgradeDescriptor::VerifierOnly => {
-            logger::step("upgrade-prepare-all --verifier-only");
-            let prepare_args = [
-                "upgrade-prepare-all".to_string(),
-                "--verifier-only".into(),
-                "--upgrade".into(),
-                args.upgrade.clone(),
-                "--env".into(),
-                env_cfg.env.clone(),
-                "--l1-rpc-url".into(),
-                rpc_url.clone(),
-                "--deployer-address".into(),
-                format!("{:#x}", args.deployer_address),
-                "--out".into(),
-                output_dir.join("prepare").display().to_string(),
-            ];
-            upgrade::run_upgrade_prepare_all(UpgradePrepareAllArgs::try_parse_from(prepare_args)?)
-                .await?;
-        }
         UpgradeDescriptor::ForgeScript(upgrade) => {
             upgrade::run_forge_script_prepare(
-                &args.upgrade,
+                &upgrade_name,
                 upgrade,
                 &env_cfg.env,
                 &rpc_url,
@@ -996,7 +979,7 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     logger::step("pack the deploy bundle");
     pack_deploy_bundle(
         &env_cfg,
-        &args.upgrade,
+        &upgrade_name,
         &output_dir,
         &output_dir.join("deploy-bundle"),
         &paths::contracts_root(),
@@ -1018,13 +1001,8 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     )
     .await?;
     broadcast_impersonated(&rpc_url, &paths).await?;
-    let execution = match &descriptor {
-        UpgradeDescriptor::PrepareAll => None,
-        UpgradeDescriptor::VerifierOnly => None,
-        UpgradeDescriptor::ForgeScript(upgrade) => upgrade.execution.as_deref().cloned(),
-    };
-    if !matches!(descriptor, UpgradeDescriptor::PrepareAll) {
-        let source = match (env_cfg.governance_kind(), &execution) {
+    if let UpgradeDescriptor::ForgeScript(upgrade) = &descriptor {
+        let source = match (env_cfg.governance_kind(), upgrade.execution.as_deref()) {
             (GovernanceKind::Legacy, _) => {
                 write_governance_operations(&env_cfg, &rpc_url, &paths.ecosystem_toml, &output_dir)
                     .await?
@@ -1041,31 +1019,11 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
                 );
                 Some(source)
             }
-            (GovernanceKind::Puh, None) => {
-                // A verifier-only upgrade is executed as one emergency proposal per stage, which
-                // the release it belongs to writes with a script this branch does not have.
-                anyhow::ensure!(
-                    !matches!(descriptor, UpgradeDescriptor::VerifierOnly),
-                    "{} is a verifier-only upgrade on a ProtocolUpgradeHandler env, whose execution \
-                     transactions this branch cannot write: generate it from the branch of the \
-                     release it belongs to",
-                    args.upgrade
-                );
-                None
-            }
+            (GovernanceKind::Puh, None) => None,
         };
-        if matches!(descriptor, UpgradeDescriptor::VerifierOnly) {
-            let source = source.as_deref().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "a verifier-only upgrade on a legacy-Governance env needs [governance_operations] \
-                     in its ecosystem toml, which its prepare writes when governance_kind is legacy"
-                )
-            })?;
-            verifier_only_check::check_execution_matches(source, &paths.ecosystem_toml)?;
-        }
         if let Some(source) = source {
             write_execution_runbook(
-                &args.upgrade,
+                &upgrade_name,
                 &source,
                 &env_cfg,
                 &rpc_url,
@@ -1077,7 +1035,6 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     }
     check_upgrade(
         &descriptor,
-        &args.upgrade,
         CheckTarget::Fork,
         &env_cfg,
         &rpc_url,
@@ -1154,9 +1111,8 @@ struct ExecutionTx {
 }
 
 /// On a legacy-`Governance` env, write the `[governance_operations]` of the upgrade's
-/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage, see
-/// `ZKsyncOSVerifierOnlyUpgrade`) as the transactions the `Governance` owner sends, to
-/// `output/<env>/execution.json`. `None` when the upgrade writes no such section.
+/// `ecosystem.toml` (`scheduleTransparent` + `execute` per stage) to `output/<env>/execution.json`.
+/// These are the transactions the `Governance` owner sends. `None` when the upgrade writes no such section.
 async fn write_governance_operations(
     env_cfg: &EnvConfig,
     rpc_url: &str,
@@ -1297,12 +1253,13 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     // `prepare-all` means this release's `upgrade-prepare-all` + `verify-bootstrap`. A bundle
     // another line generated with its own `prepare-all` (e.g. a v31 bundle) would be checked by
     // the wrong verifier — after a real broadcast, at that — so refuse it before anything is sent.
-    anyhow::ensure!(
-        !matches!(descriptor, UpgradeDescriptor::PrepareAll) || metadata.upgrade == DEFAULT_UPGRADE,
-        "the bundle was generated for {}, but `prepare-all` here is the {DEFAULT_UPGRADE} flow and \
-         its verifier; replay it with the protocol_ops of the line that generated it",
-        metadata.upgrade
-    );
+    ensure_prepare_all_is_current(&descriptor, &metadata.upgrade, |current| {
+        format!(
+            "the bundle was generated for {}, but `prepare-all` here is the {current} flow and \
+             its verifier; replay it with the protocol_ops of the line that generated it",
+            metadata.upgrade
+        )
+    })?;
     let deployer = metadata
         .deployer_address
         .ok_or_else(|| anyhow::anyhow!("bundle metadata has no deployer_address"))?;
@@ -1378,7 +1335,6 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
             broadcast_impersonated(&rpc_url, &paths).await?;
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
                 CheckTarget::Fork,
                 &env_cfg,
                 &rpc_url,
@@ -1406,10 +1362,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
             broadcast::run(UpgradeBroadcastArgs::try_parse_from(broadcast_args)?).await?;
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
-                CheckTarget::Chain {
-                    fork_block_pinned: metadata.l1.fork_block_pinned,
-                },
+                CheckTarget::Chain,
                 &env_cfg,
                 &rpc_url,
                 &paths,
@@ -1420,10 +1373,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
         ReplayMode::Verify { rpc_url } => {
             check_upgrade(
                 &descriptor,
-                &metadata.upgrade,
-                CheckTarget::Chain {
-                    fork_block_pinned: metadata.l1.fork_block_pinned,
-                },
+                CheckTarget::Chain,
                 &env_cfg,
                 &rpc_url,
                 &paths,
@@ -1455,9 +1405,9 @@ mod tests {
     #[test]
     fn source_provenance_excludes_generated_outputs_but_tracks_inputs() {
         let repo = tempfile::tempdir().unwrap();
-        let input = format!("l1-contracts/upgrade-envs/{DEFAULT_UPGRADE}/mainnet.toml");
-        let output =
-            format!("l1-contracts/upgrade-envs/{DEFAULT_UPGRADE}/output/mainnet/ecosystem.toml");
+        let upgrade = default_upgrade().unwrap();
+        let input = format!("l1-contracts/upgrade-envs/{upgrade}/mainnet.toml");
+        let output = format!("l1-contracts/upgrade-envs/{upgrade}/output/mainnet/ecosystem.toml");
         let (input, output) = (input.as_str(), output.as_str());
         let source = "l1-contracts/contracts/Example.sol";
         let simulation = "l1-contracts/dev/simulation/UpgradeSimulation.s.sol";
@@ -1484,7 +1434,7 @@ mod tests {
         )
         .is_some());
         let status = || {
-            let pathspecs = contract_source_pathspecs(DEFAULT_UPGRADE);
+            let pathspecs = contract_source_pathspecs(upgrade);
             let args: Vec<&str> = ["status", "--porcelain", "--"]
                 .into_iter()
                 .chain(pathspecs.iter().map(String::as_str))
@@ -1526,7 +1476,7 @@ mod tests {
     fn write_metadata(bundle: &Path, files: &[&str]) -> DeployBundleMetadata {
         let metadata = DeployBundleMetadata {
             schema: DEPLOY_BUNDLE_SCHEMA.to_string(),
-            upgrade: DEFAULT_UPGRADE.to_string(),
+            upgrade: default_upgrade().unwrap().to_string(),
             env: "stage".to_string(),
             contracts_commit: "test".to_string(),
             contracts_worktree_dirty: Some(false),
@@ -1748,7 +1698,7 @@ mod tests {
         let bundle = dir.path().join("packed");
         let metadata = pack_deploy_bundle(
             &env_cfg,
-            DEFAULT_UPGRADE,
+            default_upgrade().unwrap(),
             &output,
             &bundle,
             &repo,
@@ -1793,7 +1743,7 @@ mod tests {
         let bundle = dir.path().join("packed");
         let metadata = pack_deploy_bundle(
             &env_cfg,
-            DEFAULT_UPGRADE,
+            default_upgrade().unwrap(),
             &output,
             &bundle,
             &repo,

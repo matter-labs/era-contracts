@@ -25,7 +25,7 @@ pub enum DevCommands {
     ManifestToSimulator(DevManifestToSimulatorArgs),
     /// Render EXECUTE.md, the send-by-hand runbook, from an upgrade's transaction list
     ExecutionRunbook(DevExecutionRunbookArgs),
-    /// Print how an upgrade is prepared: `prepare-all`, `verifier-only` or `forge-script`
+    /// Print how a runnable upgrade is prepared: `prepare-all` or `forge-script`
     UpgradeKind(DevUpgradeKindArgs),
     /// Print the L1 an environment settles on: `mainnet`, `sepolia`, …
     #[command(name = "l1-network")]

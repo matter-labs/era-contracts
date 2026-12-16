@@ -10,11 +10,12 @@ import {InteropLibrary} from "deploy-scripts/InteropLibrary.sol";
 import {IInteropCenter} from "contracts/interop/InteropCenter.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropCallStarter} from "contracts/common/Messaging.sol";
-import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED} from "contracts/atomic-interop/IAtomicInterop.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {FeeWithdrawalFailed, ZKTokenNotAvailable} from "contracts/interop/InteropErrors.sol";
 import {
+    L2_BASE_TOKEN_SYSTEM_CONTRACT_ADDR,
     L2_INTEROP_CENTER_ADDR,
     L2_NATIVE_TOKEN_VAULT_ADDR,
     L2_BOOTLOADER_ADDRESS,
@@ -27,7 +28,7 @@ import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 
 /// @title L2InteropFeesTestAbstract
 /// @notice Covers InteropCenter fee configuration and fee collection/claiming (base-token and fixed ZK fees)
-/// during sendBundle. See {protocol-docs/interop.md#fee-model}.
+/// during sendBundle. See {docs/interop.md#fee-model}.
 abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
     using stdStorage for StdStorage;
 
@@ -799,6 +800,64 @@ abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
         assertEq(l2InteropCenter.accumulatedZKFees(claimer), 0);
     }
 
+    /// @notice Regression test: on a chain whose base token is ZK, the NTV resolves the ZK asset to the base
+    /// token system contract, which has no `transferFrom`, so every fixed-fee send used to revert. The fee is
+    /// charged in the wrapped base token there; see {docs/interop.md#fee-model}.
+    function test_sendBundle_fixedFeeUsesWrappedBaseTokenWhenBaseTokenIsZK() public {
+        _setupGatewayMode();
+
+        // The fixture's base token stands in for ZK: point the ZK asset at it, the way the tests above
+        // pick the ZK asset.
+        stdstore.target(L2_INTEROP_CENTER_ADDR).sig("ZK_TOKEN_ASSET_ID()").checked_write(baseTokenAssetId);
+        assertEq(
+            INativeTokenVaultBase(L2_NATIVE_TOKEN_VAULT_ADDR).tokenAddress(baseTokenAssetId),
+            L2_BASE_TOKEN_SYSTEM_CONTRACT_ADDR,
+            "The NTV should resolve the ZK asset to the base token system contract"
+        );
+        assertEq(l2InteropCenter.getZKTokenAddress(), address(weth), "The fee token should be the wrapped base token");
+
+        address sender = makeAddr("zkFeeSender");
+        uint256 zkFeePerCall = l2InteropCenter.ZK_INTEROP_FEE();
+        vm.deal(sender, zkFeePerCall);
+        vm.startPrank(sender);
+        weth.deposit{value: zkFeePerCall}();
+        weth.approve(L2_INTEROP_CENTER_ADDR, zkFeePerCall);
+        vm.stopPrank();
+
+        address coinbaseAddr = makeAddr("coinbase");
+        vm.coinbase(coinbaseAddr);
+
+        bytes[] memory bundleAttributes = InteropLibrary.buildBundleAttributes(
+            address(0),
+            UNBUNDLER_ADDRESS,
+            true,
+            bytes32(0)
+        );
+        InteropCallStarter[] memory calls = _buildSimpleCall();
+
+        vm.expectEmit(true, true, false, true, L2_INTEROP_CENTER_ADDR);
+        emit IInteropCenter.FixedZKFeesAccumulated(sender, coinbaseAddr, zkFeePerCall);
+
+        vm.prank(sender);
+        l2InteropCenter.sendBundle{value: 0}(
+            InteroperableAddress.formatEvmV1(destinationChainId),
+            calls,
+            bundleAttributes
+        );
+
+        assertEq(l2InteropCenter.accumulatedZKFees(coinbaseAddr), zkFeePerCall, "Fees should be accumulated");
+        assertEq(weth.balanceOf(sender), 0, "The sender should have paid in the wrapped base token");
+        assertEq(weth.balanceOf(L2_INTEROP_CENTER_ADDR), zkFeePerCall, "InteropCenter should hold the fee");
+        assertEq(address(l2InteropCenter.zkToken()), address(weth), "The fee token should be cached");
+
+        address receiver = makeAddr("receiver");
+        vm.prank(coinbaseAddr);
+        l2InteropCenter.claimZKFees(receiver);
+
+        assertEq(weth.balanceOf(receiver), zkFeePerCall, "The receiver should get the claimed fees");
+        assertEq(l2InteropCenter.accumulatedZKFees(coinbaseAddr), 0, "Accumulated ZK fees should be zero after claim");
+    }
+
     /*//////////////////////////////////////////////////////////////
                     useFixedFee Default Behavior Tests
     //////////////////////////////////////////////////////////////*/
@@ -830,11 +889,12 @@ abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
             IERC7786Attributes.atomicBundle,
             (
                 AtomicFlowPreimage({
-                    version: ATOMIC_FLOW_PREIMAGE_VERSION,
+                    version: ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED,
                     deadline: type(uint64).max,
                     settlementLayerChainId: 0,
                     legBundleHashes: new bytes32[](0),
-                    legSourceChainIds: new uint256[](0)
+                    legSourceChainIds: new uint256[](0),
+                    legDestinationChainIds: new uint256[](0)
                 }),
                 uint256(0)
             )
@@ -878,11 +938,12 @@ abstract contract L2InteropFeesTestAbstract is L2InteropTestUtils {
             IERC7786Attributes.atomicBundle,
             (
                 AtomicFlowPreimage({
-                    version: ATOMIC_FLOW_PREIMAGE_VERSION,
+                    version: ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED,
                     deadline: type(uint64).max,
                     settlementLayerChainId: 0,
                     legBundleHashes: new bytes32[](0),
-                    legSourceChainIds: new uint256[](0)
+                    legSourceChainIds: new uint256[](0),
+                    legDestinationChainIds: new uint256[](0)
                 }),
                 uint256(0)
             )

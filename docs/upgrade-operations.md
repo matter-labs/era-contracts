@@ -1,86 +1,25 @@
 # Upgrade operations: operational policies
 
 Companion to [registry-driven-upgrades.md](registry-driven-upgrades.md). Execution is specified in
-[`ecosystem-upgrade-coordination.md`](./ecosystem-upgrade-coordination.md);
-the objects, executors and bootstrap are in the architecture document; the tooling is in
+[`docs/ecosystem-upgrade-coordination.md`](../docs/ecosystem-upgrade-coordination.md);
+the objects and executors are in the architecture document; the tooling is in
 [the runbook](../l1-contracts/deploy-scripts/upgrade/README.md). This document holds the
 operational policies none of those owns.
 
-## ServerNotifier: a one-time handover, then an ordinary CTM-domain proxy
+## ServerNotifier: an ordinary CTM-domain proxy
 
-The notifier is a per-CTM proxy. Pre-v35 deployments put it under its OWN `ProxyAdmin`, owned by
-the CTM's `ChainAdmin`, and nominated the `ChainAdmin` as its owner. From the registry bootstrap on
-it is administered like the rest of the CTM domain: its proxy sits under the CTM-domain `ProxyAdmin`
-the CTM executor owns, the CTM executor owns the notifier itself, and its implementation swaps are
-ordinary rows of a CTM-domain `ProxyUpgradeTransition`. A fresh ecosystem is deployed in that shape
-already: `DeployCTM` puts the notifier under the CTM-domain `ProxyAdmin` and hands it to the CTM
-executor.
+The notifier is a per-CTM proxy, administered like the rest of the CTM domain: its proxy sits under
+the CTM-domain `ProxyAdmin` the CTM executor owns, the CTM executor owns the notifier itself, and its
+implementation swaps are ordinary rows of a CTM-domain `ProxyUpgradeTransition`. A fresh ecosystem
+is deployed in that shape: `DeployCTM` puts the notifier under the CTM-domain `ProxyAdmin` and hands
+it to the CTM executor. No prepare emits an admin call for it.
 
-Getting there is a one-time handover and a PRECONDITION of the bootstrap, because governance cannot
-perform the ChainAdmin's half:
+Pre-v35 deployments put the notifier under its own `ProxyAdmin`, owned by the CTM's `ChainAdmin`;
+the one-time handover into the CTM domain belonged to the v34 -> v35 bootstrap edge, which was
+removed in v36.
 
-| step | authority                                                                 | call                                                                    |
-| ---- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 1    | owner of the notifier's old `ProxyAdmin`                                  | `changeProxyAdmin(notifier, ctmProxyAdmin)`                             |
-| 2    | the notifier's current owner                                              | `transferOwnership(ctmExecutor)`                                        |
-| 3    | the CTM executor's owner (governance), first call of the bootstrap bundle | `ctmExecutor.forward([notifier.acceptOwnership()])`                     |
-| 4    | the bootstrap bundle                                                      | `migrate()` swaps the notifier's implementation through `ctmProxyAdmin` |
-
-Steps 1–2 are RENDERED from live state by the bootstrap prepare
-(`CTMUpgrade_v35.serverNotifierHandoverCalls`, a step already done is left out), written to the
-prepare output's `[ctm_admin_calls].server_notifier_handover`, declared as `admin`-phase external
-actions, and run by protocol-ops right after the prepares (`UpgradeFull::run_ctm_admin_steps`). Step
-3 is derived only while the notifier is not yet the executor's, so the bootstrap bundle reverts
-until steps 1–2 landed, and step 3 itself reverts unless the CTM executor is the nominee.
-`RegistryBootstrapMigration.validate()` refuses to run unless the manifest's mandatory notifier row
-names the CTM's notifier, the notifier serves the CTM and is owned by the CTM executor with no
-nomination outstanding, and the notifier's row applies only through `ctmProxyAdmin`;
-`validateApplied()` keeps checking the ownership and the binding. `protocol-ops ecosystem
-verify-bootstrap` reports the handover as its own prerequisite.
-
-The handover is not undone if the bootstrap is cancelled afterwards: the notifier then simply
-belongs to the CTM domain early. A recurring prepare has no admin calls.
-
-## The CTM-domain ProxyAdmin split
-
-The bootstrap hands the ecosystem `ProxyAdmin` (the Bridgehub's) to the core executor and the
-CTM-domain `ProxyAdmin` to the CTM executor, so the two must differ and every CTM-domain proxy must
-sit behind the second. CTMs deployed before the two-executor model keep the CTM, its
-`ValidatorTimelock`, `BytecodesSupplier` and `PermissionlessValidator` behind the ecosystem admin.
-
-The v35 CTM prepare splits them off (`CTMUpgrade_v35.ctmProxyAdminSplitCalls`):
-
-1. It binds the CTM-domain `ProxyAdmin`: the CTM's own admin, or, for a CTM behind the ecosystem
-   admin, a new `ProxyAdmin` it deploys through the CREATE2 factory under a salt keyed by the CTM,
-   owned by governance (the Bridgehub's owner). The CTM executor, the migration and the manifest
-   name that admin.
-2. It writes `[ctm_proxy_admin_split] calls`: one `changeProxyAdmin(proxy, ctmProxyAdmin)` on the
-   ecosystem admin per CTM-domain proxy still behind it.
-3. Governance executes those calls in an execution of its own, after the prepares and the
-   ServerNotifier handover and before the bootstrap bundle. On the emergency path they are an
-   emergency proposal of their own, ahead of the bundle's
-   ([emergency execution](../l1-contracts/deploy-scripts/upgrade/README.md#emergency-execution)).
-
-The ServerNotifier is not among them when it sits behind its own `ProxyAdmin`: that admin is the
-ChainAdmin's, so the [handover](#servernotifier-a-one-time-handover-then-an-ordinary-ctm-domain-proxy)
-moves it. A notifier behind the ecosystem admin moves with the split instead, and the handover only
-nominates the CTM executor. The prepare refuses a CTM-domain proxy behind any other admin, and
-refuses to render the calls unless governance owns both admins.
-
-The calls are rendered from live state: a rerun reuses the admin it deployed, a partial split is
-finished towards the admin the CTM already has, and a split CTM yields none. Prepares address each
-proxy through the admin they read, so no other package prepared before the split may execute after
-it. Only a bootstrap package may carry a split: the replay, the simulator, the package review and the
-emergency scripts refuse one beside a bundle that runs no `migrate()`, since only `verify-bootstrap`
-reviews it.
-
-A package is checked against the state before its split: once the split has executed,
-`verify-bootstrap`, the governance replay and the emergency dry run of the same package fail on its
-calls. Run them before the split. To re-check afterwards, rerun the prepare under the same salts and
-verify that package: its split comes out empty, and its bundle must equal the one approved.
-
-Until the bootstrap, governance owns both admins, as it owned the one before. A cancelled bootstrap
-leaves the split in place: the shape a fresh deployment has.
+The v34-to-v35 bootstrap also moved CTM proxies that shared the ecosystem ProxyAdmin under a separate
+CTM-domain ProxyAdmin. The procedure is recorded in the [v35 runbook](https://github.com/matter-labs/era-contracts/blob/1670ac9f0d68a1088601a895bfcdca0146da0b13/docs/upgrade-operations.md#the-ctm-domain-proxyadmin-split).
 
 ## Executor succession
 
@@ -90,10 +29,11 @@ return. Replacing one is therefore a handover of its domain to a successor const
 same bindings and owned by governance, through the predecessor's `forward`:
 
 - the core domain: `ProxyAdmin.transferOwnership(successor)` on the ecosystem `ProxyAdmin`;
-- a CTM domain: `transferOwnership(successor)` on the CTM, its `ProxyAdmin` and the ServerNotifier;
-  the successor's `acceptCTMOwnership()` (called by governance, the successor's owner, or by the
-  predecessor in the same `forward`) and a `forward([notifier.acceptOwnership()])` complete the
-  two-step handovers.
+- a CTM domain: `transferOwnership(successor)` on the CTM, its `ProxyAdmin`, the ServerNotifier and
+  the `RollupDAManager`; the successor's `acceptCTMOwnership()` (called by governance, the
+  successor's owner, or by the predecessor in the same `forward`) and a
+  `forward([notifier.acceptOwnership(), rollupDAManager.acceptOwnership()])` complete the two-step
+  handovers.
 
 Hand over before preparing the next upgrade: the prepares name the executor that holds each domain
 at prepare time (the ecosystem `ProxyAdmin`'s owner, the CTM's owner), and the merge derives the
@@ -121,12 +61,14 @@ architecture document).
   owner freezing directly, as the Security Council's freeze does
   ([freezing a chain](./ecosystem-upgrade-coordination.md#freezing-a-chain)).
 - **Ownership changes** (`OwnershipTransferStarted` / `OwnershipTransferred`) on the executors, the
-  CTM, both `ProxyAdmin`s, the ServerNotifier and the Bridgehub (whose owner can freeze the CTM's
-  chains): expected only during executor succession or
-  [governance self-migration](governance-self-migration.md).
-- **`AdminChanged`** on the CTM-domain proxies: expected only from the v35 ServerNotifier
-  handover and the [CTM-domain ProxyAdmin split](#the-ctm-domain-proxyadmin-split), both of which
-  move proxies under the CTM-domain `ProxyAdmin`.
+  CTM, both `ProxyAdmin`s, the ServerNotifier, the `RollupDAManager` (whose owner sets the allowed DA
+  pairs) and the Bridgehub (whose owner can freeze the CTM's chains): expected only during executor
+  succession, [governance self-migration](governance-self-migration.md) or the `RollupDAManager`'s
+  one-time handover to the CTM executor
+  ([what an engine can reach](registry-driven-upgrades.md#what-an-engine-can-reach)).
+- **`AdminChanged`** on the CTM's and the ServerNotifier's proxies: not expected from v36 on; the
+  v35 ServerNotifier handover, which moved the notifier under the CTM-domain `ProxyAdmin`, was the
+  last.
 
 ## Recovery
 
@@ -176,25 +118,19 @@ whose signer is the deployer must send no value and be either
   whose address and init code are reviewed-build creation code plus: a `[member_deployments]`
   record's constructor arguments; an `[upgrade_executors]` record's (initial owner = the env's
   `owner_address`, and a CTM executor's CTM one of the env's); an exact ABI encoding of the
-  constructor's parameters for an object a `[registry]` key names; the bootstrap sequence's (the
-  package's migration and core transition); or, for a `TransparentUpgradeableProxy` the package
+  constructor's parameters for an object a `[registry]` key names; or, for a `TransparentUpgradeableProxy` the package
   names, a recorded implementation and the ecosystem `ProxyAdmin` or a CTM's `ProxyAdmin` on L1; or
 - a call on the reviewed allowlist (`ALLOWLIST` in
-  `protocol-ops/src/commands/ecosystem/deployer_plan.rs`), every entry taken from the v35 bootstrap
-  prepare's deployer bundle:
+  `protocol-ops/src/commands/ecosystem/deployer_plan.rs`):
 
-| call                                        | target (package)                                                                                          | constraint                                                                                 | emitted by                                                     |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `transferOwnership(address)`                | the CTM, its `ValidatorTimelock`, its `ProxyAdmin` (its EIP-1967 admin on L1), the ecosystem `ProxyAdmin` | new owner is the env's `owner_address`                                                     | `ensureCtmsAndProxyAdminsOwnedByGovernance`, deployer as owner |
-| `publishEVMBytecodes(bytes[])`              | the CTM's `bytecodes_supplier_addr`, which must be its `L1_BYTECODES_SUPPLIER()` on L1                    | none: publishing is permissionless                                                         | `BytecodePublisher` in the CTM prepare                         |
-| `multicall((address,uint256,bytes)[],bool)` | `[ctm_admin_calls] chain_admin`                                                                           | requires success; every call sends no value and is one of the two rows below               | the ServerNotifier handover through a ChainAdmin               |
-| `transferOwnership(address)`                | an `admin`-phase `[[external_actions]]` target                                                            | exactly that declared call, nominating the CTM executor this plan deploys                  | the ServerNotifier handover, deployer as owner                 |
-| `changeProxyAdmin(address,address)`         | an `admin`-phase `[[external_actions]]` target                                                            | exactly that declared call, to the `ProxyAdmin` that administers that executor's CTM on L1 | the ServerNotifier handover, deployer as owner                 |
+| call                           | target (package)                                                                                          | constraint                             | emitted by                                                     |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------- |
+| `transferOwnership(address)`   | the CTM, its `ValidatorTimelock`, its `ProxyAdmin` (its EIP-1967 admin on L1), the ecosystem `ProxyAdmin` | new owner is the env's `owner_address` | `ensureCtmsAndProxyAdminsOwnedByGovernance`, deployer as owner |
+| `publishEVMBytecodes(bytes[])` | the CTM's `bytecodes_supplier_addr`, which must be its `L1_BYTECODES_SUPPLIER()` on L1                    | none: publishing is permissionless     | `BytecodePublisher` in the CTM prepare                         |
 
-A role that belongs to a CTM (the CTM, its `ValidatorTimelock`, `ProxyAdmin`, `BytecodesSupplier`
-and `ctm_admin_calls` ChainAdmin) counts only in a `[ctms.<key>]` table whose
-`chain_type_manager_proxy` is one of the env's `[[ctm_contracts.ctms]]`; a table naming such a role
-without a CTM is refused. The CTMs' `ProxyAdmin`, `BytecodesSupplier` and `ValidatorTimelock`
+A role that belongs to a CTM (the CTM, its `ValidatorTimelock`, `ProxyAdmin` and
+`BytecodesSupplier`) counts only in a `[ctms.<key>]` table whose `chain_type_manager_proxy` is one
+of the env's `[[ctm_contracts.ctms]]`; a table naming such a role without a CTM is refused. The CTMs' `ProxyAdmin`, `BytecodesSupplier` and `ValidatorTimelock`
 (`validatorTimelockPostV29()`), and the ecosystem `ProxyAdmin` (the EIP-1967 admin of the env's
 `bridgehub_proxy_addr`), are read over `--l1-rpc-url`
 (`replay-bundle` passes its `--rpc`, or in a rehearsal the fork it replays on), never taken from the
@@ -239,3 +175,34 @@ the generation commit, the generation has to run from a protected branch too. Th
 off `execute-deployer-safe-bundles.yaml`, which reads `DEPLOYER_PRIVATE_KEY_SEPOLIA` and
 `DEPLOYER_PRIVATE_KEY_MAINNET` for any run's artifact with no plan, provenance or commit check;
 until then it must not sign upgrade bundles.
+
+## Executing stage and testnet upgrades
+
+- **Order.** Use the exact reviewed contracts commit and its generated outputs:
+  1. the deployments and factory-dependency publication, verified on chain;
+  2. the ecosystem governance transactions;
+  3. each chain's upgrade (and its timestamp operation where needed), once the environment runs a node and prover for
+     the new version.
+
+  The upgrade's own README lists its prerequisites.
+
+- **Runbook.** Have a generated `EXECUTE.md` for each phase before sending anything, and check that it exists and matches
+  the intended transactions. The generate pipeline writes it for prepare-all upgrades and for forge-script upgrades that
+  configure `[execution]` in `upgrade.toml`; the chain commands (`chain upgrade`, `chain set-upgrade-timestamp`) write it
+  into `--out`, but only warn if rendering fails. By hand:
+  `protocol_ops dev execution-runbook --input <tx list or manifest> --env <env> --check-fork-url <l1-rpc>`; the fork
+  must already contain the prerequisite deployments. Don't hand-assemble transactions.
+- **Sending.** Send from the owning EOA in MetaMask, with the key from a restricted 1Password vault; never paste keys
+  into a terminal. Before signing, check the network and that the runbook's sender still holds the authority on chain.
+  Require a successful receipt before the next tx. Afterwards verify the ecosystem state (e.g. the CTM's
+  `protocolVersion()`), each chain's protocol version after its upgrade, and that batches keep being produced and proven.
+- **Owners** (reference values from 2026-09; check before use):
+  - stage: `0xd669494442609879b209CcA8eba2BdC904D2E69D`, owner of the 12 member Safes behind the Emergency Upgrade Board
+    (`approveHash` on each, then `executeEmergencyUpgrade`);
+  - testnet2 (the customer ZKsync OS testnets): `0xD64e136566a9E04eb05B30184fF577F52682D182`, same emergency path;
+  - testnet3 (EraVM) and stage3: `0xeC6A5c568A59C0858ed6680A6862d64aA2DA8D4b` and
+    `0xd2d5391421f98A0086F4143D2EA0337a31Ca89E5`, through a legacy `Governance` (`scheduleTransparent` + `execute`);
+  - chain upgrades are a ChainAdmin `multicall` from that ChainAdmin's owner.
+- **Parked.** A two-person-approval executor for these governance/owner transactions, keeping keys in GitHub secrets,
+  exists but is parked (era-contracts #2540, Linear EVM-1731): security vetoed GitHub-held keys for customer testnets.
+  The deployer workflow (`deploy-ecosystem-upgrade.yaml`) is separate and still used.

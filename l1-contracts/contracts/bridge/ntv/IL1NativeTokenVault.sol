@@ -5,6 +5,7 @@ pragma solidity 0.8.28;
 import {IL1Nullifier} from "../interfaces/IL1Nullifier.sol";
 import {INativeTokenVaultBase} from "./INativeTokenVaultBase.sol";
 import {IL1AssetDeploymentTracker} from "../interfaces/IL1AssetDeploymentTracker.sol";
+import {IChainRegistrationSender} from "../../core/chain-registration/IChainRegistrationSender.sol";
 
 /// @title L1 Native token vault contract interface
 /// @author Matter Labs
@@ -44,7 +45,7 @@ interface IL1NativeTokenVault is INativeTokenVaultBase, IL1AssetDeploymentTracke
 
     /// @notice Folds the pre-upgrade amount the legacy accounting recorded for each asset into
     /// `bridgedOut`, once per asset.
-    /// See {protocol-docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}.
+    /// See {docs/bridging.md#populating-bridgedout-during-an-in-place-upgrade}.
     /// @param _assetIds The L1-native assets to populate; assets already populated are skipped.
     /// @return populatedAmounts Per entry of `_assetIds`, the amount added to that asset's
     /// `bridgedOut`; zero for assets that were skipped or had no legacy amount.
@@ -52,7 +53,7 @@ interface IL1NativeTokenVault is INativeTokenVaultBase, IL1AssetDeploymentTracke
 
     /// @notice Total amount of `_assetId` deposited into `_chainId` through this vault while the chain had
     /// no interop. For `INTEROP_POOL_CHAIN_ID`, the total deposited into the chains with interop, moved chain
-    /// balances included. See {protocol-docs/interop-gating.md#per-chain-balance-cap}.
+    /// balances included. See {docs/interop-gating.md#per-chain-balance-cap}.
     function chainTotalDeposited(uint256 _chainId, bytes32 _assetId) external view returns (uint256);
 
     /// @notice Total amount of `_assetId` withdrawn from `_chainId`, failed-deposit claims included, while
@@ -60,19 +61,15 @@ interface IL1NativeTokenVault is INativeTokenVaultBase, IL1AssetDeploymentTracke
     function chainTotalWithdrawn(uint256 _chainId, bytes32 _assetId) external view returns (uint256);
 
     /// @notice Governance-provided amount of `_assetId` the chain held before its deposits and withdrawals
-    /// were recorded. See {protocol-docs/interop-gating.md#backfill}.
+    /// were recorded. See {docs/interop-gating.md#backfill}.
     function chainBalanceBackfill(uint256 _chainId, bytes32 _assetId) external view returns (uint256);
 
     /// @notice Whether the balance of `_chainId` in `_assetId` was moved to the interop pool.
-    /// See {protocol-docs/interop-gating.md#interop-pool}.
+    /// See {docs/interop-gating.md#interop-pool}.
     function chainBalanceInInteropPool(uint256 _chainId, bytes32 _assetId) external view returns (bool);
 
-    /// @notice Whether `_chainId` was registered before the upgrade and governance hasn't marked it backfilled yet;
-    /// such a chain is not capped. See {protocol-docs/interop-gating.md#backfill}.
-    function chainBalanceBackfillPending(uint256 _chainId) external view returns (bool);
-
     /// @notice Sets the backfill of `_chainId` for each asset, once per chain and asset, and adds it to the interop
-    /// pool for an asset already moved there. Not for `INTEROP_POOL_CHAIN_ID`. See {protocol-docs/interop-gating.md#backfill}.
+    /// pool for an asset already moved there. Not for `INTEROP_POOL_CHAIN_ID`. See {docs/interop-gating.md#backfill}.
     /// @param _chainId The chain to set the backfill for.
     /// @param _assetIds The assets to set the backfill for.
     /// @param _amounts The backfill amounts, one per entry of `_assetIds`.
@@ -82,25 +79,27 @@ interface IL1NativeTokenVault is INativeTokenVaultBase, IL1AssetDeploymentTracke
         uint256[] calldata _amounts
     ) external;
 
-    /// @notice Marks a pending chain backfilled, which caps it from then on.
-    /// See {protocol-docs/interop-gating.md#backfill}.
-    /// @param _chainId The pending chain.
-    function markBackfilled(uint256 _chainId) external;
-
     /// @notice Moves what `_chainId` holds in `_assetId`, its backfill included, to the interop pool.
-    /// Callable by anyone once the chain has interop and is not pending its backfill.
-    /// See {protocol-docs/interop-gating.md#interop-pool}.
+    /// Callable by anyone once the chain has interop.
+    /// See {docs/interop-gating.md#interop-pool}.
     /// @param _chainId The chain with interop.
     /// @param _assetId The asset to move.
     function moveChainBalanceToInteropPool(uint256 _chainId, bytes32 _assetId) external;
 
+    /// @notice The sender the vault reads each chain's interop feature from: the Bridgehub's sender as of the vault's
+    /// last `initializeUpgrade` or `syncChainRegistrationSender`. See {docs/chain-features.md#upgrading-to-v0360}.
+    function chainRegistrationSender() external view returns (IChainRegistrationSender);
+
+    /// @notice Stores the Bridgehub's current chain registration sender. Only the owner.
+    function syncChainRegistrationSender() external;
+
     event TokenBeaconUpdated(address indexed l2TokenBeacon);
+
+    /// @notice Emitted when the vault stores the Bridgehub's chain registration sender.
+    event ChainRegistrationSenderUpdated(address indexed previousSender, address indexed sender);
 
     /// @notice Emitted with the new backfill of `assetId` on `chainId`.
     event ChainBalanceBackfilled(uint256 indexed chainId, bytes32 indexed assetId, uint256 amount);
-
-    /// @notice Emitted when governance marks the pending `chainId` backfilled.
-    event ChainMarkedBackfilled(uint256 indexed chainId);
 
     /// @notice Emitted with the amount added to the interop pool when the balance of `chainId` in `assetId` moves there.
     event ChainBalanceMovedToInteropPool(uint256 indexed chainId, bytes32 indexed assetId, uint256 amount);

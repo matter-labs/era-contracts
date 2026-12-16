@@ -11,6 +11,8 @@ import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters
 import {DiamondInit} from "contracts/state-transition/chain-deps/DiamondInit.sol";
 import {DiamondProxy} from "contracts/state-transition/chain-deps/DiamondProxy.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
+import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {ICommitter, CommitBatchInfoZKsyncOS} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
@@ -196,7 +198,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
     }
 
     /// @notice A chain whose verifier has no second proof system can't require it.
-    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// See {docs/interop-gating.md#second-proof-system-requirement}.
     function test_permanentlyRequireSecondProofSystem_revertWhen_singleProofVerifier() public {
         address singleChain = _deployChain(11, address(new ZKsyncOSVerifier(IVerifier(airbenderPlonk))));
         vm.prank(owner);
@@ -268,6 +270,18 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         // hash differ from the mocker defaults, so they are overridden explicitly.
         mockDiamondInitInteropCenterCallsWithAddress(bridgehub, address(0), baseTokenAssetId);
         mockChainTypeManagerVerifier(_verifier);
+        // The chain never enables interop.
+        address chainRegistrationSender = makeAddr("chainRegistrationSender");
+        vm.mockCall(
+            bridgehub,
+            abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()),
+            abi.encode(chainRegistrationSender)
+        );
+        vm.mockCall(
+            chainRegistrationSender,
+            abi.encodeWithSelector(IChainRegistrationSender.isChainFeatureEnabled.selector),
+            abi.encode(false)
+        );
         vm.mockCall(
             chainTypeManager,
             abi.encodeWithSelector(IChainTypeManager.validatorTimelockPostV29.selector),
@@ -289,7 +303,7 @@ contract DisabledProofSystemsTest is UtilsCallMockerTest {
         selectors[0] = IAdmin.setProofSystemStatus.selector;
         selectors[1] = IAdmin.setDAValidatorPair.selector;
         selectors[2] = IAdmin.permanentlyRequireSecondProofSystem.selector;
-        cuts[0] = _cut(address(new AdminFacet(block.chainid, RollupDAManager(address(0)))), selectors);
+        cuts[0] = _cut(address(new AdminFacet(block.chainid, new RollupDAManager())), selectors);
         selectors = new bytes4[](1);
         selectors[0] = ICommitter.commitBatchesSharedBridge.selector;
         cuts[1] = _cut(address(new CommitterFacet(block.chainid)), selectors);

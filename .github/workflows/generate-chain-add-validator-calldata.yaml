@@ -23,11 +23,6 @@ on:
         description: "Validator EOA to grant all batch-operator roles"
         required: true
         type: string
-      access_control_restriction:
-        description: "AccessControlRestriction address (leave default for Ownable ChainAdmin)"
-        required: false
-        type: string
-        default: "0x0000000000000000000000000000000000000000"
 
 permissions:
   contents: read
@@ -52,7 +47,6 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           CHAIN_ID: ${{ inputs.chain_id }}
           VALIDATOR_ADDRESS: ${{ inputs.validator_address }}
-          ACCESS_CONTROL_RESTRICTION: ${{ inputs.access_control_restriction }}
         run: |
           mkdir -p "$WORK_DIR"
           bash protocol-ops.sh --tag "$PROTOCOL_OPS_TAG" \
@@ -61,7 +55,6 @@ jobs:
             --env                        "$ENVIRONMENT" \
             --chain-id                   "$CHAIN_ID" \
             --validator-address          "$VALIDATOR_ADDRESS" \
-            --access-control-restriction "$ACCESS_CONTROL_RESTRICTION" \
             --out /contracts/work/safe
       - uses: actions/upload-artifact@v4
         with:

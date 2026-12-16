@@ -39,7 +39,7 @@ yarn test:hardhat:interop --keep-chains
 
 ## Pregenerated Chain States
 
-Tests load pregenerated Anvil snapshots from `chain-states/<stateVersion>/` by default (the current snapshot version, `v0.35.0`, configured as `stateVersion` in `config/anvil-config.json`; the frozen upgrade-test fixtures are described in `chain-states/README.md`). This skips the full deployment and cuts test time from ~5 min to ~85s.
+Tests load pregenerated Anvil snapshots from `chain-states/<stateVersion>/` by default (the current snapshot version, configured as `stateVersion` in `config/anvil-config.json`; the frozen upgrade-test fixtures are described in `chain-states/README.md`). This skips the full deployment and cuts test time from ~5 min to ~85s.
 
 The runner auto-detects pregenerated state by checking for `chain-states/<state-version>/addresses.json`. If found, it gunzips each `<chainId>.json.gz` dump and starts each Anvil process with `--load-state`. If not found (or `ANVIL_INTEROP_FRESH_DEPLOY=1`), it runs the full deployment.
 
@@ -63,28 +63,25 @@ snapshot built from other sources fails.
 
 ```bash
 cd l1-contracts/test/anvil-interop
-yarn test:upgrade             # the v35 bootstrap via protocol-ops on the frozen v0.34.0 states, then two registry-driven hops
+yarn test:upgrade             # the release's edge via protocol-ops on the frozen previous-release states, then a patch hop
 yarn test:upgrade-recurring   # the recurring registry-driven hop on the current-genesis states
-yarn test:release-flow        # the release's protocol-ops commands on the frozen v0.34.0 L1, as a release runs them
+yarn test:release-flow        # run the release's protocol-ops commands on the frozen v0.35.0 L1
 ```
 
-`yarn test:release-flow` is step 3 of [the release flow](../../../.github/workflows/README.md#release-flow),
-from this checkout or, with `PROTOCOL_OPS_TAG` set, in that image (Linux, for the host network). The
-`anvil-interop` env it runs is written from the fixture into `l1-contracts/upgrade-envs/` for the run. It
-starts only the L1, which replaces whatever listens on its port: set `ANVIL_INTEROP_PORT_OFFSET` while other
-chains are up.
-
-`yarn test:upgrade` reviews each package the way governance would before replaying it:
+It reviews each package the way governance would before replaying it:
 `protocol-ops ecosystem verify-package` against the live anvil L1, with `--env local`, the
-fixture's Bridgehub as `--expected-bridgehub` (`local` names another ecosystem's), the fixture's
-governance as `--expected-governance-owner` and, for the hops, the bootstrap package as
-`--executor-record`. It holds the deployments against the hashes of the build it deployed from
+fixture's Bridgehub as `--expected-bridgehub` and its ZK token's asset id as
+`--expected-zk-token-asset-id` (`local` names another ecosystem's), the fixture's governance as
+`--expected-governance-owner` and the fixture's executors' construction record as
+`--executor-record`: the states keep the deployment's contracts but not its outputs, so the harness
+writes that record from the deployment's config, and the review re-derives each executor from it.
+It holds the deployments against the hashes of the build it deployed from
 (`scripts/calculate-hashes.ts --output`, passed as `--contract-hashes`), because the committed
-`AllContractsHashes.json` is regenerated last. Beyond a report without errors, the harness requires
-every construction record the package carries to be consulted (each deployment of these prepares is
-a member the package installs) and, for the bootstrap, the freeze-authority check. Every prepare
-deploys under a salt of its own, as production rotates its salt per release, so the recurring hop's
-`L1MessageRoot` row really applies.
+`AllContractsHashes.json` is regenerated last. The verifier must exit successfully and report zero
+errors. The harness also requires every construction record the package carries to be
+consulted (each deployment of these prepares is a member the package installs). Every prepare
+deploys under a salt of its own, as production rotates its salt per release, so a row that replaces
+an implementation really applies.
 
 The pipeline caps each replayed L1 prepare/governance transaction at EIP-7825's 16,777,216 gas
 limit and logs its phase, bundle, index, target, hash and gas usage. Per-chain L1 upgrade calls
@@ -122,8 +119,8 @@ the ServerNotifier to the `CTMUpgradeExecutor`. Governance is only nominated on 
 the deployment never accepts, so they stay owned by the deployer; anything needing the CTM,
 ServerNotifier or a ProxyAdmin owner must go through that executor's `forward`.
 `run-recurring-upgrade-test.ts` finds each executor through the custody it holds (the CTM's owner, the
-ecosystem ProxyAdmin's owner), has governance accept both nominations, and drives the hop, with no
-bootstrap, as one `Governance` bundle of the ordered legs `applyL1Upgrade` -> `applyCTMUpgrade`
+ecosystem ProxyAdmin's owner), has governance accept both nominations, and drives the hop as one
+`Governance` bundle of the ordered legs `applyL1Upgrade` -> `applyCTMUpgrade`
 (`applyInfrastructureUpgrade` between them when a CTM-domain proxy changes); a bundle whose last leg
 fails must first roll back completely. (`yarn test:upgrade`'s hops hold the merged package to the same
 contiguous leg run and assert that one transaction emitted every leg's domain event, in order.)
@@ -312,8 +309,8 @@ Copy-paste into a terminal (while chains are still running) to get the full exec
 ```
 test/anvil-interop/
 ├── run-hardhat-interop-test.ts    # Main entry: deployment + hardhat test runner
-├── run-upgrade-test.ts            # Default upgrade (the v35 bootstrap) + the patch and v36 hops, via protocol-ops
-├── run-recurring-upgrade-test.ts  # Registry-driven v35 -> v36 hop through the executors the deployment created
+├── run-upgrade-test.ts            # The release upgrade (previous release -> current) + a patch hop, via protocol-ops
+├── run-recurring-upgrade-test.ts  # Registry-driven minor hop (current -> next) through the executors the deployment created
 ├── setup-and-dump-state.ts        # Generate pregenerated chain state snapshots
 ├── cleanup.sh                     # Kill Anvil processes, reset state
 ├── config/
@@ -323,8 +320,8 @@ test/anvil-interop/
 │   ├── permanent-values.toml      # Immutable protocol values
 │   └── chain-{10,11,12,13,14}.toml # Per-chain deployment params (generated)
 ├── chain-states/
-│   ├── v0.34.0/                   # FROZEN previous-release snapshots (`upgradeSourceStateVersion`)
-│   └── v0.35.0/                   # Current-source Anvil state snapshots (`stateVersion`, regenerated)
+│   ├── <upgradeSourceStateVersion>/ # FROZEN previous-release snapshots
+│   └── <stateVersion>/            # Current-source Anvil state snapshots (regenerated)
 │       ├── 31337.json.gz          # L1 state dump (gzip; kept out of diffs)
 │       ├── {10,11,12,13,14}.json.gz # L2 chain state dumps (gzip)
 │       └── addresses.json         # All contract addresses + test tokens
@@ -414,7 +411,7 @@ Contracts are first bootstrapped at hardcoded addresses via `anvil_setCode` and 
 - **Synthetic merkle proofs**: Encode settlement layer chain ID but contain no real cryptographic data
 - **Interop proofs**: Correct struct shape but empty proof arrays
 - **Settlement layer notification via impersonation**: `SystemContext.setSettlementLayerChainId` is called by impersonating the bootloader. On ZKsync OS, this is only emitted during actual migration between settlement layers (and during genesis/v31 upgrades), not at every batch
-- **Empty settled batches**: no server runs on the anvil chains, so the fixture chains never settled a batch and still carry their genesis upgrade tx, which blocks a new upgrade with `PreviousUpgradeNotFinalized`. Before upgrading, the upgrade runners commit, prove and execute one empty batch on each target chain through the CTM's `ValidatorTimelock` (`src/helpers/batch-settlement.ts`), proven with the testnet verifier's mock proof and committed against a `ValidiumL1DAValidator` pair the harness sets, as the fixture chains have none. The executed batch clears the upgrade tx hash, as a server's batch carrying it would. The bootstrap scenario settles one again before each follow-up hop that must not inherit the previous hop's pending L2 upgrade.
+- **Empty settled batches**: no server runs on the anvil chains, so the fixture chains never settled a batch and still carry their genesis upgrade tx, which blocks a new upgrade with `PreviousUpgradeNotFinalized`. Before upgrading, the upgrade runners commit, prove and execute one empty batch on each target chain through the CTM's `ValidatorTimelock` (`src/helpers/batch-settlement.ts`). The pipeline runner (`yarn test:upgrade`, `src/helpers/pipeline-upgrade-runner.ts`) configures an approved blobs pair on its direct-settled chains. The batch settler keeps the ZKsync OS blobs pair where configured and sets a `ValidiumL1DAValidator` pair for the other fixtures. The testnet verifier's mock proof lets execution clear the upgrade tx hash. `yarn test:upgrade` settles one again before each follow-up hop that must clear the previous hop's pending L2 upgrade.
 - **L2 genesis bootstrap**: `l2-genesis-upgrade-deployer.ts` still bootstraps contract code and base-token balance via Anvil RPC before relaying the real genesis transaction. Production chains get that state directly from genesis.
 - **Temporary upgrade inputs**: the upgrade harness copies the scenario's config inputs into `test/anvil-interop/outputs/upgrade-harness-inputs-<scenario label>/` and passes them to Forge via env overrides. It no longer mutates checked-in `upgrade-envs/.../local.toml`.
 

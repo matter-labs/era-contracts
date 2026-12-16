@@ -2,6 +2,7 @@
 
 pragma solidity 0.8.28;
 
+import {UpgradeAuthorityLib} from "../../common/libraries/UpgradeAuthorityLib.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
@@ -29,8 +30,9 @@ import {
 import {L2_ASSET_ROUTER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 
 import {IL1Bridgehub} from "../../core/bridgehub/IL1Bridgehub.sol";
-import {IL1MessageRoot} from "../../core/message-root/IL1MessageRoot.sol";
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "../../core/chain-registration/ChainFeatures.sol";
 
 import {IL1AssetDeploymentTracker} from "../interfaces/IL1AssetDeploymentTracker.sol";
 import {TxStatus} from "../../common/Messaging.sol";
@@ -38,7 +40,7 @@ import {TxStatus} from "../../common/Messaging.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The L1 side of asset routing for L1 <-> ZK chain bridging, supporting both ETH and ERC20
-/// tokens. See {protocol-docs/bridging.md#asset-routing-burn--mint}.
+/// tokens. See {docs/bridging.md#asset-routing-burn--mint}.
 /// @dev Designed for use with a proxy for upgradability.
 contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -65,6 +67,12 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
 
     /// @dev Address of the L1 interop handler that finalizes L2 -> L1 withdrawals.
     address public l1InteropHandler;
+
+    /// @dev The owner, or the upgrade authority (the owner of this proxy's `ProxyAdmin`).
+    modifier onlyOwnerOrUpgrader() {
+        UpgradeAuthorityLib.requireOwnerOrUpgrader(owner());
+        _;
+    }
 
     /// @notice Checks that the message sender is the nullifier.
     modifier onlyNullifier() {
@@ -111,9 +119,9 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
     }
 
     /// @notice Sets the NativeTokenVault contract address.
-    /// @dev Should be called only once by the owner.
+    /// @dev Should be called only once by the owner or the upgrade authority.
     /// @param _nativeTokenVault The address of the native token vault.
-    function setNativeTokenVault(INativeTokenVaultBase _nativeTokenVault) external onlyOwner {
+    function setNativeTokenVault(INativeTokenVaultBase _nativeTokenVault) external onlyOwnerOrUpgrader {
         require(address(nativeTokenVault) == address(0), NativeTokenVaultAlreadySet());
         require(address(_nativeTokenVault) != address(0), ZeroAddress());
         nativeTokenVault = _nativeTokenVault;
@@ -121,9 +129,9 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
     }
 
     /// @notice Sets the L1 interop handler contract address, the only caller allowed to finalize withdrawals.
-    /// @dev Should be called only once by the owner.
+    /// @dev Should be called only once by the owner or the upgrade authority.
     /// @param _l1InteropHandler The address of the L1 interop handler.
-    function setL1InteropHandler(address _l1InteropHandler) external onlyOwner {
+    function setL1InteropHandler(address _l1InteropHandler) external onlyOwnerOrUpgrader {
         require(l1InteropHandler == address(0), AddressAlreadySet(l1InteropHandler));
         require(_l1InteropHandler != address(0), ZeroAddress());
         l1InteropHandler = _l1InteropHandler;
@@ -270,7 +278,7 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
 
     /// @notice Reverts if the handler of `_assetId` may not move assets to or from `_chainId`: chains without
     /// interop may only use the native token vault and the chain asset handler. An unregistered asset is
-    /// routed to the native token vault. See {protocol-docs/interop-gating.md#asset-handler-restriction}.
+    /// routed to the native token vault. See {docs/interop-gating.md#asset-handler-restriction}.
     /// @param _chainId The chain the transfer goes to or comes from.
     /// @param _assetId The asset being transferred.
     function _checkAssetHandlerAllowed(uint256 _chainId, bytes32 _assetId) internal view {
@@ -282,7 +290,12 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         ) {
             return;
         }
-        if (!IL1MessageRoot(address(BRIDGE_HUB.messageRoot())).isInteropEnabled(_chainId)) {
+        if (
+            !IChainRegistrationSender(BRIDGE_HUB.chainRegistrationSender()).isChainFeatureEnabled(
+                _chainId,
+                INTEROP_FEATURE
+            )
+        ) {
             revert AssetHandlerNotAllowed(_chainId, _assetId, assetHandler);
         }
     }
@@ -292,7 +305,7 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         uint256 _sourceChainId,
         bytes32 _assetId,
         bytes calldata _transferData
-    ) public payable override onlySelf nonReentrant {
+    ) public payable override onlySelf nonReentrant whenNotPaused {
         _checkAssetHandlerAllowed(_sourceChainId, _assetId);
         _finalizeDeposit(_sourceChainId, _assetId, _transferData, address(nativeTokenVault));
         emit DepositFinalizedAssetRouter(_sourceChainId, _assetId, _transferData);

@@ -146,6 +146,11 @@
                     "internalType": "address"
                   },
                   {
+                    "name": "chainConfigFacet",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
                     "name": "diamondInit",
                     "type": "address",
                     "internalType": "address"
@@ -225,11 +230,6 @@
               },
               {
                 "name": "governance",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
-                "name": "accessControlRestrictionAddress",
                 "type": "address",
                 "internalType": "address"
               },

@@ -1,8 +1,9 @@
 # Ecosystem upgrade: generate → deploy
 
-> **Scope.** The v0.35.0 upgrade, `upgrade-envs/v0.35.0-upgrade-system/`: the default `upgrade` of
-> the generate workflow and of `rehearse-upgrade`, and the only directory that may use
-> `prepare = "prepare-all"`. The v31 rollout (PUVT, `ecosystem verify-upgrade`,
+> **Scope.** The current release's upgrade, `upgrade-envs/<release>/`: the one
+> `v<major>.<minor>.<patch>-<name>/` of the version in `configs/genesis/zksync-os/latest.json`. It is
+> the default `upgrade` of the generate workflow and of `rehearse-upgrade`, and the only directory
+> that may use `prepare = "prepare-all"`. The v31 rollout (PUVT, `ecosystem verify-upgrade`,
 > `upgrade-envs/v0.31.0-interopB/`) is run from the `draft-v31` branch and its copy of this guide.
 
 The ecosystem upgrade is produced and shipped in **two steps**, each runnable
@@ -63,7 +64,7 @@ ecosystem contract _on the fork_ to compute deterministic CREATE2 addresses),
 replays the prepare bundles, runs `verify-bootstrap`, and emits the git-portable calldata set.
 Nothing touches real L1 — the deployer is impersonated.
 
-**Outputs** (under `l1-contracts/upgrade-envs/v0.35.0-upgrade-system/output/<env>/`):
+**Outputs** (under `l1-contracts/upgrade-envs/<release>/output/<env>/`):
 
 | Artifact                                        | Purpose                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------ |
@@ -84,18 +85,17 @@ TAG=sha256:<digest>
   --fork-url <l1-rpc> --deployer-address <deployer-eoa>
 
 # 1b) emit the sim-inputs + transaction-simulator.json
-# The output of rehearse-upgrade (its default upgrade)
-OUT=l1-contracts/upgrade-envs/v0.35.0-upgrade-system/output/mainnet
-./protocol-ops.sh --tag "$TAG" ecosystem governance-toml-to-simulator \
+OUT=l1-contracts/upgrade-envs/<release>/output/mainnet
+./protocol-ops/target/release/protocol_ops ecosystem governance-toml-to-simulator \
   --env mainnet --include-manifest "$OUT/prepare/manifest.json" \
   --camp-a-signers <deployer-eoa> --emit-sim-inputs "$OUT/sim-inputs"
 ./protocol-ops.sh --tag "$TAG" ecosystem governance-toml-to-simulator \
   --env mainnet --out "$OUT/transaction-simulator.json"
 ```
 
-Only a release whose input declares `redeploy_zk_governance = true` uses the image's zk-governance
-build (`/zk-governance`); no v0.35.0 input does, and the deployer plan check refuses such a release
-for now ([Deployer signing](upgrade-operations.md#deployer-signing)).
+A zk-governance checkout (`ZK_GOVERNANCE_DIR`, `--zk-governance-commit`) is needed only by a
+release whose input declares `redeploy_zk_governance = true`; no input of the current release does, and the deployer plan
+check refuses such a release for now ([Deployer signing](upgrade-operations.md#deployer-signing)).
 
 **In CI:** run the **`Ecosystem Upgrade Calldata: Regenerate + Verify`**
 workflow (`generate-ecosystem-upgrade-calldata.yaml`) with `protocol_ops_tag` = the
@@ -110,7 +110,7 @@ the standing proof that the artifact is self-sufficient.
 ### Which ecosystems this runs for
 
 `environment` is just the basename of a config pair — `permanent-values/<env>.toml`
-plus `v0.35.0-upgrade-system/<env>.toml` — and the L1 to fork is read from that env's
+plus `<release>/<env>.toml` — and the L1 to fork is read from that env's
 `l1_chain_id` (`1` → mainnet, `11155111` → Sepolia). Adding an ecosystem therefore
 needs no workflow edit: commit the config pair, add its anvil port to
 `ENV_ANVIL_PORTS` in `protocol-ops/src/commands/ecosystem/bundle.rs` if it needs its own fork, and
@@ -127,7 +127,7 @@ separate from `mainnet` (the Era ecosystem) and owned by a legacy `Governance.so
 
 `adi` (single-chain ZKsync OS on L1 mainnet, owned by a legacy `Governance.sol` with a real
 security council and a three-day `minDelay()`) has a v31 config pair
-(`v0.31.0-interopB/adi.toml`) and none for v0.35.0 yet.
+(`v0.31.0-interopB/adi.toml`) and none for the current release yet.
 
 `zksync-os-mainnet` is the ZKsync OS ecosystem on L1 mainnet (Bridgehub `0xEe293Fd0…`, one CTM),
 separate from `mainnet` (the Era ecosystem) and owned by a legacy `Governance.sol` with
@@ -327,9 +327,10 @@ export EXTRA_MOUNTS="$PWD/<unpacked-bundle-dir>:/contracts/bundle:ro"
 `replay-bundle` runs `ecosystem verify-bootstrap` on the bundle's `ecosystem.toml`
 with the reviewer inputs the env config supplies: the reviewed Bridgehub (the permanent values'
 `bridgehub_proxy_addr`), the expected governance owner (the upgrade input's `owner_address`) and
-the CREATE2 salts (its core and per-CTM salts). A bootstrap package carries the records of the executors it drives; a
-recurring upgrade's executors were deployed by `ecosystem init` / `ctm init`, so
-pass those runs' outputs with `--executor-record`. `ecosystem verify-bootstrap`
+the CREATE2 salts (its core and per-CTM salts). The executors an upgrade drives were deployed
+earlier — by `ecosystem init` / `ctm init`, or, on an ecosystem that crossed the v34 -> v35
+bootstrap edge (removed in v36), by that edge's package — so pass that run's output with
+`--executor-record`. `ecosystem verify-bootstrap`
 takes the same inputs as flags when run on its own (see `protocol-ops/README.md`).
 
 No receipt journal is involved: the verifier re-derives each CREATE2 address from
@@ -401,8 +402,8 @@ chain the bundle was already broadcast to, as in step 3):
 ceremony bundles stay for their multisig. Same broadcast path, and same
 idempotency, as step 2 above. `replay-bundle` writes its own state (`executed.json`
 and the receipts in `transactions.txt`) to
-`l1-contracts/upgrade-envs/v0.35.0-upgrade-system/output/<env>/replay/` in the checkout, never into
-the bundle directory.
+`l1-contracts/upgrade-envs/<release>/output/<env>/replay/`, never into the
+bundle directory.
 
 Both `--rpc` modes first read `eth_chainId` and require it to equal the bundle's
 recorded `l1.chain_id`, and refuse to continue otherwise. That check matters most

@@ -64,13 +64,13 @@ chain keeps its validator pair and pubdata content.
 
 ## Files
 
-This directory holds data only. The pipeline runs it as a verifier-only upgrade, so another VK-only upgrade
-is a copy of `upgrade.toml` and the `<env>.toml` inputs in a new directory, with no script of its own.
+This directory preserves the inputs and outputs for the v0.33.2 verifier-only upgrade. The verifier-only
+pipeline described here belongs to the release branch (`main` for this upgrade).
 
-- `upgrade.toml`: `prepare = "prepare-all"` with `verifier_only = true`. The generate / deploy pipeline
-  (`protocol-ops/src/common/upgrade_descriptor.rs`) then runs `protocol_ops ecosystem upgrade-prepare-all
---verifier-only --upgrade v0.33.2-verifier --env <env>`, writes the execution transactions, and checks the
-  result with its built-in verifier-only checks (`protocol-ops/src/commands/ecosystem/verifier_only_check.rs`):
+- `upgrade.toml`: `prepare = "prepare-all"` with `verifier_only = true`. On the release branch, the
+  generate / deploy pipeline runs `protocol_ops ecosystem upgrade-prepare-all --verifier-only --upgrade
+v0.33.2-verifier --env <env>`, writes the execution transactions, and checks the result with
+  `protocol-ops/src/commands/ecosystem/verifier_only_check.rs`:
   - on the generation fork, after the deploy bundle: the deployments and their wiring, the execution
     transactions carry exactly stages 0-2 of `[governance_calls]`, the stages from the CTM owner, a chain
     created after the upgrade, and the resulting CTM state. The per-chain upgrades are not replayed here: the
@@ -103,17 +103,19 @@ deploy bundle. The script checks there that the deployed VK equals `configs/gene
 
 ## Running it
 
-In CI, on a branch of this repository with this directory:
+Run these commands from `main` with a protocol-ops image built for the verifier upgrade.
+This directory preserves the historical inputs and outputs on v36. Its prepare script and the
+per-chain crossing for v0.33 are available on the release line.
 
 ```bash
 # 1. the ecosystem calldata, the deploy bundle, EXECUTE.md and the ecosystem scenario
-gh workflow run generate-ecosystem-upgrade-calldata.yaml --ref <branch> -f upgrade=v0.33.2-verifier \
+gh workflow run generate-ecosystem-upgrade-calldata.yaml --ref main -f upgrade=v0.33.2-verifier \
   -f environment=<env> -f deployer_address=<the EOA that will deploy> [-f fork_block=<n>] [-f commit_outputs=true]
 # 2. the deployments
-gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> -f environment=<env> -f generate_run_id=<run id>
+gh workflow run deploy-ecosystem-upgrade.yaml --ref main -f environment=<env> -f generate_run_id=<run id>
 # 3. governance sends the transactions of step 1's EXECUTE.md (in its artifact)
 # 4. the chains: every chain still on v0.33.0 (`eligible`), or a list of ids
-gh workflow run generate-chain-upgrade-calldata.yaml --ref <branch> -f environment=<env> -f chains=eligible \
+gh workflow run generate-chain-upgrade-calldata.yaml --ref main -f environment=<env> -f chains=eligible \
   -f protocol_ops_tag=<tag> -f upgrade=v0.33.2-verifier -f upgrade_timestamp=1 [-f assert_tx_origin=false]
 ```
 

@@ -363,7 +363,7 @@
       }
     ],
     "outputs": [],
-    "stateMutability": "nonpayable"
+    "stateMutability": "payable"
   },
   {
     "type": "function",
@@ -386,7 +386,7 @@
       }
     ],
     "outputs": [],
-    "stateMutability": "nonpayable"
+    "stateMutability": "payable"
   },
   {
     "type": "function",
@@ -1005,6 +1005,17 @@
   },
   {
     "type": "error",
+    "name": "InteropHandlerCallCannotCarryValue",
+    "inputs": [
+      {
+        "name": "value",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InteropPreviewHash",
     "inputs": [
       {
@@ -1115,6 +1126,11 @@
         "internalType": "uint256"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "PreviewHashFromIndirectCall",
+    "inputs": []
   },
   {
     "type": "error",

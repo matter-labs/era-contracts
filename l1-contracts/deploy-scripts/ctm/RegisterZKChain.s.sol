@@ -13,11 +13,9 @@ import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {Governance} from "contracts/governance/Governance.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
 import {ChainAdminOwnable} from "contracts/governance/ChainAdminOwnable.sol";
 
 import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
-import {AccessControlRestriction} from "contracts/governance/AccessControlRestriction.sol";
 import {ADDRESS_ONE} from "../utils/Utils.sol";
 import {Create2FactoryUtils} from "../utils/deploy/Create2FactoryUtils.s.sol";
 import {PubdataPricingMode} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
@@ -34,7 +32,6 @@ import {Call} from "contracts/governance/Common.sol";
 import {ETH_TOKEN_ADDRESS, ProofSystem} from "contracts/common/Config.sol";
 import {ZkChainAddresses, CTMDeployedAddresses, CoreDeployedAddresses} from "../utils/Types.sol";
 import {IRegisterZKChain, RegisterZKChainConfig} from "contracts/script-interfaces/IRegisterZKChain.sol";
-import {GetDiamondCutData} from "../utils/GetDiamondCutData.sol";
 
 contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     using stdToml for string;
@@ -74,15 +71,7 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
         string memory root = vm.projectRoot();
         string memory path = string.concat(root, inputPath);
         initializeConfig(path, _chainTypeManagerProxy, _chainChainId);
-        loadChainCreationData(_chainTypeManagerProxy);
         runInner(outputPath);
-    }
-
-    function loadChainCreationData(address _ctmAddress) internal {
-        (config.diamondCutData, config.forceDeploymentsData) = GetDiamondCutData.getDiamondCutAndForceDeployment(
-            _ctmAddress,
-            false
-        );
     }
 
     function runForTest(address _chainTypeManagerProxy, uint256 _chainChainId) public {
@@ -100,19 +89,10 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     function runForTestBatch(address _chainTypeManagerProxy, uint256[] memory _chainIds) public {
         vm.warp(1);
 
-        // Read shared CTM output once
         string memory root = vm.projectRoot();
-        string memory ctmPath = string.concat(root, vm.envString("CTM_OUTPUT"));
-        string memory ctmToml = vm.readFile(ctmPath);
-        bytes memory _forceDeploymentsData = ctmToml.readBytes("$.contracts_config.force_deployments_data");
-        bytes memory _diamondCutData = ctmToml.readBytes("$.contracts_config.diamond_cut_data");
 
         // Read on-chain addresses once (same for all chains)
         initializeConfigFromOnChain(_chainTypeManagerProxy);
-
-        // Set shared config (loop-invariant)
-        config.forceDeploymentsData = _forceDeploymentsData;
-        config.diamondCutData = _diamondCutData;
 
         for (uint256 i = 0; i < _chainIds.length; i++) {
             console.log("Deploying ZKChain", _chainIds[i]);
@@ -217,12 +197,7 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     }
 
     function initializeConfigTest(address chainTypeManagerProxy, uint256 chainChainId) internal {
-        string memory root = vm.projectRoot();
-        string memory path = string.concat(root, vm.envString("CTM_OUTPUT"));
-        string memory toml = vm.readFile(path);
-        config.forceDeploymentsData = toml.readBytes("$.contracts_config.force_deployments_data");
-        config.diamondCutData = toml.readBytes("$.contracts_config.diamond_cut_data");
-        path = string.concat(root, vm.envString("ZK_CHAIN_CONFIG"));
+        string memory path = string.concat(vm.projectRoot(), vm.envString("ZK_CHAIN_CONFIG"));
         initializeConfig(path, chainTypeManagerProxy, chainChainId);
     }
 
@@ -303,39 +278,11 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     }
 
     function deployChainAdmin() internal {
-        // TODO(EVM-924): provide an option to deploy a non-single owner ChainAdmin.
-        (address chainAdmin, address accessControlRestriction) = deployChainAdminOwnable();
-
-        output.accessControlRestrictionAddress = accessControlRestriction;
-        output.chainAdmin = chainAdmin;
-    }
-
-    function deployChainAdminOwnable() internal returns (address chainAdmin, address accessControlRestriction) {
-        chainAdmin = deployViaCreate2(
+        address chainAdmin = deployViaCreate2(
             abi.encodePacked(type(ChainAdminOwnable).creationCode, abi.encode(config.ownerAddress, address(0)))
         );
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        accessControlRestriction = address(0);
-
-        console.log("ChainAdminOwnable deployed at:", accessControlRestriction);
-    }
-
-    // TODO(EVM-924): this function is unused
-    function deployChainAdminWithRestrictions()
-        internal
-        returns (address chainAdmin, address accessControlRestriction)
-    {
-        bytes memory input = abi.encode(0, config.ownerAddress);
-        accessControlRestriction = deployViaCreate2(
-            abi.encodePacked(type(AccessControlRestriction).creationCode, input)
-        );
-
-        address[] memory restrictions = new address[](1);
-        restrictions[0] = accessControlRestriction;
-
-        input = abi.encode(restrictions);
-        chainAdmin = deployViaCreate2(abi.encodePacked(type(ChainAdmin).creationCode, input));
+        console.log("ChainAdminOwnable deployed at:", chainAdmin);
+        output.chainAdmin = chainAdmin;
     }
 
     function registerZKChain() internal {
@@ -484,7 +431,6 @@ contract RegisterZKChainScript is Create2FactoryUtils, IRegisterZKChain {
     function saveOutput(string memory outputPath) internal {
         vm.serializeAddress("root", "diamond_proxy_addr", output.diamondProxy);
         vm.serializeAddress("root", "chain_admin_addr", output.chainAdmin);
-        vm.serializeAddress("root", "access_control_restriction_addr", output.accessControlRestrictionAddress);
         vm.serializeAddress("root", "chain_proxy_admin_addr", output.chainProxyAdmin);
 
         string memory chain = vm.serializeUint("", "chain_id", config.chainChainId);

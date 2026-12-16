@@ -2,22 +2,26 @@
 
 Interop is opt-in at two levels:
 
-- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way,
-  normally only after the chain has permanently required its second proof system.
+- Chains are **disabled** by default. Governance (the Bridgehub owner) enables a chain manually and one-way, only
+  while the chain uses a [publishing DA pair](#publishing-da-requirement), and normally only after it has
+  permanently required its second proof system.
 - A chain's admin chooses its interop peers on L1. Both chains of a pair must be enabled.
 
-|                   | Disabled chain (default)                                                                                       | Enabled chain                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| L1 escrow         | capped once backfilled: the chain can withdraw only what was deposited into it ([cap](#per-chain-balance-cap)) | capped together: the enabled chains can withdraw only what was deposited into them ([pool](#interop-pool)) |
-| Interop peers     | none can be whitelisted                                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
-| L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction))                 | any                                                                                                        |
+|                   | Disabled chain (default)                                                                       | Enabled chain                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| L1 escrow         | capped: the chain can withdraw only what was deposited into it ([cap](#per-chain-balance-cap)) | capped together: the enabled chains can withdraw only what was deposited into them ([pool](#interop-pool)) |
+| Interop peers     | none can be whitelisted                                                                        | enabled chains its admin whitelisted ([whitelist](#interop-peer-whitelist))                                |
+| L1 asset handlers | the native token vault and the chain asset handler ([restriction](#asset-handler-restriction)) | any                                                                                                        |
+
+Enabling a chain is one of the ecosystem's per-chain switches, which all go through `ChainRegistrationSender`
+([Chain features](./chain-features.md)).
 
 ## Safety argument
 
 Moving a chain's balance into the [interop pool](#interop-pool) at enabling already requires governance to trust the
 chain's whole history, so forged interop state is covered by the same attestation. An enabled chain's broken prover
-can lose the pool, but not the escrow of disabled chains. Before enabling, and once it is [backfilled](#backfill), a
-disabled chain's broken prover can only lose funds deposited into that chain:
+can lose the pool, but not the escrow of disabled chains. Before enabling, a disabled chain's broken prover can only
+lose funds deposited into that chain:
 
 - the [cap](#per-chain-balance-cap) stops it from withdrawing more than was deposited into it;
 - the [asset handler restriction](#asset-handler-restriction) keeps it away from L1 handlers that don't apply the cap;
@@ -35,7 +39,9 @@ see {docs/multi-proof-verification.md}) and reverts with `NotMultiProofMode` oth
 one-way (`SecondProofSystemAlreadyRequired`) and is read with `isSecondProofSystemRequired()`. Once it is set:
 
 - **ZiSK-off is governance's.** `setProofSystemStatus(ProofSystem.Zisk, false)` is reserved for the Bridgehub owner,
-  for emergencies such as a ZiSK bug. Turning ZiSK back on stays with the chain admin.
+  for emergencies such as a ZiSK bug. Turning ZiSK back on stays with the chain admin, except in active Priority Mode,
+  where the Bridgehub owner makes every proof-system change
+  ([Chain configuration in Priority Mode](system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode)).
 - **Upgrades keep the second proof system.** An upgrade that installs a verifier (`BaseZkSyncUpgrade._setVerifier`,
   used by every upgrade whose target release ships a new verifier, a same-minor verifier patch included) reverts with
   `NotMultiProofMode` unless the new verifier reports multi-proof mode with no proof system disabled. The `AdminFacet` checks the chain's verifier the same way
@@ -50,16 +56,58 @@ one-way (`SecondProofSystemAlreadyRequired`) and is read with `isSecondProofSyst
 The requirement doesn't change which proofs the chain accepts. It only takes the way back to a single proof system
 out of the chain admin's hands.
 
+## Publishing DA requirement
+
+A refund needs the leaf set of the source chain's interop commitment tree. Batches commit to the leaves
+as L2->L1 logs. The logs reach L1 only with a DA validator pair that publishes them. A validium pair
+(`ValidiumL1DAValidator` with `EMPTY_NO_DA`) publishes nothing.
+See [Data availability](./atomicity/security.md#data-availability).
+
+The requirement follows the interop flag. While `isChainFeatureEnabled(chainId, INTEROP_FEATURE)` is set,
+`setDAValidatorPair`, and a scheduled chain config update that lists the DA pair, accept only pairs the
+`RollupDAManager` allows (`PublishingDANotAllowed`), as they already do for a permanent rollup
+(`InvalidDAForPermanentRollup`). Interop can't be disabled, so neither can the requirement.
+
+The requirement leaves the pubdata content configurable. With `PubdataContent.LOGS_ONLY` only the L2->L1 log
+region, IMT leaves included, has to be published, and state diffs stay off L1.
+
+Enabling interop checks the chain's current pair ([Enabling interop](#enabling-interop)). Chains enabled before
+v0.36.0 kept their flag without that check, and facets from before v0.36.0 don't read the flag, so until it upgrades
+such a chain can switch to any pair. The v0.36.0 chain upgrade engine (`V36Upgrade`) therefore refuses a chain with
+interop enabled whose pair the `RollupDAManager` of the AdminFacet it installs doesn't allow (`PublishingDANotAllowed`):
+such a chain switches to an allowed pair before it upgrades. `protocol-ops` refuses to schedule or prepare its upgrade
+until it has ([Per chain](./ecosystem-upgrade.md#6-per-chain)).
+
+From v0.36.0 on, the AdminFacet runs the check after every diamond cut, later chain upgrades and the `ChainTypeManager`
+owner's direct `executeUpgrade` included, so later engines don't repeat it. Such a cut reverts on an enabled chain whose
+pair the `RollupDAManager` in place after it doesn't allow: the cut installs an AdminFacet over another manager, or the
+manager's owner disallowed the pair since. The way out is a pair that manager allows. The chain's admin can switch to one
+first, if its current `RollupDAManager` allows it too (the v0.36.0 facets check that). Otherwise that manager's owner
+allows the chain's pair, or the cut's initializer writes an allowed one (the check runs after it).
+
+The setters, a scheduled update and the check after a cut all read the `RollupDAManager` the diamond's
+`getRollupDAManager()` returns, not the one of the facet running them. A cut can route single selectors, so this keeps a
+cut that moves only some of the AdminFacet's selectors to a facet over another manager from leaving them on different
+managers.
+
 ## Enabling interop
 
-`L1MessageRoot.enableInterop(chainId, requireSecondProofSystem)` is callable only by the Bridgehub owner. It
-requires the chain to be registered and no longer pending its [backfill](#backfill) (`ChainBalanceBackfillPending`).
-It is one-way: there is no way to disable interop again (`InteropAlreadyEnabled`). `isInteropEnabled(chainId)` reads
-the result.
+The Bridgehub owner enables interop for a chain with
+`ChainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)` ([Chain features](./chain-features.md)).
+The sender requires the chain to be registered. Enabling is one-way: there is no way to disable interop again
+(`InteropCannotBeDisabled`, and `InteropAlreadyEnabled` on a second call). The sender keeps the flag, and
+`isChainFeatureEnabled(chainId, INTEROP_FEATURE)` reads it
+([Upgrading to v0.36.0](./chain-features.md#upgrading-to-v0360)).
 
-With `requireSecondProofSystem`, the chain must also permanently require its second proof system
-(`SecondProofSystemNotRequired`) and be in multi-proof mode right now, so not during an emergency ZiSK-off
-(`NotMultiProofMode`). Governance enables without it only a chain it trusts for reasons checked offchain.
+The chain must run v0.36.0 facets or later (`ProtocolVersionTooLowForInterop`), since earlier ones don't read the
+flag, and use a DA validator pair its `RollupDAManager` allows (`DAValidatorPairNotAllowed`). From then on it can't
+leave the allowed pairs ([publishing DA requirement](#publishing-da-requirement)). The waiver below covers neither.
+
+The chain must also permanently require its second proof system (`SecondProofSystemNotRequired`) and be in
+multi-proof mode right now, so not during an emergency ZiSK-off (`NotMultiProofMode`). Governance can waive both for
+a chain it trusts for reasons checked offchain, by setting `INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE` for the chain
+before enabling it. The waiver then stays readable as a record of whether governance skipped those checks; it is
+unset for chains enabled before v36.
 
 These checks are necessary, not sufficient: governance enables a chain only after the checks in
 [Before enabling](#before-enabling).
@@ -74,10 +122,8 @@ the vault since the cap was introduced:
   withdrawals and claimed failed deposits.
 
 A withdrawal or failed-deposit claim that would make `chainTotalWithdrawn` exceed
-`chainTotalDeposited + chainBalanceBackfill` reverts with `ChainBalanceExceeded`, unless the chain is pending its
-[backfill](#backfill): its balance from before the upgrade is not known yet, so its withdrawals are not capped, but they
-still count in `chainTotalWithdrawn`. Once the chain is enabled, its flows count in the [interop pool](#interop-pool)
-instead, and these counters stop.
+`chainTotalDeposited + chainBalanceBackfill` reverts with `ChainBalanceExceeded`. Once the chain is enabled, its
+flows count in the [interop pool](#interop-pool) instead, and these counters stop.
 
 - Assets native to the chain are not tracked. The chain mints them anyway, so a forged withdrawal of one only
   affects the holders of that chain's token.
@@ -105,32 +151,28 @@ its own: the moved balances bring theirs.
   later stops being tracked from then on.
 - A chain's balance from before it was enabled stays outside the pool until
   `moveChainBalanceToInteropPool(chainId, assetId)` adds it, `chainTotalDeposited + chainBalanceBackfill -
-chainTotalWithdrawn`, to the pool's deposits. A negative balance, possible only for withdrawals made while the chain
-  was pending its backfill, moves zero: the pool doesn't take on the chain's deficit. Anyone can call it, once per
-  chain and asset (`ChainBalanceAlreadyInInteropPool`), after the chain is enabled and once it is no longer pending
-  its [backfill](#backfill) (`ChainBalanceBackfillPending`).
+chainTotalWithdrawn`, to the pool's deposits. A negative balance, possible only for withdrawals made while v0.35.0
+  left the chain uncapped ([backfill](#backfill)), moves zero: the pool doesn't take on the chain's deficit. Anyone can
+  call it, once per chain and asset (`ChainBalanceAlreadyInInteropPool`), after the chain is enabled.
 - Until the move, the chain's withdrawals draw only on the pool and may revert, so the chain is backfilled before
   enabling and the balance is moved right after ([Order per chain](#order-per-chain)).
 
 ## Backfill
 
-The counters start at zero when the cap is introduced, while chains already hold escrow. The upgrade that introduces
-the cap marks every chain registered so far as pending its backfill (`chainBalanceBackfillPending`), from the vault's
-`initializeUpgrade`, which only the proxy admin can call (`upgradeToAndCall`), once; chains registered later are
-capped from creation. The vault owner (governance) supplies a pending chain's pre-upgrade balance as
-`chainBalanceBackfill[chainId][assetId]` and then closes the chain's window:
+The counters started at zero when v0.35.0 introduced the cap, while chains already held escrow. v0.35.0 left every
+chain registered by then uncapped, as pending its backfill, until the vault owner (governance) supplied its
+pre-upgrade balance as `chainBalanceBackfill[chainId][assetId]` and marked it backfilled. v0.36.0 drops the pending
+state and caps every chain, so governance finishes every v0.35.0 backfill before the v0.36.0 core upgrade, whose
+prepare refuses while the vault still marks any chain pending. An asset whose backfill was missed is then capped at
+what was deposited since v0.35.0: withdrawals of its older escrow revert with `ChainBalanceExceeded` until governance
+sets the backfill, and nothing is lost.
 
-- `setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
-  (`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several
-  calls. It refuses `INTEROP_POOL_CHAIN_ID` (`InvalidChainId`), which has no backfill.
-- `markBackfilled(chainId)` ends the chain's pending state (`ChainBalanceBackfillNotPending` otherwise), which caps
-  it in every asset from then on.
-
-While a chain is pending, it is not capped ([cap](#per-chain-balance-cap)), it can't be
-[enabled](#enabling-interop), and its balances can't move to the pool.
-A backfill set on a chain that is not pending raises its cap at once, so governance can still add an asset it missed.
-If the asset was already moved to the pool, the pool's deposits grow instead, by what the move would have added with
-the backfill set: the chain's own counters no longer change once it is enabled.
+`setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
+(`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several calls.
+It refuses `INTEROP_POOL_CHAIN_ID` (`InvalidChainId`), which has no backfill. A backfill raises the chain's cap at
+once, so governance can still add an asset it missed. If the asset was already moved to the pool, the pool's deposits
+grow instead, by what the move would have added with the backfill set: the chain's own counters no longer change once
+it is enabled.
 The amounts are in [Backfill amounts](#backfill-amounts).
 
 ## Asset handler restriction
@@ -184,18 +226,19 @@ withdrawn or claimed back while the chain stays disabled (see [Other limitations
 
 ## Receive filter
 
-A source chain S is **allowed** for a chain C if S is C, or if C's `L2Bridgehub.isPeerAllowed(S)` holds. C's
-`AtomicFlowManager` reverts with `ManagerLegSourceChainNotAllowed` otherwise:
+A chain S is **allowed** for a chain C if S is C, or if C's `L2Bridgehub.isPeerAllowed(S)` holds. C's
+`AtomicFlowManager` reverts with `ManagerLegChainNotAllowed` otherwise:
 
-- **Finality** (`requireFlowFinalized`, {docs/atomicity/flow.md#3-finalize--requireflowfinalized}) needs
-  every leg's source to be allowed.
-- **Refunds** (`authorizeRefund`, {docs/atomicity/recovery.md#authorizerefund--claimrefund}) need the
-  missing leg's source to be allowed.
+- **Finality** ([`requireFlowFinalized`](./atomicity/flow.md#3-finalize--requireflowfinalized)) needs every
+  commitment's chain to be allowed: all sources, or all participating chains for
+  [accepted flows](./atomicity/acceptance.md).
+- **Refunds** ([`authorizeRefund`](./atomicity/recovery.md#authorizerefund--claimrefund)) need the chain of the
+  missing commitment to be allowed: the source for a missing commit or the chain whose participation is missing.
 
 The filter reads the whitelist when the bundle is verified, or executed if it wasn't verified first, not when it was
 sent. A bundle from a peer that is removed stays unreceived, and executes once the admin allows the peer again; one
-verified before the removal still executes. `append` doesn't apply the filter: it only needs the other legs' sources
-to be registered ({docs/atomicity/security.md#timeout-protocol-preconditions}).
+verified before the removal still executes. `append` and `accept` also apply the filter to every chain of the flow,
+each leg's source and destination, so a chain takes part only in flows it can execute and refund.
 
 The message root can't tell enabled chains apart: L1 aggregates every L1-settled chain's batch roots, so a disabled
 chain's batches are as provable as any other. The filter has to cover refunds too. Otherwise a disabled chain's
@@ -232,22 +275,27 @@ unbacked.
 
 ### Before enabling
 
-Before `enableInterop(X)`:
+Before enabling interop for X:
 
 - confirm on L2 that every [legacy pair](#legacy-registrations) involving X is cleared;
+- check that no [scheduled chain config update](./chain-config.md#scheduled-configuration-updates) of X lists a DA
+  validator pair the `RollupDAManager` doesn't allow: once X is enabled it can't be applied, and the node holds X's
+  commits until it is;
 - wait for X's second proof system requirement, unless governance waives it;
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
   - the interop X finalized or refunded while it was disabled;
-- set X's backfill for every asset X holds, then mark X backfilled (`enableInterop` refuses X until then).
+- check that X's backfill is set for every asset X holds.
 
 ### Order per chain
 
 1. Chain upgrade.
 2. Governance deregisters the chain's legacy pairs.
-3. Governance sets the chain's backfill and marks it backfilled.
-4. The admin turns ZiSK on and calls `permanentlyRequireSecondProofSystem`.
-5. Governance calls `enableInterop`.
+3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
+   can still be set later ([backfill](#backfill)).
+4. If its DA validator pair isn't one the `RollupDAManager` allows, the admin sets one that is. The admin then turns
+   ZiSK on and calls `permanentlyRequireSecondProofSystem`.
+5. Governance enables interop for the chain through `ChainRegistrationSender`.
 6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
 7. The admin calls `allowInteropPeer` for each peer.
 
@@ -255,12 +303,14 @@ Before `enableInterop(X)`:
 
 ### K1: stuck flows
 
-A flow gets stuck when a chain's [receive filter](#receive-filter) refuses one of its legs' sources. With all legs
-present, that chain can't finalize the flow; with a leg missing, a committed leg on that chain can't be refunded.
-Causes:
+A flow gets stuck when a chain's [receive filter](#receive-filter) refuses one of the flow's chains. With every
+commitment present, that chain can't finalize the flow; with one missing, a committed leg on that chain can't be
+refunded. `append` and `accept` apply the filter to every chain of the flow, so a chain that refuses another never
+takes a step in the flow: it times out, and the chains that did take a step refund. Causes:
 
-- a one-sided whitelist, or a removed pair;
-- a leg from a chain that the destination doesn't whitelist;
+- a pair removed after a chain committed or accepted a leg of the flow;
+- a `0x01` flow sent before this release with a one-sided whitelist, or with a leg from a chain that the
+  destination doesn't whitelist;
 - legacy flows that involve a chain that stays disabled.
 
 SDKs should check both whitelists on L1 before sending.
@@ -274,10 +324,11 @@ affected users can't withdraw it.
 ### Other limitations
 
 - Enabled chains stay in the pool, even after an emergency ZiSK-off.
+- Chains enabled before v0.36.0 kept their flag without the [publishing DA](#publishing-da-requirement) check.
+  Until such a chain upgrades, its facets let it switch to a pair the `RollupDAManager` doesn't allow; its upgrade
+  refuses to run until it switches back.
 - Assets native to an enabled chain are not tracked by the pool ([interop pool](#interop-pool)).
 - Pre-upgrade history is trusted.
-- A chain registered before the upgrade is not capped until governance marks it backfilled, so governance does that
-  soon after the chain's upgrade.
 - The CTM, the upgrade contracts and the verifier code are trusted.
 - Disabled chains' L2->L1 messages stay verifiable, so apps that accept them take on that chain's prover risk.
 - Custom-handler deposits to disabled chains would be stranded ([restriction](#asset-handler-restriction)). There

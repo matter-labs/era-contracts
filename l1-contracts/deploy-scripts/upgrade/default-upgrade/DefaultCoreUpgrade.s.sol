@@ -32,7 +32,9 @@ import {CoreUpgradeParams} from "./UpgradeParams.sol";
 import {BytecodeUtils} from "../../utils/bytecode/BytecodeUtils.s.sol";
 import {ExternalActionsLib} from "./ExternalActionsLib.sol";
 import {ReleaseMemberProbe} from "./ReleaseMemberProbe.sol";
+import {UpgradeSafetyChecks} from "./UpgradeSafetyChecks.sol";
 import {Utils} from "../../utils/Utils.sol";
+import {MAINNET_CHAIN_ID} from "contracts/common/Config.sol";
 
 /// @notice The ecosystem (core) side of a registry-driven upgrade prepare, run before the CTM
 ///         prepare: deploys every ecosystem implementation the version declares changed, reuses
@@ -41,8 +43,7 @@ import {Utils} from "../../utils/Utils.sol";
 ///         derives `CoreUpgradeExecutor.applyL1Upgrade(coreTransition)` from the addresses it reports.
 ///         Anything a version script still needs governance to do is declared as an external
 ///         action and listed in the output.
-/// @dev Version scripts inherit and declare what they change ({changedEcosystemImplementations});
-///      the v35 bootstrap edge also deploys the executors.
+/// @dev Version scripts inherit and declare what they change ({changedEcosystemImplementations}).
 contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
     using stdToml for string;
     using ExternalActionsLib for ExternalActionsLib.Ledger;
@@ -96,6 +97,10 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
 
     /// @notice Full default upgrade preparation flow
     function prepareEcosystemUpgrade() public virtual {
+        // Enforced on Ethereum mainnet only: testnets have been upgraded over older chains deliberately.
+        if (block.chainid == MAINNET_CHAIN_ID) {
+            UpgradeSafetyChecks.requireCoreUpgradeTargetHasNoLegacyChains(coreAddresses.bridgehub.proxies.bridgehub);
+        }
         deployNewEcosystemContractsL1();
         console.log("Ecosystem contracts are deployed!");
         deployEcosystemUpgradeObjects();
@@ -104,14 +109,15 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
     }
 
     /// @notice The upgrade objects of the ecosystem side. The default deploys the core transition over the
-    ///         implementations this run deployed; the bootstrap edge also deploys the executor.
+    ///         implementations this run deployed.
     function deployEcosystemUpgradeObjects() public virtual {
         deployCoreTransition();
     }
 
     /// @notice Deploys the write-once inventory of this upgrade's swaps — one source-checked row
     ///         per proxy this run deployed a new implementation for. Nothing is deployed when the
-    ///         run deployed none (a CTM-only upgrade has no ecosystem leg).
+    ///         run deployed none (a CTM-only upgrade has no ecosystem leg), unless the version's engine
+    ///         has work of its own ({engineRunsWithoutSwaps}).
     /// @dev Rides the CREATE2 factory like every prepare deployment: the Safe bundle replays factory
     ///      transactions only.
     function deployCoreTransition() public virtual {
@@ -124,7 +130,7 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
                 ++participating;
             }
         }
-        if (participating == 0) {
+        if (participating == 0 && !engineRunsWithoutSwaps()) {
             console.log("No ecosystem implementation deployed: this upgrade has no core transition");
             return;
         }
@@ -151,6 +157,12 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
     ///         needs follow-up calls deploys its `DefaultProxyUpgradeEngine` subclass instead.
     function deployProxyUpgradeEngine() internal virtual returns (address) {
         return deploySimpleContract("DefaultProxyUpgradeEngine");
+    }
+
+    /// @notice Whether the core transition is deployed even when this run swaps no ecosystem proxy:
+    ///         a version whose {deployProxyUpgradeEngine} subclass makes calls of its own returns true.
+    function engineRunsWithoutSwaps() internal view virtual returns (bool) {
+        return false;
     }
 
     /// @notice The enum-indexed ecosystem inventory: one slot per `L1EcosystemContract` member, a
@@ -436,16 +448,14 @@ contract DefaultCoreUpgrade is Script, DeployL1CoreUtils {
         return config.ownerAddress;
     }
 
-    /// @notice The ecosystem's `CoreUpgradeExecutor`: the owner of the shared ecosystem `ProxyAdmin`
-    ///         once the bootstrap edge has handed it over. The bootstrap prepare overrides this
-    ///         with the executor it deploys.
+    /// @notice The ecosystem's `CoreUpgradeExecutor`: the owner of the shared ecosystem `ProxyAdmin`.
     function getCoreUpgradeExecutor() public view virtual returns (CoreUpgradeExecutor) {
         address admin = coreAddresses.shared.transparentProxyAdmin;
         require(admin != address(0), "ecosystem ProxyAdmin not discovered");
         address executor = ProxyAdmin(admin).owner();
         require(
             executor.code.length != 0,
-            "ecosystem ProxyAdmin owner is not a contract: run the bootstrap edge first"
+            "ecosystem ProxyAdmin owner is not a contract: the ecosystem predates the registry model"
         );
         require(
             address(CoreUpgradeExecutor(payable(executor)).PROXY_ADMIN()) == admin,

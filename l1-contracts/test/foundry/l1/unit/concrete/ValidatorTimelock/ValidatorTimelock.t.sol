@@ -6,8 +6,8 @@ import {Utils} from "../Utils/Utils.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
-import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
-import {IAdminWithCut} from "deploy-scripts/utils/UpgradeChainCall.sol";
+import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
+import {IChainConfigApplier} from "contracts/state-transition/chain-interfaces/IChainConfigApplier.sol";
 import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {CommitBatchInfoZKsyncOS, ICommitter} from "contracts/state-transition/chain-interfaces/ICommitter.sol";
@@ -17,9 +17,12 @@ import {DummyChainTypeManagerForValidatorTimelock} from "contracts/dev-contracts
 import {
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
+    NoPendingChainConfigUpdate,
     NotAZKChain,
+    ProtocolIdMismatch,
     RoleAccessDenied,
-    TimeNotReached
+    TimeNotReached,
+    ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 import {IValidatorTimelock} from "contracts/state-transition/validators/interfaces/IValidatorTimelock.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
@@ -170,6 +173,23 @@ contract ValidatorTimelockTest is Test {
         require(validator.hasRoleForChainId(_chainId, validator.UPGRADER_ROLE(), _addr) == _expected);
     }
 
+    function _chainConfigChangesHash() internal pure returns (bytes32) {
+        bytes[] memory changes = new bytes[](1);
+        changes[0] = abi.encodeCall(IAdmin.setZKsyncOSLargeContractsEnabled, (true));
+        return keccak256(abi.encode(changes));
+    }
+
+    /// @dev The ServerNotifier holds and applies the update; these tests cover only the forwarding to it, so its
+    /// address is mocked on the chain type manager.
+    function _mockServerNotifier(address _serverNotifier) internal {
+        vm.mockCall(zkSync, abi.encodeCall(IGetters.getChainTypeManager, ()), abi.encode(address(chainTypeManager)));
+        vm.mockCall(
+            address(chainTypeManager),
+            abi.encodeCall(IChainTypeManager.serverNotifierAddress, ()),
+            abi.encode(_serverNotifier)
+        );
+    }
+
     function test_addValidatorForChainId() public {
         _assertAllRoles(chainId, bob, false);
 
@@ -206,6 +226,27 @@ contract ValidatorTimelockTest is Test {
         vm.expectEmit(true, true, true, true, address(validator));
         emit AccessControlEnumerablePerChainAddressUpgradeable.RoleRevoked(zkSync, upgraderRole, bob);
         validator.removeValidatorForChainId(chainId, bob);
+
+        _assertAllRoles(chainId, bob, false);
+    }
+
+    function test_addValidator() public {
+        _assertAllRoles(chainId, bob, false);
+
+        vm.prank(owner);
+        validator.addValidator(zkSync, bob);
+
+        _assertAllRoles(chainId, bob, true);
+        assertFalse(validator.hasRoleForChainId(chainId, precommitterRole, bob));
+    }
+
+    function test_removeValidator() public {
+        vm.prank(owner);
+        validator.addValidator(zkSync, bob);
+        _assertAllRoles(chainId, bob, true);
+
+        vm.prank(owner);
+        validator.removeValidator(zkSync, bob);
 
         _assertAllRoles(chainId, bob, false);
     }
@@ -327,32 +368,59 @@ contract ValidatorTimelockTest is Test {
         validator.upgradeChainFromVersion(zkSync, oldProtocolVersion);
     }
 
-    /// @dev A chain below v35 still serves only the cut-taking form; the timelock forwards it unchanged.
-    function test_upgradeChainFromVersionWithCut_PropagatesToDiamondProxy() public {
+    /// @notice The chain's revert reaches the caller with its data unchanged.
+    function test_RevertWhen_upgradeChainFromVersionRevertsInTheChain() public {
         uint256 oldProtocolVersion = 1;
-        Diamond.DiamondCutData memory cut = Diamond.DiamondCutData({
-            facetCuts: new Diamond.FacetCut[](0),
-            initAddress: makeAddr("chainUpgradeEngine"),
-            initCalldata: hex"1234"
-        });
-        bytes memory forwarded = abi.encodeCall(
-            IAdminWithCut.upgradeChainFromVersion,
-            (zkSync, oldProtocolVersion, cut)
-        );
-
-        vm.mockCall(zkSync, forwarded, "");
-        vm.expectCall(zkSync, forwarded);
+        bytes memory reason = abi.encodeWithSelector(ProtocolIdMismatch.selector, 2, oldProtocolVersion);
+        vm.mockCallRevert(zkSync, abi.encodeCall(IAdmin.upgradeChainFromVersion, (zkSync, oldProtocolVersion)), reason);
 
         vm.prank(alice);
-        validator.upgradeChainFromVersion(zkSync, oldProtocolVersion, cut);
+        vm.expectRevert(reason);
+        validator.upgradeChainFromVersion(zkSync, oldProtocolVersion);
     }
 
-    function test_RevertWhen_upgradeChainFromVersionWithCutNotUpgrader() public {
-        Diamond.DiamondCutData memory cut;
+    function test_applyChainConfigUpdate_PropagatesToServerNotifier() public {
+        address serverNotifier = makeAddr("serverNotifier");
+        _mockServerNotifier(serverNotifier);
+        bytes32 changesHash = _chainConfigChangesHash();
+        bytes memory forwarded = abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changesHash));
+        vm.mockCall(serverNotifier, forwarded, "");
+        vm.expectCall(serverNotifier, forwarded);
 
+        vm.prank(alice);
+        validator.applyChainConfigUpdate(zkSync, changesHash);
+    }
+
+    function test_RevertWhen_applyChainConfigUpdateNotUpgrader() public {
         vm.prank(bob);
         vm.expectRevert(abi.encodeWithSelector(RoleAccessDenied.selector, zkSync, upgraderRole, bob));
-        validator.upgradeChainFromVersion(zkSync, 1, cut);
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
+    }
+
+    /// @notice Without a ServerNotifier the forward would succeed without applying anything.
+    function test_RevertWhen_applyChainConfigUpdateWithoutServerNotifier() public {
+        _mockServerNotifier(address(0));
+
+        vm.prank(alice);
+        vm.expectRevert(ZeroAddress.selector);
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
+    }
+
+    /// @notice The ServerNotifier's revert reaches the caller with its data unchanged.
+    function test_RevertWhen_applyChainConfigUpdateRevertsInTheServerNotifier() public {
+        address serverNotifier = makeAddr("serverNotifier");
+        _mockServerNotifier(serverNotifier);
+        bytes32 changesHash = _chainConfigChangesHash();
+        bytes memory reason = abi.encodeWithSelector(NoPendingChainConfigUpdate.selector);
+        vm.mockCallRevert(
+            serverNotifier,
+            abi.encodeCall(IChainConfigApplier.applyChainConfigUpdate, (zkSync, changesHash)),
+            reason
+        );
+
+        vm.prank(alice);
+        vm.expectRevert(reason);
+        validator.applyChainConfigUpdate(zkSync, changesHash);
     }
 
     function test_executeBatchesSharedBridge() public {

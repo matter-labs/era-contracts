@@ -8,20 +8,15 @@
 //! each naming one write-once object, and everything executable is derived on-chain from those
 //! objects at execution time. What a reviewer checks is therefore the same for v36 as for v37 —
 //! the objects, and that the signed transaction invokes them in canonical order — so there is one
-//! verifier, not one per release.
-//!
-//! The single exception is the one-time BOOTSTRAP edge ([`bootstrap`]), and it is an exception
-//! because it happens exactly once: it is how a CTM that predates the registry model enters it.
-//! Every upgrade after it is an ordinary one ([`upgrade`]). Repairing a committed transition is not
-//! an upgrade but a CTM owner operation, and has its own path ([`replacement`]).
+//! verifier, not one per release ([`upgrade`]). Repairing a committed transition is not an upgrade
+//! but a CTM owner operation, and has its own path ([`replacement`]).
 //!
 //! # What it asks
 //!
 //!   1. Was every object PRODUCED by the reviewed code's constructor from its reviewed
 //!      arguments? ([`construction`]) — the manifest a write-once object serves (a
-//!      `ProxyUpgradeTransition`'s domain included), an executor's deploy-time record
-//!      ([`lifecycle`]), or the migration and core transition the bootstrap sequence was built
-//!      over. The question a runtime codehash cannot answer, and
+//!      `ProxyUpgradeTransition`'s domain included) or an executor's deploy-time record
+//!      ([`lifecycle`]). The question a runtime codehash cannot answer, and
 //!      the reason the chain no longer pretends to answer it. Every object a package names gets
 //!      this check, on every path.
 //!   2. Does every object, and every MEMBER an object names, run the code the reviewed build
@@ -64,6 +59,10 @@
 //! would be a second implementation to keep in sync, which is exactly what the registry model
 //! set out to remove. The only object `validate()` it calls is the arriving release's, which
 //! reads no live state; the others judge the state at execution, which a review cannot see.
+//!
+//! It judges each governance call by its direct target. The calls nested in a declared multicall
+//! or forwarder carry only the wrapper's authority as far as the checks see, so a reviewer reads
+//! them.
 
 use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;
@@ -74,7 +73,6 @@ use crate::upgrade_verification::contract_hashes::contract_hashes_path;
 use crate::upgrade_verification::report::VerificationResult;
 
 pub(crate) mod applied;
-pub(crate) mod bootstrap;
 pub(crate) mod construction;
 mod declared_calls;
 pub(crate) mod ecosystem_binding;
@@ -104,20 +102,21 @@ use views::CommittedUpgradeView;
 
 /// Verify a registry-driven upgrade package against the live L1 it targets.
 ///
-/// The package's own calldata decides which verifier runs — an upgrade, a bootstrap edge or a
-/// transition replacement (see [`RegistryPackage::load`]); a package that is none of them, or
-/// mixes them, is refused rather than verified as the nearest match.
+/// The package's own calldata decides which verifier runs — an upgrade or a transition
+/// replacement (see [`RegistryPackage::load`]); a package that is neither, or mixes them, is
+/// refused rather than verified as the nearest match.
 ///
-/// `expected_governance_owner` is the reviewed address the upgrade must be driven by. For a
-/// bootstrap that is the owner the CTM domain lands on permanently; otherwise it is the owner of
+/// `expected_governance_owner` is the reviewed address the upgrade must be driven by: the owner of
 /// the whole lifecycle. `executor_records` are files whose `[upgrade_executors]` records add to
 /// the package's own ([`records`]). `env` names the upgrade env whose permanent values hold the
 /// reviewed Bridgehub every package kind is bound to ([`ecosystem_binding`]) and the reviewed ZK
 /// token asset id an installed release's force deployments are held against ([`genesis`]); a
 /// replacement, or an upgrade without a transition leg, installs no release and does not need the
 /// token. The env's permanent values are also what the members' constructor arguments are held
-/// against where they come from the env ([`member_construction`]). `expected_bridgehub` replaces the env's
-/// `bridgehub_proxy_addr` as the reviewed Bridgehub; a run naming neither is refused. `contract_hashes`
+/// against where they come from the env ([`member_construction`]). The review also checks the
+/// verifier's components. `expected_bridgehub` replaces the env's `bridgehub_proxy_addr` as the
+/// reviewed Bridgehub. The review requires one of those values.
+/// `expected_zk_token_asset_id` replaces the env's `zk_token_asset_id`. `contract_hashes`
 /// replaces the committed `AllContractsHashes.json` the build is held against (see the
 /// `--contract-hashes` help).
 #[allow(clippy::too_many_arguments)]
@@ -129,6 +128,7 @@ pub(crate) async fn verify(
     executor_records: &[std::path::PathBuf],
     env: Option<&str>,
     expected_bridgehub: Option<Address>,
+    expected_zk_token_asset_id: Option<B256>,
     contract_hashes: Option<&std::path::Path>,
     result: &mut VerificationResult,
 ) -> anyhow::Result<()> {
@@ -151,7 +151,6 @@ pub(crate) async fn verify(
     let mut package = RegistryPackage::load(ecosystem_toml)?;
     let held = match &mut package {
         RegistryPackage::Upgrade(p) => &mut p.executor_records,
-        RegistryPackage::Bootstrap(p) => &mut p.executor_records,
         RegistryPackage::Replacement(p) => &mut p.executor_records,
     };
     for path in executor_records {
@@ -176,7 +175,7 @@ pub(crate) async fn verify(
         RegistryPackage::Upgrade(package) => {
             // Only a transition leg installs a release whose force deployments pin the token.
             let zk_token_asset_id = if package.leg(package::LegKind::Transition).is_some() {
-                reviewed_zk_token_asset_id(env_config.as_ref())?
+                reviewed_zk_token_asset_id(expected_zk_token_asset_id, env_config.as_ref(), result)?
             } else {
                 B256::ZERO
             };
@@ -188,27 +187,6 @@ pub(crate) async fn verify(
                 force_deployments: ExpectedForceDeployments::unread(zk_token_asset_id),
             };
             upgrade::verify(
-                &provider,
-                &build,
-                &genesis,
-                &package,
-                expected_governance_owner,
-                &salts,
-                &reviewed_env,
-                result,
-            )
-            .await
-        }
-        RegistryPackage::Bootstrap(package) => {
-            let zk_token_asset_id = reviewed_zk_token_asset_id(env_config.as_ref())?;
-            let salts = merge_salts(&package.create2_salts, extra_create2_salts);
-            let genesis = ReviewedGenesis {
-                genesis_root,
-                image: genesis_image,
-                force_deployments_data: package.force_deployments_data.clone(),
-                force_deployments: ExpectedForceDeployments::unread(zk_token_asset_id),
-            };
-            bootstrap::verify(
                 &provider,
                 &build,
                 &genesis,
@@ -258,9 +236,21 @@ fn reviewed_env(
     Ok(reviewed)
 }
 
-/// The ZK token asset id the reviewed env's permanent values declare. Required on the paths that
-/// install a release, so a missing env or key stops the run before anything is verified.
-fn reviewed_zk_token_asset_id(env: Option<&EnvConfig>) -> anyhow::Result<B256> {
+/// The ZK token asset id the reviewed env's permanent values declare, or `expected` in its place.
+/// Required on the paths that install a release, so a missing env or key stops the run before
+/// anything is verified.
+fn reviewed_zk_token_asset_id(
+    expected: Option<B256>,
+    env: Option<&EnvConfig>,
+    result: &mut VerificationResult,
+) -> anyhow::Result<B256> {
+    if let Some(expected) = expected {
+        result.report_warn(&format!(
+            "the releases are held against --expected-zk-token-asset-id {expected}, not an env's \
+             `zk_token_asset_id`: this run reviews a harness L1"
+        ));
+        return Ok(expected);
+    }
     let env = env.ok_or_else(|| {
         anyhow::anyhow!(
             "this package installs a release whose force deployments pin the ZK token asset id: \
@@ -346,18 +336,30 @@ mod tests {
         assert!(merge_salts(&[], &[]).is_empty());
     }
 
-    /// The paths that install a release cannot run without the env the ZK token is read from.
+    /// The paths that install a release cannot run without the env the ZK token is read from,
+    /// unless the reviewer names the asset id in its place.
     #[test]
     fn the_reviewed_zk_token_asset_id_requires_an_env() {
-        let message = reviewed_zk_token_asset_id(None).unwrap_err().to_string();
+        let mut result = VerificationResult::default();
+        let message = reviewed_zk_token_asset_id(None, None, &mut result)
+            .unwrap_err()
+            .to_string();
         assert!(message.contains("--env"), "{message}");
 
         let stage = EnvConfig::load("stage").unwrap();
         assert_eq!(
-            reviewed_zk_token_asset_id(Some(&stage)).unwrap(),
+            reviewed_zk_token_asset_id(None, Some(&stage), &mut result).unwrap(),
             stage.require_zk_token_asset_id().unwrap()
         );
         assert!(EnvConfig::load("no-such-env").is_err());
+
+        let expected = B256::repeat_byte(0x2a);
+        assert_eq!(result.warnings, 0);
+        assert_eq!(
+            reviewed_zk_token_asset_id(Some(expected), Some(&stage), &mut result).unwrap(),
+            expected
+        );
+        assert_eq!(result.warnings, 1, "the override is reported");
     }
 
     /// Q1/Q2: the reviewed Bridgehub is `--expected-bridgehub`, else the env's; the flag wins

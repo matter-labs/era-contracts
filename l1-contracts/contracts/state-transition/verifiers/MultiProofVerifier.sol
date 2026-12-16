@@ -28,7 +28,7 @@ import {
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Verifies the real proof format selected by each chain's ZiSK switch.
-/// @dev See {protocol-docs/multi-proof-verification.md}.
+/// @dev See {docs/multi-proof-verification.md}.
 contract MultiProofVerifier is IVerifier, IZKsyncOSVerifier {
     /// @notice Inner verifier for Airbender proofs. It is the ZKsync OS
     ///         verifier, which owns the PLONK sub-verifier that this contract

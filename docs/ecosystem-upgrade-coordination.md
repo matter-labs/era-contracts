@@ -30,8 +30,10 @@ Up to three write-once objects, each optional, at least one present:
 
 A `ProxyUpgradeTransition`'s domain is part of its manifest, so `manifestHash()` and its CREATE2
 address commit to it, and its inventory length is the domain's member count rather than a caller's
-choice. An object with no participating row is refused at construction: an upgrade that leaves a
-domain alone omits that domain's object and its call, so an object present always means a change.
+choice. Its constructor accepts an inventory with no participating row (the engine must still be
+nonzero): such an object only runs its engine's hooks, and the upgrade review refuses it unless that
+engine is a reviewed one with hooks of its own. An upgrade that leaves a domain alone omits that
+domain's object and its call.
 
 ### One home per responsibility
 
@@ -166,12 +168,12 @@ so governance through `forward`) and the Bridgehub's owner, directly. On a `Prot
 ecosystem the Bridgehub's owner is the handler, which freezes and unfreezes chains by calling their
 CTM itself: the Security Council's soft freeze, hard freeze and unfreeze, the `reinforce*` variants,
 and the unfreeze that opens every emergency upgrade. Without the second caller they would stop
-reaching a CTM's chains once the bootstrap hands that CTM to its executor. The direct route leaves no
+reaching a CTM's chains, since the CTM is owned by its executor. The direct route leaves no
 `CallForwarded` entry; the chain's own `Freeze` / `Unfreeze` events remain.
 
-The second caller is safe only while the Bridgehub's owner is the executors' governance, so
-`verify-bootstrap` holds `bridgehub.owner()` to the bootstrap manifest's governance before the edge
-is signed. The handler wraps each chain's call in `try/catch`, so a chain it failed to freeze goes
+The second caller is safe only while the Bridgehub's owner is the executors' governance. Package
+verification no longer checks `bridgehub.owner()`: that check belonged to the v34 -> v35 bootstrap
+edge, removed in v36. The handler wraps each chain's call in `try/catch`, so a chain it failed to freeze goes
 unreported: after a freeze, check `isDiamondStorageFrozen()` on every chain and use the handler's
 `reinforceFreezeOneChain`, which reverts visibly, for any that is not.
 
@@ -209,14 +211,14 @@ Consequences:
   checks before the replacement that no such chain's schedule has already passed, and re-runs their
   schedules after it
   ([chain crossing](../l1-contracts/deploy-scripts/upgrade/README.md#7-chain-crossing)).
-- Legacy-committed departures (pre-registry chains crossing the v35 bootstrap) are repaired by the
-  legacy cut setter, which refuses a registry-committed departure and a version nothing was
-  committed for.
+- Legacy-committed departures (pre-registry chains crossing the v35 bootstrap) cannot be repaired:
+  the legacy cut setter `setUpgradeDiamondCut` was removed in v36 with the rest of that edge.
 
 ### Preparing and verifying a replacement
 
-A replacement is prepared like any upgrade: `DefaultTransitionReplacement` runs as the CTM prepare of
-`protocol-ops ecosystem upgrade-prepare-all`, named by the upgrade input's
+A replacement is prepared like any upgrade: `DefaultTransitionReplacement`, or the subclass of it of the release the
+replaced edge lands on (`upgrade/v<minor>/TransitionReplacement_v<minor>.s.sol`, pinning the engine that release's CTM
+prepare pins on the same edge), runs as the CTM prepare of `protocol-ops ecosystem upgrade-prepare-all`, named by the upgrade input's
 `[transition_replacement] replaced_transition` (and optionally `protocol_version_deadline`). It
 deploys the replacement `CTMTransition` exactly as a chain-release prepare deploys its transition —
 this run's engine and authored L2 side, bytecodes published on the CTM's supplier — from the replaced
@@ -225,7 +227,8 @@ one's source release, deadline and timestamp onto the continuation release, and 
 call, `CTMUpgradeExecutor.forward([replaceUpgradeTransition(expected, replacement)])`, optionally
 followed by `setProtocolVersionDeadline` in the same `forward`, and no executor leg.
 `protocol-ops ecosystem verify-package` recognises it and holds it to the
-[recovery invariant](#replacing-a-committed-transition) against live state before the vote.
+[recovery invariant](#replacing-a-committed-transition) against live state before the vote, and its engine to the
+edge it replaces.
 
 ## Future multi-CTM extension
 
@@ -259,8 +262,8 @@ introduce placeholder lists, loops or a second CTM today solely for this extensi
 - `CTMExecutorDomains.t.sol` adds a second real CTM with its own executor: each executor commits on
   its own CTM only and applies rows through its own `ProxyAdmin` only, and a same-CTM successor
   takes over through `forward`.
-- protocol-ops: the merge derives the legs in canonical order, each alone, and none for a bootstrap
-  or a replacement (`commands/ecosystem/upgrade.rs`); the package loader refuses mixed kinds and
+- protocol-ops: the merge derives the legs in canonical order, each alone, and none for a
+  replacement (`commands/ecosystem/upgrade.rs`); the package loader refuses mixed kinds and
   missing, duplicated, substituted or value-carrying legs and unknown executor selectors
   (`upgrade_verification/registry/package.rs`); `verify_upgrade_calls` refuses a swapped or
   interrupted run and any other call reaching an upgrade authority
@@ -269,7 +272,7 @@ introduce placeholder lists, loops or a second CTM today solely for this extensi
   undeclared, duplicated, missing or reordered ones (`upgrade_verification/registry/declared_calls.rs`).
 - Production preparation and both Anvil pipelines: `UpgradeTestRecurring_Local.t.sol` prepares the
   infrastructure-only, chain-release, mixed and three-leg shapes and the refused ones, and runs each
-  as its ordered bundle; `yarn test:upgrade` drives the bootstrap and then recurring hops, verifying
+  as its ordered bundle; `yarn test:upgrade` drives the release's edge and then a patch hop, verifying
   each merged package, asserting that one transaction emitted every leg's domain event in order and
   checking the state each bundle left;
   `yarn test:upgrade-recurring` runs a hop over objects the harness deploys.

@@ -486,14 +486,8 @@ fn tag_display(tag: &str) -> String {
     if tag.starts_with("test_") {
         return "Test".to_string();
     }
-    if tag.starts_with("ctm_admin_calls") {
-        return "CTM admin calls".to_string();
-    }
     if tag == "governance" {
         return "Governance".to_string();
-    }
-    if tag == "ctm_proxy_admin_split" {
-        return "CTM ProxyAdmin split".to_string();
     }
     tag.to_string()
 }
@@ -506,14 +500,10 @@ mod tests {
 
     use super::*;
 
-    alloy::sol! {
-        struct Call { address target; uint256 value; bytes data; }
-        function multicall(Call[] calls, bool requireSuccess);
-        function setUpgradeTimestamp(uint256 first, uint256 timestamp);
-        function pauseMigration();
-        function startTimer();
-        function createNewVerifierOnlyUpgrade(uint256 oldVersion, uint256 deadline, uint256 newVersion, address verifier);
-    }
+    use crate::common::abi::description_test::{
+        createNewVerifierOnlyUpgradeCall, multicallCall, pauseMigrationCall, setAddressesCall,
+        setUpgradeTimestampCall, startTimerCall, upgradeCall, Call,
+    };
 
     const V0_33_0: u64 = 0x21_0000_0000;
     const V0_33_2: u64 = 0x21_0000_0002;
@@ -646,7 +636,6 @@ mod tests {
             "start the governance upgrade timer (GovernanceUpgradeTimer.startTimer)"
         );
 
-        alloy::sol! { function setAddresses(); }
         let mut names = Names::default();
         names.insert(address(7), "L1ChainAssetHandler".to_string());
         let mut describer = Describer::new(names, None);
@@ -660,7 +649,6 @@ mod tests {
 
     #[test]
     fn a_proxy_upgrade_borrows_the_name_of_its_named_side() {
-        alloy::sol! { function upgrade(address proxy, address implementation); }
         let mut names = Names::default();
         names.insert(address(8), "ServerNotifier implementation".to_string());
         names.insert(address(9), "BytecodesSupplier".to_string());

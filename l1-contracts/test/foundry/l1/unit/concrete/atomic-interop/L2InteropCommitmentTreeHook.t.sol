@@ -13,9 +13,7 @@ import {
 import {InteropCommitmentLeafHookFailed} from "contracts/atomic-interop/AtomicInteropErrors.sol";
 
 /// @notice Verifies that every {L2InteropCommitmentTree-insert} reports the inserted value to the
-/// interop commitment leaf system hook (0x7004), so the inserted values — and therefore the whole
-/// tree — stay reconstructible from L1 DA. The hook is a ZKsync OS system address; in the foundry
-/// environment we etch a mock at it to capture the calldata.
+/// interop commitment leaf system hook (0x7004). In Foundry, a mock at the hook address captures the calldata.
 contract L2InteropCommitmentTreeHookTest is Test {
     L2InteropCommitmentTree internal tree;
     MockInteropCommitmentLeafHook internal hook;

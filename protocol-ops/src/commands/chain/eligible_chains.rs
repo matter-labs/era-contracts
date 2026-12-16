@@ -1,21 +1,21 @@
 use std::path::Path;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, U256};
 use alloy::providers::Provider;
 use anyhow::Context;
 use clap::Parser;
 
-use crate::commands::ecosystem::verifier_only_check::{address, read_toml, uint};
 use crate::common::abi::{BridgehubAbi, IChainTypeManagerAbi, ZkChainAbi};
 use crate::common::calldata::protocol_version;
 use crate::common::ecosystem::EcosystemArgs;
 use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
+use crate::common::files::read_toml_file;
 use crate::common::logger;
 use crate::common::upgrade_descriptor::upgrade_dir;
 
 /// From this version on a chain reads its upgrade cut from the transition its CTM committed
-/// (`upgradeTransition`); a chain before it is handed a cut checked against `upgradeCutHash`.
+/// (`upgradeTransition`). This tooling only crosses those registry-driven edges.
 /// `UpgradeChainCall.V35_THRESHOLD` in the deploy scripts.
 const V35: u64 = 35 << 32;
 
@@ -33,7 +33,7 @@ pub struct ChainEligibleChainsArgs {
     #[clap(long)]
     pub l1_rpc_url: String,
 
-    /// Upgrade directory under `l1-contracts/upgrade-envs/`, e.g. `v0.33.2-verifier`. Needs `--env`.
+    /// Upgrade directory under `l1-contracts/upgrade-envs/`. Needs `--env`.
     #[clap(long)]
     pub upgrade: Option<String>,
 }
@@ -65,8 +65,8 @@ fn requirement(upgrade: Option<&str>, env: Option<&str>) -> anyhow::Result<Requi
 /// `old_protocol_version`. `env_ctms` stand in for an input without a `ctm` (or no input at all):
 /// an ecosystem upgrade covers every CTM of the env.
 fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requirement> {
-    let table = if input.is_file() {
-        read_toml(input)?
+    let table: toml::Table = if input.is_file() {
+        read_toml_file(input).with_context(|| format!("load upgrade input {}", input.display()))?
     } else {
         Default::default()
     };
@@ -89,6 +89,26 @@ fn requirement_from(input: &Path, env_ctms: Vec<Address>) -> anyhow::Result<Requ
     })
 }
 
+fn address(table: &toml::Table, path: &str) -> anyhow::Result<Address> {
+    table
+        .get(path)
+        .with_context(|| format!("{path} missing"))?
+        .as_str()
+        .with_context(|| format!("{path} is not a string"))?
+        .parse()
+        .with_context(|| format!("{path} is not an address"))
+}
+
+fn uint(table: &toml::Table, path: &str) -> anyhow::Result<U256> {
+    match table.get(path).with_context(|| format!("{path} missing"))? {
+        toml::Value::Integer(n) => Ok(U256::from(
+            u64::try_from(*n).with_context(|| format!("{path} is negative"))?,
+        )),
+        toml::Value::String(s) => s.parse().with_context(|| format!("{path} is not a number")),
+        _ => anyhow::bail!("{path} is not a number"),
+    }
+}
+
 /// Whether a chain of `chain_ctm` on `version` is one an upgrade from `old` on `ctms` applies to.
 /// A shared bridgehub can hold another CTM's chains on the same version.
 fn is_on(version: U256, chain_ctm: Address, old: U256, ctms: &[Address]) -> bool {
@@ -98,23 +118,6 @@ fn is_on(version: U256, chain_ctm: Address, old: U256, ctms: &[Address]) -> bool
 /// Whether an upgrade limited to `ctms` covers a chain of `chain_ctm`. Without a limit, any chain.
 fn covers(ctms: Option<&[Address]>, chain_ctm: Address) -> bool {
     ctms.is_none_or(|ctms| ctms.contains(&chain_ctm))
-}
-
-/// What a CTM commits for chains departing a version.
-#[derive(Debug, PartialEq, Eq)]
-enum Commitment {
-    /// `upgradeCutHash(version)`, nonzero.
-    CutHash,
-    /// `upgradeTransition(version)`, nonzero. A registry-driven edge leaves the cut hash zero.
-    Transition,
-}
-
-fn commitment(version: U256) -> Commitment {
-    if version < U256::from(V35) {
-        Commitment::CutHash
-    } else {
-        Commitment::Transition
-    }
 }
 
 /// Whether a chain on `version` can take its CTM's upgrade: it is behind the CTM's version and the
@@ -168,6 +171,9 @@ async fn chains_meeting<P: Provider>(
             .call()
             .await
             .with_context(|| format!("chain {chain_id} ({diamond:#x}) getProtocolVersion()"))?;
+        if version < U256::from(V35) {
+            continue;
+        }
         let ctm_address = bridgehub
             .chainTypeManager(chain_id)
             .call()
@@ -184,22 +190,14 @@ async fn chains_meeting<P: Provider>(
                     .call()
                     .await
                     .with_context(|| format!("CTM {ctm_address:#x} protocolVersion()"))?;
-                let committed = match commitment(version) {
-                    Commitment::CutHash => {
-                        ctm.upgradeCutHash(version).call().await.with_context(|| {
-                            format!("CTM {ctm_address:#x} upgradeCutHash({version})")
-                        })? != B256::ZERO
-                    }
-                    Commitment::Transition => {
-                        ctm.upgradeTransition(version)
-                            .call()
-                            .await
-                            .with_context(|| {
-                                format!("CTM {ctm_address:#x} upgradeTransition({version})")
-                            })?
-                            != Address::ZERO
-                    }
-                };
+                let committed = ctm
+                    .upgradeTransition(version)
+                    .call()
+                    .await
+                    .with_context(|| {
+                        format!("CTM {ctm_address:#x} upgradeTransition({version})")
+                    })?
+                    != Address::ZERO;
                 can_upgrade(version, ctm_version, committed)
             }
         };
@@ -234,35 +232,21 @@ mod tests {
         assert!(!can_upgrade(v33_2, v33_0, true));
     }
 
-    /// A registry-driven edge (v35 on) commits a transition and leaves the cut hash zero.
-    #[test]
-    fn a_chain_from_v35_on_departs_through_a_transition() {
-        for version in [V33_0, V34_2, V35 - 1] {
-            assert_eq!(commitment(U256::from(version)), Commitment::CutHash);
-        }
-        for version in [V35, V35 | 1, V36] {
-            assert_eq!(commitment(U256::from(version)), Commitment::Transition);
-        }
-    }
-
-    /// Over a mocked L1, so the getter each chain's read goes to is what is checked. Both CTMs are
-    /// on v36 and commit for each departure what its edge commits: a transition from v35 on, a cut
-    /// hash before it; the other getter reads zero.
     #[tokio::test]
-    async fn a_chains_version_picks_the_commitment_read() {
+    async fn only_supported_chains_with_a_transition_are_eligible() {
         const BRIDGEHUB: Address = Address::repeat_byte(0xB0);
         const CTM: Address = Address::repeat_byte(0xC0);
         const OTHER_CTM: Address = Address::repeat_byte(0xC1);
-        let (cut_hash, transition) = (B256::repeat_byte(0xC7), Address::repeat_byte(0x7A));
-        // (chain id, its CTM, version, the CTM's upgradeCutHash, upgradeTransition)
+        let transition = Address::repeat_byte(0x7A);
+        // (chain id, its CTM, version, the committed transition)
         let chains = [
-            (1, CTM, V35, B256::ZERO, transition),
-            (2, CTM, V35 | 1, cut_hash, Address::ZERO),
-            (3, CTM, V34_2, cut_hash, Address::ZERO),
-            (4, CTM, V33_2, B256::ZERO, transition),
+            (1, CTM, V35, transition),
+            (2, CTM, V35 | 1, Address::ZERO),
+            (3, CTM, V34_2, Address::ZERO),
+            (4, CTM, V33_2, transition),
             // On its CTM's version: not behind, whatever is committed.
-            (5, CTM, V36, B256::ZERO, transition),
-            (6, OTHER_CTM, V35, B256::ZERO, transition),
+            (5, CTM, V36, transition),
+            (6, OTHER_CTM, V35, transition),
         ];
         let l1 = KeyedL1::default();
         l1.answer(
@@ -277,7 +261,7 @@ mod tests {
                 U256::from(V36),
             );
         }
-        for (id, ctm, version, cut_hash, transition) in chains {
+        for (id, ctm, version, transition) in chains {
             let (chain_id, version) = (U256::from(id), U256::from(version));
             let diamond = Address::with_last_byte(id);
             l1.answer(
@@ -291,13 +275,6 @@ mod tests {
                 ctm,
             );
             l1.answer(diamond, ZkChainAbi::getProtocolVersionCall {}, version);
-            l1.answer(
-                ctm,
-                IChainTypeManagerAbi::upgradeCutHashCall {
-                    _protocolVersion: version,
-                },
-                cut_hash,
-            );
             l1.answer(
                 ctm,
                 IChainTypeManagerAbi::upgradeTransitionCall {
@@ -316,14 +293,14 @@ mod tests {
         };
         assert_eq!(
             eligible(Requirement::BehindItsCtm { ctms: None }).await,
-            [1, 3, 6]
+            [1, 6]
         );
         assert_eq!(
             eligible(Requirement::BehindItsCtm {
                 ctms: Some(vec![CTM])
             })
             .await,
-            [1, 3]
+            [1]
         );
         assert_eq!(
             eligible(Requirement::Version {
@@ -432,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn v0_33_2_upgrades_chains_on_v0_33_0() {
+    fn v0_33_2_descriptor_records_its_departure_version_and_ctm() {
         if crate::common::paths::resolve_l1_contracts_path().is_err() {
             return; // no checkout around the test binary
         }
@@ -467,9 +444,11 @@ mod tests {
                 "0x8b448ac7cd0f18F3d8464E2645575772a26A3b6b",
             ),
         ] {
-            let Requirement::BehindItsCtm { ctms: Some(ctms) } =
-                requirement(Some(crate::common::env_config::DEFAULT_UPGRADE), Some(env)).unwrap()
-            else {
+            let Requirement::BehindItsCtm { ctms: Some(ctms) } = requirement(
+                Some(crate::common::env_config::default_upgrade().unwrap()),
+                Some(env),
+            )
+            .unwrap() else {
                 panic!("{env}: the release input sets no old_protocol_version");
             };
             assert_eq!(ctms, vec![ctm.parse::<Address>().unwrap()], "{env}");

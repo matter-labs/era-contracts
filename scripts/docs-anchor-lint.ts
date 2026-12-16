@@ -8,8 +8,7 @@ import { join } from "path";
 // See AGENTS.md "Documentation and Comments".
 //
 // `{protocol-docs/...}` is the same pointer under the folder's old name and resolves
-// against `docs/` too: contract sources keep it, since rewriting a comment changes the
-// contract's metadata hash.
+// against `docs/` too.
 //
 // Parsing is deliberately two-phase, so the lint fails CLOSED:
 //   1. DISCOVERY finds every `{docs/…}` / `{protocol-docs…}` candidate with a permissive pattern.

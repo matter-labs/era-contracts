@@ -10,14 +10,25 @@ import {
     ChainRegistrationSender
 } from "contracts/core/chain-registration/ChainRegistrationSender.sol";
 import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {IBridgehubBase, L2TransactionRequestTwoBridgesInner} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL2Bridgehub} from "contracts/core/bridgehub/IL2Bridgehub.sol";
 import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
 import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
+import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IMailbox} from "contracts/state-transition/chain-interfaces/IMailbox.sol";
+import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
 import {L2_BRIDGEHUB_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {
+    INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION,
+    L2DACommitmentScheme,
+    TWO_BRIDGES_MAGIC_VALUE
+} from "contracts/common/Config.sol";
 import {Unauthorized, UnsupportedEncodingVersion} from "contracts/common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
@@ -29,9 +40,10 @@ import {
     ZKChainNotRegistered
 } from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 
-/// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root and the chains are mocked to
+/// @notice `ChainRegistrationSender` alone. The Bridgehub, the message root, the vault and the chains are mocked to
 /// isolate the sender's checks; the end-to-end flow with real contracts is in the integration test
-/// `ChainRegistrationSender.t.sol`. See {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+/// `ChainRegistrationSender.t.sol`; its chain features are in `ChainRegistrationSenderFeatures.t.sol`. See
+/// {docs/interop-gating.md#interop-peer-whitelist}.
 contract ChainRegistrationSenderUnitTest is Test {
     uint256 internal constant CHAIN_ID = 271;
     uint256 internal constant PEER_CHAIN_ID = 272;
@@ -59,7 +71,7 @@ contract ChainRegistrationSenderUnitTest is Test {
         sender = ChainRegistrationSender(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new ChainRegistrationSender(IBridgehubBase(bridgehub))),
+                    address(new ChainRegistrationSender(IBridgehubBase(bridgehub), IL1MessageRoot(messageRoot))),
                     makeAddr("proxyAdmin"),
                     abi.encodeCall(ChainRegistrationSender.initialize, (owner))
                 )
@@ -68,9 +80,10 @@ contract ChainRegistrationSenderUnitTest is Test {
 
         // Two registered chains that settle on L1, have interop and a batch in the message root;
         // each test breaks one condition.
-        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.messageRoot, ()), abi.encode(messageRoot));
         _mockChain(CHAIN_ID, chain, CHAIN_BASE_TOKEN_ASSET_ID);
         _mockChain(PEER_CHAIN_ID, peer, PEER_BASE_TOKEN_ASSET_ID);
+        _enableInterop(CHAIN_ID);
+        _enableInterop(PEER_CHAIN_ID);
         vm.mockCall(chain, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(chainAdmin));
         vm.mockCall(peer, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(makeAddr("peerAdmin")));
         vm.mockCall(
@@ -144,19 +157,21 @@ contract ChainRegistrationSenderUnitTest is Test {
     }
 
     function test_allowInteropPeer_revertWhen_chainNotEnabled() public {
-        _mockInteropEnabled(CHAIN_ID, false);
+        address third = makeAddr("third");
+        _mockChain(THIRD_CHAIN_ID, third, keccak256("thirdBaseToken"));
+        vm.mockCall(third, abi.encodeCall(IGetters.getAdmin, ()), abi.encode(chainAdmin));
 
         vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_ID));
-        sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, THIRD_CHAIN_ID));
+        sender.allowInteropPeer(THIRD_CHAIN_ID, PEER_CHAIN_ID);
     }
 
     function test_allowInteropPeer_revertWhen_peerNotEnabled() public {
-        _mockInteropEnabled(PEER_CHAIN_ID, false);
+        _mockChain(THIRD_CHAIN_ID, makeAddr("third"), keccak256("thirdBaseToken"));
 
         vm.prank(chainAdmin);
-        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, PEER_CHAIN_ID));
-        sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, THIRD_CHAIN_ID));
+        sender.allowInteropPeer(CHAIN_ID, THIRD_CHAIN_ID);
     }
 
     function test_allowInteropPeer_revertWhen_peerHasNoBatchesInMessageRoot() public {
@@ -246,6 +261,7 @@ contract ChainRegistrationSenderUnitTest is Test {
     /// @notice One call removes several peers of the chain, reading the chain's admin once.
     function test_deregisterInteropPairs_severalPeers() public {
         _mockChain(THIRD_CHAIN_ID, makeAddr("third"), keccak256("thirdBaseToken"));
+        _enableInterop(THIRD_CHAIN_ID);
         vm.startPrank(chainAdmin);
         sender.allowInteropPeer(CHAIN_ID, PEER_CHAIN_ID);
         sender.allowInteropPeer(CHAIN_ID, THIRD_CHAIN_ID);
@@ -410,7 +426,6 @@ contract ChainRegistrationSenderUnitTest is Test {
             abi.encode(_baseTokenAssetId)
         );
         _mockSettlementLayer(_chainId, block.chainid);
-        _mockInteropEnabled(_chainId, true);
         vm.mockCall(messageRoot, abi.encodeCall(IMessageRootBase.chainTreeLeafCount, (_chainId)), abi.encode(1));
         vm.mockCall(
             _chain,
@@ -427,8 +442,30 @@ contract ChainRegistrationSenderUnitTest is Test {
         );
     }
 
-    function _mockInteropEnabled(uint256 _chainId, bool _enabled) internal {
-        vm.mockCall(messageRoot, abi.encodeCall(IL1MessageRoot.isInteropEnabled, (_chainId)), abi.encode(_enabled));
+    /// @dev Enables interop through the sender. The waiver skips the proof-system preconditions, the chain is mocked
+    /// on current facets, and the mocked RollupDAManager allows its DA validator pair; all are tested in
+    /// `ChainRegistrationSenderFeatures.t.sol`.
+    function _enableInterop(uint256 _chainId) internal {
+        address governance = makeAddr("governance");
+        address zkChain = IBridgehubBase(bridgehub).getZKChain(_chainId);
+        address rollupDAManager = makeAddr("rollupDAManager");
+        vm.mockCall(bridgehub, abi.encodeCall(IOwnable.owner, ()), abi.encode(governance));
+        vm.mockCall(
+            zkChain,
+            abi.encodeCall(IGetters.getDAValidatorPair, ()),
+            abi.encode(makeAddr("l1DAValidator"), L2DACommitmentScheme.BLOBS_AND_PUBDATA_KECCAK256)
+        );
+        vm.mockCall(zkChain, abi.encodeCall(IAdmin.getRollupDAManager, ()), abi.encode(rollupDAManager));
+        vm.mockCall(rollupDAManager, abi.encodeWithSelector(RollupDAManager.isPairAllowed.selector), abi.encode(true));
+        vm.mockCall(
+            zkChain,
+            abi.encodeCall(IGetters.getSemverProtocolVersion, ()),
+            abi.encode(uint32(0), INTEROP_PUBLISHING_DA_MIN_PROTOCOL_MINOR_VERSION, uint32(0))
+        );
+        vm.startPrank(governance);
+        sender.setChainFeatureEnabled(_chainId, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        sender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
+        vm.stopPrank();
     }
 
     function _registrationCalldata() internal pure returns (bytes memory) {

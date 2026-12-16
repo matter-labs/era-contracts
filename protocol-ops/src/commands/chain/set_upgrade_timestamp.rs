@@ -4,7 +4,6 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::addresses::ZERO_ADDRESS;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
 use crate::common::tx_origin;
@@ -13,11 +12,8 @@ use crate::common::SharedRunArgs;
 #[derive(Serialize)]
 struct SetUpgradeTimestampOutput {
     admin_address: Address,
-    /// The ChainAdmin's owner, who sends the bundle; absent when an AccessControlRestriction
-    /// admin sends it instead.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chain_admin_owner: Option<Address>,
-    access_control_restriction: Address,
+    /// The ChainAdmin's owner, who sends the bundle.
+    chain_admin_owner: Address,
     bridgehub: Address,
     chain_id: u64,
     upgrade_timestamp: String,
@@ -28,21 +24,21 @@ struct SetUpgradeTimestampOutput {
 
 /// Set chain-upgrade timestamp, prepare-only.
 ///
-/// Drives `AdminFunctions.s.sol::adminScheduleUpgrade(admin, acr, bridgehub, chainId, ts)`
+/// Drives `AdminFunctions.s.sol::adminScheduleUpgrade(admin, bridgehub, chainId, ts)`
 /// against a forked anvil, emits a Gnosis Safe Transaction Builder JSON bundle
 /// via `--out`, and never broadcasts. Apply the bundle via
 /// `protocol-ops dev execute-safe` (or any Safe-bundle-aware executor).
+///
+/// Scheduling is the point of no return for the chain's node, so from v36 on a chain with interop
+/// enabled is refused while the `RollupDAManager` of the Admin facet its cut installs does not
+/// allow its DA validator pair: its cut would revert (move it with `chain set-da-validator-pair`
+/// first).
 #[derive(Debug, Clone, Serialize, Deserialize, Parser)]
 pub struct ChainSetUpgradeTimestampArgs {
     #[clap(flatten)]
     #[serde(flatten)]
     pub topology: crate::common::EcosystemChainArgs,
 
-    /// AccessControlRestriction contract address. Defaults to `0x0…0` for
-    /// Ownable ChainAdmin deployments (i.e. every local-anvil fixture).
-    /// Pass explicitly when the chain uses an access-control-restriction.
-    #[clap(long, default_value = ZERO_ADDRESS)]
-    pub access_control_restriction: Address,
     /// Upgrade timestamp (unix seconds)
     #[clap(long)]
     pub upgrade_timestamp: String,
@@ -76,17 +72,19 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         crate::common::l1_contracts::resolve_chain_admin(&runner.rpc_url, bridgehub, chain_id)
             .await
             .context("resolving chain admin from L1")?;
+    ensure_cut_takes_da_pair(&runner.rpc_url, bridgehub, chain_id)
+        .await
+        .context("checking the chain's DA pair against the upgrade")?;
     // The Solidity helper executes through ChainAdmin, but broadcasts from
-    // ChainAdmin.owner() or the AccessControlRestriction default admin inside adminExecuteCalls.
+    // ChainAdmin.owner() inside adminExecuteCalls.
     let sender = runner
-        .prepare_chain_admin_broadcaster(bridgehub, chain_id, args.access_control_restriction)
+        .prepare_chain_admin_owner(bridgehub, chain_id)
         .await?;
     let sender_address = sender.address;
 
     let forge = runner
         .script_call(AdminFunctionsAbi::adminScheduleUpgradeCall {
             _adminAddr: admin_address,
-            _accessControlRestriction: args.access_control_restriction,
             _bridgehub: bridgehub,
             _chainId: U256::from(chain_id),
             _timestamp: upgrade_timestamp,
@@ -101,10 +99,6 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         "Preparing set-upgrade-timestamp Safe bundle via AdminFunctions.s.sol (simulation)",
     );
     logger::info(format!("Admin address: {:#x}", admin_address));
-    logger::info(format!(
-        "Access control restriction: {:#x}",
-        args.access_control_restriction
-    ));
     logger::info(format!("Bridgehub: {:#x}", bridgehub));
     logger::info(format!("Chain ID: {}", chain_id));
     logger::info(format!("Upgrade timestamp: {}", args.upgrade_timestamp));
@@ -124,9 +118,7 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
         &serde_json::json!({}),
         &SetUpgradeTimestampOutput {
             admin_address,
-            chain_admin_owner: (args.access_control_restriction == Address::ZERO)
-                .then_some(sender_address),
-            access_control_restriction: args.access_control_restriction,
+            chain_admin_owner: sender_address,
             bridgehub,
             chain_id,
             upgrade_timestamp: args.upgrade_timestamp.clone(),
@@ -138,4 +130,32 @@ pub async fn run(args: ChainSetUpgradeTimestampArgs) -> anyhow::Result<()> {
 
     logger::success("Set upgrade timestamp prepared");
     Ok(())
+}
+
+/// Refuse to schedule an upgrade whose cut reverts on the chain's DA pair, for the version its CTM
+/// upgrades chains to.
+async fn ensure_cut_takes_da_pair(
+    l1_rpc_url: &str,
+    bridgehub: Address,
+    chain_id: u64,
+) -> anyhow::Result<()> {
+    use crate::common::l1_contracts as l1;
+
+    let ctm = l1::resolve_ctm_proxy(l1_rpc_url, bridgehub, chain_id)
+        .await
+        .context("resolving CTM from L1")?;
+    let new_minor = l1::resolve_ctm_minor_protocol_version(l1_rpc_url, ctm).await?;
+    let chain_address = l1::resolve_zk_chain(l1_rpc_url, bridgehub, chain_id)
+        .await
+        .context("resolving chain diamond proxy from L1")?;
+    super::upgrade::ensure_interop_da_pairs_allowed(
+        &crate::common::ethereum::get_provider(l1_rpc_url)?,
+        bridgehub,
+        ctm,
+        chain_id,
+        chain_address,
+        new_minor,
+        None,
+    )
+    .await
 }

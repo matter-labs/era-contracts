@@ -14,18 +14,7 @@ use crate::common::env_config::EnvConfig;
 use crate::common::ethereum::get_provider;
 use crate::common::forge::SafeBundle;
 
-alloy::sol! {
-    #[sol(rpc)]
-    interface ITxOriginAsserter {
-        function assertTxOrigin() external view;
-        function authority() external view returns (address);
-    }
-
-    #[sol(rpc)]
-    interface IAuthoritySafe {
-        function getOwners() external view returns (address[] memory);
-    }
-}
+use crate::common::abi::tx_origin::{IAuthoritySafe, ITxOriginAsserter};
 
 /// Calldata of `assertTxOrigin()`.
 pub fn assertion_calldata() -> Bytes {

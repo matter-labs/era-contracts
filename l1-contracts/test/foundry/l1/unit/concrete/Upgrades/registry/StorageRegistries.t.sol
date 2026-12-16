@@ -29,7 +29,12 @@ import {
     MAX_NEW_FACTORY_DEPS,
     ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE
 } from "contracts/common/Config.sol";
-import {L2_COMPLEX_UPGRADER_ADDR, L2_FORCE_DEPLOYER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {
+    L2_COMPLEX_UPGRADER_ADDR,
+    L2_FORCE_DEPLOYER_ADDR,
+    L2_NTV_BEACON_DEPLOYER_ADDR,
+    L2_WRAPPED_BASE_TOKEN_IMPL_ADDR
+} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
 import {BYTECODE_INFO_LENGTH} from "contracts/common/libraries/ZKSyncOSBytecodeInfo.sol";
 import {
@@ -52,13 +57,13 @@ import {
     RegistryTargetHasNoCode,
     ReleaseForceDeploymentMismatch,
     ReleaseL2RowHasNoSystemProxy,
-    RegistryUnknownKey,
     TransitionDeadlineBeforeUpgrade,
     TransitionDeadlineZero,
     ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 import {
     NewProtocolMajorVersionNotZero,
+    PreviousProtocolMajorVersionNotZero,
     ProtocolVersionMinorDeltaTooBig,
     ProtocolVersionTooSmall
 } from "contracts/upgrades/ZkSyncUpgradeErrors.sol";
@@ -714,6 +719,16 @@ contract StorageRegistriesTest is Test {
         new CTMTransition(manifest);
     }
 
+    /// @dev The departing side of the same rule: no transition departs a nonzero major.
+    function test_revertWhen_transitionDepartsANonzeroMajorVersion() public {
+        TransitionManifest memory manifest = _transitionManifest();
+        manifest.fromRelease = address(new CTMRelease(_releaseManifest(facetOldAdmin, SemVer.packSemVer(1, 0, 0))));
+        manifest.newRelease = address(new CTMRelease(_releaseManifest(facetNewAdmin, SemVer.packSemVer(1, 1, 0))));
+
+        vm.expectRevert(PreviousProtocolMajorVersionNotZero.selector);
+        new CTMTransition(manifest);
+    }
+
     function test_revertWhen_transitionMinorDeltaTooBig() public {
         TransitionManifest memory manifest = _transitionManifest();
         (, uint32 oldMinor, ) = SemVer.unpackSemVer(uint96(OLD_VERSION));
@@ -896,16 +911,17 @@ contract StorageRegistriesTest is Test {
         new ProxyUpgradeTransition(manifest);
     }
 
-    /// @dev An all-inert CTM inventory changes nothing: an upgrade that leaves the CTM domain alone
-    ///      omits that leg instead of deploying an empty object.
-    function test_revertWhen_aCtmInventoryChangesNothing() public {
+    /// @dev An all-inert CTM inventory is a transition that only runs its engine's hooks.
+    function test_aCtmInventoryWithNoSwapsPinsOnlyItsEngine() public {
         ProxyUpgradeTransitionManifest memory manifest = ProxyUpgradeTransitionManifest({
             domain: ProxyUpgradeDomain.CTM,
             proxyUpgrades: new ProxyUpgradeRow[](CTM_CONTRACT_COUNT),
             proxyUpgradeEngine: address(proxyUpgradeEngine)
         });
-        vm.expectRevert(RegistryUnknownKey.selector);
-        new ProxyUpgradeTransition(manifest);
+        ProxyUpgradeTransition hooksOnly = new ProxyUpgradeTransition(manifest);
+        assertEq(hooksOnly.rows().length, 0, "no slot participates");
+        assertEq(hooksOnly.proxyUpgradeEngine(), address(proxyUpgradeEngine), "the engine is still pinned");
+        assertEq(uint8(hooksOnly.domain()), uint8(ProxyUpgradeDomain.CTM));
     }
 
     /// @dev The rows are exactly the participating slots, in slot order — never one with a zero
@@ -1075,6 +1091,15 @@ contract StorageRegistriesTest is Test {
             "every row is joined to the SAME shell"
         );
         assertEq(derived[1].newAddress, L2InventoryLib.fixedAddress(L2EcosystemContract.SystemContext));
+    }
+
+    /// @dev The members no table fixture in this file places.
+    function test_fixedAddressOfBeaconDeployerAndWrappedBaseToken() public pure {
+        assertEq(
+            L2InventoryLib.fixedAddress(L2EcosystemContract.UpgradeableBeaconDeployer),
+            L2_NTV_BEACON_DEPLOYER_ADDR
+        );
+        assertEq(L2InventoryLib.fixedAddress(L2EcosystemContract.L2WrappedBaseToken), L2_WRAPPED_BASE_TOKEN_IMPL_ADDR);
     }
 
     /// @dev The shell is stored once on the release and served beside the table.
@@ -1732,12 +1757,15 @@ contract StorageRegistriesTest is Test {
         assertEq(registry.rows()[0].proxy, address(0xB001), "the participating slot must survive");
     }
 
-    function test_revertWhen_everyInventorySlotIsInert() public {
-        // A registry whose whole inventory is "not upgraded" upgrades nothing — refused.
+    function test_everyInventorySlotInertStillNeedsAnEngine() public {
+        // A transition whose whole inventory is "not upgraded" only runs its engine's hooks, so the
+        // engine is the one thing it cannot leave out.
         ProxyUpgradeTransitionManifest memory manifest = _coreManifest();
         manifest.proxyUpgrades[uint256(L1EcosystemContract.L1Bridgehub)].implNew = address(0);
+        assertEq(new ProxyUpgradeTransition(manifest).rows().length, 0, "no slot participates");
 
-        vm.expectRevert(RegistryUnknownKey.selector);
+        manifest.proxyUpgradeEngine = address(0);
+        vm.expectRevert(ZeroAddress.selector);
         new ProxyUpgradeTransition(manifest);
     }
 

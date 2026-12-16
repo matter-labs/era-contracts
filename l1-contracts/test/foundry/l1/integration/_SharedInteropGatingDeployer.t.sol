@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {L2CanonicalTransaction} from "contracts/common/Messaging.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 
@@ -18,7 +19,7 @@ import {LogFinder} from "test-utils/LogFinder.sol";
 import {NEW_PRIORITY_REQUEST_SIGNATURE} from "test/foundry/TestConstants.sol";
 
 /// @notice Deploys an ecosystem whose CTM uses the multi-proof verifier, with Era and one more chain, so
-/// the chains can satisfy the interop preconditions. See {protocol-docs/interop-gating.md}.
+/// the chains can satisfy the interop preconditions. See {docs/interop-gating.md}.
 abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L2TxMocker {
     using LogFinder for Vm.Log[];
 
@@ -50,11 +51,11 @@ abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, 
     }
 
     /// @notice Runs the full enabling procedure: the chain admin permanently requires the second proof system, then the
-    /// Bridgehub owner enables interop.
+    /// Bridgehub owner enables interop through the `ChainRegistrationSender`.
     function _enableInterop(uint256 _chainId) internal {
         _permanentlyRequireSecondProofSystem(_chainId);
         vm.prank(addresses.bridgehubOwnerAddress);
-        messageRoot.enableInterop(_chainId, true);
+        addresses.chainRegistrationSender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
     }
 
     /// @notice Returns the L2 calldata of the single priority transaction `_chainId`'s diamond queued in `_logs`.

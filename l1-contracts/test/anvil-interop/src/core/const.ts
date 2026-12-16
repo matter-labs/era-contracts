@@ -5,6 +5,8 @@
 import { BigNumber, utils } from "ethers";
 
 export const ETH_TOKEN_ADDRESS = "0x0000000000000000000000000000000000000001";
+// The deterministic deployment proxy every forge deployment rides (`Utils.DETERMINISTIC_CREATE2_ADDRESS`).
+export const DETERMINISTIC_CREATE2_FACTORY_ADDR = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
 export const LEGACY_SHARED_BRIDGE_PLACEHOLDER = "0x0000000000000000000000000000000000000002";
 
 export const SYSTEM_CONTEXT_ADDR = "0x000000000000000000000000000000000000800b";
@@ -195,6 +197,15 @@ export enum CallStatus {
   Cancelled = 2,
 }
 
+// Mirrors `LegState` in IAtomicInterop.sol.
+export enum LegState {
+  Unset = 0,
+  Committed = 1,
+  Revertable = 2,
+  Reverted = 3,
+  Accepted = 4,
+}
+
 // Selector for a non-existent function: someVeryUnfortunateCall()
 export const FAILING_CALL_CALLDATA = "0x00056d83";
 export const FAILING_INTEROP_CALL_REASON = "Intentional interop receiver failure";
@@ -202,6 +213,9 @@ export const FAILING_INTEROP_CALL_REASON = "Intentional interop receiver failure
 // From SemVer.sol: bit offsets of the minor and major components in a packed protocol version.
 export const SEMVER_MINOR_OFFSET = 32;
 export const SEMVER_MAJOR_OFFSET = 64;
+
+// From ChainFeatures.sol: the id of the interop feature of `ChainRegistrationSender`.
+export const INTEROP_FEATURE = utils.id("Interop");
 
 // Deposit encoding version of the consent-free registration that `ChainRegistrationSender.bridgehubDeposit`
 // accepted before the interop peer whitelist, see {docs/interop-gating.md#legacy-registrations}.
@@ -243,3 +257,5 @@ export const PUBLIC_INPUT_SHIFT = 32;
 
 // L2DACommitmentScheme.EMPTY_NO_DA, from Config.sol.
 export const L2_DA_COMMITMENT_SCHEME_EMPTY_NO_DA = 1;
+// L2DACommitmentScheme.BLOBS_ZKSYNC_OS, from Config.sol.
+export const L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS = 4;

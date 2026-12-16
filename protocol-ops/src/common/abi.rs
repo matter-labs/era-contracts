@@ -72,16 +72,6 @@ pub mod i_chain_asset_handler {
 }
 pub use i_chain_asset_handler::IChainAssetHandlerAbi;
 
-// Using IChainTypeManager for the upgradeChainFromVersion function
-pub mod chain_type_manager_upgrade_fn {
-    alloy::sol!(
-        #[sol(rpc)]
-        ChainTypeManagerUpgradeFnAbi,
-        "../l1-contracts/zkstack-out/IChainTypeManager.sol/IChainTypeManager.json"
-    );
-}
-pub use chain_type_manager_upgrade_fn::ChainTypeManagerUpgradeFnAbi;
-
 pub mod admin {
     alloy::sol!(
         #[sol(rpc)]
@@ -108,15 +98,6 @@ pub mod chain_admin_ownable {
     );
 }
 pub use chain_admin_ownable::ChainAdminOwnableAbi;
-
-pub mod i_chain_admin {
-    alloy::sol!(
-        #[sol(rpc)]
-        IChainAdminAbi,
-        "../l1-contracts/zkstack-out/IChainAdmin.sol/IChainAdmin.json"
-    );
-}
-pub use i_chain_admin::IChainAdminAbi;
 
 pub mod i_register_zk_chain {
     alloy::sol!(
@@ -221,16 +202,6 @@ pub mod testnet_verifier {
 }
 pub use testnet_verifier::ITestnetVerifier;
 
-pub mod access_control_default_admin_rules {
-    alloy::sol!(
-        #[sol(rpc)]
-        interface AccessControlDefaultAdminRulesAbi {
-            function defaultAdmin() external view returns (address);
-        }
-    );
-}
-pub use access_control_default_admin_rules::AccessControlDefaultAdminRulesAbi;
-
 // `zkstack-out` does not export `RollupDAManager`, so only the getter protocol-ops reads is mirrored.
 pub mod rollup_da_manager {
     alloy::sol!(
@@ -269,7 +240,6 @@ pub mod i_finalize_chain_init {
         interface IFinalizeChainInitAbi {
             struct FinalizeChainInitParams {
                 address chainAdmin;
-                address accessControlRestriction;
                 address diamondProxy;
                 address bridgehub;
                 uint256 chainId;
@@ -288,3 +258,61 @@ pub mod i_finalize_chain_init {
     );
 }
 pub use i_finalize_chain_init::IFinalizeChainInitAbi;
+
+pub(crate) mod simulator {
+    alloy::sol! {
+        struct ChainAdminCall {
+            address target;
+            uint256 value;
+            bytes data;
+        }
+
+        #[sol(rpc)]
+        interface ICtmOwner {
+            function owner() external view returns (address);
+        }
+
+        interface ChainAdminAbi {
+            function multicall(ChainAdminCall[] _calls, bool _requireSuccess) external payable;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod simulator_test {
+    alloy::sol! {
+        function setUpgradeTimestamp(uint256 chainId, uint256 timestamp);
+        struct FacetCut { address facet; uint8 action; bool isFreezable; bytes4[] selectors; }
+        struct DiamondCutData { FacetCut[] facetCuts; address initAddress; bytes initCalldata; }
+        function upgradeChainFromVersion(address chain, uint256 oldProtocolVersion, DiamondCutData diamondCut);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod description_test {
+    alloy::sol! {
+        struct Call { address target; uint256 value; bytes data; }
+        function multicall(Call[] calls, bool requireSuccess);
+        function setUpgradeTimestamp(uint256 first, uint256 timestamp);
+        function pauseMigration();
+        function startTimer();
+        function createNewVerifierOnlyUpgrade(uint256 oldVersion, uint256 deadline, uint256 newVersion, address verifier);
+        function setAddresses();
+        function upgrade(address proxy, address implementation);
+    }
+}
+
+pub(crate) mod tx_origin {
+    alloy::sol! {
+        #[sol(rpc)]
+        interface ITxOriginAsserter {
+            function assertTxOrigin() external view;
+            function authority() external view returns (address);
+        }
+
+        #[sol(rpc)]
+        interface IAuthoritySafe {
+            function getOwners() external view returns (address[] memory);
+        }
+    }
+}

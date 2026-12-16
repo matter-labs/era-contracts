@@ -13,6 +13,7 @@ Depending on the chain type and active protocol version, the admin can:
   `IZKChain.getAdmin()`;
 - change priority-transaction fee parameters and the base-token price multiplier;
 - configure a transaction filter for incoming L1 -> L2 requests;
+- enable ZKsync OS filtering of queued priority transactions;
 - select a compatible L1 DA validator and commitment scheme;
 - make the chain a permanent rollup;
 - pause selected bridge or migration operations through their owning contracts.
@@ -26,13 +27,15 @@ multisig, not a hot EOA. Narrow operational roles should be separated where prac
 `makePermanentRollup` is irreversible. Once enabled, the chain can only use DA validator pairs approved
 for rollup operation by protocol governance. This prevents a later chain admin from weakening the DA
 guarantee to validium, but also permanently limits the chain to the approved rollup configurations.
+A chain with interop enabled has the same limit on its DA validator pair; see
+[the publishing DA requirement](../../../interop-gating.md#publishing-da-requirement).
 
-## Restricted administration
+## Admin contract
 
-The repository includes `ChainAdmin` plus modular restrictions. `AccessControlRestriction` assigns
-selectors to roles. `PermanentRestriction` constrains selected calls and prevents a future admin from
-removing the restriction. Restrictions are part of the chain's governance design and must be reviewed
-against the exact protocol version and intended emergency procedures.
+The supported admin contract is `ChainAdminOwnable`. Its `Ownable2Step` owner sends every admin call
+through `multicall`; the one exception is `setTokenMultiplier`, which a separate token-multiplier
+setter named by the owner can call directly, so that an automated service can update the base-token
+price without the owner's key.
 
-This is distinct from the legacy validator allowlist stored in the chain diamond: calls to
+The legacy validator allowlist stored in the chain diamond is not an admin power: calls to
 `AdminFacet.setValidator` are forwarded by the CTM and controlled by the CTM owner.

@@ -20,7 +20,7 @@ import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 
 /// @title L2InteropFeeUnitsTestAbstract
 /// @notice Covers the InteropCenter's interop fee unit counter that the L1 interop fee is charged on.
-/// See {protocol-docs/interop-fee.md}.
+/// See {docs/interop-fee.md}.
 abstract contract L2InteropFeeUnitsTestAbstract is L2InteropTestUtils {
     /// @dev The bundle salt of the next `_sendBundle`.
     uint256 internal sentBundles;

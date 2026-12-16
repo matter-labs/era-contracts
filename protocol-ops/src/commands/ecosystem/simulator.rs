@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use alloy::eips::BlockId;
 use alloy::hex;
 use alloy::primitives::{Address, U256};
-use alloy::sol_types::SolCall;
 use anyhow::Context;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -16,25 +15,8 @@ use crate::common::execution_runbook;
 use crate::common::governance_calls::{decode_calls, GovernanceCall, GovernanceCallsTable};
 use crate::common::logger;
 use crate::common::tx_origin;
-use crate::types::L1Network;
-use crate::upgrade_verification::registry::package::ctm_proxy_admin_split_of;
 
-alloy::sol! {
-    struct ChainAdminCall {
-        address target;
-        uint256 value;
-        bytes data;
-    }
-
-    #[sol(rpc)]
-    interface ICtmOwner {
-        function owner() external view returns (address);
-    }
-
-    interface ChainAdminAbi {
-        function multicall(ChainAdminCall[] _calls, bool _requireSuccess) external payable;
-    }
-}
+use crate::common::abi::simulator::ICtmOwner;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Parser)]
 pub struct GovernanceTomlToSimulatorArgs {
@@ -49,8 +31,8 @@ pub struct GovernanceTomlToSimulatorArgs {
     #[clap(long)]
     pub governance_toml: Option<PathBuf>,
 
-    /// Transaction-simulator network name. Defaults to `mainnet` for an
-    /// `--env` on L1 mainnet, otherwise `sepolia`.
+    /// Transaction-simulator network name. Defaults to `mainnet` for an env
+    /// on L1 mainnet (`l1_chain_id = 1`), otherwise `sepolia`.
     #[clap(long)]
     pub network: Option<String>,
 
@@ -131,81 +113,11 @@ pub struct GovernanceTomlToSimulatorArgs {
     pub emit_sim_inputs: Option<PathBuf>,
 }
 
-/// Minimal view of `[ctms.<flavor>.ctm_admin_calls]` used only to derive the bundle tag for the matching manifest entry.
-#[derive(Debug, Deserialize)]
-struct CtmAdminCallsSection {
-    chain_admin: Address,
-    server_notifier_handover: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct CtmFlavorSection {
-    #[serde(default)]
-    ctm_admin_calls: Option<CtmAdminCallsSection>,
-}
-
 #[derive(Debug, Deserialize)]
 struct GovernanceCallsToml {
     governance_calls: GovernanceCallsTable,
     #[serde(default)]
     test_upgrade_calls: BTreeMap<String, String>,
-    /// Per-CTM flavor sections used to label ChainAdmin manifest bundles.
-    #[serde(default)]
-    ctms: BTreeMap<String, CtmFlavorSection>,
-}
-
-/// Maps CTM flavor names (as they appear in the TOML) to the simulator tag.
-const CTM_ADMIN_CALLS_FLAVOR_TAGS: &[(&str, &str)] = &[
-    ("era", "ctm_admin_calls_era"),
-    ("zksync_os", "ctm_admin_calls_zkos"),
-];
-
-type CtmAdminCallsTagKey = (Address, String);
-type CtmAdminCallsTags = Vec<(CtmAdminCallsTagKey, String)>;
-
-/// Builds `(chain_admin, multicall_calldata) → simulator tag` entries from the parsed TOML, one
-/// per `server_notifier_handover` call: the prepare runs each of them as its own one-call
-/// `ChainAdmin.multicall` (`AdminFunctions.executeOwnableCallsWithWraps`). Testnet uses the same
-/// ChainAdmin for multiple CTM flavors, so the address alone is not enough to distinguish Era and
-/// ZKsync OS admin-call bundles.
-fn build_ctm_admin_calls_tags(parsed: &GovernanceCallsToml) -> anyhow::Result<CtmAdminCallsTags> {
-    let mut tags = Vec::new();
-    for (flavor, tag) in CTM_ADMIN_CALLS_FLAVOR_TAGS {
-        if let Some(ctm) = parsed.ctms.get(*flavor) {
-            if let Some(ref section) = ctm.ctm_admin_calls {
-                let calls = decode_calls(&section.server_notifier_handover).with_context(|| {
-                    format!("decoding ctm_admin_calls.server_notifier_handover for flavor {flavor}")
-                })?;
-                for call in calls {
-                    tags.push((
-                        (section.chain_admin, encode_chain_admin_multicall(call)),
-                        tag.to_string(),
-                    ));
-                }
-            }
-        }
-    }
-    Ok(tags)
-}
-
-/// `ChainAdmin.multicall([call], true)`, the shape `AdminFunctions` broadcasts one CTM-admin call in.
-fn encode_chain_admin_multicall(call: GovernanceCall) -> String {
-    let calldata = ChainAdminAbi::multicallCall {
-        _calls: vec![ChainAdminCall {
-            target: call.target,
-            value: call.value,
-            data: call.data.into(),
-        }],
-        _requireSuccess: true,
-    }
-    .abi_encode();
-    format!("0x{}", hex::encode(calldata))
-}
-
-fn ctm_admin_calls_tag<'a>(tags: &'a CtmAdminCallsTags, tx: &SafeBundleTx) -> Option<&'a str> {
-    tags.iter()
-        .find(|((to, data), _)| *to == tx.to && data == &tx.data)
-        .map(|(_, tag)| tag.as_str())
 }
 
 #[derive(Debug, Serialize)]
@@ -230,8 +142,8 @@ struct SimulatorTransaction {
     )]
     emulate_all_batches_executed: Option<bool>,
     /// DiamondProxy whose batch counters the simulator should override. Needed when the diamond
-    /// cut is wrapped — a real per-chain upgrade goes through `ChainAdmin.multicall`, so `to` is
-    /// the ChainAdmin and the counters live somewhere else entirely.
+    /// cut is wrapped — a real per-chain upgrade goes through `ChainAdminOwnable.multicall`, so
+    /// `to` is the ChainAdmin and the counters live somewhere else entirely.
     #[serde(
         rename = "emulateAllBatchesExecutedFor",
         skip_serializing_if = "Option::is_none"
@@ -264,9 +176,16 @@ const GOVERNANCE_SENDER_FUND_ETH: &str = "10";
 /// Simulator tag of the governance bundle's transactions.
 const GOVERNANCE_TAG: &str = "governance";
 
-/// Simulator tag of the `[ctms.*.ctm_proxy_admin_split]` transactions governance runs before the
-/// bundle.
-const CTM_PROXY_ADMIN_SPLIT_TAG: &str = "ctm_proxy_admin_split";
+/// Ethereum mainnet's chain id: an env on it simulates on the `mainnet` network.
+const ETHEREUM_MAINNET_CHAIN_ID: u64 = 1;
+
+/// The network `--network` defaults to: `mainnet` for an env on L1 mainnet, otherwise `sepolia`.
+fn default_network(env_cfg: Option<&crate::common::env_config::EnvConfig>) -> String {
+    env_cfg
+        .filter(|cfg| cfg.l1_chain_id() == Some(ETHEREUM_MAINNET_CHAIN_ID))
+        .map(|_| "mainnet".to_string())
+        .unwrap_or_else(|| "sepolia".to_string())
+}
 
 /// Subset of `prepare/manifest.json` needed to walk every Safe bundle.
 #[derive(Debug, Deserialize)]
@@ -311,13 +230,9 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
         }
     };
 
-    let network = args.network.unwrap_or_else(|| {
-        env_cfg
-            .as_ref()
-            .filter(|cfg| matches!(cfg.l1_network(), Ok(L1Network::Mainnet)))
-            .map(|_| "mainnet".to_string())
-            .unwrap_or_else(|| "sepolia".to_string())
-    });
+    let network = args
+        .network
+        .unwrap_or_else(|| default_network(env_cfg.as_ref()));
 
     // Resolve manifest path: explicit `--include-manifest` wins; otherwise
     // auto-discover. Normally prefer `<env-out>/sim-inputs/manifest.json` (the
@@ -382,17 +297,6 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Parse the ecosystem TOML once up-front to identify CTM admin calls by
-    // exact ChainAdmin calldata. This keeps shared-ChainAdmin environments
-    // distinguishable and lets us emit CTM calls in TOML flavor order.
-    let ctm_admin_calls_tags: CtmAdminCallsTags = {
-        let content = fs::read_to_string(&governance_toml)
-            .with_context(|| format!("failed to read {}", governance_toml.display()))?;
-        let parsed: GovernanceCallsToml = toml::from_str(&content)
-            .with_context(|| format!("failed to parse {}", governance_toml.display()))?;
-        build_ctm_admin_calls_tags(&parsed)?
-    };
-
     // Manifest bundles come FIRST (Camp-B setup the sim impersonates), then
     // the governance bundle. Order matters: setup writes the state
     // (pendingOwner, verifier registry, etc.) that the gov calls then read.
@@ -407,7 +311,6 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             &network,
             &args.camp_a_signers,
             &mut describer,
-            &ctm_admin_calls_tags,
         )
         .with_context(|| format!("failed to expand manifest bundles {}", manifest.display()))?;
         transactions.extend(extra);
@@ -641,8 +544,8 @@ pub struct ManifestToSimulatorArgs {
     /// A per-chain upgrade's diamond cut reverts `NotAllBatchesExecuted()` on a fork of a live
     /// chain, which normally has a few committed-but-unexecuted batches; a real rollout waits for
     /// them. The simulator can paper over that, but its helper overrides storage on the
-    /// transaction's `to`, and a real per-chain upgrade is wrapped in `ChainAdmin.multicall` — so
-    /// the diamond has to be named here.
+    /// transaction's `to`, and a real per-chain upgrade is wrapped in
+    /// `ChainAdminOwnable.multicall` — so the diamond has to be named here.
     #[clap(long)]
     pub emulate_all_batches_executed_for: Option<Address>,
 
@@ -721,8 +624,6 @@ pub async fn run_manifest_to_simulator(args: ManifestToSimulatorArgs) -> anyhow:
             &args.network,
             &args.camp_a_signers,
             &mut describer,
-            // A per-chain manifest carries no `ctm_admin_calls` entry to tag.
-            &CtmAdminCallsTags::new(),
         )?;
         anyhow::ensure!(
             !batch.is_empty(),
@@ -888,7 +789,6 @@ fn manifest_to_simulator_transactions(
     network: &str,
     explicit_camp_a: &[Address],
     describer: &mut Describer,
-    ctm_admin_calls_tags: &CtmAdminCallsTags,
 ) -> anyhow::Result<Vec<SimulatorTransaction>> {
     let manifest_dir = manifest_path.parent().ok_or_else(|| {
         anyhow::anyhow!("manifest path has no parent: {}", manifest_path.display())
@@ -971,21 +871,7 @@ fn manifest_to_simulator_transactions(
         } else {
             bundle.steps.join(",")
         };
-        let ordered_ctm_admin_txs: Vec<&SafeBundleTx> = ctm_admin_calls_tags
-            .iter()
-            .filter_map(|((expected_to, expected_data), _)| {
-                kept.iter()
-                    .copied()
-                    .find(|tx| tx.to == *expected_to && tx.data == *expected_data)
-            })
-            .collect();
-        let mut ordered_ctm_admin_txs = ordered_ctm_admin_txs.into_iter();
         for tx in kept {
-            let tx = if ctm_admin_calls_tag(ctm_admin_calls_tags, tx).is_some() {
-                ordered_ctm_admin_txs.next().unwrap_or(tx)
-            } else {
-                tx
-            };
             let value_to_mint = if funded_signers.insert(bundle.target) {
                 Some("1".to_string())
             } else {
@@ -1005,9 +891,7 @@ fn manifest_to_simulator_transactions(
                 value_to_mint,
                 emulate_all_batches_executed: None,
                 emulate_all_batches_executed_for: None,
-                tag: ctm_admin_calls_tag(ctm_admin_calls_tags, tx)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("bundle_{}", bundle.index)),
+                tag: format!("bundle_{}", bundle.index),
                 already_executed: None,
             });
         }
@@ -1031,25 +915,7 @@ fn governance_toml_to_simulator_transactions(
         .with_context(|| format!("failed to parse {}", path.display()))?;
     let bundle = decode_calls(&parsed.governance_calls.calls)
         .context("failed to decode [governance_calls] calls")?;
-    let split = ctm_proxy_admin_split_of(&root, &bundle)?;
-
-    let mut out = governance_transactions(
-        split,
-        CTM_PROXY_ADMIN_SPLIT_TAG,
-        false,
-        network,
-        from,
-        describer,
-    )?;
-    let funded = !out.is_empty();
-    out.extend(governance_transactions(
-        bundle,
-        GOVERNANCE_TAG,
-        funded,
-        network,
-        from,
-        describer,
-    )?);
+    let mut out = governance_transactions(bundle, GOVERNANCE_TAG, false, network, from, describer)?;
     append_test_upgrade_calls(&mut out, &parsed.test_upgrade_calls, network, describer)?;
     Ok(out)
 }
@@ -1143,9 +1009,24 @@ fn append_test_upgrade_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::env_config::EnvConfig;
     use crate::common::governance_calls::{encode_calls, GovernanceCall};
-    use crate::upgrade_verification::registry::package::MIGRATE_SELECTOR;
     use alloy::primitives::U256;
+
+    /// The default follows the env's L1, not its name: `zksync-os-mainnet` is on L1 mainnet too.
+    #[test]
+    fn the_default_network_follows_the_envs_l1() {
+        for (env, network) in [
+            ("mainnet", "mainnet"),
+            ("zksync-os-mainnet", "mainnet"),
+            ("stage", "sepolia"),
+            ("testnet", "sepolia"),
+        ] {
+            let cfg = EnvConfig::load(env).expect("load env config");
+            assert_eq!(default_network(Some(&cfg)), network, "{env}");
+        }
+        assert_eq!(default_network(None), "sepolia");
+    }
 
     /// The one bundle becomes one transaction per call, all tagged `governance` and sent by the
     /// governance sender, with the sender funded once — on the first call — for the bundle's
@@ -1188,84 +1069,6 @@ mod tests {
         assert_eq!(txs[1].value_to_mint, None);
         let json = serde_json::to_string(&txs).unwrap();
         assert!(!json.contains("timeIncrease"), "{json}");
-    }
-
-    fn split_package(bundle: &[GovernanceCall], split: &[GovernanceCall], from: Address) -> String {
-        format!(
-            "[governance_calls]\ncalls = \"0x{}\"\n\n\
-             [ctms.zksync_os.ctm_proxy_admin_split]\n\
-             ecosystem_proxy_admin = \"{}\"\nctm_proxy_admin = \"{}\"\ngovernance = \"{}\"\n\
-             calls = \"0x{}\"\n",
-            hex::encode(encode_calls(bundle)),
-            Address::repeat_byte(0xE0),
-            Address::repeat_byte(0xC0),
-            from,
-            hex::encode(encode_calls(split)),
-        )
-    }
-
-    fn simulate(toml: String, from: Address) -> anyhow::Result<Vec<SimulatorTransaction>> {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ecosystem.toml");
-        fs::write(&path, toml).unwrap();
-        governance_toml_to_simulator_transactions(
-            &path,
-            "l1",
-            from,
-            &mut Describer::new(Names::default(), None).labelling_unknown_functions(),
-        )
-    }
-
-    fn call(target: u8, data: &[u8]) -> GovernanceCall {
-        GovernanceCall {
-            target: Address::repeat_byte(target),
-            value: U256::ZERO,
-            data: data.to_vec(),
-        }
-    }
-
-    /// A pending CTM-domain ProxyAdmin split runs first under its own tag and takes the one mint;
-    /// the bundle after it mints nothing.
-    #[test]
-    fn a_pending_split_runs_first_and_takes_the_one_mint() {
-        let from = Address::repeat_byte(0x99);
-        let split = [
-            call(0xE0, &[0x7e, 0xff, 0x27, 0x5e]),
-            call(0xE0, &[0x7e, 0xff, 0x27, 0x5e]),
-        ];
-        let migrate = call(0x55, &MIGRATE_SELECTOR);
-        let txs = simulate(split_package(&[migrate], &split, from), from).unwrap();
-        let tags: Vec<&str> = txs.iter().map(|tx| tx.tag.as_str()).collect();
-        assert_eq!(
-            tags,
-            [
-                CTM_PROXY_ADMIN_SPLIT_TAG,
-                CTM_PROXY_ADMIN_SPLIT_TAG,
-                GOVERNANCE_TAG
-            ]
-        );
-        let mints: Vec<Option<&str>> = txs.iter().map(|tx| tx.value_to_mint.as_deref()).collect();
-        assert_eq!(mints, [Some(GOVERNANCE_SENDER_FUND_ETH), None, None]);
-        assert!(txs.iter().all(|tx| tx.from == format!("{from:#x}")));
-        assert!(
-            txs[1].description.starts_with("[unlabelled] call to "),
-            "{}",
-            txs[1].description
-        );
-    }
-
-    /// Only a bootstrap package's review verifies a split, so the simulator refuses one beside a
-    /// bundle that runs no `migrate()`.
-    #[test]
-    fn a_split_outside_a_bootstrap_package_is_refused() {
-        let from = Address::repeat_byte(0x99);
-        let split = [call(0xE0, &[0x7e, 0xff, 0x27, 0x5e])];
-        let err = simulate(split_package(&[call(0x22, &[0xaa])], &split, from), from).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("runs no bootstrap edge (`migrate()`)"),
-            "{err:#}"
-        );
-        assert!(simulate(split_package(&[call(0x22, &[0xaa])], &[], from), from).is_ok());
     }
 
     #[test]
@@ -1394,16 +1197,15 @@ mod value_conversion_tests {
 #[cfg(test)]
 mod chain_phase_tests {
     use super::*;
+    use crate::common::abi::simulator::{ChainAdminAbi, ChainAdminCall};
+    use alloy::sol_types::SolCall;
 
     const CHAIN_ADMIN: &str = "0x4e48a5152f8d705073b5accccaf234571b2a0621";
     const CHAIN_ADMIN_OWNER: &str = "0x397aa1340b514cb3ef8f474db72b7e62c9159c63";
 
-    alloy::sol! {
-        function setUpgradeTimestamp(uint256 chainId, uint256 timestamp);
-        struct FacetCut { address facet; uint8 action; bool isFreezable; bytes4[] selectors; }
-        struct DiamondCutData { FacetCut[] facetCuts; address initAddress; bytes initCalldata; }
-        function upgradeChainFromVersion(address chain, uint256 oldProtocolVersion, DiamondCutData diamondCut);
-    }
+    use crate::common::abi::simulator_test::{
+        setUpgradeTimestampCall, upgradeChainFromVersionCall, DiamondCutData,
+    };
 
     /// A chain's bundles as `chain set-upgrade-timestamp` and `chain upgrade` write them into one
     /// directory: the timestamp first, then the cut, each one ChainAdmin call.

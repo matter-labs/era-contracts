@@ -2,12 +2,12 @@
 pragma solidity ^0.8.21;
 
 import {AdminFunctions} from "../AdminFunctions.s.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
+import {IChainAdminOwnable} from "contracts/governance/IChainAdminOwnable.sol";
 import {IFinalizeChainInit} from "contracts/script-interfaces/IFinalizeChainInit.sol";
 
 contract FinalizeChainInit is AdminFunctions, IFinalizeChainInit {
     function finalizeChainInit(FinalizeChainInitParams calldata _params) external {
-        ChainAdmin chainAdmin = ChainAdmin(payable(_params.chainAdmin));
+        IChainAdminOwnable chainAdmin = IChainAdminOwnable(_params.chainAdmin);
 
         chainAdminAcceptAdmin(chainAdmin, _params.diamondProxy);
 
@@ -16,18 +16,12 @@ contract FinalizeChainInit is AdminFunctions, IFinalizeChainInit {
         }
 
         if (_params.tokenMultiplierSetter != address(0)) {
-            chainSetTokenMultiplierSetter(
-                _params.chainAdmin,
-                _params.accessControlRestriction,
-                _params.diamondProxy,
-                _params.tokenMultiplierSetter
-            );
+            chainSetTokenMultiplierSetter(_params.chainAdmin, _params.tokenMultiplierSetter);
         }
 
         if (_params.shouldSetDaValidatorPair) {
             setDAValidatorPair({
                 _bridgehub: _params.bridgehub,
-                _accessControlRestriction: _params.accessControlRestriction,
                 _chainId: _params.chainId,
                 _l1DaValidator: _params.l1DaValidator,
                 _l2DaCommitmentScheme: _params.l2DaCommitmentScheme,
@@ -40,7 +34,6 @@ contract FinalizeChainInit is AdminFunctions, IFinalizeChainInit {
         if (_params.shouldSetPubdataContent) {
             setPubdataContent({
                 _bridgehub: _params.bridgehub,
-                _accessControlRestriction: _params.accessControlRestriction,
                 _chainId: _params.chainId,
                 _pubdataContent: _params.pubdataContent,
                 _shouldSend: true

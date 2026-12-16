@@ -60,7 +60,7 @@ import {
 ///         `UpgradeBundleExecutionTest`, `CTMExecutorDomainsTest`): a real ZKsyncOS CTM with one
 ///         chain, the two domain executors (each owning its own `ProxyAdmin`) owned by `governor`
 ///         the way the v35 bootstrap leaves them, and real write-once release/transition objects.
-///         See {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         See {docs/ecosystem-upgrade-coordination.md}.
 /// @dev Every fixture transition departs from the fixture's current release toward `release`.
 abstract contract CTMUpgradeExecutorFixture is ChainTypeManagerTest, RegistryPostState {
     /// @dev The engine every transition fixture pins: the rows and nothing else.
@@ -300,10 +300,8 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertEq(chainContractAddress.protocolVersionDeadline(newVersion), type(uint256).max);
         // The verifier is pinned by the release the CTM now points at, not by a version-keyed map.
         assertEq(CTMRelease(chainContractAddress.currentRelease()).verifier(), address(testnetVerifier));
-        // The transition is the only commitment: the deprecated hash stays untouched and the cut
-        // derives on read.
+        // The transition is the only commitment: the cut derives on read.
         assertEq(chainContractAddress.upgradeTransition(0), address(transition));
-        assertEq(chainContractAddress.upgradeCutHash(0), bytes32(0));
         assertEq(
             keccak256(abi.encode(chainContractAddress.upgradeCutForVersion(0))),
             keccak256(abi.encode(_expectedUpgradeCut(ICTMTransition(address(transition)))))
@@ -380,8 +378,7 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertEq(chainContractAddress.pendingOwner(), address(0), "no pending owner may survive the accept");
     }
 
-    /// @dev The path `RegistryBootstrapMigration.migrate()` takes: the CTM's owner, which does not
-    ///      own the executor, completes its own nomination.
+    /// @dev The CTM's owner, which does not own the executor, completes its own nomination.
     function test_acceptCTMOwnership_byNominatingCTMOwner() public {
         _giveTheCTMBackAndRenominateTheExecutor();
         address executorOwner = makeAddr("executorOwner");
@@ -589,6 +586,16 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertFalse(utilsFacet.util_getPriorityModeActivated(), "priority mode must be cleared on the chain");
     }
 
+    function test_forwardSetPriorityModeTransactionFilterer_reachesTheChain() public {
+        address filterer = makeAddr("priorityModeFilterer");
+
+        vm.expectEmit(true, true, true, true, chainAddress);
+        emit IAdmin.NewPriorityModeTransactionFilterer(address(0), filterer);
+        _forwardToCTM(abi.encodeCall(IChainTypeManager.setPriorityModeTransactionFilterer, (chainId, filterer)));
+
+        assertEq(UtilsFacet(chainAddress).util_getPriorityModeTransactionFilterer(), filterer);
+    }
+
     function test_forwardSetValidatorTimelockPostV29_updatesTheCtm() public {
         address oldTimelock = chainContractAddress.validatorTimelockPostV29();
         address newTimelock = makeAddr("validatorTimelockPostV29");
@@ -621,6 +628,8 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.deactivatePriorityMode(chainId);
         vm.expectRevert("Ownable: caller is not the owner");
+        chainContractAddress.setPriorityModeTransactionFilterer(chainId, makeAddr("priorityModeFilterer"));
+        vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.setValidatorTimelockPostV29(newTimelock);
         vm.expectRevert("Ownable: caller is not the owner");
         chainContractAddress.setProtocolVersionDeadline(0, 5000);
@@ -630,12 +639,13 @@ contract CTMUpgradeExecutorTest is CTMUpgradeExecutorFixture {
         assertFalse(IGetters(chainAddress).isValidator(newValidator));
         assertEq(IGetters(chainAddress).getPriorityTxMaxGasLimit(), oldLimit);
         assertTrue(UtilsFacet(chainAddress).util_getPriorityModeActivated());
+        assertEq(UtilsFacet(chainAddress).util_getPriorityModeTransactionFilterer(), address(0));
         assertEq(chainContractAddress.validatorTimelockPostV29(), oldTimelock);
     }
 
     /// @notice The Bridgehub's owner — `governor`, as on every PUH ecosystem — freezes and unfreezes
     ///         a chain of the executor-owned CTM directly, the route the Security Council's freeze
-    ///         takes ({protocol-docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). The
+    ///         takes ({docs/ecosystem-upgrade-coordination.md#freezing-a-chain}). The
     ///         executor is not involved: it forwards nothing and keeps the CTM.
     function test_bridgehubOwnerFreezesAndUnfreezesWithoutTheExecutor() public {
         assertEq(bridgehub.owner(), governor, "fixture: governance owns the Bridgehub");

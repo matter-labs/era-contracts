@@ -3,126 +3,215 @@ pragma solidity ^0.8.24;
 
 // solhint-disable gas-custom-errors
 
-import {CTMUpgrade_v35} from "../../../../deploy-scripts/upgrade/v35/CTMUpgrade_v35.s.sol";
-import {CoreUpgrade_v35} from "../../../../deploy-scripts/upgrade/v35/CoreUpgrade_v35.s.sol";
+import {CTMUpgrade_v36} from "../../../../deploy-scripts/upgrade/v36/CTMUpgrade_v36.s.sol";
+import {CoreUpgrade_v36} from "../../../../deploy-scripts/upgrade/v36/CoreUpgrade_v36.s.sol";
+import {TransitionReplacement_v36} from "../../../../deploy-scripts/upgrade/v36/TransitionReplacement_v36.s.sol";
 import {DefaultCoreUpgrade} from "../../../../deploy-scripts/upgrade/default-upgrade/DefaultCoreUpgrade.s.sol";
 import {
     AuthoredL2Side,
     DefaultCTMUpgrade
 } from "../../../../deploy-scripts/upgrade/default-upgrade/DefaultCTMUpgrade.s.sol";
 import {DefaultChainUpgrade} from "../../../../deploy-scripts/upgrade/default-upgrade/DefaultChainUpgrade.s.sol";
-import {Call} from "contracts/governance/Common.sol";
-import {L2_ECOSYSTEM_CONTRACT_COUNT} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
 import {UpgradeIntegrationTestBase} from "./UpgradeTestShared.t.sol";
-import {PreviousReleaseFixture} from "./utils/PreviousReleaseFixture.sol";
+import {LiveL2Table} from "./UpgradeTestFresh_Local.t.sol";
+import {ContractHash, PreviousReleaseFixture} from "./utils/PreviousReleaseFixture.sol";
 import {EcosystemUpgradeParams} from "../../../../deploy-scripts/upgrade/default-upgrade/UpgradeParams.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "contracts/core/chain-registration/IChainRegistrationSender.sol";
+import {
+    INTEROP_FEATURE,
+    INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE
+} from "contracts/core/chain-registration/ChainFeatures.sol";
+import {IL1MessageRoot} from "contracts/core/message-root/IL1MessageRoot.sol";
+import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
+import {
+    DAValidatorPairNotAllowed,
+    InteropNotEnabled,
+    ProtocolVersionTooLowForInterop
+} from "contracts/core/bridgehub/L1BridgehubErrors.sol";
 import {IOwnable} from "contracts/common/interfaces/IOwnable.sol";
+import {stdJson} from "forge-std/StdJson.sol";
 import {stdToml} from "forge-std/StdToml.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {ChainTypeManager} from "contracts/state-transition/ChainTypeManager.sol";
+import {ValidatorTimelock} from "contracts/state-transition/validators/ValidatorTimelock.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
-import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
-import {Ownable} from "@openzeppelin/contracts-v4/access/Ownable.sol";
-import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
-import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
-import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
-import {CTM_PROXY_ADMIN_SALT_DOMAIN, Utils as DeployScriptUtils} from "../../../../deploy-scripts/utils/Utils.sol";
-import {Create2AndTransfer} from "../../../../deploy-scripts/utils/deploy/Create2AndTransfer.sol";
-import {StateTransitionContracts} from "contracts/common/StateTransitionTypes.sol";
+import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {PublishingDANotAllowed} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {L2DACommitmentScheme} from "contracts/common/Config.sol";
+import {Utils as DeployScriptUtils} from "../../../../deploy-scripts/utils/Utils.sol";
 import {IChainAssetHandlerBase} from "contracts/core/chain-asset-handler/IChainAssetHandler.sol";
-import {CoreUpgradeExecutor} from "contracts/upgrades/registry/executors/CoreUpgradeExecutor.sol";
-import {IBootstrapUpgrade} from "contracts/upgrades/IBootstrapUpgrade.sol";
+import {ICTMUpgradeExecutor} from "contracts/upgrades/registry/executors/ICTMUpgradeExecutor.sol";
 import {ICTMRelease} from "contracts/upgrades/registry/objects/ICTMRelease.sol";
+import {ICTMTransition} from "contracts/upgrades/registry/objects/ICTMTransition.sol";
+import {IProxyUpgradeTransition} from "contracts/upgrades/registry/objects/IProxyUpgradeTransition.sol";
 import {ChainRouting} from "test-utils/ChainRouting.sol";
 import {IL1GenesisUpgrade} from "contracts/upgrades/IL1GenesisUpgrade.sol";
-import {RegistryBootstrapMigration} from "contracts/upgrades/registry/bootstrap/RegistryBootstrapMigration.sol";
-import {RegistryPostState} from "../unit/concrete/Upgrades/registry/RegistryPostState.sol";
-import {L2CanonicalTransactionLib} from "contracts/state-transition/libraries/L2CanonicalTransactionLib.sol";
-import {L2CanonicalTransaction} from "contracts/common/Messaging.sol";
-import {BootstrapManifest, ProxyUpgradeRow, ReleaseManifest} from "contracts/upgrades/registry/RegistryTypes.sol";
-import {CTMRelease} from "contracts/upgrades/registry/objects/CTMRelease.sol";
+import {GenesisFacet, ProxyUpgradeRow} from "contracts/upgrades/registry/RegistryTypes.sol";
+import {L1EcosystemContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+import {BytecodeUtils} from "../../../../deploy-scripts/utils/bytecode/BytecodeUtils.s.sol";
 import {ContractsBytecodesLib} from "../../../../deploy-scripts/utils/bytecode/ContractsBytecodesLib.sol";
-import {CTMContract} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
-import {L1InteropFeeManager} from "contracts/core/interop-fee/L1InteropFeeManager.sol";
-import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
-import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
-import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
+import {SafeCast} from "@openzeppelin/contracts-v4/utils/math/SafeCast.sol";
+import {SemVer} from "contracts/common/libraries/SemVer.sol";
 
-/// @notice Test-only v35 CTM upgrade with the same MemoryOOG mocks as the v32 local harness
-///         (the heavy JSON/zkout reads live on the shared base). The bootstrap flow itself —
-///         the migration deploy, the one governance bundle, the legacy cut-taking commit — runs
-///         UNMOCKED: that is what this file exists to test.
-contract CTMUpgradeForLocalTest is CTMUpgrade_v35 {
-    /// @dev Same MemoryOOG avoidance: the real builder reads every L2 contract's bytecode.
-    ///      Correct length, empty rows — and no shell, since no row sits behind one.
-    function getL2BytecodeInfoTable() internal pure override returns (bytes[] memory) {
-        return new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT);
+/// @notice The release's CTM upgrade over the previous release's L2 table, read off the live release: this fixture
+///         is L1-only, and rebuilding the table from every L2 artifact runs out of memory here.
+contract CTMUpgradeForLocalTest is CTMUpgrade_v36 {
+    /// @dev Every release member the prepare checked for reuse, for {ReleaseDeclaredChangesTest}.
+    string[] internal reuseCheckedMembers;
+
+    function reuseChecked() external view returns (string[] memory) {
+        return reuseCheckedMembers;
     }
 
-    function getL2SystemProxyBytecodeInfo() internal pure override returns (bytes memory) {
-        return "";
+    /// @dev The engine the prepare deploys for an edge departing from `_oldProtocolVersion`.
+    function usedUpgradeContract(uint256 _oldProtocolVersion) external returns (address) {
+        newConfig.oldProtocolVersion = _oldProtocolVersion;
+        return deployUsedUpgradeContract();
     }
 
-    /// @dev This fixture is L1-only: no L2 leg is relayed, and the real side's artifact reads (the
-    ///      delegate's and every built-in's bytecode) are MemoryOOG here. The base's default — an
-    ///      empty plan over the empty table above and nothing to publish — is an L1-only edge, for
-    ///      which the migration composes the all-zero L2 transaction.
+    function _canReuseReleaseMember(string memory _name, address _live) internal override returns (bool) {
+        reuseCheckedMembers.push(_name);
+        // The genesis upgrade counts as L2 state (`CTMTransition._requireL2StateKept`), and this fixture's edge has
+        // no L2 side, so it keeps the live one even though v36 changes it.
+        if (compareStrings(_name, "L1GenesisUpgrade")) {
+            return true;
+        }
+        return super._canReuseReleaseMember(_name, _live);
+    }
+
+    function getL2BytecodeInfoTable() internal view override returns (bytes[] memory) {
+        return LiveL2Table.table(newConfig.ctm);
+    }
+
+    function getL2SystemProxyBytecodeInfo() internal view override returns (bytes memory) {
+        return LiveL2Table.shell(newConfig.ctm);
+    }
+
+    /// @dev Keeps the live genesis batch with the live table: the genesis config may already describe new L2 code.
+    function initializeConfigFromArgs(
+        address _ctmProxy,
+        address _rollupDAManager,
+        bytes32 _create2FactorySalt,
+        string memory _newConfigPath,
+        address _governance,
+        bytes32 _zkTokenAssetId,
+        bool _testnetVerifier
+    ) internal override {
+        super.initializeConfigFromArgs({
+            ctmProxy: _ctmProxy,
+            rollupDAManager: _rollupDAManager,
+            create2FactorySalt: _create2FactorySalt,
+            newConfigPath: _newConfigPath,
+            governance: _governance,
+            zkTokenAssetId: _zkTokenAssetId,
+            testnetVerifier: _testnetVerifier
+        });
+        (bytes32 batchHash, uint64 leafIndex) = LiveL2Table.genesisBatch(_ctmProxy);
+        config.contracts.chainCreationParams.genesisRoot = batchHash;
+        config.contracts.chainCreationParams.genesisRollupLeafIndex = leafIndex;
+    }
+
+    /// @dev No L2 leg is relayed here, so the edge is L1-only: the base's empty plan, under which the transition
+    ///      composes the all-zero L2 transaction. The anvil upgrade test prepares the real L2 leg, but only checks
+    ///      that each chain recorded an L2 upgrade transaction; it does not execute it.
     function authorL2Side() internal override returns (AuthoredL2Side memory) {
         return DefaultCTMUpgrade.authorL2Side();
     }
 }
 
-/// @notice Chain leg of the bootstrap edge for a chain whose admin does not act: the CTM owner
-///         crosses it through its checked cut-taking passthrough, which hands the committed cut to
-///         the chain's pre-v35 entrypoint.
-/// @dev Pranks the CTM's owner, the CTM executor that governance drives through `forward`.
-contract ChainUpgradeByCTMOwnerForLocalTest is DefaultChainUpgrade {
-    function upgradeChain(Diamond.DiamondCutData memory diamondCutData) public override {
-        ChainTypeManager ctm = ChainTypeManager(IZKChain(config.chainDiamondProxyAddress).getChainTypeManager());
-        vm.prank(ctm.owner());
-        ctm.upgradeChainFromVersion(config.chainChainId, config.oldProtocolVersion, diamondCutData);
+/// @notice The release's core upgrade over the previous release's fixture, whose `L1ChainAssetHandler` and
+///         `L1MessageRoot` proxies run harness variants: `L1ChainAssetHandlerDev` (installed by the anvil Gateway setup
+///         to re-enable chain migrations) and `DummyL1MessageRoot` (deployed with `USE_DUMMY_MESSAGE_ROOT`, it skips
+///         proof verification). No release build matches them, so the edge replaces them like declared changes. The
+///         anvil upgrade test's `CoreUpgradeForTests_v36` does the same.
+contract CoreUpgradeForLocalTest is CoreUpgrade_v36 {
+    /// @dev Every ecosystem implementation the prepare checked for reuse, for {ReleaseDeclaredChangesTest}.
+    string[] internal reuseCheckedImplementations;
+
+    function reuseChecked() external view returns (string[] memory) {
+        return reuseCheckedImplementations;
+    }
+
+    function _canReuseEcosystemImplementation(string memory _name, address _live) internal override returns (bool) {
+        reuseCheckedImplementations.push(_name);
+        return super._canReuseEcosystemImplementation(_name, _live);
+    }
+
+    function changedEcosystemImplementations() internal view override returns (string[] memory names) {
+        string[] memory declared = super.changedEcosystemImplementations();
+        names = new string[](declared.length + 2);
+        for (uint256 i = 0; i < declared.length; ++i) {
+            names[i] = declared[i];
+        }
+        names[declared.length] = "L1ChainAssetHandler";
+        names[declared.length + 1] = "L1MessageRoot";
     }
 }
 
-/// @notice The fixture the v35 BOOTSTRAP edge leaves behind, built through the real prepare
-///         pipeline over the previous release's frozen L1 state (see {PreviousReleaseFixture}):
-///         `CTMUpgrade_v35` deploying the executor + `RegistryBootstrapMigration`, the one governance
-///         bundle `RegistryBootstrapSequence` derives (the notifier accept, the ecosystem handover and
-///         core leg, nominate the CTM, hand over its ProxyAdmin, `migrate()` — which itself completes
-///         the executor's accept — and the completion check) performing the whole edge, and an
-///         L1-settled chain of that release crossing it through its own pre-v35 Admin facet.
-/// @dev Abstract so the post-bootstrap state can be reused: it is the only in-forge fixture whose
-///      ecosystem is registry-driven, which is what a RECURRING prepare needs to run against (see
-///      `UpgradeTestRecurring_Local.t.sol`). Heavy execution + event assertions run in
-///      `setUp -> internalTest()` (RAM constraint).
-abstract contract UpgradeIntegrationBootstrapFixture is
-    UpgradeIntegrationTestBase,
-    PreviousReleaseFixture,
-    RegistryPostState
-{
+/// @notice Chain leg for a chain whose admin does not act: the CTM's owner, the executor governance drives through
+///         `forward`, crosses it through the CTM's passthrough.
+contract ChainUpgradeByCTMOwnerForLocalTest is DefaultChainUpgrade {
+    function upgradeChain() public override {
+        ChainTypeManager ctm = ChainTypeManager(IZKChain(config.chainDiamondProxyAddress).getChainTypeManager());
+        vm.prank(ctm.owner());
+        ctm.upgradeChainFromVersion(config.chainChainId, config.oldProtocolVersion);
+    }
+}
+
+/// @notice The release's replacement prepare over the previous release's L2 table (see {CTMUpgradeForLocalTest}).
+contract TransitionReplacementForLocalTest is TransitionReplacement_v36 {
+    function preparedReplacement() external view returns (address) {
+        return upgradeAddresses.ctmTransition;
+    }
+
+    function usedUpgradeContract(uint256 _oldProtocolVersion, uint256 _newProtocolVersion) external returns (address) {
+        newConfig.oldProtocolVersion = _oldProtocolVersion;
+        setNewProtocolVersion(_newProtocolVersion);
+        return deployUsedUpgradeContract();
+    }
+
+    function getL2BytecodeInfoTable() internal view override returns (bytes[] memory) {
+        return LiveL2Table.table(newConfig.ctm);
+    }
+
+    function getL2SystemProxyBytecodeInfo() internal view override returns (bytes memory) {
+        return LiveL2Table.shell(newConfig.ctm);
+    }
+}
+
+/// @notice The current release's upgrade, prepared by the real pipeline over the previous release's frozen L1 state
+///         (see {PreviousReleaseFixture}), executed as the bundle the protocol-ops merge derives, with an L1-settled
+///         chain of that release crossing it.
+/// @dev Abstract so the upgraded ecosystem can be reused: a RECURRING prepare runs against it (see
+///      `UpgradeTestRecurring_Local.t.sol`). Heavy execution and event assertions run in `setUp -> internalTest()`
+///      (RAM constraint).
+abstract contract UpgradeIntegrationReleaseFixture is UpgradeIntegrationTestBase, PreviousReleaseFixture {
     using stdToml for string;
 
     /// @dev The release's own local upgrade input, which protocol-ops' default prepare reads: it names no
     ///      target version, so the edge goes to the genesis version. Moved by `yarn new-release`.
-    string internal constant RELEASE_UPGRADE_INPUT = "/upgrade-envs/v0.35.0-upgrade-system/local.toml";
+    string internal constant RELEASE_UPGRADE_INPUT = "/upgrade-envs/v0.36.0-v36/local.toml";
 
     /// @dev The previous release's L1-settled chain that crosses the edge.
     uint256 internal constant UPGRADED_CHAIN_ID = 10;
 
+    /// @dev A chain of the previous release that governance had not enabled interop for.
+    uint256 internal constant CHAIN_WITHOUT_INTEROP_ID = 11;
+
     PreviousRelease internal previousRelease;
 
-    /// @dev The genesis engine the previous release's CTM ran before the edge.
-    address internal genesisEngineBeforeUpgrade;
+    /// @dev The release the previous release's CTM ran before the edge.
+    address internal releaseBeforeUpgrade;
 
     /// @dev The upgraded chain's RollupDAManager before the edge, which the prepare builds the new
     ///      AdminFacet over.
     address internal rollupDAManagerBeforeUpgrade;
 
     function createCoreUpgrade() internal override returns (DefaultCoreUpgrade) {
-        return new CoreUpgrade_v35();
+        return new CoreUpgradeForLocalTest();
     }
 
     function createCTMUpgrade() internal override returns (DefaultCTMUpgrade) {
@@ -133,7 +222,12 @@ abstract contract UpgradeIntegrationBootstrapFixture is
         return new DefaultChainUpgrade();
     }
 
-    function _ecosystemUpgradeParams() internal view override returns (EcosystemUpgradeParams memory) {
+    /// @dev The env input carries the live checker forward from the previous prepare's output.
+    function afterInitHook() internal virtual override {
+        ctmUpgrade.setEIP7702Checker(previousRelease.eip7702Checker);
+    }
+
+    function _ecosystemUpgradeParams() internal view virtual override returns (EcosystemUpgradeParams memory) {
         return
             EcosystemUpgradeParams({
                 bridgehubProxyAddress: previousRelease.bridgehub,
@@ -145,14 +239,9 @@ abstract contract UpgradeIntegrationBootstrapFixture is
                 upgradeInputPath: ECOSYSTEM_UPGRADE_INPUT,
                 ecosystemOutputPath: ECOSYSTEM_OUTPUT,
                 governance: previousRelease.governance,
-                // Dummy asset ID is fine for these tests — fixed-ZK-fee bundles are not exercised.
-                zkTokenAssetId: bytes32(uint256(1))
+                zkTokenAssetId: previousRelease.zkTokenAssetId
             });
     }
-
-    /// @dev Governance-side state changes that land before the prepares run, on the authority
-    ///      setUp has just handed to governance. None by default.
-    function _beforePrepare() internal virtual {}
 
     function _assertVerifierReuseOutput(string memory _outputPath, address _verifier) internal view {
         string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), _outputPath));
@@ -164,34 +253,8 @@ abstract contract UpgradeIntegrationBootstrapFixture is
         assertFalse(ctmOutput.keyExists("$.state_transition.multi_proof_verifier_addr"));
     }
 
-    /// @dev The ChainAdmin's handover runs in the prepare phase; governance then executes the
-    ///      prepare's `[ctm_proxy_admin_split] calls` on their own, ahead of the bootstrap bundle.
-    function executeCTMAdminCalls() internal virtual override {
-        super.executeCTMAdminCalls();
-        string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), CTM_OUTPUT));
-        governanceMulticall(
-            ctmOutput.readAddress("$.ctm_proxy_admin_split.governance"),
-            abi.decode(ctmOutput.readBytes("$.ctm_proxy_admin_split.calls"), (Call[]))
-        );
-    }
-
     function setUp() public virtual {
-        previousRelease = _loadPreviousRelease();
-        FixtureChain memory chain = _fixtureChain(previousRelease, UPGRADED_CHAIN_ID);
-        _prepareSettlement(chain);
-        _settleBatch(chain);
-        _installChainAdmin(chain);
-        _handAuthorityToGovernance(previousRelease);
-        _beforePrepare();
-        chainId = UPGRADED_CHAIN_ID;
-        genesisEngineBeforeUpgrade = IChainTypeManager(previousRelease.chainTypeManager).l1GenesisUpgrade();
-        rollupDAManagerBeforeUpgrade = IAdmin(chain.diamondProxy).getRollupDAManager();
-
-        ECOSYSTEM_UPGRADE_INPUT = RELEASE_UPGRADE_INPUT;
-        ECOSYSTEM_OUTPUT = "/script-out/foundry-upgrade/local-v35-core-out.toml";
-        CTM_OUTPUT = "/script-out/foundry-upgrade/local-v35-ctm.toml";
-        CORE_OUTPUT = "/script-out/foundry-upgrade/local-v35-core.toml";
-        setupUpgrade();
+        _prepareEdge("local-release");
 
         address bridgehub = coreUpgrade.getDiscoveredBridgehub().proxies.bridgehub;
         bytes32 baseTokenAssetId = IBridgehubBase(bridgehub).baseTokenAssetId(chainId);
@@ -200,327 +263,195 @@ abstract contract UpgradeIntegrationBootstrapFixture is
 
         internalTest();
     }
+
+    /// @dev Stands up the previous release with its settled chain and prepares the edge, writing the outputs under
+    ///      `_outputTag` so fixtures preparing different edges run in parallel.
+    function _prepareEdge(string memory _outputTag) internal {
+        previousRelease = _loadPreviousRelease();
+        FixtureChain memory chain = _fixtureChain(previousRelease, UPGRADED_CHAIN_ID);
+        _prepareSettlement(chain);
+        _settleBatch(chain);
+        _setPublishingDAPair(previousRelease, chain);
+        _installChainAdmin(chain);
+        _handAuthorityToGovernance(previousRelease);
+        chainId = UPGRADED_CHAIN_ID;
+        releaseBeforeUpgrade = IChainTypeManager(previousRelease.chainTypeManager).currentRelease();
+        rollupDAManagerBeforeUpgrade = IAdmin(chain.diamondProxy).getRollupDAManager();
+
+        ECOSYSTEM_UPGRADE_INPUT = RELEASE_UPGRADE_INPUT;
+        ECOSYSTEM_OUTPUT = string.concat("/script-out/foundry-upgrade/", _outputTag, "-core-out.toml");
+        CTM_OUTPUT = string.concat("/script-out/foundry-upgrade/", _outputTag, "-ctm.toml");
+        CORE_OUTPUT = string.concat("/script-out/foundry-upgrade/", _outputTag, "-core.toml");
+        setupUpgrade();
+    }
+
+    /// @dev The CTM leg's CTM-domain `ProxyUpgradeTransition`, zero when the edge swaps no CTM-domain implementation.
+    function _ctmInfrastructureTransition() internal view returns (IProxyUpgradeTransition) {
+        return
+            IProxyUpgradeTransition(
+                vm.readFile(string.concat(vm.projectRoot(), CTM_OUTPUT)).readAddress(
+                    "$.registry.ctm_infrastructure_transition_addr"
+                )
+            );
+    }
+
+    /// @dev The rows the CTM-domain leg applies, none without one.
+    function _ctmInfrastructureRows() internal view returns (ProxyUpgradeRow[] memory rows) {
+        IProxyUpgradeTransition transition = _ctmInfrastructureTransition();
+        if (address(transition) != address(0)) {
+            rows = transition.rows();
+        }
+    }
 }
 
-/// @notice The bootstrap edge's own assertions over the fixture above: the version bump, the
-///         authority handover to the bound executor, and the legacy commit shape. The CTM starts
-///         out sharing the ecosystem ProxyAdmin, as on zksync-os mainnet and the ZKsync OS
-///         testnet, so the edge also splits the CTM domain off it.
-contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
+/// @notice The release edge's own assertions over the fixture above. They follow what the version scripts declare
+///         rather than naming the contracts this release changes.
+contract UpgradeIntegrationTestLocal is UpgradeIntegrationReleaseFixture {
     using stdToml for string;
 
-    /// @dev The ecosystem (Bridgehub) ProxyAdmin.
-    address internal ecosystemAdmin;
-
-    /// @dev The ProxyAdmin the previous release deployed the CTM domain behind, emptied by
-    ///      {_beforePrepare}.
-    address internal previousCTMProxyAdmin;
-
-    /// @dev Moves the CTM, its ValidatorTimelock, BytecodesSupplier and PermissionlessValidator
-    ///      behind the ecosystem ProxyAdmin; the ServerNotifier keeps an admin of its own, as on
-    ///      those ecosystems.
-    function _beforePrepare() internal override {
-        ChainTypeManager ctm = ChainTypeManager(previousRelease.chainTypeManager);
-        ecosystemAdmin = DeployScriptUtils.getProxyAdminAddress(previousRelease.bridgehub);
-        previousCTMProxyAdmin = DeployScriptUtils.getProxyAdminAddress(address(ctm));
-        address[4] memory shared = [
-            address(ctm),
-            ctm.validatorTimelockPostV29(),
-            ctm.L1_BYTECODES_SUPPLIER(),
-            ctm.PERMISSIONLESS_VALIDATOR()
-        ];
-        vm.startPrank(ProxyAdmin(previousCTMProxyAdmin).owner());
-        for (uint256 i = 0; i < shared.length; ++i) {
-            assertEq(
-                DeployScriptUtils.getProxyAdminAddress(shared[i]),
-                previousCTMProxyAdmin,
-                "the previous release deploys the CTM domain behind one admin"
-            );
-            ProxyAdmin(previousCTMProxyAdmin).changeProxyAdmin(
-                ITransparentUpgradeableProxy(payable(shared[i])),
-                ecosystemAdmin
-            );
-        }
-        vm.stopPrank();
-    }
-
-    /// @notice The prepare deployed a CTM-domain ProxyAdmin for governance, reproducible from the
-    ///         reviewed salt and owner, and wrote one governance call per proxy behind the
-    ///         ecosystem admin; after the edge the whole domain sits behind that admin, which the
-    ///         CTM executor holds.
-    function test_bootstrapSplitsTheCTMDomainOffTheEcosystemProxyAdmin() public view {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
-        string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), CTM_OUTPUT));
-        (, bytes32 ctmSalt) = ctmUpgrade.getCreate2FactoryParams();
-        BootstrapManifest memory manifest = bootstrap.bootstrapMigration().getManifest();
-        address ctmProxyAdmin = address(manifest.ctmProxyAdmin);
-
-        assertEq(ctmOutput.readAddress("$.ctm_proxy_admin_split.ecosystem_proxy_admin"), ecosystemAdmin);
-        assertEq(ctmOutput.readAddress("$.ctm_proxy_admin_split.ctm_proxy_admin"), ctmProxyAdmin);
-        assertEq(ctmOutput.readAddress("$.ctm_proxy_admin_split.governance"), manifest.governance);
-        assertTrue(ctmProxyAdmin != ecosystemAdmin, "not the ecosystem admin");
-        assertTrue(ctmProxyAdmin != previousCTMProxyAdmin, "a new admin");
-        address deployer = DeployScriptUtils.canonicalCreate2Address(
-            ctmSalt,
-            type(Create2AndTransfer).creationCode,
-            abi.encode(
-                type(ProxyAdmin).creationCode,
-                keccak256(abi.encode(ctmSalt, keccak256(abi.encode(CTM_PROXY_ADMIN_SALT_DOMAIN, manifest.ctm)))),
-                manifest.governance
-            )
-        );
-        assertEq(Create2AndTransfer(deployer).deployedAddress(), ctmProxyAdmin, "deployed for governance");
-
-        StateTransitionContracts memory domain = ctmUpgrade.getAddresses().stateTransition.proxies;
-        address[6] memory proxies = [
-            domain.chainTypeManager,
-            domain.validatorTimelock,
-            domain.bytecodesSupplier,
-            domain.permissionlessValidator,
-            domain.serverNotifier,
-            domain.interopFeeManager
-        ];
-        Call[] memory calls = abi.decode(ctmOutput.readBytes("$.ctm_proxy_admin_split.calls"), (Call[]));
-        assertEq(calls.length, 4, "one call per proxy behind the ecosystem admin; the notifier is the handover's");
-        for (uint256 i = 0; i < calls.length; ++i) {
-            assertEq(calls[i].target, ecosystemAdmin, "governance moves it off the ecosystem admin");
-            assertEq(
-                calls[i].data,
-                abi.encodeCall(
-                    ProxyAdmin.changeProxyAdmin,
-                    (ITransparentUpgradeableProxy(payable(proxies[i])), ctmProxyAdmin)
-                )
-            );
-        }
-
-        assertEq(ProxyAdmin(ctmProxyAdmin).owner(), address(bootstrap.ctmUpgradeExecutor()), "the CTM executor's");
-        for (uint256 i = 0; i < proxies.length; ++i) {
-            assertTrue(proxies[i] != address(0), "the domain includes the new interop fee manager");
-            assertEq(DeployScriptUtils.getProxyAdminAddress(proxies[i]), ctmProxyAdmin, "behind the CTM-domain admin");
-        }
-    }
-
-    function test_bootstrapOutputOmitsUnresolvedVerifierComponents() public view {
-        _assertVerifierReuseOutput(CTM_OUTPUT, address(IGetters(_upgradedChainDiamond).getVerifier()));
-    }
-
-    /// @dev Pranks the CTM executor, which holds the CTM-domain ProxyAdmin since the edge.
-    function _moveBehind(address _proxy, address _admin) private {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
-        address ctmProxyAdmin = DeployScriptUtils.getProxyAdminAddress(ctmUpgrade.getCTMAddress());
-        vm.prank(address(bootstrap.ctmUpgradeExecutor()));
-        ProxyAdmin(ctmProxyAdmin).changeProxyAdmin(ITransparentUpgradeableProxy(payable(_proxy)), _admin);
-    }
-
-    function test_prepareRefusesACTMDomainProxyBehindAnotherAdmin() public {
-        address ctmProxyAdmin = DeployScriptUtils.getProxyAdminAddress(ctmUpgrade.getCTMAddress());
-        address foreignAdmin = address(new ProxyAdmin());
-        _moveBehind(ctmUpgrade.getAddresses().stateTransition.proxies.permissionlessValidator, foreignAdmin);
-        vm.expectRevert(
-            bytes(
-                string.concat(
-                    "PermissionlessValidator is behind ",
-                    Strings.toHexString(foreignAdmin),
-                    ", not the CTM-domain ProxyAdmin ",
-                    Strings.toHexString(ctmProxyAdmin)
-                )
-            )
-        );
-        CTMUpgradeForLocalTest(address(ctmUpgrade)).deployRegistryBootstrap();
-    }
-
-    /// @notice A partial split: the CTM already has its own admin and only what is left behind the
-    ///         ecosystem admin moves, once governance holds both admins.
-    function test_splitMovesOnlyWhatIsLeftBehindTheEcosystemAdmin() public {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
-        address ctmProxyAdmin = DeployScriptUtils.getProxyAdminAddress(ctmUpgrade.getCTMAddress());
-        address timelock = ctmUpgrade.getAddresses().stateTransition.proxies.validatorTimelock;
-        address governance = ctmUpgrade.getOwnerAddress();
-        _moveBehind(timelock, ecosystemAdmin);
-
-        // After the edge the executors hold both admins; pranked back to governance.
-        vm.expectRevert("the ecosystem ProxyAdmin is not governance's");
-        bootstrap.ctmProxyAdminSplitCalls();
-        vm.prank(address(coreUpgrade.getCoreUpgradeExecutor()));
-        ProxyAdmin(ecosystemAdmin).transferOwnership(governance);
-        vm.expectRevert("CTM-domain ProxyAdmin not owned by governance");
-        bootstrap.ctmProxyAdminSplitCalls();
-        vm.prank(address(bootstrap.ctmUpgradeExecutor()));
-        ProxyAdmin(ctmProxyAdmin).transferOwnership(governance);
-
-        Call[] memory calls = bootstrap.ctmProxyAdminSplitCalls();
-        assertEq(calls.length, 1, "only the timelock moves");
-        assertEq(
-            calls[0].data,
-            abi.encodeCall(
-                ProxyAdmin.changeProxyAdmin,
-                (ITransparentUpgradeableProxy(payable(timelock)), ctmProxyAdmin)
-            )
-        );
-        governanceMulticall(governance, calls);
-        assertEq(DeployScriptUtils.getProxyAdminAddress(timelock), ctmProxyAdmin, "back behind the CTM-domain admin");
-        assertEq(bootstrap.ctmProxyAdminSplitCalls().length, 0, "nothing left to move");
-    }
-
-    /// @notice Every object the bootstrap prepare deploys is reproducible from the build
-    ///         artifact's creation code and the constructor arguments the reviewed package and
-    ///         manifest record — the derivation `protocol-ops ecosystem verify-bootstrap` performs
-    ///         (`construction::constructor_args`) over the same artifacts, every argument taken
-    ///         from where the verifier takes it. Pinned in a real EVM over a real prepare run: a
-    ///         prepare that passes an argument the constructor does not take (as this one once
-    ///         did) deploys fine and is unreproducible from the constructor's own arguments.
-    function test_bootstrapObjectsAreReproducibleFromTheirReviewedArguments() public view {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
+    /// @notice The edge's objects re-derive from the build artifact's creation code, the salt each leg's output records
+    ///         and the manifest each object serves, as `protocol-ops ecosystem verify-package` re-derives them.
+    function test_edgeObjectsAreReproducibleFromTheirReviewedArguments() public view {
         string memory root = vm.projectRoot();
         string memory coreOutput = vm.readFile(string.concat(root, CORE_OUTPUT));
         string memory ctmOutput = vm.readFile(string.concat(root, CTM_OUTPUT));
         (, bytes32 coreSalt) = coreUpgrade.getCreate2FactoryParams();
         (, bytes32 ctmSalt) = ctmUpgrade.getCreate2FactoryParams();
-
-        BootstrapManifest memory manifest = bootstrap.bootstrapMigration().getManifest();
-        address coreExecutor = coreOutput.readAddress("$.registry.core_upgrade_executor_addr");
-        address ecosystemProxyAdmin = coreOutput.readAddress("$.upgrade_addresses.shared.transparent_proxy_admin");
-
-        // The package summary the verifier cross-checks against the manifest.
-        assertEq(coreExecutor, manifest.coreExecutor, "the manifest names the core prepare's executor");
-        assertEq(ctmOutput.readAddress("$.registry.ctm_upgrade_executor_addr"), manifest.ctmExecutor);
-        assertEq(
-            ctmOutput.readAddress("$.registry.ctm_infrastructure_transition_addr"),
-            address(0),
-            "a bootstrap's CTM rows ride its migration"
-        );
-        assertEq(ctmOutput.readAddress("$.registry.ctm_transition_addr"), address(0), "a bootstrap has no transition");
-        assertEq(ctmOutput.readAddress("$.registry.bootstrap_migration_addr"), address(bootstrap.bootstrapMigration()));
-        assertEq(ctmOutput.readAddress("$.state_transition.chain_type_manager_proxy"), manifest.ctm);
-        assertEq(
-            ctmOutput.readAddress("$.deployed_addresses.transparent_proxy_admin"),
-            address(manifest.ctmProxyAdmin)
-        );
-        // Each leg records the salt it deployed under, so the verifier re-derives the objects below
-        // without a reviewer-supplied salt.
         assertEq(coreOutput.readBytes32("$.create2_factory_salt"), coreSalt, "the core leg's salt");
         assertEq(ctmOutput.readBytes32("$.create2_factory_salt"), ctmSalt, "the CTM leg's salt");
 
-        // The executors' construction record (`[upgrade_executors]`), which protocol-ops re-derives each
-        // executor from after its owner moves: the ORIGINAL constructor arguments and salt.
-        assertEq(coreOutput.readAddress("$.upgrade_executors.core_executor.address"), coreExecutor);
-        assertEq(coreOutput.readBytes32("$.upgrade_executors.core_executor.create2_salt"), coreSalt);
-        assertEq(coreOutput.readAddress("$.upgrade_executors.core_executor.initial_owner"), manifest.governance);
-        assertEq(coreOutput.readAddress("$.upgrade_executors.core_executor.proxy_admin"), ecosystemProxyAdmin);
-        assertFalse(vm.keyExistsToml(coreOutput, "$.upgrade_executors.coordinator"), "no coordinator is recorded");
-        assertEq(ctmOutput.readAddress("$.upgrade_executors.ctm_executor.address"), manifest.ctmExecutor);
-        assertEq(ctmOutput.readBytes32("$.upgrade_executors.ctm_executor.create2_salt"), ctmSalt);
-        assertEq(ctmOutput.readAddress("$.upgrade_executors.ctm_executor.initial_owner"), manifest.governance);
-        assertEq(ctmOutput.readAddress("$.upgrade_executors.ctm_executor.chain_type_manager"), manifest.ctm);
+        ICTMTransition transition = ICTMTransition(ctmOutput.readAddress("$.registry.ctm_transition_addr"));
+        assertEq(ctmOutput.readAddress("$.registry.ctm_release_addr"), transition.newRelease(), "the pinned release");
         assertEq(
-            ctmOutput.readAddress("$.upgrade_executors.ctm_executor.ctm_proxy_admin"),
-            address(manifest.ctmProxyAdmin)
+            ctmOutput.readAddress("$.registry.ctm_upgrade_executor_addr"),
+            IOwnable(ctmUpgrade.getCTMAddress()).owner(),
+            "the executor the merge derives the commit on"
+        );
+        assertEq(
+            DeployScriptUtils.canonicalCreate2Address(
+                ctmSalt,
+                ContractsBytecodesLib.getCreationCodeEVM("CTMTransition"),
+                abi.encode(transition.getManifest())
+            ),
+            address(transition),
+            "the transition re-derives from the manifest it serves"
         );
 
-        // The core leg, under the core prepare's salt.
-        assertEq(
-            DeployScriptUtils.canonicalCreate2Address(
-                coreSalt,
-                vm.getCode("CoreUpgradeExecutor.sol:CoreUpgradeExecutor"),
-                abi.encode(manifest.governance, ecosystemProxyAdmin)
-            ),
-            coreExecutor,
-            "the core executor re-derives from the reviewed owner and the ecosystem ProxyAdmin"
-        );
-        assertEq(
-            DeployScriptUtils.canonicalCreate2Address(
-                coreSalt,
-                vm.getCode("ProxyUpgradeTransition.sol:ProxyUpgradeTransition"),
-                abi.encode(coreUpgrade.coreTransition().getManifest())
-            ),
-            address(coreUpgrade.coreTransition()),
-            "the core transition re-derives from the manifest it serves"
-        );
+        address coreTransition = coreOutput.readAddress("$.registry.core_transition_addr");
+        assertEq(coreTransition, address(coreUpgrade.coreTransition()), "the output names the core transition");
+        if (coreTransition != address(0)) {
+            assertEq(
+                DeployScriptUtils.canonicalCreate2Address(
+                    coreSalt,
+                    ContractsBytecodesLib.getCreationCodeEVM("ProxyUpgradeTransition"),
+                    abi.encode(IProxyUpgradeTransition(coreTransition).getManifest())
+                ),
+                coreTransition,
+                "the core transition re-derives from the manifest it serves"
+            );
+        }
 
-        // The CTM leg, under the CTM prepare's salt.
-        assertEq(
-            DeployScriptUtils.canonicalCreate2Address(
-                ctmSalt,
-                vm.getCode("CTMUpgradeExecutor.sol:CTMUpgradeExecutor"),
-                abi.encode(manifest.governance, manifest.ctm, manifest.ctmProxyAdmin)
-            ),
-            manifest.ctmExecutor,
-            "the CTM executor re-derives from the manifest's owner and bindings"
-        );
-        assertEq(
-            DeployScriptUtils.canonicalCreate2Address(
-                ctmSalt,
-                vm.getCode("RegistryBootstrapMigration.sol:RegistryBootstrapMigration"),
-                abi.encode(manifest)
-            ),
-            address(bootstrap.bootstrapMigration()),
-            "the migration re-derives from the manifest it serves"
-        );
-        assertEq(
-            DeployScriptUtils.canonicalCreate2Address(
-                ctmSalt,
-                vm.getCode("RegistryBootstrapSequence.sol:RegistryBootstrapSequence"),
-                abi.encode(address(bootstrap.bootstrapMigration()), address(coreUpgrade.coreTransition()))
-            ),
-            address(bootstrap.bootstrapSequence()),
-            "the sequence re-derives from the migration and the core transition"
-        );
+        IProxyUpgradeTransition ctmInfrastructure = _ctmInfrastructureTransition();
+        if (address(ctmInfrastructure) != address(0)) {
+            assertEq(
+                DeployScriptUtils.canonicalCreate2Address(
+                    ctmSalt,
+                    ContractsBytecodesLib.getCreationCodeEVM("ProxyUpgradeTransition"),
+                    abi.encode(ctmInfrastructure.getManifest())
+                ),
+                address(ctmInfrastructure),
+                "the CTM-domain transition re-derives from the manifest it serves"
+            );
+        }
     }
 
-    /// @notice Every member the bootstrap prepare deploys carries a `[member_deployments]` record in
-    ///         the output of the leg that deployed it, and re-derives from it: the build artifact's
-    ///         creation code and the recorded constructor arguments, under the recorded salt through
-    ///         the deterministic factory, land exactly at the member — the derivation
-    ///         `protocol-ops ecosystem verify-bootstrap` performs (`member_construction`).
-    function test_bootstrapMembersAreReproducibleFromTheirRecords() public view {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
+    /// @notice Every member the edge deploys carries a `[member_deployments]` record in the output of the leg that
+    ///         deployed it, and re-derives from it, as `protocol-ops ecosystem verify-package` checks
+    ///         (`member_construction`). A member the edge reuses is the departing release's and has no record.
+    function test_edgeMembersAreReproducibleFromTheirRecords() public view {
         string memory root = vm.projectRoot();
         string memory coreOutput = vm.readFile(string.concat(root, CORE_OUTPUT));
         string memory ctmOutput = vm.readFile(string.concat(root, CTM_OUTPUT));
         (, bytes32 coreSalt) = coreUpgrade.getCreate2FactoryParams();
         (, bytes32 ctmSalt) = ctmUpgrade.getCreate2FactoryParams();
-        BootstrapManifest memory manifest = bootstrap.bootstrapMigration().getManifest();
-        ReleaseManifest memory release = CTMRelease(manifest.currentRelease).getManifest();
+        ICTMTransition transition = ICTMTransition(ctmOutput.readAddress("$.registry.ctm_transition_addr"));
+        ICTMRelease newRelease = ICTMRelease(transition.newRelease());
+        ICTMRelease oldRelease = ICTMRelease(transition.fromRelease());
 
-        uint256 facets = release.genesisFacets.length;
-        for (uint256 i = 0; i < facets; ++i) {
-            (string memory name, bytes memory args) = _recordedMember(
-                ctmOutput,
-                ctmSalt,
-                release.genesisFacets[i].facet
-            );
+        GenesisFacet[] memory facets = newRelease.genesisFacets();
+        GenesisFacet[] memory oldFacets = oldRelease.genesisFacets();
+        for (uint256 i = 0; i < facets.length; ++i) {
+            if (i < oldFacets.length && facets[i].facet == oldFacets[i].facet) {
+                continue;
+            }
+            (string memory name, bytes memory args) = _recordedMember(ctmOutput, ctmSalt, facets[i].facet);
             // The two immutables code identity cannot see, held at their source.
             if (keccak256(bytes(name)) == keccak256("AdminFacet")) {
                 (uint256 l1ChainId, address rollupDAManager) = abi.decode(args, (uint256, address));
                 assertEq(l1ChainId, block.chainid, "AdminFacet is built for this L1");
-                assertNotEq(rollupDAManager, address(0), "AdminFacet is built over a RollupDAManager");
-                assertEq(
-                    rollupDAManager,
-                    ctmUpgrade.getAddresses().daAddresses.daContracts.rollupDAManager,
-                    "AdminFacet is built over the prepare's RollupDAManager"
-                );
+                assertEq(rollupDAManager, rollupDAManagerBeforeUpgrade, "AdminFacet is built over the live manager");
             } else if (keccak256(bytes(name)) == keccak256("MailboxFacet")) {
-                (, , , bool isTestnet) = abi.decode(args, (uint256, address, address, bool));
+                (, , address eip7702Checker, bool isTestnet) = abi.decode(args, (uint256, address, address, bool));
+                assertEq(eip7702Checker, previousRelease.eip7702Checker, "MailboxFacet keeps the live checker");
                 assertTrue(isTestnet, "MailboxFacet is built for the env's testnet verifier");
             }
         }
-        _recordedMember(ctmOutput, ctmSalt, release.diamondInit);
-        _recordedMember(ctmOutput, ctmSalt, release.genesisUpgrade);
-        _recordedMember(ctmOutput, ctmSalt, manifest.chainUpgradeEngine);
-        // The prepare deploys the composer either way; this L1-only fixture's plan names none.
-        assertEq(manifest.l2Plan.delegateComposer, address(0), "an L1-only plan names no composer");
-        uint256 ctmRows = manifest.ctmProxyUpgrades.length;
-        for (uint256 i = 0; i < ctmRows; ++i) {
-            if (manifest.ctmProxyUpgrades[i].implNew != address(0)) {
-                _recordedMember(ctmOutput, ctmSalt, manifest.ctmProxyUpgrades[i].implNew);
+        if (newRelease.diamondInit() != oldRelease.diamondInit()) {
+            _recordedMember(ctmOutput, ctmSalt, newRelease.diamondInit());
+        }
+        (address newGenesisEngine, , ) = newRelease.genesisParams();
+        (address oldGenesisEngine, , ) = oldRelease.genesisParams();
+        if (newGenesisEngine != oldGenesisEngine) {
+            _recordedMember(ctmOutput, ctmSalt, newGenesisEngine);
+        }
+        _recordedMember(ctmOutput, ctmSalt, transition.chainUpgradeEngine());
+
+        if (address(coreUpgrade.coreTransition()) != address(0)) {
+            _recordedMember(coreOutput, coreSalt, coreUpgrade.coreTransition().proxyUpgradeEngine());
+            ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
+            for (uint256 i = 0; i < rows.length; ++i) {
+                _recordedMember(coreOutput, coreSalt, rows[i].implNew);
             }
         }
-        _recordedMember(coreOutput, coreSalt, coreUpgrade.coreTransition().proxyUpgradeEngine());
-        ProxyUpgradeRow[] memory coreRows = coreUpgrade.coreTransition().getManifest().proxyUpgrades;
-        uint256 coreRowCount = coreRows.length;
-        for (uint256 i = 0; i < coreRowCount; ++i) {
-            if (coreRows[i].implNew != address(0)) {
-                _recordedMember(coreOutput, coreSalt, coreRows[i].implNew);
+
+        IProxyUpgradeTransition ctmInfrastructure = _ctmInfrastructureTransition();
+        if (address(ctmInfrastructure) != address(0)) {
+            _recordedMember(ctmOutput, ctmSalt, ctmInfrastructure.proxyUpgradeEngine());
+            ProxyUpgradeRow[] memory rows = ctmInfrastructure.rows();
+            for (uint256 i = 0; i < rows.length; ++i) {
+                (string memory name, bytes memory args) = _recordedMember(ctmOutput, ctmSalt, rows[i].implNew);
+                // The immutables code identity cannot see, held to the ones the departing implementation runs with.
+                if (keccak256(bytes(name)) == keccak256("ChainTypeManager")) {
+                    ChainTypeManager departing = ChainTypeManager(rows[i].expectedOldImpl);
+                    (
+                        address bridgehub,
+                        address bytecodesSupplier,
+                        address permissionlessValidator,
+                        address interopFeeManager
+                    ) = abi.decode(args, (address, address, address, address));
+                    assertEq(bridgehub, departing.BRIDGE_HUB(), "ChainTypeManager keeps its bridgehub");
+                    assertEq(
+                        bytecodesSupplier,
+                        departing.L1_BYTECODES_SUPPLIER(),
+                        "ChainTypeManager keeps its supplier"
+                    );
+                    assertEq(
+                        permissionlessValidator,
+                        departing.PERMISSIONLESS_VALIDATOR(),
+                        "ChainTypeManager keeps its permissionless validator"
+                    );
+                    assertEq(
+                        interopFeeManager,
+                        departing.L1_INTEROP_FEE_MANAGER(),
+                        "ChainTypeManager keeps its interop fee manager"
+                    );
+                } else if (keccak256(bytes(name)) == keccak256("MultisigCommitter")) {
+                    assertEq(
+                        abi.decode(args, (address)),
+                        address(ValidatorTimelock(rows[i].expectedOldImpl).BRIDGE_HUB()),
+                        "MultisigCommitter keeps its bridgehub"
+                    );
+                }
             }
         }
     }
@@ -549,11 +480,87 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
         );
     }
 
-    function test_bootstrapUpgrade_Local() public {
-        CTMUpgradeForLocalTest bootstrap = CTMUpgradeForLocalTest(address(ctmUpgrade));
-        address ctm = ctmUpgrade.getCTMAddress();
+    /// @notice The edge copies every chain's interop flag from the `L1MessageRoot` to the `ChainRegistrationSender`
+    ///         ({docs/chain-features.md#upgrading-to-v0360}). From the edge on, interop is enabled through the
+    ///         sender, which the upgraded vault and asset router read directly.
+    function test_releaseEdge_movesInteropToTheChainRegistrationSender() public {
+        IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
+        IChainRegistrationSender sender = IChainRegistrationSender(bridgehub.chainRegistrationSender());
+        IL1MessageRoot messageRoot = IL1MessageRoot(address(bridgehub.messageRoot()));
+        address bridgehubOwner = IOwnable(address(bridgehub)).owner();
 
-        // Protocol version bumps, on the CTM and on the chain that crossed via the legacy leg.
+        assertTrue(
+            messageRoot.__DEPRECATED_interopEnabled(UPGRADED_CHAIN_ID),
+            "the fixture chain had interop before the edge"
+        );
+        uint256[] memory chainIds = bridgehub.getAllZKChainChainIDs();
+        for (uint256 i = 0; i < chainIds.length; ++i) {
+            assertEq(
+                sender.isChainFeatureEnabled(chainIds[i], INTEROP_FEATURE),
+                messageRoot.__DEPRECATED_interopEnabled(chainIds[i]),
+                "the edge copied the chain's interop flag"
+            );
+        }
+        assertFalse(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+
+        ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
+        ProxyUpgradeRow memory vaultRow = rows[uint256(L1EcosystemContract.L1NativeTokenVault)];
+        assertEq(vaultRow.proxy, previousRelease.nativeTokenVault, "v36 upgrades the native token vault");
+        assertTrue(vaultRow.implNew != address(0), "native token vault has a new implementation");
+        assertTrue(vaultRow.callInitializeUpgrade, "v36 binds the vault to the sender");
+        IL1NativeTokenVault vault = IL1NativeTokenVault(vaultRow.proxy);
+        assertEq(address(vault.chainRegistrationSender()), address(sender), "the vault stores the sender");
+        bytes32 unusedAssetId = keccak256("v36 interop read");
+        vm.expectCall(
+            address(sender),
+            abi.encodeCall(IChainRegistrationSender.isChainFeatureEnabled, (UPGRADED_CHAIN_ID, INTEROP_FEATURE))
+        );
+        vault.moveChainBalanceToInteropPool(UPGRADED_CHAIN_ID, unusedAssetId);
+        assertTrue(vault.chainBalanceInInteropPool(UPGRADED_CHAIN_ID, unusedAssetId));
+        vm.expectRevert(abi.encodeWithSelector(InteropNotEnabled.selector, CHAIN_WITHOUT_INTEROP_ID));
+        vault.moveChainBalanceToInteropPool(CHAIN_WITHOUT_INTEROP_ID, unusedAssetId);
+
+        // The chain still runs the previous release's facets, so it can't be enabled before it upgrades, even with
+        // the waiver.
+        FixtureChain memory chainWithoutInterop = _fixtureChain(previousRelease, CHAIN_WITHOUT_INTEROP_ID);
+        (, uint32 previousMinorVersion, ) = IGetters(chainWithoutInterop.diamondProxy).getSemverProtocolVersion();
+        vm.startPrank(bridgehubOwner);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE, true);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ProtocolVersionTooLowForInterop.selector,
+                CHAIN_WITHOUT_INTEROP_ID,
+                previousMinorVersion
+            )
+        );
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+        vm.stopPrank();
+
+        // Once upgraded, it still needs a publishing DA pair. Settling leaves it on the Validium pair.
+        _prepareSettlement(chainWithoutInterop);
+        _settleBatch(chainWithoutInterop);
+        ChainTypeManager ctm = ChainTypeManager(previousRelease.chainTypeManager);
+        uint256 previousVersion = ctmUpgrade.getOldProtocolVersion();
+        vm.prank(ctm.owner());
+        ctm.upgradeChainFromVersion(CHAIN_WITHOUT_INTEROP_ID, previousVersion);
+        vm.prank(bridgehubOwner);
+        vm.expectRevert(abi.encodeWithSelector(DAValidatorPairNotAllowed.selector, CHAIN_WITHOUT_INTEROP_ID));
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+        _setPublishingDAPair(previousRelease, chainWithoutInterop);
+        vm.prank(bridgehubOwner);
+        sender.setChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE, true);
+
+        assertTrue(sender.isChainFeatureEnabled(CHAIN_WITHOUT_INTEROP_ID, INTEROP_FEATURE));
+    }
+
+    function test_releaseEdge_Local() public view {
+        address ctm = ctmUpgrade.getCTMAddress();
+        address release = IChainTypeManager(ctm).currentRelease();
+        ICTMTransition transition = ICTMTransition(
+            IChainTypeManager(ctm).upgradeTransition(ctmUpgrade.getOldProtocolVersion())
+        );
+
+        // The version moves on the CTM and on the chain that crossed.
         assertEq(IChainTypeManager(ctm).protocolVersion(), _expectedNewVersion, "CTM protocolVersion not bumped");
         assertEq(
             IGetters(_upgradedChainDiamond).getProtocolVersion(),
@@ -561,67 +568,42 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
             "the chain did not cross the edge"
         );
 
-        // The edge is one-shot and spent.
-        assertTrue(bootstrap.bootstrapMigration().executed(), "migration must be spent");
-
-        // The WHOLE CTM domain landed under the bound executor: CTM ownership (the accept runs
-        // inside `migrate()` itself) and the CTM-domain ProxyAdmin.
-        address executor = address(bootstrap.ctmUpgradeExecutor());
-        assertEq(Ownable(ctm).owner(), executor, "CTM must be owned by the executor");
+        // The CTM committed the prepare's transition, from the previous release's release to the one it pins.
+        assertTrue(address(transition) != address(0), "no transition committed for the departing version");
+        assertEq(transition.fromRelease(), releaseBeforeUpgrade, "the edge departs from the previous release");
+        assertEq(transition.newRelease(), release, "the CTM serves the release the transition pins");
+        assertEq(release, ctmUpgrade.getAddresses().stateTransition.currentRelease, "release must be the pipeline's");
         assertEq(
-            Ownable(DeployScriptUtils.getProxyAdminAddress(ctm)).owner(),
-            executor,
-            "CTM ProxyAdmin must be owned by the executor"
+            transition.chainUpgradeEngine(),
+            ctmUpgrade.committedChainUpgradeEngine(),
+            "the engine the prepare reports"
         );
 
-        // The bootstrap commits the LEGACY cut-taking edge: the deprecated hash is written for
-        // the departing version and no transition is registered (internalTest asserted the
-        // matching event shape).
-        assertTrue(_expectedUpgradeCutHash != bytes32(0), "bootstrap must commit a legacy cut hash");
-        assertEq(
-            IChainTypeManager(ctm).upgradeTransition(ctmUpgrade.getOldProtocolVersion()),
-            address(0),
-            "the bootstrap edge must not register a transition"
+        // Authority stays in the registry model: governance owns the executor, which stays bound to the CTM.
+        address executor = IOwnable(ctm).owner();
+        assertEq(address(ICTMUpgradeExecutor(executor).CHAIN_TYPE_MANAGER()), ctm, "the CTM left its executor");
+        assertEq(IOwnable(executor).owner(), previousRelease.governance, "governance owns the CTM executor");
+        assertFalse(
+            IChainAssetHandlerBase(IBridgehubBase(previousRelease.bridgehub).chainAssetHandler()).migrationPausedFor(
+                ctm
+            ),
+            "the upgrade takes no migration pause"
         );
 
-        // The cut the prepare ships is the object's, and this asserts the BYTES rather than
-        // re-running the composition: the committed hash comes from the CTM's own storage, and the
-        // payload is read back field by field — the pinned engine as the init target, no facet
-        // cuts, and an init that names the migration and nothing else. What the engine then read
-        // from it shows on the upgraded chain: the version edge, the release's verifier, and (this
-        // fixture is L1-only) no L2 protocol upgrade transaction.
-        address release = IChainTypeManager(ctm).currentRelease();
-        bytes memory shippedCut = ctmUpgrade.getChainUpgradeDiamondCutData();
-        assertEq(keccak256(shippedCut), _expectedUpgradeCutHash, "the shipped cut must be the committed one");
-        Diamond.DiamondCutData memory cut = abi.decode(shippedCut, (Diamond.DiamondCutData));
-        assertEq(cut.facetCuts.length, 0, "the bootstrap cut carries no facet cuts");
-        assertEq(cut.initAddress, bootstrap.committedChainUpgradeEngine(), "the init target is the pinned engine");
-        assertEq(
-            this.decodeUpgradeInit(cut.initCalldata),
-            address(bootstrap.bootstrapMigration()),
-            "the init names the pinned migration"
-        );
-        L2CanonicalTransaction memory l2Tx = bootstrap.bootstrapMigration().l2UpgradeTx(
-            IGetters(_upgradedChainDiamond).getChainId()
-        );
-        assertEq(
-            keccak256(abi.encode(l2Tx)),
-            keccak256(abi.encode(L2CanonicalTransactionLib.emptyL2CanonicalTransaction())),
-            "an L1-only edge composes the all-zero L2 transaction"
-        );
+        // The crossed chain runs exactly the release, and this L1-only edge leaves no L2 upgrade pending.
         assertEq(
             address(IGetters(_upgradedChainDiamond).getVerifier()),
             ICTMRelease(release).verifier(),
             "the chain runs the pinned release's verifier"
         );
+        assertTrue(
+            ChainRouting.matchesRelease(ICTMRelease(release), _upgradedChainDiamond),
+            "the engine installed exactly the release's routing"
+        );
         assertEq(
             IGetters(_upgradedChainDiamond).getL2SystemContractsUpgradeTxHash(),
             bytes32(0),
             "no L2 protocol upgrade transaction on an L1-only edge"
-        );
-        assertTrue(
-            ChainRouting.matchesRelease(ICTMRelease(release), _upgradedChainDiamond),
-            "the bootstrap engine reinstalled exactly the release's routing"
         );
         assertEq(
             IAdmin(_upgradedChainDiamond).getRollupDAManager(),
@@ -629,29 +611,32 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
             "the chain keeps its RollupDAManager across the edge"
         );
 
-        // The genesis release is pinned as `currentRelease` (re-pointed to the release this
-        // prepare run deployed).
-        assertEq(release, bootstrap.getAddresses().stateTransition.currentRelease, "release must be the pipeline's");
+        // Every ecosystem implementation the core leg replaces is installed.
+        if (address(coreUpgrade.coreTransition()) != address(0)) {
+            ProxyUpgradeRow[] memory rows = coreUpgrade.coreTransition().rows();
+            for (uint256 i = 0; i < rows.length; ++i) {
+                assertEq(DeployScriptUtils.getImplementation(rows[i].proxy), rows[i].implNew, "row not installed");
+            }
+        }
 
-        // The genesis engine is a release member like any other: the bootstrap replaces the
-        // pre-v35 engine discovery reported, and the CTM serves the release's.
+        // Every CTM-domain implementation the CTM leg replaces is installed.
+        ProxyUpgradeRow[] memory ctmRows = _ctmInfrastructureRows();
+        for (uint256 i = 0; i < ctmRows.length; ++i) {
+            assertEq(
+                DeployScriptUtils.getImplementation(ctmRows[i].proxy),
+                ctmRows[i].implNew,
+                "CTM-domain row not installed"
+            );
+        }
+
+        // The CTM serves the release's genesis engine, and a chain created after the edge geneses from the pinned
+        // release at the new version: its pending L2 transaction is the one the release's engine composes for it.
         (address releaseGenesisEngine, , ) = ICTMRelease(release).genesisParams();
-        assertTrue(releaseGenesisEngine != genesisEngineBeforeUpgrade, "the release must not keep the pre-v35 engine");
-        assertTrue(releaseGenesisEngine.code.length != 0, "the release's engine is deployed");
         assertEq(
             IChainTypeManager(ctm).l1GenesisUpgrade(),
             releaseGenesisEngine,
             "the CTM serves the release's engine"
         );
-        assertEq(
-            bootstrap.getAddresses().stateTransition.genesisUpgrade,
-            releaseGenesisEngine,
-            "the prepare reports the engine it pinned"
-        );
-
-        // New chain created AFTER the edge geneses from the pinned release at the new version, and
-        // its genesis upgrade ran: the pending L2 transaction is exactly the one the release's
-        // engine composes for it.
         assertTrue(_newChainDiamond != address(0), "new chain not registered");
         assertEq(IGetters(_newChainDiamond).getProtocolVersion(), _expectedNewVersion, "new chain wrong version");
         address bridgehub = coreUpgrade.getDiscoveredBridgehub().proxies.bridgehub;
@@ -669,159 +654,17 @@ contract UpgradeIntegrationTestLocal is UpgradeIntegrationBootstrapFixture {
             ),
             "the new chain carries the release engine's genesis transaction"
         );
-
-        _assertBootstrapJoinsTheRegistryModel(bootstrap, ctm, bridgehub, executor);
-        _assertInteropFeeManagerDeployed(ctm, bridgehub);
-        _assertBackfillWindowOpened(bridgehub);
-    }
-
-    /// @dev The vault's swap opened the backfill window of the chains registered before the upgrade, and only theirs
-    ///      ({protocol-docs/interop-gating.md#backfill}).
-    function _assertBackfillWindowOpened(address _bridgehub) private view {
-        IL1NativeTokenVault nativeTokenVault = IL1NativeTokenVault(
-            address(IL1AssetRouter(address(IBridgehubBase(_bridgehub).assetRouter())).nativeTokenVault())
-        );
-        assertTrue(nativeTokenVault.chainBalanceBackfillPending(chainId), "pre-upgrade chain not pending");
-        assertFalse(nativeTokenVault.chainBalanceBackfillPending(NEW_CHAIN_ID), "new chain pending");
-    }
-
-    /// @dev The previous release's CTM has no interop fee manager: the edge deploys one, switched off, owned by
-    ///      governance and behind the CTM's ProxyAdmin, and builds the new CTM implementation over it.
-    function _assertInteropFeeManagerDeployed(address _ctm, address _bridgehub) private view {
-        L1InteropFeeManager interopFeeManager = L1InteropFeeManager(
-            ctmUpgrade.getAddresses().stateTransition.proxies.interopFeeManager
-        );
-        assertTrue(address(interopFeeManager).code.length != 0, "Upgrade deployed no interop fee manager");
-        assertEq(
-            IChainTypeManager(_ctm).L1_INTEROP_FEE_MANAGER(),
-            address(interopFeeManager),
-            "CTM points at another interop fee manager"
-        );
-        address governance = ctmUpgrade.getAddresses().admin.governance;
-        assertEq(interopFeeManager.owner(), governance, "Interop fee manager not owned by governance");
-        assertEq(interopFeeManager.pendingOwner(), address(0), "Interop fee manager has a pending owner");
-        assertEq(
-            DeployScriptUtils.getProxyAdminAddress(address(interopFeeManager)),
-            DeployScriptUtils.getProxyAdminAddress(_ctm),
-            "Interop fee manager not behind the CTM's ProxyAdmin"
-        );
-        assertEq(interopFeeManager.feeRecipient(), governance, "Interop fees not swept to governance");
-        assertEq(interopFeeManager.feeToken(), ETH_TOKEN_ADDRESS, "Interop fee not charged in ether");
-        assertEq(interopFeeManager.feePerUnit(), 0, "Interop fee not switched off");
-        assertEq(address(interopFeeManager.BRIDGE_HUB()), _bridgehub, "Interop fee manager on another bridgehub");
-    }
-
-    /// @dev The whole bootstrap edge — both domains — is DERIVED from `RegistryBootstrapSequence`
-    ///      and declared by the CTM prepare; the core prepare of this edge declares nothing, so the
-    ///      merged bundle is exactly the object's. The harness already executed it green in
-    ///      `internalTest`; this asserts the emitted shape (the notifier accept first, the ecosystem
-    ///      handover and core leg, the completion check last), that the completion check holds, the
-    ///      post-state the edge leaves, and the notifier handover.
-    function _assertBootstrapJoinsTheRegistryModel(
-        CTMUpgradeForLocalTest _bootstrap,
-        address _ctm,
-        address _bridgehub,
-        address _executor
-    ) private {
-        address chainAssetHandler = IBridgehubBase(_bridgehub).chainAssetHandler();
-        RegistryBootstrapMigration migration = _bootstrap.bootstrapMigration();
-        address coreExecutor = address(coreUpgrade.getCoreUpgradeExecutor());
-        Call[] memory bundle = _bootstrap.prepareGovernanceCalls();
-        assertEq(
-            bundle.length,
-            7,
-            "v35 bundle: the notifier accept, the core leg, the CTM handover, the edge, the completion check"
-        );
-        assertEq(bundle[0].target, _executor, "the notifier accept opens the bundle");
-        assertEq(
-            bundle[1].target,
-            address(CoreUpgradeExecutor(payable(coreExecutor)).PROXY_ADMIN()),
-            "then the ecosystem ProxyAdmin handover"
-        );
-        assertEq(bundle[2].target, coreExecutor, "then the core leg");
-        assertEq(
-            bundle[2].data,
-            abi.encodeCall(CoreUpgradeExecutor.applyL1Upgrade, (coreUpgrade.coreTransition())),
-            "applyL1Upgrade(coreTransition)"
-        );
-        assertEq(bundle[5].target, address(migration), "then the edge itself");
-        assertEq(bundle[5].data, abi.encodeCall(RegistryBootstrapMigration.migrate, ()), "migrate()");
-        assertEq(bundle[6].target, address(migration), "and the completion check closes it");
-        assertEq(bundle[6].data, abi.encodeCall(RegistryBootstrapMigration.validateApplied, ()), "validateApplied()");
-        assertEq(
-            _bootstrap.externalActionEntries().length,
-            9,
-            "the CTM prepare declares the 7 derived governance calls and the 2 handover admin calls"
-        );
-        assertEq(coreUpgrade.externalActionEntries().length, 0, "the core prepare of a derived edge authors nothing");
-        migration.validateApplied();
-        _assertBootstrapApplied(migration);
-        assertEq(_bootstrap.bootstrapSequence().MIGRATION(), address(migration), "the sequence names this edge");
-        assertEq(
-            IOwnable(address(CoreUpgradeExecutor(payable(coreExecutor)).PROXY_ADMIN())).owner(),
-            coreExecutor,
-            "the ecosystem ProxyAdmin landed under the core executor"
-        );
-        assertEq(IOwnable(_ctm).owner(), _executor, "the executor owns the CTM");
-        assertFalse(
-            IChainAssetHandlerBase(chainAssetHandler).migrationPausedFor(_ctm),
-            "the bootstrap takes no migration pause"
-        );
-
-        // The ChainAdmin handed the notifier over (`ctm_admin_calls`), the bundle accepted it, and
-        // `migrate()` swapped it through the CTM-domain ProxyAdmin like the CTM's own row.
-        address notifierProxy = _bootstrap.getAddresses().stateTransition.proxies.serverNotifier;
-        assertEq(
-            DeployScriptUtils.getImplementation(notifierProxy),
-            _bootstrap.getAddresses().stateTransition.implementations.serverNotifier,
-            "the notifier runs the implementation its pinned row names"
-        );
-        assertEq(
-            DeployScriptUtils.getProxyAdminAddress(notifierProxy),
-            DeployScriptUtils.getProxyAdminAddress(_ctm),
-            "the notifier sits under the CTM-domain ProxyAdmin"
-        );
-        assertEq(IOwnable(notifierProxy).owner(), _executor, "the notifier is the CTM executor's");
-
-        // The timelock's row: the v35 Admin facet serves only the cut-reading upgrade call, which
-        // the pre-v35 timelock does not forward.
-        address timelockProxy = _bootstrap.getAddresses().stateTransition.proxies.validatorTimelock;
-        ProxyUpgradeRow memory timelockRow = migration.getManifest().ctmProxyUpgrades[
-            uint256(CTMContract.ValidatorTimelock)
-        ];
-        assertEq(timelockRow.proxy, timelockProxy, "the timelock row names the CTM's timelock");
-        assertTrue(timelockRow.implNew != timelockRow.expectedOldImpl, "the timelock row swaps its implementation");
-        assertEq(
-            DeployScriptUtils.getImplementation(timelockProxy),
-            timelockRow.implNew,
-            "the timelock runs the implementation its pinned row names"
-        );
-        assertEq(
-            timelockRow.implNew,
-            _bootstrap.getAddresses().stateTransition.implementations.validatorTimelock,
-            "the row installs the timelock the prepare deployed"
-        );
-    }
-
-    /// @dev Decodes an `upgradeFromBootstrap(address)` init payload; external so the selector can
-    ///      be sliced off calldata.
-    function decodeUpgradeInit(bytes calldata _initCalldata) external pure returns (address) {
-        require(
-            bytes4(_initCalldata[:4]) == IBootstrapUpgrade.upgradeFromBootstrap.selector,
-            "unexpected init selector"
-        );
-        return abi.decode(_initCalldata[4:], (address));
     }
 }
 
-/// @notice The bootstrap edge over the same fixture, with the lagging pre-v35 chain crossed by the
-///         CTM owner instead of its admin (see {ChainUpgradeByCTMOwnerForLocalTest}).
-contract UpgradeIntegrationTestLocalCTMOwnerCrossing is UpgradeIntegrationBootstrapFixture {
+/// @notice The release edge over the same fixture, with the chain crossed by the CTM's owner instead of its admin
+///         (see {ChainUpgradeByCTMOwnerForLocalTest}).
+contract UpgradeIntegrationTestLocalCTMOwnerCrossing is UpgradeIntegrationReleaseFixture {
     function createChainUpgrade() internal override returns (DefaultChainUpgrade) {
         return new ChainUpgradeByCTMOwnerForLocalTest();
     }
 
-    function test_theCTMOwnerCrossesAPreV35ChainOverTheBootstrapEdge() public view {
+    function test_theCTMOwnerCrossesAChainOverTheReleaseEdge() public view {
         address release = IChainTypeManager(ctmUpgrade.getCTMAddress()).currentRelease();
         assertEq(
             IGetters(_upgradedChainDiamond).getProtocolVersion(),
@@ -835,7 +678,309 @@ contract UpgradeIntegrationTestLocalCTMOwnerCrossing is UpgradeIntegrationBootst
         );
         assertTrue(
             ChainRouting.matchesRelease(ICTMRelease(release), _upgradedChainDiamond),
-            "the bootstrap engine reinstalled exactly the release's routing"
+            "the engine installed exactly the release's routing"
+        );
+    }
+}
+
+/// @notice The release's script prepared straight to the release's first patch, as it is for a CTM still on the
+///         previous release once the repo moves to that patch: the edge must still swap the CTM-domain
+///         implementations `CTMUpgrade_v36` deploys.
+contract UpgradeIntegrationTestLocalToReleasePatch is UpgradeIntegrationReleaseFixture {
+    function setUp() public override {
+        _prepareEdge("local-release-patch");
+    }
+
+    function afterInitHook() internal override {
+        super.afterInitHook();
+        (uint32 major, uint32 minor, ) = SemVer.unpackSemVer(SafeCast.toUint96(ctmUpgrade.getNewProtocolVersion()));
+        ctmUpgrade.setNewProtocolVersion(SemVer.packSemVer(major, minor, 1));
+    }
+
+    function test_aPatchTargetStillSwapsTheCTMDomainImplementations() public view {
+        ProxyUpgradeRow[] memory rows = _ctmInfrastructureRows();
+        address[3] memory proxies = [
+            ctmUpgrade.getAddresses().stateTransition.proxies.chainTypeManager,
+            ctmUpgrade.getAddresses().stateTransition.proxies.validatorTimelock,
+            ctmUpgrade.getAddresses().stateTransition.proxies.serverNotifier
+        ];
+        for (uint256 i = 0; i < proxies.length; ++i) {
+            bool swapped = false;
+            for (uint256 j = 0; j < rows.length; ++j) {
+                if (rows[j].proxy == proxies[i]) {
+                    swapped = true;
+                }
+            }
+            assertTrue(swapped, "the CTM-domain leg swaps the proxy");
+        }
+    }
+}
+
+/// @notice The release edge with the release's AdminFacet built over a new RollupDAManager, which does not yet allow the
+///         blobs pair the interop-enabled chain runs ({docs/interop-gating.md#publishing-da-requirement}).
+contract UpgradeIntegrationTestLocalNewRollupDAManager is UpgradeIntegrationReleaseFixture {
+    RollupDAManager internal newRollupDAManager;
+
+    function setUp() public override {
+        newRollupDAManager = new RollupDAManager();
+        _prepareEdge("local-release-new-da-manager");
+    }
+
+    function _ecosystemUpgradeParams() internal view override returns (EcosystemUpgradeParams memory params) {
+        params = super._ecosystemUpgradeParams();
+        params.rollupDAManager = address(newRollupDAManager);
+    }
+
+    /// @dev The departing AdminFacet's manager allows the pair throughout, so only a check against the manager the
+    ///      cuts install refuses the crossing.
+    function test_revertWhen_theNewRollupDAManagerDoesNotAllowTheInteropChainsPair() public {
+        governanceMulticall(coreUpgrade.getOwnerAddress(), _mergeCoreAndCTMGovernanceCalls());
+        IBridgehubBase bridgehub = IBridgehubBase(previousRelease.bridgehub);
+        assertTrue(
+            IChainRegistrationSender(bridgehub.chainRegistrationSender()).isChainFeatureEnabled(
+                UPGRADED_CHAIN_ID,
+                INTEROP_FEATURE
+            ),
+            "the edge copied the chain's interop flag"
+        );
+        address diamond = bridgehub.getZKChain(UPGRADED_CHAIN_ID);
+        (address l1DAValidator, L2DACommitmentScheme scheme) = IGetters(diamond).getDAValidatorPair();
+        assertTrue(
+            RollupDAManager(rollupDAManagerBeforeUpgrade).isPairAllowed(l1DAValidator, scheme),
+            "the departing manager allows the pair"
+        );
+
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        chainUpgrade.upgradeChain();
+        // The reverted call leaves its broadcast open.
+        vm.stopBroadcast();
+
+        newRollupDAManager.updateDAPair(l1DAValidator, scheme, true);
+        chainUpgrade.upgradeChain();
+        assertEq(IGetters(diamond).getProtocolVersion(), ctmUpgrade.getNewProtocolVersion(), "the chain crossed");
+        assertEq(IAdmin(diamond).getRollupDAManager(), address(newRollupDAManager), "the chain runs the new manager");
+    }
+
+    /// @dev A replacement of the edge's transition departs from the same version, so it pins the same engine.
+    function test_revertWhen_aReplacementOfTheEdgeTakesTheInteropChainOntoAPairNotAllowed() public {
+        governanceMulticall(coreUpgrade.getOwnerAddress(), _mergeCoreAndCTMGovernanceCalls());
+        IChainTypeManager ctm = IChainTypeManager(previousRelease.chainTypeManager);
+        uint256 departing = ctmUpgrade.getOldProtocolVersion();
+
+        TransitionReplacementForLocalTest replacement = _newReplacement();
+        replacement.setReplacedTransition(ctm.upgradeTransition(departing));
+        replacement.prepareCTMUpgrade();
+        governanceMulticall(coreUpgrade.getOwnerAddress(), replacement.prepareDefaultGovernanceCalls());
+        ICTMTransition replacing = ICTMTransition(replacement.preparedReplacement());
+        assertEq(ctm.upgradeTransition(departing), address(replacing), "the departure is replaced");
+        assertEq(
+            replacing.chainUpgradeEngine().codehash,
+            BytecodeUtils.getDeployedBytecodeHash("V36Upgrade.sol", "V36Upgrade"),
+            "the replacement runs V36Upgrade"
+        );
+
+        vm.expectRevert(PublishingDANotAllowed.selector);
+        chainUpgrade.upgradeChain();
+    }
+
+    /// @dev From the release on, the AdminFacet runs the check itself, so a patch departing from it runs the default
+    ///      engine.
+    function test_aPatchFromTheReleaseRunsDefaultUpgrade() public {
+        address engine = CTMUpgradeForLocalTest(address(ctmUpgrade)).usedUpgradeContract(
+            ctmUpgrade.getNewProtocolVersion()
+        );
+        assertEq(
+            engine.codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch runs DefaultUpgrade"
+        );
+    }
+
+    /// @dev A replacement pins the engine of the edge it replaces: `V36Upgrade` only on an edge into the release.
+    function test_aReplacementOfAnEdgeNotIntoTheReleaseRunsDefaultUpgrade() public {
+        TransitionReplacementForLocalTest replacement = _newReplacement();
+        uint256 departing = ctmUpgrade.getOldProtocolVersion();
+        uint256 arriving = ctmUpgrade.getNewProtocolVersion();
+
+        assertEq(
+            replacement.usedUpgradeContract(departing, _nextPatch(departing)).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch of the previous release runs DefaultUpgrade"
+        );
+        assertEq(
+            replacement.usedUpgradeContract(arriving, _nextPatch(arriving)).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("DefaultUpgrade.sol", "DefaultUpgrade"),
+            "a patch of the release runs DefaultUpgrade"
+        );
+        assertEq(
+            replacement.usedUpgradeContract(departing, arriving).codehash,
+            BytecodeUtils.getDeployedBytecodeHash("V36Upgrade.sol", "V36Upgrade"),
+            "the release edge runs V36Upgrade"
+        );
+    }
+
+    function _newReplacement() internal returns (TransitionReplacementForLocalTest replacement) {
+        replacement = new TransitionReplacementForLocalTest();
+        replacement.initializeWithArgs({
+            ctmProxy: previousRelease.chainTypeManager,
+            rollupDAManager: address(newRollupDAManager),
+            create2FactorySalt: keccak256("local-release-replacement"),
+            newConfigPath: ECOSYSTEM_UPGRADE_INPUT,
+            _outputPath: "/script-out/foundry-upgrade/local-release-replacement-ctm.toml",
+            governance: previousRelease.governance,
+            zkTokenAssetId: previousRelease.zkTokenAssetId,
+            testnetVerifier: true
+        });
+        replacement.setEIP7702Checker(previousRelease.eip7702Checker);
+    }
+
+    function _nextPatch(uint256 _protocolVersion) internal pure returns (uint256) {
+        (uint32 major, uint32 minor, uint32 patch) = SemVer.unpackSemVer(SafeCast.toUint96(_protocolVersion));
+        return SemVer.packSemVer(major, minor, patch + 1);
+    }
+}
+
+/// @notice The release's own declared changes, without the harness variants the fixtures above add.
+contract CoreUpgradeDeclaredChanges is CoreUpgrade_v36 {
+    function declaredChanges() external view returns (string[] memory) {
+        return changedEcosystemImplementations();
+    }
+}
+
+/// @notice The release's own declared release-member changes on an edge, which depend on whether it is a patch.
+contract CTMUpgradeDeclaredChanges is CTMUpgrade_v36 {
+    function declaredChanges(
+        uint256 _oldProtocolVersion,
+        uint256 _newProtocolVersion
+    ) external returns (string[] memory) {
+        newConfig.oldProtocolVersion = _oldProtocolVersion;
+        setNewProtocolVersion(_newProtocolVersion);
+        return changedReleaseMembers();
+    }
+}
+
+/// @notice Every ecosystem implementation and release member the release's prepare checks for reuse over the
+///         previous release's fixture, if its production build differs from the previous release's, is one the
+///         release declares as changed. The production prepare compares live code with that build and refuses to
+///         replace what the release does not declare; this holds every such contract to it at once, from the
+///         previous release's `AllContractsHashes.json` (frozen next to its chain states by `yarn new-release`).
+///         A CTM-domain implementation has no reuse check, so one that changed must be one the CTM-domain leg installs.
+/// @dev It compares creation code, not runtime code: the prepare keeps a live contract whose runtime code equals the
+///      build's, and a constructor-only change leaves the runtime code as it was, so only the declaration redeploys
+///      it.
+contract ReleaseDeclaredChangesTest is UpgradeIntegrationReleaseFixture {
+    using stdJson for string;
+
+    function test_everyChangedContractIsDeclared() public {
+        string memory root = vm.projectRoot();
+        string memory sourceVersion = vm
+            .readFile(string.concat(root, "/test/anvil-interop/config/anvil-config.json"))
+            .readString(".upgradeSourceStateVersion");
+        ContractHash[] memory previous = _readContractHashes(
+            string.concat(root, "/test/anvil-interop/chain-states/", sourceVersion, "/AllContractsHashes.json")
+        );
+        ContractHash[] memory current = _readContractHashes(string.concat(root, "/../AllContractsHashes.json"));
+
+        string[] memory checked = CoreUpgradeForLocalTest(address(coreUpgrade)).reuseChecked();
+        assertGt(checked.length, 0, "the prepare checked no ecosystem implementation for reuse");
+        string[] memory declared = new CoreUpgradeDeclaredChanges().declaredChanges();
+        for (uint256 i = 0; i < checked.length; ++i) {
+            requireDeclaredIfChanged(checked[i], previous, current, declared, "changedEcosystemImplementations()");
+        }
+
+        checked = CTMUpgradeForLocalTest(address(ctmUpgrade)).reuseChecked();
+        assertGt(checked.length, 0, "the prepare checked no release member for reuse");
+        declared = new CTMUpgradeDeclaredChanges().declaredChanges(
+            ctmUpgrade.getOldProtocolVersion(),
+            ctmUpgrade.getNewProtocolVersion()
+        );
+        for (uint256 i = 0; i < checked.length; ++i) {
+            requireDeclaredIfChanged(checked[i], previous, current, declared, "changedReleaseMembers()");
+        }
+
+        // Every CTM-domain implementation slot, by the build its proxy runs (the timelock's runs `MultisigCommitter`).
+        string[6] memory ctmDomain = [
+            "ChainTypeManager",
+            "MultisigCommitter",
+            "ServerNotifier",
+            "L1InteropFeeManager",
+            "PermissionlessValidator",
+            "BytecodesSupplier"
+        ];
+        declared = _ctmInfrastructureMembers();
+        for (uint256 i = 0; i < ctmDomain.length; ++i) {
+            requireDeclaredIfChanged(ctmDomain[i], previous, current, declared, "deployNewCTMContracts()");
+        }
+    }
+
+    /// @dev The contracts the CTM-domain leg installs, by their `[member_deployments]` records.
+    function _ctmInfrastructureMembers() internal view returns (string[] memory names) {
+        string memory ctmOutput = vm.readFile(string.concat(vm.projectRoot(), CTM_OUTPUT));
+        ProxyUpgradeRow[] memory rows = _ctmInfrastructureRows();
+        names = new string[](rows.length);
+        for (uint256 i = 0; i < rows.length; ++i) {
+            names[i] = stdToml.readString(
+                ctmOutput,
+                string.concat("$.member_deployments['", vm.toString(rows[i].implNew), "'].contract")
+            );
+        }
+    }
+
+    /// @notice A constructor-only change: the creation code differs, the runtime code does not.
+    function test_refusesAnUndeclaredConstructorOnlyChange() public {
+        bytes32 runtimeCode = keccak256("runtime code");
+        ContractHash[] memory previous = new ContractHash[](1);
+        previous[0] = ContractHash("l1-contracts/L1Nullifier", keccak256("previous creation code"), runtimeCode);
+        ContractHash[] memory current = new ContractHash[](1);
+        current[0] = ContractHash("l1-contracts/L1Nullifier", keccak256("new creation code"), runtimeCode);
+
+        vm.expectRevert(
+            bytes(
+                "L1Nullifier changed since the previous release but the release does not declare it: add it to "
+                "`changedEcosystemImplementations()`"
+            )
+        );
+        this.requireDeclaredIfChanged(
+            "L1Nullifier",
+            previous,
+            current,
+            new string[](0),
+            "changedEcosystemImplementations()"
+        );
+
+        string[] memory declared = new string[](1);
+        declared[0] = "L1Nullifier";
+        this.requireDeclaredIfChanged("L1Nullifier", previous, current, declared, "changedEcosystemImplementations()");
+    }
+
+    /// @notice Requires `_name` to be in `_declared` if its creation code changed since the previous release.
+    /// @dev A contract the previous release did not build has no live code to replace. Public so a test can expect its
+    ///      revert.
+    function requireDeclaredIfChanged(
+        string memory _name,
+        ContractHash[] memory _previous,
+        ContractHash[] memory _current,
+        string[] memory _declared,
+        string memory _declaringFunction
+    ) public pure {
+        (bool built, ContractHash memory current) = _findContractHash(_current, _name);
+        require(built, string.concat(_name, " is not in AllContractsHashes.json"));
+        (bool previouslyBuilt, ContractHash memory previous) = _findContractHash(_previous, _name);
+        if (!previouslyBuilt || previous.evmBytecodeHash == current.evmBytecodeHash) {
+            return;
+        }
+        for (uint256 i = 0; i < _declared.length; ++i) {
+            if (keccak256(bytes(_declared[i])) == keccak256(bytes(_name))) {
+                return;
+            }
+        }
+        revert(
+            string.concat(
+                _name,
+                " changed since the previous release but the release does not declare it: add it to `",
+                _declaringFunction,
+                "`"
+            )
         );
     }
 }

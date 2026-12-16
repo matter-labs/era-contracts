@@ -16,8 +16,6 @@ import {
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
-    ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
-    ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../../common/Config.sol";
 import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
@@ -25,7 +23,6 @@ import {ZKChainBase} from "./ZKChainBase.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
 import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
 import {
-    L1DAValidatorAddressIsZero,
     NotL1,
     PriorityModeAlreadyAllowed,
     SecondProofSystemAlreadyRequired,
@@ -34,14 +31,12 @@ import {
 } from "../../L1StateTransitionErrors.sol";
 import {
     AlreadyPermanentRollup,
-    PubdataContentLockedForPermanentRollup,
     DenominatorIsZero,
     DiamondAlreadyFrozen,
     DiamondNotFrozen,
     FeeParamsChangeTooLarge,
     InvalidDAForPermanentRollup,
     InvalidProofSystem,
-    InvalidL2DACommitmentScheme,
     InvalidPubdataPricingMode,
     NonFullPubdataContentForPermanentRollup,
     NotMultiProofMode,
@@ -57,9 +52,7 @@ import {
     Unauthorized,
     UpgradeTimestampNotReached,
     NotCompatibleWithPriorityMode,
-    ZKsyncOSChainConfigUpdateWithUnverifiedBatches,
-    ZKsyncOSMaxTxGasLimitTooHigh,
-    ZKsyncOSMaxTxGasLimitTooLow
+    ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "../../../common/L1ContractErrors.sol";
 import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
@@ -117,13 +110,16 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function _executeDiamondCut(Diamond.DiamondCutData memory _diamondCut) internal {
         Diamond.diamondCut(_diamondCut);
         // Repeats the check of `BaseZkSyncUpgrade._setVerifier`, for an upgrade that sets the verifier without it.
-        // See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+        // See {docs/interop-gating.md#second-proof-system-requirement}.
         if (s.secondProofSystemRequired) {
             uint256 proofMode = IZKsyncOSVerifier(address(s.verifier)).getProofMode(0);
             if (proofMode != ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE) {
                 revert NotMultiProofMode(proofMode);
             }
         }
+        // A cut can install an AdminFacet over another RollupDAManager. `V36Upgrade` runs the check on the v35 -> v36
+        // cut, which the departing v35 AdminFacet runs without it.
+        _requireInteropDAPairAllowed();
         emit ExecuteUpgrade(_diamondCut);
     }
 
@@ -170,15 +166,10 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) external onlyAdmin onlySettlementLayer {
-        // The cap may only be raised above Ethereum's EIP-7825 single-tx gas limit, never below.
-        if (_newMaxTxGasLimit < ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT) {
-            revert ZKsyncOSMaxTxGasLimitTooLow();
-        }
-        // The cap must not exceed the ZKsync OS block gas limit: a higher value will halt the block production.
-        if (_newMaxTxGasLimit > ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT) {
-            revert ZKsyncOSMaxTxGasLimitTooHigh();
-        }
+    function setZKsyncOSMaxTxGasLimit(
+        uint64 _newMaxTxGasLimit
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
+        _validateZKsyncOSMaxTxGasLimit(_newMaxTxGasLimit);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         uint64 oldMaxTxGasLimit = _getZKsyncOSMaxTxGasLimit();
@@ -187,10 +178,10 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSL1TxFiltering(bool _enabled) external onlyAdmin onlySettlementLayer {
-        if (_enabled && s.priorityModeInfo.canBeActivated) {
-            revert NotCompatibleWithPriorityMode();
-        }
+    function setZKsyncOSL1TxFiltering(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
+        _validateZKsyncOSL1TxFiltering(_enabled);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSL1TxFilteringEnabled;
@@ -199,7 +190,9 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setZKsyncOSLargeContractsEnabled(bool _enabled) external onlyAdmin onlySettlementLayer {
+    function setZKsyncOSLargeContractsEnabled(
+        bool _enabled
+    ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSLargeContractsEnabled;
@@ -207,7 +200,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         emit NewZKsyncOSLargeContracts(oldEnabled, _enabled);
     }
 
-    /// @notice Enforces the configuration-update boundary described in {protocol-docs/chain-config.md}.
+    /// @notice Enforces the configuration-update boundary described in {docs/chain-config.md}.
     function _enforceNoUnverifiedBatchesForChainConfigUpdate() internal view {
         if (s.totalBatchesCommitted != s.totalBatchesVerified) {
             revert ZKsyncOSChainConfigUpdateWithUnverifiedBatches(s.totalBatchesVerified, s.totalBatchesCommitted);
@@ -313,13 +306,10 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         uint128 _oldDenominator,
         uint128 _newNominator,
         uint128 _newDenominator
-    ) internal view {
+    ) internal pure {
+        // An unset multiplier is left only on a chain that allowed Priority Mode before v36; it prices at 0 here.
         uint256 oldPrice = _safeDerivedL2GasPrice(_oldFeeParams, _oldNominator, _oldDenominator);
         uint256 newPrice = _safeDerivedL2GasPrice(_newFeeParams, _newNominator, _newDenominator);
-
-        if (oldPrice == 0 && s.priorityTree.getSize() == 0) {
-            return;
-        }
 
         // Note that the allowed range is intentionally computed with the configured ratio and its
         // reciprocal using integer arithmetic. This means the effective bounds are asymmetric:
@@ -384,29 +374,17 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     }
 
     /// @inheritdoc IAdmin
-    function setDAValidatorPair(address _l1DAValidator, L2DACommitmentScheme _l2DACommitmentScheme) external onlyAdmin {
-        if (_l1DAValidator == address(0)) {
-            revert L1DAValidatorAddressIsZero();
-        }
-
-        if (_l2DACommitmentScheme == L2DACommitmentScheme.NONE) {
-            revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
-        }
-
-        if (s.isPermanentRollup && !ROLLUP_DA_MANAGER.isPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
-            revert InvalidDAForPermanentRollup();
-        }
-
+    function setDAValidatorPair(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) external onlyAdminOrServerNotifier notPriorityMode {
+        _validateDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
         _setDAValidatorPair(_l1DAValidator, _l2DACommitmentScheme);
     }
 
     /// @inheritdoc IAdmin
-    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdmin {
-        // A permanent rollup is locked to `FULL_PUBDATA` — its pubdata content can never be changed (in particular it
-        // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.
-        if (s.isPermanentRollup) {
-            revert PubdataContentLockedForPermanentRollup();
-        }
+    function setPubdataContent(PubdataContent _pubdataContent) external onlyAdminOrServerNotifier notPriorityMode {
+        _validatePubdataContentChange();
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
         emit NewPubdataContent(s.pubdataContent, _pubdataContent);
         s.pubdataContent = _pubdataContent;
@@ -414,7 +392,11 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
 
     /// @inheritdoc IAdmin
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external {
-        address authorized = !_enabled && s.secondProofSystemRequired ? IOwnable(s.bridgehub).owner() : s.admin;
+        // In Priority Mode the proof mode is part of what a permissionless settler proves against, so only
+        // governance may change it there. See {docs/system/contracts/chain_management/stage1.md}.
+        address authorized = s.priorityModeInfo.activated || (!_enabled && s.secondProofSystemRequired)
+            ? IOwnable(s.bridgehub).owner()
+            : s.admin;
         if (msg.sender != authorized) {
             revert Unauthorized(msg.sender);
         }
@@ -442,7 +424,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
             revert NonFullPubdataContentForPermanentRollup();
         }
 
-        if (!ROLLUP_DA_MANAGER.isPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
+        if (!_isDAPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
             // The correct data availability pair should be set beforehand.
             revert InvalidDAForPermanentRollup();
         }
@@ -486,8 +468,12 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (s.zksyncOSL1TxFilteringEnabled) {
             revert NotCompatibleWithPriorityMode();
         }
-        // See {protocol-docs/system/contracts/chain_management/stage1.md}.
+        // See {docs/system/contracts/chain_management/stage1.md}.
         if (s.pausedDepositsTimestamp != 0) {
+            revert NotCompatibleWithPriorityMode();
+        }
+        // See {docs/system/contracts/chain_management/stage1.md}.
+        if (s.baseTokenGasPriceMultiplierDenominator == 0) {
             revert NotCompatibleWithPriorityMode();
         }
         // Ensure that there is at least one priority tx with a non-zero request timestamp.

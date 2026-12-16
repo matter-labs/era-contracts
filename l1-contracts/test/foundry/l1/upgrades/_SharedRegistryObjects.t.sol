@@ -2,7 +2,6 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
 
 import {CTMRelease} from "contracts/upgrades/registry/objects/CTMRelease.sol";
 import {CTMTransition} from "contracts/upgrades/registry/objects/CTMTransition.sol";
@@ -29,27 +28,19 @@ import {L2_COMPLEX_UPGRADER_ADDR, L2_FORCE_DEPLOYER_ADDR} from "contracts/common
 import {SEMVER_MINOR_OFFSET} from "contracts/common/libraries/SemVer.sol";
 import {
     AuthoredL2Plan,
-    BootstrapManifest,
     GenesisFacet,
     L2UpgradePlan,
-    ProxyUpgradeRow,
     ReleaseGenesisData,
     ReleaseManifest,
     TransitionManifest
 } from "contracts/upgrades/registry/RegistryTypes.sol";
-import {
-    CTM_CONTRACT_COUNT,
-    CTMContract,
-    L2_ECOSYSTEM_CONTRACT_COUNT
-} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
+import {L2_ECOSYSTEM_CONTRACT_COUNT} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
 import {L2PlanFixtures} from "foundry-test/l1/unit/concrete/Upgrades/registry/L2PlanFixtures.sol";
 import {Bytes32MetadataToken, NoMetadataToken} from "./_NonStandardBaseTokens.sol";
 
 /// @notice Real, minimal registry objects for the upgrade-engine unit tests: two releases that
-///         differ in one facet and their verifier, the transition between them, and a bootstrap
-///         manifest toward one of them. Everything an engine reads at execution is a real
-///         write-once object; only the CTM-side authorities a manifest has to name (CTM, admins,
-///         executors) are labelled stand-ins the engine never touches.
+///         differ in one facet and their verifier, and the transition between them. Everything an
+///         engine reads at execution is a real write-once object.
 abstract contract RegistryObjectsFixture is Test {
     // Real self-describing facets — the routing the registry objects read and the engines apply.
     address internal facetShared; // in both releases
@@ -107,10 +98,7 @@ abstract contract RegistryObjectsFixture is Test {
     string internal constant ERC20_NAME = "Local Token";
     string internal constant ERC20_SYMBOL = "LOC";
     uint256 internal constant ERC20_DECIMALS = 6;
-    /// @dev What genesis records for every base token; an upgrade records the token's own
-    ///      `decimals()` — see `ZKChainSpecificForceDeploymentsLib._baseTokenMetadata`.
-    uint256 internal constant GENESIS_DECIMALS = 18;
-    /// @dev What an upgrade records for a token that does not answer `decimals()`.
+    /// @dev What genesis and an upgrade record for a token that does not answer `decimals()`.
     uint256 internal constant DEFAULT_DECIMALS = 18;
 
     function _setUpRegistryObjects(bytes memory _fixedDelegateCalldata) internal {
@@ -286,47 +274,6 @@ abstract contract RegistryObjectsFixture is Test {
             );
     }
 
-    /// @dev A bootstrap manifest toward `_targetRelease` (whose version the edge lands on). The CTM-side
-    ///      authorities are labelled stand-ins: the engine reads only the version edge, the schedule, the release and the
-    ///      L2 plan; the one participating proxy row exists because the object refuses an edge
-    ///      without implementation swaps.
-    function _bootstrapManifest(
-        CTMRelease _targetRelease,
-        uint256 _oldProtocolVersion,
-        uint256 _upgradeTimestamp,
-        address _chainUpgradeEngine,
-        AuthoredL2Plan memory _plan
-    ) internal returns (BootstrapManifest memory) {
-        ProxyUpgradeRow[] memory rows = new ProxyUpgradeRow[](CTM_CONTRACT_COUNT);
-        rows[uint256(CTMContract.ChainTypeManager)] = ProxyUpgradeRow({
-            proxy: makeAddr("ctmProxy"),
-            expectedOldImpl: makeAddr("ctmImplOld"),
-            implNew: _deployedStub("ctmImplNew"),
-            callInitializeUpgrade: false
-        });
-        rows[uint256(CTMContract.ServerNotifier)] = ProxyUpgradeRow({
-            proxy: makeAddr("serverNotifierProxy"),
-            expectedOldImpl: makeAddr("serverNotifierImplOld"),
-            implNew: _deployedStub("serverNotifierImplNew"),
-            callInitializeUpgrade: false
-        });
-        return
-            BootstrapManifest({
-                ctm: ctmStub,
-                expectedProtocolVersion: _oldProtocolVersion,
-                ctmProxyAdmin: ProxyAdmin(makeAddr("ctmProxyAdmin")),
-                ctmProxyUpgrades: rows,
-                currentRelease: address(_targetRelease),
-                oldProtocolVersionDeadline: type(uint256).max,
-                chainUpgradeEngine: _chainUpgradeEngine,
-                l2Plan: _plan,
-                upgradeTimestamp: _upgradeTimestamp,
-                ctmExecutor: _deployedStub("ctmExecutor"),
-                coreExecutor: _deployedStub("coreExecutor"),
-                governance: makeAddr("governor")
-            });
-    }
-
     // ─────────────────────────────── expectations ───────────────────────────────
 
     /// @dev The transaction the composer builds for a FINAL plan at `_newProtocolVersion` with the
@@ -377,14 +324,9 @@ abstract contract RegistryObjectsFixture is Test {
         transaction.factoryDeps = _plan.factoryDepHashes;
     }
 
-    /// @dev The `ZKChainSpecificForceDeploymentsData` of one of the fixture chains, as the default
-    ///      composer (the upgrade path) must read it off the mocked ecosystem.
+    /// @dev The `ZKChainSpecificForceDeploymentsData` of one of the fixture chains, as both genesis and the
+    ///      default composer (the upgrade path) must read it off the mocked ecosystem.
     function _expectedPerChainData(uint256 _chainId) internal view returns (bytes memory) {
-        return _expectedPerChainData(_chainId, false);
-    }
-
-    /// @dev The same for either path; they differ only in the base token's decimals.
-    function _expectedPerChainData(uint256 _chainId, bool _isGenesis) internal view returns (bytes memory) {
         // The recorded address is always the token's representation on THIS layer, which for the
         // ERC20 chain is a different contract from its origin token.
         address localToken;
@@ -407,11 +349,7 @@ abstract contract RegistryObjectsFixture is Test {
                 ERC20_ORIGIN_CHAIN_ID,
                 ERC20_BASE_TOKEN_ASSET_ID
             );
-            metadata = TokenMetadata({
-                name: ERC20_NAME,
-                symbol: ERC20_SYMBOL,
-                decimals: _isGenesis ? GENESIS_DECIMALS : ERC20_DECIMALS
-            });
+            metadata = TokenMetadata({name: ERC20_NAME, symbol: ERC20_SYMBOL, decimals: ERC20_DECIMALS});
         } else if (_chainId == NO_METADATA_CHAIN_ID) {
             (localToken, originToken, assetId) = (
                 address(noMetadataToken),
@@ -421,7 +359,7 @@ abstract contract RegistryObjectsFixture is Test {
             metadata = TokenMetadata({
                 name: DEFAULT_BASE_TOKEN_NAME,
                 symbol: DEFAULT_BASE_TOKEN_SYMBOL,
-                decimals: _isGenesis ? GENESIS_DECIMALS : DEFAULT_DECIMALS
+                decimals: DEFAULT_DECIMALS
             });
         } else {
             (localToken, originToken, assetId) = (
@@ -433,7 +371,7 @@ abstract contract RegistryObjectsFixture is Test {
             metadata = TokenMetadata({
                 name: DEFAULT_BASE_TOKEN_NAME,
                 symbol: DEFAULT_BASE_TOKEN_SYMBOL,
-                decimals: _isGenesis ? GENESIS_DECIMALS : ERC20_DECIMALS
+                decimals: ERC20_DECIMALS
             });
         }
         return

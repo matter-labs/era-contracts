@@ -30,7 +30,6 @@ import {
     TransitionReleaseMismatch
 } from "contracts/common/L1ContractErrors.sol";
 import {
-    LegacyCutForRegistryDrivenVersion,
     TransitionDeadlineMismatch,
     UpgradeTransitionUnchanged
 } from "contracts/state-transition/L1StateTransitionErrors.sol";
@@ -40,7 +39,7 @@ import {AuthoredL2Plan, TransitionManifest} from "contracts/upgrades/registry/Re
 /// @notice `ChainTypeManager.replaceUpgradeTransition`: governance repairs the transition committed
 ///         for an already-departed version, through the CTM executor's `forward`, against the real
 ///         chain and engines of the registry-driven fixture. See "Replacing a committed transition"
-///         in {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         in {docs/ecosystem-upgrade-coordination.md}.
 /// @dev The fixture's releases: R0 (the genesis release, version 0), R32 (verifier change) and R33
 ///      (a new AdminFacet and an L2 table row). Its transitions: `transitionV32` R0 -> R32 (L1-only)
 ///      and `transitionV33` R32 -> R33.
@@ -523,26 +522,5 @@ contract TransitionReplacementTest is ChainTypeManagerTest, RegistryDrivenUpgrad
             0,
             abi.encodeWithSelector(L2BytecodeNotPublished.selector, keccak256(UNPUBLISHED_DELEGATE_CODE))
         );
-    }
-
-    // ─────────────────────────────── the legacy cut setter ───────────────────────────────
-
-    /// @dev A registry-committed departure is repaired by replacement, never by a legacy cut.
-    function test_revertWhen_aRegistryCommittedDepartureIsGivenALegacyCut() public {
-        _commitAndComplete(transitionV32);
-        Diamond.DiamondCutData memory cut = CTMUpgradeComposer.buildUpgradeCutData(
-            ICTMTransition(address(transitionV32))
-        );
-        Call[] memory calls = new Call[](1);
-        calls[0] = Call({
-            target: address(chainContractAddress),
-            value: 0,
-            data: abi.encodeCall(IChainTypeManager.setUpgradeDiamondCut, (cut, 0))
-        });
-
-        vm.expectRevert(abi.encodeWithSelector(LegacyCutForRegistryDrivenVersion.selector, 0));
-        vm.prank(governor);
-        ctmExecutor.forward(calls);
-        assertEq(chainContractAddress.upgradeCutHash(0), bytes32(0), "no legacy cut hash is written");
     }
 }
