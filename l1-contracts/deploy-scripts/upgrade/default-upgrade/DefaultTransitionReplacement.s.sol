@@ -17,7 +17,7 @@ import {UpgradeKind} from "./UpgradeParams.sol";
 
 /// @notice Prepares the replacement of a transition already committed for a departed version —
 ///         `ChainTypeManager.replaceUpgradeTransition`, see
-///         {protocol-docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}. It deploys
+///         {docs/ecosystem-upgrade-coordination.md#replacing-a-committed-transition}. It deploys
 ///         the replacement `CTMTransition` the way every prepare deploys a transition (this run's
 ///         engine and authored L2 side, published on the CTM's supplier) from the replaced one's source
 ///         release and pinned deadline onto the release a chain continues from, and declares ONE
@@ -94,7 +94,7 @@ contract DefaultTransitionReplacement is DefaultCTMUpgrade {
             "the replaced transition is not the one committed for its departure"
         );
         prepareL2Side();
-        upgradeAddresses.upgradeEngine = deployUsedUpgradeContract();
+        upgradeAddresses.chainUpgradeEngine = deployUsedUpgradeContract();
         deployReplacementTransition();
         _declareReplacementCall();
         saveOutput(upgradeConfig.outputPath);
@@ -107,7 +107,7 @@ contract DefaultTransitionReplacement is DefaultCTMUpgrade {
         TransitionManifest memory manifest = TransitionManifest({
             fromRelease: replaced.fromRelease(),
             newRelease: continuationRelease(replacementTargetVersion()),
-            upgradeEngine: committedUpgradeEngine(),
+            chainUpgradeEngine: committedChainUpgradeEngine(),
             oldProtocolVersionDeadline: replaced.oldProtocolVersionDeadline(),
             upgradeTimestamp: replaced.upgradeTimestamp(),
             l2Plan: authoredL2Plan()

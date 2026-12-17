@@ -28,7 +28,7 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-    uses: matter-labs/zksync-ci-common/.github/workflows/ai-security-review.yaml@a0d18463bb8b79e58a9f62eda0f6f99e1c6577df
+    uses: matter-labs/zksync-ci-common/.github/workflows/ai-security-review.yaml@97d1db028f393b9a80d580b18047d8175a741c21
     with:
       maximum_batches: 24
       fail_on_findings: false

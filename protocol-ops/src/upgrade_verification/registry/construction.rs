@@ -22,7 +22,7 @@
 //!
 //! The arguments are a manifest for the write-once objects (read off the object itself, which
 //! the match then proves it was built from) and the binding values for the lifecycle objects —
-//! the executors and the bootstrap sequence — whose constructors set immutables. Those
+//! the executors — whose constructors set immutables. Those
 //! are the objects a runtime codehash cannot identify at all (the artifact's immutable slots are
 //! zero), so construction is the ONLY identity check they get, and its arguments come from the
 //! reviewed package and manifest — for an executor, from the record of the run that deployed it,
@@ -69,7 +69,6 @@ use crate::upgrade_verification::constants::ZKSYNC_OS_DETERMINISTIC_CREATE2_ADDR
 use crate::upgrade_verification::paths::repo_relative_path;
 use crate::upgrade_verification::report::VerificationResult;
 
-use super::external_backends::ZiskBackendPins;
 use super::members;
 use super::provenance::CodeIdentity;
 
@@ -84,11 +83,6 @@ pub(crate) const DETERMINISTIC_CREATE2_FACTORY: Address = ZKSYNC_OS_DETERMINISTI
 /// The objects a registry package names — write-once and lifecycle — as `(artifact file,
 /// contract)` under `l1-contracts/out`. Identified by construction and by runtime.
 const OBJECT_ARTIFACTS: &[(&str, &str)] = &[
-    (
-        "RegistryBootstrapMigration.sol",
-        "RegistryBootstrapMigration",
-    ),
-    ("RegistryBootstrapSequence.sol", "RegistryBootstrapSequence"),
     ("CTMRelease.sol", "CTMRelease"),
     ("ProxyUpgradeTransition.sol", "ProxyUpgradeTransition"),
     ("CTMTransition.sol", "CTMTransition"),
@@ -168,13 +162,7 @@ pub(crate) type TestArtifact = (
 pub(crate) struct ReviewedBuild {
     identity: CodeIdentity,
     loaded: HashMap<&'static str, Result<ReviewedArtifact, String>>,
-    /// The pinned `ZiskVerifier` Plonk backends ([`super::external_backends`]), or why they could
-    /// not be read — reported only when a backend is reached.
-    zisk_backends: Result<ZiskBackendPins, String>,
 }
-
-/// What [`ReviewedBuild::zisk_backends`] holds until [`ReviewedBuild::with_zisk_backends`] sets it.
-const NO_ZISK_BACKEND_PINS: &str = "no ZiSK backend pins were loaded for this run";
 
 impl ReviewedBuild {
     /// Loads the artifact of every object type a registry package can name, of every member
@@ -189,22 +177,7 @@ impl ReviewedBuild {
         {
             loaded.insert(*name, load_one(&identity, file, name));
         }
-        Self {
-            identity,
-            loaded,
-            zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
-        }
-    }
-
-    /// The build with the ZiSK backend pins `pins` (or why they could not be read).
-    pub(crate) fn with_zisk_backends(mut self, pins: Result<ZiskBackendPins, String>) -> Self {
-        self.zisk_backends = pins;
-        self
-    }
-
-    /// The pinned ZiSK Plonk backends, or why none can be consulted.
-    pub(crate) fn zisk_backends(&self) -> Result<&ZiskBackendPins, &str> {
-        self.zisk_backends.as_ref().map_err(String::as_str)
+        Self { identity, loaded }
     }
 
     /// A build holding exactly the given creation code (and no runtime), for tests that drive the
@@ -236,11 +209,7 @@ impl ReviewedBuild {
                 }),
             );
         }
-        Self {
-            identity,
-            loaded,
-            zisk_backends: Err(NO_ZISK_BACKEND_PINS.to_string()),
-        }
+        Self { identity, loaded }
     }
 
     /// The build with `name`'s loaded artifact declaring a constructor of `inputs`
@@ -550,7 +519,7 @@ pub(crate) fn expect_canonical_construction(
 
 /// The constructor arguments of the lifecycle objects, ABI-encoded exactly as the deploying run
 /// passes them (`abi.encode(...)` of the constructor's parameter list, in `DeployL1CoreContracts` /
-/// `DeployCTM` / `CoreUpgrade_v35` / `CTMUpgrade_v35` / `DefaultCTMUpgrade.getCreationCalldata`).
+/// `DeployCTM` / `DefaultCTMUpgrade.getCreationCalldata`).
 ///
 /// Every value is a REVIEWED one — the manifest's, the package's or the reviewer's — never a
 /// read off the object: an object answers with whatever it was built from, so a check that took
@@ -573,15 +542,6 @@ pub(crate) mod constructor_args {
         ctm_proxy_admin: Address,
     ) -> Vec<u8> {
         (initial_owner, ctm, ctm_proxy_admin).abi_encode_params()
-    }
-
-    /// `RegistryBootstrapSequence(RegistryBootstrapMigration _migration, IProxyUpgradeTransition
-    /// _coreTransition)` — the core transition a Core-domain `ProxyUpgradeTransition`.
-    pub(crate) fn registry_bootstrap_sequence(
-        migration: Address,
-        core_transition: Address,
-    ) -> Vec<u8> {
-        (migration, core_transition).abi_encode_params()
     }
 }
 
@@ -1013,13 +973,6 @@ mod tests {
         assert_eq!(word_of_address(&encoded, 0), owner);
         assert_eq!(word_of_address(&encoded, 1), ctm);
         assert_eq!(word_of_address(&encoded, 2), proxy_admin);
-
-        let migration = Address::repeat_byte(0x06);
-        let registry = Address::repeat_byte(0x07);
-        let encoded = constructor_args::registry_bootstrap_sequence(migration, registry);
-        assert_eq!(encoded.len(), 64);
-        assert_eq!(word_of_address(&encoded, 0), migration);
-        assert_eq!(word_of_address(&encoded, 1), registry);
     }
 
     /// The owner is an argument like any other: a genuine executor built for a different owner

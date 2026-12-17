@@ -37,7 +37,7 @@ contract ValidateTargetNew {
 ///         transition's covers only the code it names itself (engine, composer); a proxy upgrade
 ///         transition's rows are code-checked when applied, all of them before the first swap
 ///         (`ProxyUpgradeRowLib.applyRows`). See
-///         {protocol-docs/ecosystem-upgrade.md#where-each-check-lives}.
+///         {docs/ecosystem-upgrade.md#where-each-check-lives}.
 /// @dev The transition under test has a delegate and therefore names its delegate composer, so
 ///      the full list is exercised.
 contract CodePresenceSurfacesTest is CTMUpgradeExecutorFixture {
@@ -112,7 +112,7 @@ contract CodePresenceSurfacesTest is CTMUpgradeExecutorFixture {
     function test_everyTransitionMemberIsRequiredToHaveCode() public {
         TransitionManifest memory m = fullTransition.getManifest();
         assertTrue(m.l2Plan.delegateComposer != address(0), "the fixture transition names a composer");
-        address[2] memory members = [m.upgradeEngine, m.l2Plan.delegateComposer];
+        address[2] memory members = [m.chainUpgradeEngine, m.l2Plan.delegateComposer];
         for (uint256 i = 0; i < members.length; ++i) {
             _assertCodelessMemberIsRefused(
                 IValidatable(address(fullTransition)),

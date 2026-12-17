@@ -3,10 +3,6 @@ pragma solidity ^0.8.21;
 
 import {L2DACommitmentScheme} from "./Config.sol";
 
-// 0x5ecf2d7a
-error AccessToFallbackDenied(address target, address invoker);
-// 0x3995f750
-error AccessToFunctionDenied(address target, bytes4 selector, address invoker);
 // 0x0dfb42bf
 error AddressAlreadySet(address addr);
 // 0x86bb51b8
@@ -59,32 +55,12 @@ error BatchHashMismatch(bytes32 expected, bytes32 actual);
 error BatchNumberMismatch(uint256 expectedBatchNumber, uint256 providedBatchNumber);
 // 0x41c329f7
 error BatchTimestampGreaterThanLastL2BlockTimestamp();
-// 0x63506488
-error BootstrapAlreadyExecuted();
-// 0x81ded943
-error BootstrapAuthorityNotHeld(address target, address actualOwner);
-// 0xb772460f
-error BootstrapExecutorNotBound(address executor, address expectedTarget, address actualTarget);
-// 0x00fcba27
-error BootstrapExecutorOwnerMismatch(address executor, address expectedOwner, address actualOwner);
-// 0x8a593161
-error BootstrapNominationPending(address target, address pendingOwner);
-// 0x447aee1e
-error BootstrapNotYetExecuted();
-// 0x24c8e294
-error BootstrapReleaseNotInstalled(address expected, address actual);
-// 0x5f5dd61c
-error BootstrapServerNotifierNotBound(address expected, address actual);
-// 0xdc145e4f
-error BootstrapServerNotifierRowMissing();
 // 0x6cf12312
 error BridgeHubAlreadyRegistered();
 // 0xdb538614
 error BridgeMintNotImplemented();
 // 0xaa5f6180
 error BurningNativeWETHNotSupported();
-// 0x3331e9c0
-error CallNotAllowed(bytes call);
 // 0xe85392f9
 error CanOnlyProcessOneBatch();
 // 0x00c6ead2
@@ -97,6 +73,10 @@ error ChainAlreadyLive();
 error ChainBalanceMustBeZeroBeforeMigration(uint256 chainId, bytes32 assetId, uint256 chainBalance);
 // 0x1ca295a9
 error ChainConfigHashMismatch(bytes32 expected, bytes32 actual);
+// 0x7fd8aa48
+error ChainConfigUpdateAlreadyScheduled(uint256 timestamp);
+// 0x3f917d53
+error ChainConfigUpdateMismatch(bytes32 expected, bytes32 actual);
 // 0x24591d89
 error ChainIdAlreadyExists();
 // 0x717a1656
@@ -141,10 +121,14 @@ error DepositExists();
 error DiamondAlreadyFrozen();
 // 0xa7151b9a
 error DiamondNotFrozen();
+// 0x214cc4a1
+error DuplicateChainConfigChange(bytes4 selector);
 // 0x7138356f
 error EmptyAddress();
 // 0x2d4d012f
 error EmptyAssetId();
+// 0xf830be76
+error EmptyChainConfigUpdate();
 // 0x99d8fec9
 error EmptyData();
 // 0x668fd6f3
@@ -171,8 +155,6 @@ error GasPerPubdataMismatch();
 error GenesisBatchHashZero();
 // 0xd356e6ba
 error HashedLogIsDefault();
-// 0x0b08d5be
-error HashMismatch(bytes32 expected, bytes32 actual);
 // 0xf11438d9
 error IMTAlreadyInitialized();
 // 0x62f8ffe2
@@ -268,6 +250,8 @@ error L2PlanTooManyFactoryDeps(uint256 count, uint256 max);
 error L2TimestampTooBig();
 // 0x5d5571a8
 error LiveRoutingDiverged();
+// 0x46100ffd
+error MalformedChainConfigChange(bytes4 selector);
 // 0xafbb7a4e
 error MerkleIndexOrHeightMismatch();
 // 0x9bb54c35
@@ -322,10 +306,8 @@ error NonSequentialVersion();
 error NonZeroBlobToVerifyZKsyncOS(uint256 index, bytes32 blobLinearHash, bytes32 blobOpeningCommitment);
 // 0x31967fc6
 error NonZeroCarriedHash();
-// 0xfa5cd00f
-error NotAllowed(address addr);
-// 0x64846fe4
-error NotARestriction(address addr);
+// 0x03e92d9a
+error NoPendingChainConfigUpdate();
 // 0xf306a770
 error NotAssetRouter(address sender, address assetRouter);
 // 0xb49df1f2
@@ -354,8 +336,6 @@ error NotWhitelisted(address);
 error OnlyNormalMode();
 // 0xd702c443
 error OnlyPriorityMode();
-// 0x6c167909
-error OnlySelfAllowed();
 // 0x1a21feed
 error OperationExists();
 // 0xeda2fbb1
@@ -388,8 +368,19 @@ error ProofTooShort();
 error ProtocolIdMismatch(uint256 expectedProtocolVersion, uint256 providedProtocolId);
 // 0x64f94ec2
 error ProtocolIdNotGreater();
+// 0xf6eda11e
+error ProxyAlreadyInitialized(uint8 version);
+
+// 0x272c89a5
+error ProxyUpgradeCTMAdminIsProxyAdmin(address chainTypeManager);
 // 0x896ad688
 error ProxyUpgradeDomainMismatch(uint8 expected, uint8 actual);
+// 0x8771630a
+error ProxyUpgradeEngineAuthorityMismatch(address proxyAdmin, address proxyAdminOwner);
+// 0xa0f50c6e
+error ProxyUpgradeEngineChangedExecutorOwnership(address proxyUpgradeEngine);
+// 0xfa7144ba
+error ProxyUpgradeEngineMovedDomainAuthority(address proxyUpgradeEngine);
 // 0x929dc94b
 error ProxyUpgradeRowMismatch(address proxy, address expectedOldImpl, address actualImpl);
 // 0xd95d4d82
@@ -402,26 +393,38 @@ error QueueIsEmpty();
 error RecoverToL1NotSupported();
 // 0xab143c06
 error Reentrancy();
+// 0x209041bb
+error RegistryAuthorityNotHeld(address target, address actualOwner);
 // 0xcb530847
 error RegistryDuplicateFacetRow(address facet);
 // 0x3e28bae4
 error RegistryDuplicateProxyRow(address proxy);
 // 0x22345d26
 error RegistryDuplicateSelector(bytes4 selector);
+// 0x82b6bf88
+error RegistryEmptyFacetSet();
 // 0xba5f0dd8
 error RegistryEmptySelectors(address facet);
+// 0x7f0cb258
+error RegistryExecutorNotBound(address executor, address expectedTarget, address actualTarget);
+// 0x13b9b4bd
+error RegistryExecutorOwnerMismatch(address executor, address expectedOwner, address actualOwner);
 // 0xd79000b2
 error RegistryInventoryLengthMismatch(uint256 expected, uint256 actual);
 // 0xb40929f4
 error RegistryMemberHasNoFixedAddress(uint256 member);
+// 0x428770d5
+error RegistryNominationPending(address target, address pendingOwner);
 // 0xef72ee1a
 error RegistrySelfEdgeProxyRow(address proxy);
+// 0xef9c6325
+error RegistryServerNotifierNotBound(address expected, address actual);
 // 0xe89c554c
 error RegistryTargetHasNoCode(address target);
-// 0x1f20dafa
-error RegistryUnknownKey();
 // 0xfad1d610
 error ReleaseForceDeploymentMismatch(uint256 member);
+// 0x549a5e01
+error ReleaseL2RowHasNoSystemProxy(uint256 member);
 // 0xc99ade52
 error ReleaseProtocolVersionMismatch(uint256 protocolVersion, uint256 releaseProtocolVersion);
 // 0x667d17de
@@ -434,10 +437,6 @@ error RemovingPermanentRestriction();
 error RenounceOwnershipDisabled();
 // 0x3580370c
 error ReplaceFunctionFacetAddressZero();
-// 0xf126e113
-error RestrictionWasAlreadyPresent(address restriction);
-// 0x52e22c98
-error RestrictionWasNotPresent(address restriction);
 // 0x9a67c1cb
 error RevertedBatchNotAfterNewLastBatch();
 // 0xfe0aa4f2
@@ -470,8 +469,6 @@ error TokenNotLegacy();
 error TokenNotSupported(address token);
 // 0x23830e28
 error TokensWithFeesNotSupported();
-// 0x8e3ce3cb
-error TooHighDeploymentNonce();
 // 0x76da24b9
 error TooManyFactoryDeps();
 // 0xf0b4e88f
@@ -486,8 +483,6 @@ error TransitionDeadlineZero();
 error TransitionNotCommitted(address named, address committed);
 // 0x01a7d6aa
 error TransitionReleaseMismatch(address expected, address actual);
-// 0xfcb9b2e1
-error UnallowedImplementation(bytes32 implementationHash);
 // 0x8e4a23d6
 error Unauthorized(address caller);
 // 0xe52478c7
@@ -496,6 +491,8 @@ error UndefinedDiamondCutAction();
 error UnknownProofType(uint256 proofType);
 // 0xc352bb73
 error UnknownVerifierType();
+// 0x88b2644e
+error UnsupportedChainConfigChange(bytes4 selector);
 // 0xf3dd1b9c
 error UnsupportedCommitBatchEncoding(uint8 version);
 // 0x084a1449
@@ -526,8 +523,6 @@ error WrongMagicValue(uint256 expectedMagicValue, uint256 providedMagicValue);
 error ZeroAddress();
 // 0xc84885d4
 error ZeroChainId();
-// 0xb9f11004
-error ZeroDeploymentNonce();
 // 0x16787758
 error ZeroUpgradeTimestamp();
 // 0xfd38e2f9

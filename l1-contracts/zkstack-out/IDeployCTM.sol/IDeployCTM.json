@@ -146,6 +146,11 @@
                     "internalType": "address"
                   },
                   {
+                    "name": "chainConfigFacet",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
                     "name": "diamondInit",
                     "type": "address",
                     "internalType": "address"
@@ -229,11 +234,6 @@
                 "internalType": "address"
               },
               {
-                "name": "accessControlRestrictionAddress",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
                 "name": "eip7702Checker",
                 "type": "address",
                 "internalType": "address"
@@ -262,6 +262,11 @@
             "components": [
               {
                 "name": "airbenderVerifier",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "ziskSnarkVerifier",
                 "type": "address",
                 "internalType": "address"
               },
@@ -327,16 +332,6 @@
             "type": "tuple",
             "internalType": "struct MultiProofConfig",
             "components": [
-              {
-                "name": "enabled",
-                "type": "bool",
-                "internalType": "bool"
-              },
-              {
-                "name": "ziskPlonkVerifierAddr",
-                "type": "address",
-                "internalType": "address"
-              },
               {
                 "name": "ziskRangeVerifierAddr",
                 "type": "address",

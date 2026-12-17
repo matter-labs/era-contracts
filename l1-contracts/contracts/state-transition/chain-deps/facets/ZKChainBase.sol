@@ -6,17 +6,33 @@ import {FeeParams, PriorityModeInformation, PubdataPricingMode, ZKChainStorage} 
 import {ReentrancyGuard} from "../../../common/ReentrancyGuard.sol";
 import {PriorityQueue} from "../../libraries/PriorityQueue.sol";
 import {PriorityTree} from "../../libraries/PriorityTree.sol";
-import {NotSettlementLayer} from "../../L1StateTransitionErrors.sol";
+import {
+    L1DAValidatorAddressIsZero,
+    NotSettlementLayer,
+    PublishingDANotAllowed
+} from "../../L1StateTransitionErrors.sol";
 import {
     BatchHashMismatch,
     BaseTokenGasPriceDenominatorNotSet,
+    InvalidDAForPermanentRollup,
+    InvalidL2DACommitmentScheme,
+    NotCompatibleWithPriorityMode,
+    PubdataContentLockedForPermanentRollup,
     Unauthorized,
     OnlyNormalMode,
-    OnlyPriorityMode
+    OnlyPriorityMode,
+    ZKsyncOSMaxTxGasLimitTooHigh,
+    ZKsyncOSMaxTxGasLimitTooLow
 } from "../../../common/L1ContractErrors.sol";
-import {L2_CHAIN_ASSET_HANDLER_ADDR, L2_INTEROP_CENTER_ADDR} from "../../../common/l2-helpers/L2ContractAddresses.sol";
+import {
+    L2_BRIDGEHUB_ADDR,
+    L2_CHAIN_ASSET_HANDLER_ADDR,
+    L2_INTEROP_CENTER_ADDR
+} from "../../../common/l2-helpers/L2ContractAddresses.sol";
 import {IL1Bridgehub} from "../../../core/bridgehub/IL1Bridgehub.sol";
 import {IBridgehubBase} from "../../../core/bridgehub/IBridgehubBase.sol";
+import {IChainRegistrationSender} from "../../../core/chain-registration/IChainRegistrationSender.sol";
+import {INTEROP_FEATURE} from "../../../core/chain-registration/ChainFeatures.sol";
 import {Math} from "@openzeppelin/contracts-v4/utils/math/Math.sol";
 import {
     L1_GAS_PER_PUBDATA_BYTE,
@@ -24,6 +40,7 @@ import {
     ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE,
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_FRI_PROOF_VERIFICATION_DISABLED,
+    ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
     L2DACommitmentScheme
 } from "../../../common/Config.sol";
 import {CantRevertExecutedBatch, RevertedBatchNotAfterNewLastBatch} from "../../../common/L1ContractErrors.sol";
@@ -31,6 +48,8 @@ import {IAdmin} from "../../chain-interfaces/IAdmin.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
 import {IExecutor} from "../../chain-interfaces/IExecutor.sol";
 import {StoredBatchHashing} from "../StoredBatchHashing.sol";
+import {RollupDAManager} from "../../data-availability/RollupDAManager.sol";
+import {IChainTypeManager} from "../../IChainTypeManager.sol";
 
 /// @title Base contract containing functions accessible to the other facets.
 /// @author Matter Labs
@@ -47,6 +66,14 @@ contract ZKChainBase is ReentrancyGuard {
         if (msg.sender != s.admin) {
             revert Unauthorized(msg.sender);
         }
+        _;
+    }
+
+    /// @notice Checks that the message sender is the chain admin or the ServerNotifier of the chain type manager, which
+    /// applies the configuration updates the admin scheduled. See
+    /// {docs/chain-config.md#scheduled-configuration-updates}.
+    modifier onlyAdminOrServerNotifier() {
+        _onlyAdminOrServerNotifier();
         _;
     }
 
@@ -201,7 +228,7 @@ contract ZKChainBase is ReentrancyGuard {
         return ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE;
     }
 
-    /// @notice Returns the current runtime configuration hash. See {protocol-docs/chain-config.md}.
+    /// @notice Returns the current runtime configuration hash. See {docs/chain-config.md}.
     function _getZKsyncOSChainConfigHash() internal view returns (bytes32) {
         return
             keccak256(
@@ -310,6 +337,114 @@ contract ZKChainBase is ReentrancyGuard {
 
         s.l1DAValidator = _l1DAValidator;
         s.l2DACommitmentScheme = _l2DACommitmentScheme;
+    }
+
+    /// @notice Reverts unless `_l1DAValidator` and `_l2DACommitmentScheme` can be set as the chain's DA validator pair.
+    /// @param _l1DAValidator The address of the L1 DA validator.
+    /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment.
+    function _validateDAValidatorPair(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) internal view {
+        if (_l1DAValidator == address(0)) {
+            revert L1DAValidatorAddressIsZero();
+        }
+
+        if (_l2DACommitmentScheme == L2DACommitmentScheme.NONE) {
+            revert InvalidL2DACommitmentScheme(_l2DACommitmentScheme);
+        }
+
+        if (_isPublishingDARequired()) {
+            if (!_isDAPairAllowed(_l1DAValidator, _l2DACommitmentScheme)) {
+                if (s.isPermanentRollup) {
+                    revert InvalidDAForPermanentRollup();
+                }
+                revert PublishingDANotAllowed();
+            }
+        }
+    }
+
+    /// @notice Whether the chain can only use DA validator pairs the RollupDAManager allows: permanent rollups, and
+    /// chains with interop enabled. See {docs/interop-gating.md#publishing-da-requirement}.
+    function _isPublishingDARequired() internal view returns (bool) {
+        return s.isPermanentRollup || _isInteropEnabled();
+    }
+
+    /// @notice Whether governance enabled interop for the chain on L1's `ChainRegistrationSender`.
+    /// @dev False on a settlement layer's copy of the diamond: the flag is only readable on L1.
+    function _isInteropEnabled() internal view returns (bool) {
+        if (s.bridgehub == L2_BRIDGEHUB_ADDR) {
+            return false;
+        }
+        address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();
+        return IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(s.chainId, INTEROP_FEATURE);
+    }
+
+    /// @notice Reverts when the chain has interop enabled but its DA validator pair is not one the RollupDAManager
+    ///         allows. See {docs/interop-gating.md#publishing-da-requirement}.
+    /// @dev Skipped on the L1 copy of a chain that settles elsewhere, which keeps no DA pair.
+    function _requireInteropDAPairAllowed() internal view {
+        if (s.settlementLayer != address(0) || !_isInteropEnabled()) {
+            return;
+        }
+        if (!_isDAPairAllowed(s.l1DAValidator, s.l2DACommitmentScheme)) {
+            revert PublishingDANotAllowed();
+        }
+    }
+
+    /// @notice Whether the chain's RollupDAManager allows the DA validator pair.
+    /// @dev Reads the RollupDAManager through the diamond's `getRollupDAManager()`, not the executing facet's immutable
+    ///      ({docs/interop-gating.md#publishing-da-requirement}). The facets call `isPairAllowed` only through here, so
+    ///      the AdminFacet, close to the EIP-170 size limit, carries the call's code once.
+    /// @param _l1DAValidator The address of the L1 DA validator.
+    /// @param _l2DACommitmentScheme The scheme of the L2 DA commitment.
+    function _isDAPairAllowed(
+        address _l1DAValidator,
+        L2DACommitmentScheme _l2DACommitmentScheme
+    ) internal view returns (bool) {
+        return
+            RollupDAManager(IAdmin(address(this)).getRollupDAManager()).isPairAllowed(
+                _l1DAValidator,
+                _l2DACommitmentScheme
+            );
+    }
+
+    /// @notice Reverts if the chain's pubdata content can no longer be changed.
+    function _validatePubdataContentChange() internal view {
+        // A permanent rollup is locked to `FULL_PUBDATA` — its pubdata content can never be changed (in particular it
+        // can never be relaxed to `LOGS_ONLY`), mirroring how the permanent-rollup flag itself is one-way.
+        if (s.isPermanentRollup) {
+            revert PubdataContentLockedForPermanentRollup();
+        }
+    }
+
+    /// @notice Reverts unless `_newMaxTxGasLimit` can be set as the ZKsync OS single-transaction gas limit.
+    /// @param _newMaxTxGasLimit The gas limit to check.
+    function _validateZKsyncOSMaxTxGasLimit(uint64 _newMaxTxGasLimit) internal pure {
+        // The cap may only be raised above Ethereum's EIP-7825 single-tx gas limit, never below.
+        if (_newMaxTxGasLimit < ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT) {
+            revert ZKsyncOSMaxTxGasLimitTooLow();
+        }
+        // The cap must not exceed the ZKsync OS block gas limit: a higher value will halt the block production.
+        if (_newMaxTxGasLimit > ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT) {
+            revert ZKsyncOSMaxTxGasLimitTooHigh();
+        }
+    }
+
+    /// @notice Reverts unless L1 transaction filtering can be set to `_enabled`.
+    /// @param _enabled Whether L1 transactions are to be filtered.
+    function _validateZKsyncOSL1TxFiltering(bool _enabled) internal view {
+        if (_enabled && s.priorityModeInfo.canBeActivated) {
+            revert NotCompatibleWithPriorityMode();
+        }
+    }
+
+    /// @notice Reverts unless the message sender is the chain admin or the ServerNotifier of the chain type manager.
+    /// @dev A function rather than the modifier's body: the five setters that use it would not fit AdminFacet otherwise.
+    function _onlyAdminOrServerNotifier() internal view {
+        if (msg.sender != s.admin && msg.sender != IChainTypeManager(s.chainTypeManager).serverNotifierAddress()) {
+            revert Unauthorized(msg.sender);
+        }
     }
 
     /// @notice Reverts committed, unexecuted batches.

@@ -37,7 +37,6 @@ import {AddressesAlreadyGenerated} from "test/foundry/L1TestsErrors.sol";
 
 import {DepositDoesNotExist, InvalidProof} from "contracts/common/L1ContractErrors.sol";
 import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
-import {ChainAdmin} from "contracts/governance/ChainAdmin.sol";
 
 import {IMigrator} from "contracts/state-transition/chain-interfaces/IMigrator.sol";
 import {GatewayUtils} from "deploy-scripts/gateway/GatewayUtils.s.sol";
@@ -130,13 +129,6 @@ contract L1GatewayTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L
                 })
             )
         );
-    }
-
-    // This is a method to simplify porting the tests for now.
-    // Here we rely that the first restriction is the AccessControlRestriction
-    // TODO(EVM-924): this function is not used.
-    function _extractAccessControlRestriction(address admin) internal view returns (address) {
-        return ChainAdmin(payable(admin)).getRestrictions()[0];
     }
 
     function setUp() public {

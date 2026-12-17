@@ -50,8 +50,8 @@ contract DefaultUpgradeTest is BaseUpgrade, RegistryObjectsFixture {
 
     bytes internal constant DELEGATE_CALLDATA = hex"beef";
 
-    function setUp() public {
-        engine = new DummyDefaultUpgrade();
+    function setUp() public virtual {
+        engine = _newEngine();
         _prepareUpgrade();
         engine.setPriorityTxMaxGasLimit(1 ether);
         engine.setPriorityTxMaxPubdata(1000000);
@@ -71,6 +71,11 @@ contract DefaultUpgradeTest is BaseUpgrade, RegistryObjectsFixture {
         // The chain under test runs the departing release: its routing installed, its verifier live.
         engine.applyFacetCuts(ReleaseFacetReader.newChainInstallations(ICTMRelease(address(fromRelease))));
         engine.setVerifier(fromVerifier);
+    }
+
+    /// @dev The engine under test. A version's engine runs this suite through its own (`V36UpgradeTest`).
+    function _newEngine() internal virtual returns (DummyDefaultUpgrade) {
+        return new DummyDefaultUpgrade();
     }
 
     function _defaultTransition(uint256 _upgradeTimestamp) internal returns (CTMTransition) {
@@ -371,7 +376,7 @@ contract DefaultUpgradeTest is BaseUpgrade, RegistryObjectsFixture {
     // ─────────────────────────── second proof system requirement ───────────────────────────
 
     /// @notice A chain that requires its second proof system can't take a verifier patch to a verifier without it.
-    /// See {protocol-docs/interop-gating.md#second-proof-system-requirement}.
+    /// See {docs/interop-gating.md#second-proof-system-requirement}.
     function test_revertWhen_RequiringChainPatchesToSingleProofVerifier() public {
         address singleProofVerifier = address(new ZKsyncOSVerifier(IVerifier(makeAddr("airbenderPlonk"))));
         CTMTransition patch = _verifierPatch(singleProofVerifier);

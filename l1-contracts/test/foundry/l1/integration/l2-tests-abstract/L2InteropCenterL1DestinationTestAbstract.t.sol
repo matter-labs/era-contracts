@@ -10,7 +10,7 @@ import {L2_INTEROP_CENTER_ADDR, L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-
 import {IInteropCenter} from "contracts/interop/IInteropCenter.sol";
 import {InteropCallStarter} from "contracts/common/Messaging.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
-import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED} from "contracts/atomic-interop/IAtomicInterop.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {
     AtomicBundleToL1NotSupported,
@@ -24,7 +24,7 @@ import {
 import {ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 
 /// @notice Covers `InteropCenter` send-time destination and recipient restrictions (L1-destined bundles,
-/// self-destination, zero addresses). See {protocol-docs/interop.md#restrictions}.
+/// self-destination, zero addresses). See {docs/interop.md#restrictions}.
 /// @dev Kept in its own abstract (mixed into `L2InteropCenterTestAbstract`) rather than in
 /// `L2InteropLibraryBasicTestAbstract`: that abstract is also inherited by the zksync `L2InteropLibraryTest`, and
 /// the extra code would push it over EraVM's 65536-instruction bytecode limit. These checks are fully exercised
@@ -104,7 +104,7 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
     }
 
     /// @notice An L1-destined bundle carrying the `atomicBundle` attribute is rejected (see
-    /// {protocol-docs/atomicity/security.md#non-guarantees}); the check fires in `_sendBundle` before any burn or state change.
+    /// {docs/atomicity/security.md#non-guarantees}); the check fires in `_sendBundle` before any burn or state change.
     function test_sendBundle_RevertWhen_AtomicBundleToL1() public {
         InteropCallStarter[] memory calls = new InteropCallStarter[](1);
         calls[0] = _l1CallStarter(L2_ASSET_ROUTER_ADDR, true, 0);
@@ -115,15 +115,18 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
         legBundleHashes[0] = keccak256("leg bundle hash");
         uint256[] memory legSourceChainIds = new uint256[](1);
         legSourceChainIds[0] = block.chainid;
+        uint256[] memory legDestinationChainIds = new uint256[](1);
+        legDestinationChainIds[0] = L1_CHAIN_ID;
         attrs[1] = abi.encodeCall(
             IERC7786Attributes.atomicBundle,
             (
                 AtomicFlowPreimage({
-                    version: ATOMIC_FLOW_PREIMAGE_VERSION,
+                    version: ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED,
                     deadline: uint64(block.timestamp + 1 days),
                     settlementLayerChainId: L1_CHAIN_ID,
                     legBundleHashes: legBundleHashes,
-                    legSourceChainIds: legSourceChainIds
+                    legSourceChainIds: legSourceChainIds,
+                    legDestinationChainIds: legDestinationChainIds
                 }),
                 0
             )

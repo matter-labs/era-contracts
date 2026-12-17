@@ -87,9 +87,6 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
         // Owned by the deployer only until {deployUpgradeExecutor} hands it to the core executor.
         coreAddresses.shared.transparentProxyAdmin = deployWithCreate2AndOwner("ProxyAdmin", getDeployerAddress());
 
-        // The single owner chainAdmin does not have a separate control restriction contract.
-        // We set to it to zero explicitly so that it is clear to the reader.
-        coreAddresses.shared.accessControlRestrictionAddress = address(0);
         (
             coreAddresses.bridgehub.implementations.bridgehub,
             coreAddresses.bridgehub.proxies.bridgehub
@@ -147,8 +144,8 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
     }
 
     /// @notice Deploys the ecosystem domain's upgrade executor over the ecosystem `ProxyAdmin`, hands
-    ///         it that `ProxyAdmin` and nominates governance on it: the ecosystem half of what the v35
-    ///         bootstrap ends with (the CTM executor comes with each CTM). Constructed for the
+    ///         it that `ProxyAdmin` and nominates governance on it: the ecosystem half of the registry-era
+    ///         authority shape (the CTM executor comes with each CTM). Constructed for the
     ///         deployer, which makes the handover and the nomination; governance accepts afterwards.
     /// @dev Rides the CREATE2 factory like every deployment of this script.
     function deployUpgradeExecutor() internal {
@@ -190,6 +187,7 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             _chainRegistrationSender: coreAddresses.bridgehub.proxies.chainRegistrationSender
         });
         chainAssetHandler.setAddresses();
+        IL1NativeTokenVault(coreAddresses.bridges.proxies.l1NativeTokenVault).syncChainRegistrationSender();
         vm.stopBroadcast();
         console.log("SharedBridge registered");
     }
@@ -324,11 +322,6 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             coreAddresses.shared.transparentProxyAdmin
         );
         vm.serializeAddress("deployed_addresses", "chain_admin", coreAddresses.shared.bridgehubAdmin);
-        vm.serializeAddress(
-            "deployed_addresses",
-            "access_control_restriction_addr",
-            coreAddresses.shared.accessControlRestrictionAddress
-        );
         vm.serializeString("deployed_addresses", "bridgehub", bridgehub);
         vm.serializeString("deployed_addresses", "bridges", bridges);
 

@@ -11,7 +11,7 @@ import {ConfirmTransferResultData} from "../../common/Messaging.sol";
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Tracks initiated L1 -> L2 deposits so users can claim funds back if the L2 execution fails.
-/// See {protocol-docs/bridging.md#l1nullifier-and-failed-deposit-recovery}.
+/// See {docs/bridging.md#l1nullifier-and-failed-deposit-recovery}.
 interface IL1Nullifier {
     event BridgehubDepositFinalized(
         uint256 indexed chainId,

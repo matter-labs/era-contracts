@@ -7,7 +7,7 @@ import { getL1RpcUrl, getL2RpcUrl, getChainIdByRole, getChainIdsByRole } from ".
 import { randomBigNumber } from "../../src/helpers/balance-helpers";
 
 // The GW-settled chain has no interop, so L1 caps its withdrawals at what was deposited into it
-// ({protocol-docs/interop-gating.md#per-chain-balance-cap}): the withdrawal stays below the deposit.
+// ({docs/interop-gating.md#per-chain-balance-cap}): the withdrawal stays below the deposit.
 const DEPOSIT_AMOUNT_MIN = ethers.utils.parseEther("0.5");
 const DEPOSIT_AMOUNT_MAX = ethers.utils.parseEther("1");
 const WITHDRAWAL_AMOUNT_MIN = ethers.utils.parseEther("0.1");

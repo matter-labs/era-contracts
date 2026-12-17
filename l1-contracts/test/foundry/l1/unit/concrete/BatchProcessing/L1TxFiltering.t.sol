@@ -9,6 +9,7 @@ import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.s
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {
     NotCompatibleWithPriorityMode,
+    OnlyNormalMode,
     Unauthorized,
     ZKsyncOSChainConfigUpdateWithUnverifiedBatches
 } from "contracts/common/L1ContractErrors.sol";
@@ -26,6 +27,8 @@ contract L1TxFilteringTest is ChainConfigTest {
 
     function testFuzz_nonAdminCannotChangeFiltering(address _caller, bool _enabled) public {
         vm.assume(_caller != getters.getAdmin());
+        // The test chain type manager reports no ServerNotifier, which `address(0)` would match.
+        vm.assume(_caller != address(0));
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
         admin.setZKsyncOSL1TxFiltering(_enabled);
@@ -75,14 +78,19 @@ contract L1TxFilteringTest is ChainConfigTest {
         emit IAdmin.PriorityModeActivated();
         admin.activatePriorityMode();
 
+        // The chain config is frozen in Priority Mode, so the setter refuses before looking at the value.
+        // See {docs/system/contracts/chain_management/stage1.md#chain-configuration-in-priority-mode}.
         vm.prank(getters.getAdmin());
-        vm.expectRevert(NotCompatibleWithPriorityMode.selector);
+        vm.expectRevert(OnlyNormalMode.selector);
         admin.setZKsyncOSL1TxFiltering(true);
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(OnlyNormalMode.selector);
+        admin.setZKsyncOSL1TxFiltering(false);
 
         assertFalse(getters.isZKsyncOSL1TxFilteringEnabled());
         assertTrue(utilsFacet.util_getPriorityModeCanBeActivated());
         assertTrue(utilsFacet.util_getPriorityModeActivated());
-        _setFiltering(false);
     }
 
     function test_priorityModeCannotBeAllowedWhileFilteringEnabled() public {

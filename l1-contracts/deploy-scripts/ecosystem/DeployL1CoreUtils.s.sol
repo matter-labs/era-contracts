@@ -65,8 +65,10 @@ contract DeployL1CoreUtils is DeployUtils {
     function getCreationCalldata(string memory contractName) internal view virtual override returns (bytes memory) {
         if (compareStrings(contractName, "ProxyAdmin")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "DefaultProxyUpgradeEngine")) {
+            return abi.encode();
         } else if (compareStrings(contractName, "ChainRegistrationSender")) {
-            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub);
+            return abi.encode(coreAddresses.bridgehub.proxies.bridgehub, coreAddresses.bridgehub.proxies.messageRoot);
         } else if (compareStrings(contractName, "InteropCenter")) {
             return abi.encode(coreAddresses.bridgehub.proxies.bridgehub, config.l1ChainId, config.ownerAddress);
         } else if (compareStrings(contractName, "BridgedStandardERC20")) {
@@ -114,10 +116,6 @@ contract DeployL1CoreUtils is DeployUtils {
                 );
         } else if (compareStrings(contractName, "ChainAdminOwnable")) {
             return abi.encode(config.ownerAddress, address(0));
-        } else if (compareStrings(contractName, "ChainAdmin")) {
-            address[] memory restrictions = new address[](1);
-            restrictions[0] = coreAddresses.shared.accessControlRestrictionAddress;
-            return abi.encode(restrictions);
         } else {
             revert(string.concat("Contract ", contractName, " creation calldata not set"));
         }

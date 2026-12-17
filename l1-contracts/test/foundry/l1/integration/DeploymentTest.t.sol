@@ -60,10 +60,12 @@ contract DeploymentTests is L1ContractDeployer, ZKChainDeployer, TokenDeployer, 
     function test_initialDeployment() public view {
         uint256 chainId = zkChainIds[0];
         address newChainAddress = addresses.bridgehub.getZKChain(chainId);
-        address admin = IZKChain(addresses.bridgehub.getZKChain(chainId)).getAdmin();
+        IZKChain chain = IZKChain(newChainAddress);
+        address admin = chain.getAdmin();
 
         assertNotEq(admin, address(0));
         assertNotEq(newChainAddress, address(0));
+        assertTrue(chain.disabledProofSystems().zisk, "registration without ZiSK opt-in disables ZiSK");
 
         address[] memory chainAddresses = addresses.bridgehub.getAllZKChains();
         assertEq(chainAddresses.length, 2);

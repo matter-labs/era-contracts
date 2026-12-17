@@ -19,6 +19,7 @@ const { execFileSync } = require("child_process");
 /** Inputs that change what solc compiles without any tracked .sol changing. */
 const CONFIG_INPUT_PATTERNS = [
   /^yarn\.lock$/,
+  /^\.github\/foundry-versions\.env$/,
   /(^|\/)foundry\.toml$/,
   /(^|\/)remappings\.txt$/,
   /(^|\/)package\.json$/,

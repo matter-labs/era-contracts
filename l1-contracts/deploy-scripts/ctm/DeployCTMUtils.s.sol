@@ -51,8 +51,6 @@ struct Config {
 ///         their own struct so that `Config` stays within the stack budget the
 ///         optimizer-free coverage build allows.
 struct MultiProofConfig {
-    bool enabled;
-    address ziskPlonkVerifierAddr;
     address ziskRangeVerifierAddr;
 }
 
@@ -93,8 +91,9 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
     GenesisFacet[] internal releaseFacets;
 
     /// @notice Deploys the release's L1 members and pins them in a `CTMRelease`. Each member that
-    ///         the live release already runs byte-identical code for is REUSED rather than
-    ///         redeployed (see {_canReuseReleaseMember}), so an upgrade deploys what it changes.
+    ///         the live release already runs byte-identical code for, and that the version does not
+    ///         declare changed, is REUSED rather than redeployed (see {_canReuseReleaseMember}), so
+    ///         an upgrade deploys what it changes.
     //slither-disable-next-line reentrancy-benign
     function deployStateTransitionDiamondFacets() internal {
         Facets storage facets = ctmAddresses.stateTransition.facets;
@@ -105,6 +104,7 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         facets.executorFacet = _deployReleaseFacet("ExecutorFacet", facets.executorFacet, true);
         facets.migratorFacet = _deployReleaseFacet("MigratorFacet", facets.migratorFacet, false);
         facets.committerFacet = _deployReleaseFacet("CommitterFacet", facets.committerFacet, true);
+        facets.chainConfigFacet = _deployReleaseFacet("ChainConfigFacet", facets.chainConfigFacet, false);
         deployAdditionalReleaseFacets();
         facets.diamondInit = _deployReleaseMember("DiamondInit", facets.diamondInit);
         ctmAddresses.stateTransition.genesisUpgrade = _deployReleaseMember(
@@ -268,12 +268,6 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         config.ownerAddress = toml.readAddress("$.owner_address");
         config.testnetVerifier = toml.readBool("$.testnet_verifier");
 
-        if (toml.keyExists("$.multi_proof_verifier")) {
-            config.multiProof.enabled = toml.readBool("$.multi_proof_verifier");
-        }
-        if (toml.keyExists("$.zisk_plonk_verifier_addr")) {
-            config.multiProof.ziskPlonkVerifierAddr = toml.readAddress("$.zisk_plonk_verifier_addr");
-        }
         // When set, deploy uses this verifier instead of deploying the default ZiskVerifier.
         if (toml.keyExists("$.zisk_range_verifier_addr")) {
             config.multiProof.ziskRangeVerifierAddr = toml.readAddress("$.zisk_range_verifier_addr");
@@ -376,10 +370,10 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
             return abi.encode();
         } else if (compareStrings(contractName, "ZKsyncOSVerifierPlonk")) {
             return abi.encode();
+        } else if (compareStrings(contractName, "PilfflonkVerifier")) {
+            return abi.encode();
         } else if (compareStrings(contractName, "ZiskVerifier")) {
-            // The standalone snarkJS Plonk verifier this wraps; deployed
-            // beforehand (see verifiers/README.md) and passed by address.
-            return abi.encode(config.multiProof.ziskPlonkVerifierAddr);
+            return abi.encode(ctmAddresses.multiProof.ziskSnarkVerifier);
         } else if (compareStrings(contractName, "ZiskTestnetVerifier")) {
             address ziskRangeVerifier = ctmAddresses.multiProof.ziskVerifier;
             return abi.encode(ziskRangeVerifier);
@@ -397,7 +391,7 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
             return abi.encode(ctmAddresses.multiProof.multiProofVerifier);
         } else if (compareStrings(contractName, "DefaultUpgrade")) {
             return abi.encode();
-        } else if (compareStrings(contractName, "BootstrapUpgrade")) {
+        } else if (compareStrings(contractName, "DefaultProxyUpgradeEngine")) {
             return abi.encode();
         } else if (compareStrings(contractName, "L1GenesisUpgrade")) {
             return abi.encode();
@@ -410,12 +404,6 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
                 );
         } else if (compareStrings(contractName, "ChainAdminOwnable")) {
             return abi.encode(config.ownerAddress, address(0));
-        } else if (compareStrings(contractName, "AccessControlRestriction")) {
-            return abi.encode(uint256(0), config.ownerAddress);
-        } else if (compareStrings(contractName, "ChainAdmin")) {
-            address[] memory restrictions = new address[](1);
-            restrictions[0] = ctmAddresses.admin.accessControlRestrictionAddress;
-            return abi.encode(restrictions);
         } else if (compareStrings(contractName, "BytecodesSupplier")) {
             return abi.encode();
         } else if (compareStrings(contractName, "PermissionlessValidator")) {
@@ -423,6 +411,8 @@ abstract contract DeployCTMUtils is DeployUtils, BytecodeInfoCache {
         } else if (compareStrings(contractName, "ProxyAdmin")) {
             return abi.encode();
         } else if (compareStrings(contractName, "GettersFacet")) {
+            return abi.encode();
+        } else if (compareStrings(contractName, "ChainConfigFacet")) {
             return abi.encode();
         } else if (compareStrings(contractName, "ServerNotifier")) {
             return abi.encode();

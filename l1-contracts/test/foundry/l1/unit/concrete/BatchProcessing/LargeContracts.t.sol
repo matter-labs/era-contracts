@@ -21,6 +21,8 @@ contract LargeContractsTest is ChainConfigTest {
 
     function testFuzz_nonAdminCannotChangeLargeContracts(address _caller, bool _enabled) public {
         vm.assume(_caller != getters.getAdmin());
+        // The test chain type manager reports no ServerNotifier, which `address(0)` would match.
+        vm.assume(_caller != address(0));
         vm.prank(_caller);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
         admin.setZKsyncOSLargeContractsEnabled(_enabled);

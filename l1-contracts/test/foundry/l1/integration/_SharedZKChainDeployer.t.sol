@@ -36,6 +36,7 @@ contract ZKChainDeployer is L1ContractDeployer {
     }
 
     ChainConfig internal eraConfig;
+    bool internal enableZiskForTestChains;
 
     uint256 internal currentZKChainId = 10;
     uint256 internal eraZKChainId = 9;
@@ -61,7 +62,7 @@ contract ZKChainDeployer is L1ContractDeployer {
         deployScript = new RegisterZKChainScript();
         vm.warp(100);
 
-        _deployZKChainShared(eraZKChainId, ETH_TOKEN_ADDRESS);
+        _deployZKChainShared(eraZKChainId, ETH_TOKEN_ADDRESS, false);
 
         address chainAddress = getZKChainAddress(eraZKChainId);
         if (!_pausedDeposits) {
@@ -77,7 +78,7 @@ contract ZKChainDeployer is L1ContractDeployer {
     }
 
     function _deployZKChain(address _baseToken, uint256 _chainId) internal {
-        uint256 chainId = _deployZKChainInner(_baseToken, _chainId);
+        uint256 chainId = _deployZKChainInner(_baseToken, _chainId, false);
 
         address chainAddress = getZKChainAddress(chainId);
         address admin = IZKChain(chainAddress).getAdmin();
@@ -86,10 +87,14 @@ contract ZKChainDeployer is L1ContractDeployer {
     }
 
     function _deployZKChainWithPausedDeposits(address _baseToken, uint256 _chainId) internal {
-        _deployZKChainInner(_baseToken, _chainId);
+        _deployZKChainInner(_baseToken, _chainId, false);
     }
 
-    function _deployZKChainInner(address _baseToken, uint256 _chainId) internal returns (uint256 chainId) {
+    function _deployZKChainInner(
+        address _baseToken,
+        uint256 _chainId,
+        bool _validiumMode
+    ) internal returns (uint256 chainId) {
         chainId = _chainId == 0 ? currentZKChainId : _chainId;
         vm.setEnv(
             "ZK_CHAIN_CONFIG",
@@ -110,11 +115,13 @@ contract ZKChainDeployer is L1ContractDeployer {
         if (chainId == currentZKChainId) {
             currentZKChainId++;
         }
-        _deployZKChainShared(chainId, _baseToken);
+        _deployZKChainShared(chainId, _baseToken, _validiumMode);
     }
 
-    function _deployZKChainShared(uint256 _chainId, address _baseToken) internal {
-        saveZKChainConfig(_getDefaultDescription(_chainId, _baseToken, _chainId));
+    function _deployZKChainShared(uint256 _chainId, address _baseToken, bool _validiumMode) internal {
+        ZKChainDescription memory description = _getDefaultDescription(_chainId, _baseToken, _chainId);
+        description.validiumMode = _validiumMode;
+        saveZKChainConfig(description);
         zkChainIds.push(_chainId);
         deployScript.runForTest(address(addresses.chainTypeManager), _chainId);
         _setDAValidatorPair(_chainId);
@@ -170,6 +177,7 @@ contract ZKChainDeployer is L1ContractDeployer {
         }
 
         vm.serializeUint("chain", "validium_mode", validiumMode);
+        vm.serializeBool("chain", "enable_zisk", enableZiskForTestChains);
         vm.serializeAddress("chain", "validator_sender_operator_eth", description.validatorSenderOperatorEth);
         vm.serializeAddress(
             "chain",

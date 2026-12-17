@@ -59,7 +59,7 @@ contract CommitterZKsyncOSPublicInputHarness is TestCommitter {
 }
 
 /// @notice Pins the batch public input for the combined ZKsync OS chain configuration.
-/// @dev See {protocol-docs/chain-config.md#proof-commitment}.
+/// @dev See {docs/chain-config.md#proof-commitment}.
 contract ZKsyncOSPublicInputTest is Test {
     CommitterZKsyncOSPublicInputHarness internal committer;
     ZKsyncOSVerifier internal verifier;
@@ -141,7 +141,7 @@ contract ZKsyncOSPublicInputTest is Test {
     }
 
     /// @notice Pins the batch output layout to ZKsync OS `batch_output_hash_commits_to_interop_fee_units_last`.
-    /// See {protocol-docs/interop-fee.md}.
+    /// See {docs/interop-fee.md}.
     function test_batchOutputHash_matchesZKsyncOSInteropFeeUnitsGoldenVectors() public view {
         CommitBatchInfoZKsyncOS memory batch = _goldenInteropFeeBatch(7);
         assertEq(

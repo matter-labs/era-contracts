@@ -32,6 +32,11 @@
             "name": "legSourceChainIds",
             "type": "uint256[]",
             "internalType": "uint256[]"
+          },
+          {
+            "name": "legDestinationChainIds",
+            "type": "uint256[]",
+            "internalType": "uint256[]"
           }
         ]
       },

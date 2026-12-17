@@ -64,7 +64,7 @@ import {
 ///      it pins here is real: live facet addresses/selectors, a real replacement `AdminFacet`,
 ///      the real `DefaultUpgrade`, real verifier contracts.
 /// @dev Each hop is committed by governance's `applyCTMUpgrade` on the CTM executor
-///      ({protocol-docs/ecosystem-upgrade-coordination.md}); `upgradeChain` then crosses the chain.
+///      ({docs/ecosystem-upgrade-coordination.md}); `upgradeChain` then crosses the chain.
 ///      No ecosystem leg is named (the hops are CTM-only). Multi-leg governance bundles are covered
 ///      in UpgradeBundleExecution.t.sol.
 abstract contract RegistryDrivenUpgradeTestBase is ChainTypeManagerTest {
@@ -147,6 +147,8 @@ abstract contract RegistryDrivenUpgradeTestBase is ChainTypeManagerTest {
         verifierV32 = address(new AcceptingVerifier());
         verifierV33 = address(new AcceptingVerifier());
         delegateComposer = new FixedDelegateCalldataComposer(DELEGATE_CALLDATA);
+
+        _handARealServerNotifierTo(chainContractAddress, ctmExecutor, address(ctmExecutor.CTM_PROXY_ADMIN()));
 
         // Hand CTM ownership to the executor through its fixed entrypoint, then perform one raw
         // admin action through the owner-gated escape hatch (exactly what it exists for): raise the
@@ -275,7 +277,7 @@ abstract contract RegistryDrivenUpgradeTestBase is ChainTypeManagerTest {
             TransitionManifest({
                 fromRelease: _fromRelease,
                 newRelease: release,
-                upgradeEngine: defaultUpgrade,
+                chainUpgradeEngine: defaultUpgrade,
                 oldProtocolVersionDeadline: 1000,
                 upgradeTimestamp: 0,
                 l2Plan: l2Plan

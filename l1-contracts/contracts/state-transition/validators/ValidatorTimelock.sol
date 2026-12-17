@@ -5,17 +5,19 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {AccessControlEnumerablePerChainAddressUpgradeable} from "../AccessControlEnumerablePerChainAddressUpgradeable.sol";
 import {LibMap} from "../libraries/LibMap.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
+import {IChainTypeManager} from "../IChainTypeManager.sol";
 import {
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
-    TimeNotReached
+    TimeNotReached,
+    ZeroAddress
 } from "../../common/L1ContractErrors.sol";
 import {MAX_VALIDATOR_TIMELOCK_EXECUTION_DELAY} from "../../common/Config.sol";
 import {IL1Bridgehub} from "../../core/bridgehub/IL1Bridgehub.sol";
 import {IValidatorTimelock} from "./interfaces/IValidatorTimelock.sol";
 import {IChainUpgrader} from "../chain-interfaces/IChainUpgrader.sol";
-import {Diamond} from "../libraries/Diamond.sol";
+import {IChainConfigApplier} from "../chain-interfaces/IChainConfigApplier.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
@@ -354,13 +356,19 @@ contract ValidatorTimelock is
         _propagateToAddress(_chainAddress);
     }
 
-    /// @inheritdoc IValidatorTimelock
-    function upgradeChainFromVersion(
+    /// @inheritdoc IChainConfigApplier
+    /// @dev Forwarded to the ServerNotifier of the chain's chain type manager, which holds the update and applies it.
+    function applyChainConfigUpdate(
         address _chainAddress,
-        uint256, // _oldProtocolVersion (unused in this specific implementation)
-        Diamond.DiamondCutData calldata // _cutData (unused in this specific implementation)
+        bytes32 // _expectedChangesHash (checked by the ServerNotifier)
     ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
-        _propagateToAddress(_chainAddress);
+        address serverNotifier = IChainTypeManager(IZKChain(_chainAddress).getChainTypeManager())
+            .serverNotifierAddress();
+        // A call to an address without code would succeed without applying anything.
+        if (serverNotifier == address(0)) {
+            revert ZeroAddress();
+        }
+        _propagateToAddress(serverNotifier);
     }
 
     /// @dev Forwards the current calldata to `_target`.

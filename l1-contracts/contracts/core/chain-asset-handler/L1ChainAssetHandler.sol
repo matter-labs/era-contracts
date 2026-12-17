@@ -2,6 +2,7 @@
 
 pragma solidity 0.8.28;
 
+import {UpgradeAuthorityLib} from "../../common/libraries/UpgradeAuthorityLib.sol";
 import {ChainAssetHandlerBase} from "./ChainAssetHandlerBase.sol";
 import {
     ETH_TOKEN_ADDRESS,
@@ -24,7 +25,11 @@ import {IL1ChainAssetHandler} from "./IL1ChainAssetHandler.sol";
 import {IMailbox} from "../../state-transition/chain-interfaces/IMailbox.sol";
 import {L2_CHAIN_ASSET_HANDLER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {IL2ChainAssetHandler} from "./IL2ChainAssetHandler.sol";
-import {ChainNotReadyForMigration, ZKChainNotRegistered} from "../bridgehub/L1BridgehubErrors.sol";
+import {
+    ChainNotReadyForMigration,
+    IncorrectChainAssetId,
+    ZKChainNotRegistered
+} from "../bridgehub/L1BridgehubErrors.sol";
 import {CTMNotRegistered} from "../../common/L1ContractErrors.sol";
 import {
     MigrationIntervalNotSet,
@@ -36,7 +41,7 @@ import {MigrationInterval} from "./IChainAssetHandler.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice The L1 deployment of the chain asset handler. See {protocol-docs/chain-lifecycle.md#settlement-layer-migration-chainassethandler}.
+/// @notice The L1 deployment of the chain asset handler. See {docs/chain-lifecycle.md#settlement-layer-migration-chainassethandler}.
 /// @dev L1 version – keeps the cheap immutables set in the constructor.
 contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1ChainAssetHandler {
     /// @dev The assetId of the ETH.
@@ -94,6 +99,12 @@ contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1Chain
         return assetRouter;
     }
 
+    /// @dev The owner, or the upgrade authority (the owner of this proxy's `ProxyAdmin`).
+    modifier onlyOwnerOrUpgrader() {
+        UpgradeAuthorityLib.requireOwnerOrUpgrader(owner());
+        _;
+    }
+
     constructor(address _owner, address _bridgehub) reentrancyGuardInitializer {
         _disableInitializers();
         BRIDGEHUB = IL1Bridgehub(_bridgehub);
@@ -110,7 +121,7 @@ contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1Chain
 
     /// @notice Sets the addresses of the message root and asset router by querying the bridgehub.
     /// @dev Called after deployment once the dependent contracts are registered on the bridgehub.
-    function setAddresses() external onlyOwner {
+    function setAddresses() external onlyOwnerOrUpgrader {
         messageRoot = BRIDGEHUB.messageRoot();
         assetRouter = BRIDGEHUB.assetRouter();
     }
@@ -128,6 +139,10 @@ contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1Chain
     ) external payable requireZeroValue(msg.value) onlyAssetRouter {
         BridgehubBurnCTMAssetData memory bridgehubBurnData = abi.decode(_data, (BridgehubBurnCTMAssetData));
         uint256 chainId = bridgehubBurnData.chainId;
+        // As in `bridgeBurn`: the asset router dispatches by `_assetId`, and the owner of another asset can point
+        // that asset's handler here, so the chain named in `_data` must be the one whose CTM asset this is.
+        bytes32 ctmAssetId = IBridgehubBase(_getBridgehub()).ctmAssetIdFromChainId(chainId);
+        require(_assetId == ctmAssetId, IncorrectChainAssetId(_assetId, ctmAssetId));
 
         // Note: _chainId is the settlement layer chain (e.g. gateway) where the migration tx was proven,
         // while bridgehubBurnData.chainId is the chain being migrated. These are intentionally different.
@@ -214,7 +229,7 @@ contract L1ChainAssetHandler is ChainAssetHandlerBase, IL1AssetHandler, IL1Chain
     /// @dev Used by MessageRoot to validate that proofs claim the correct settlement layer; checks
     /// the chain's migration intervals from `MIGRATION_NUMBER_L1_TO_SETTLEMENT_LAYER` on.
     /// @dev Index 0 is skipped: it holds only legacy Era Gateway intervals, which no proof can use since v33 bound
-    /// the L1 timestamp into the chain batch leaf, see {protocol-docs/chain-lifecycle.md#migration-intervals}.
+    /// the L1 timestamp into the chain batch leaf, see {docs/chain-lifecycle.md#migration-intervals}.
     function isValidSettlementLayer(
         uint256 _chainId,
         uint256 _batchNumber,

@@ -13,6 +13,11 @@ pub const EIP1967_IMPLEMENTATION_SLOT: B256 =
 /// this, modulo 2^160.
 pub const L1_TO_L2_ALIAS_OFFSET: Address = address!("0x1111000000000000000000000000000000001111");
 
+/// `ChainFeatures.INTEROP_FEATURE`, `keccak256("Interop")`: the id `isChainFeatureEnabled` takes for
+/// interop. The source-sync test below fails the build if it moves.
+pub const INTEROP_FEATURE: B256 =
+    b256!("0x0e317ef3932a5e99cf2de5c77f39121dea828cf0b6d012112b7db5ad35d3b11c");
+
 /// The `L2EcosystemContract` members whose release-table row a genesis force-deployments blob
 /// repeats (`DeployCTM._buildForceDeploymentsData`), with their slots. The source-sync test below
 /// fails the build if the append-only enum moves one.
@@ -66,15 +71,6 @@ pub const L2_ECOSYSTEM_FIXED_ADDRESSES: [(&str, usize, Address); 21] = [
     ("L2ComplexUpgrader", 26, L2_COMPLEX_UPGRADER_ADDR),
 ];
 
-/// `CTMContract.ServerNotifier` — the slot of the CTM-domain inventory (`ProxyUpgradeRow[]`
-/// indexed by `CTMContract`) holding the ServerNotifier row, mandatory in a bootstrap manifest.
-/// The source-sync test below fails the build if the append-only enum moves it.
-pub const CTM_CONTRACT_SERVER_NOTIFIER_SLOT: usize = 19;
-
-/// The committed pins of the snarkJS Plonk backend `ZiskVerifier` delegates to, relative to the
-/// repository root (see `registry::external_backends`).
-pub const ZISK_PLONK_BACKEND_PIN_PATH: &str = "tools/verifier-gen/data/ZiSK_plonk_backend.toml";
-
 /// `ProxyUpgradeDomain.Core` — the domain tag of a `ProxyUpgradeTransition` whose inventory is
 /// indexed by `L1EcosystemContract` and applied by the `CoreUpgradeExecutor`. The source-sync test
 /// below fails the build if the append-only enum moves it.
@@ -99,7 +95,7 @@ pub const L1_ECOSYSTEM_CONTRACTS: [&str; 9] = [
 ];
 
 /// `enum CTMContract`, in declaration order: the slot names of a CTM-domain inventory (a
-/// CTM-domain `ProxyUpgradeTransition`'s rows, a bootstrap's `ctmProxyUpgrades`). The source-sync
+/// CTM-domain `ProxyUpgradeTransition`'s rows). The source-sync
 /// test below fails the build if the enum changes.
 pub const CTM_CONTRACTS: [&str; 21] = [
     "AdminFacet",
@@ -484,17 +480,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_server_notifier_slot_is_its_ctm_contract_position() {
-        assert_eq!(
-            enum_members("CTMContract")
-                .iter()
-                .position(|m| *m == "ServerNotifier"),
-            Some(CTM_CONTRACT_SERVER_NOTIFIER_SLOT),
-            "CTMContract.ServerNotifier moved; update CTM_CONTRACT_SERVER_NOTIFIER_SLOT"
-        );
-    }
-
     /// The inventory slot names are the Solidity enums, member for member: a slot check that
     /// named the wrong member would hold a row against another contract's proxy.
     #[test]
@@ -578,6 +563,18 @@ mod tests {
             "uint160 private constant offset = uint160({});",
             alloy::hex::encode_prefixed(L1_TO_L2_ALIAS_OFFSET)
         )));
+    }
+
+    /// The id is `ChainFeatures.sol`'s.
+    #[test]
+    fn the_interop_feature_is_chain_features() {
+        const CHAIN_FEATURES: &str = include_str!(
+            "../../../l1-contracts/contracts/core/chain-registration/ChainFeatures.sol"
+        );
+        assert!(
+            CHAIN_FEATURES.contains("bytes32 constant INTEROP_FEATURE = keccak256(\"Interop\");")
+        );
+        assert_eq!(alloy::primitives::keccak256(b"Interop"), INTEROP_FEATURE);
     }
 
     #[test]

@@ -26,11 +26,14 @@ import {
     MessageInclusionProof
 } from "contracts/common/Messaging.sol";
 
-import {SlotOccupied} from "contracts/common/L1ContractErrors.sol";
+import {NonEmptyMsgValue, SlotOccupied} from "contracts/common/L1ContractErrors.sol";
+import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {
     BundleAlreadyProcessed,
     EmptyBundle,
+    InvalidInteropCallVersion,
     MessageNotIncluded,
+    ShadowAccountNotSupported,
     UnauthorizedMessageSender,
     WrongDestinationBaseTokenAssetId,
     WrongSourceChainId
@@ -182,6 +185,38 @@ contract L1InteropHandlerTest is Test {
         assertTrue(handler.bundleStatus(bundleHash) == BundleStatus.Verified, "bundle must verify while paused");
     }
 
+    /// @notice Verification checks each call's header as execution does, so a bundle this release can never
+    /// execute cannot be verified and unbundled either. The mock root accepts the proof, so the header is the
+    /// only thing wrong with the bundle.
+    function test_VerifyBundle_RevertWhen_UnsupportedCallVersion() public {
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundle(
+            address(recipient),
+            0,
+            _ethAssetId(),
+            hex""
+        );
+        InteropBundle memory interopBundle = abi.decode(bundle, (InteropBundle));
+        interopBundle.calls[0].version = bytes1(0xff);
+
+        vm.expectRevert(InvalidInteropCallVersion.selector);
+        handler.verifyBundle(abi.encode(interopBundle), proof);
+    }
+
+    /// @notice Verification rejects a shadow-account call, which this release cannot execute.
+    function test_VerifyBundle_RevertWhen_ShadowAccountCall() public {
+        (bytes memory bundle, MessageInclusionProof memory proof) = _buildBundle(
+            address(recipient),
+            0,
+            _ethAssetId(),
+            hex""
+        );
+        InteropBundle memory interopBundle = abi.decode(bundle, (InteropBundle));
+        interopBundle.calls[0].shadowAccount = true;
+
+        vm.expectRevert(ShadowAccountNotSupported.selector);
+        handler.verifyBundle(abi.encode(interopBundle), proof);
+    }
+
     /*//////////////////////////////////////////////////////////////
                             EXECUTE BUNDLE
     //////////////////////////////////////////////////////////////*/
@@ -222,6 +257,21 @@ contract L1InteropHandlerTest is Test {
         bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(bundle);
         vm.expectRevert(abi.encodeWithSelector(BundleAlreadyProcessed.selector, bundleHash));
         handler.executeBundle(bundle, proof);
+    }
+
+    /// @notice `receiveMessage` dispatches execute, verify or unbundle of another bundle. None of them uses value,
+    /// and the handler cannot pay value out again, so it refuses any.
+    function test_ReceiveMessage_RevertWhen_CarriesValue() public {
+        bytes memory sender = InteroperableAddress.formatEvmV1(SOURCE_CHAIN_ID, makeAddr("sender"));
+        vm.deal(address(handler), 1);
+
+        vm.prank(address(handler));
+        vm.expectRevert(NonEmptyMsgValue.selector);
+        handler.receiveMessage{value: 1}(
+            bytes32(0),
+            sender,
+            abi.encodePacked(IInteropHandlerBase.unbundleBundle.selector)
+        );
     }
 
     /// @notice L1 forbids base-token call value: the amount must ride inside the call payload, never as value.

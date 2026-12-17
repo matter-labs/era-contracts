@@ -10,7 +10,7 @@ import {ProxyUpgradeDomain, ProxyUpgradeRow, ProxyUpgradeTransitionManifest} fro
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The lookup surface of a write-once object that pins one domain's proxy implementation
 ///         swaps for one upgrade, as `fromState -> toState` edges (see {ProxyUpgradeRow}). The
-///         domain's executor applies it; see {protocol-docs/ecosystem-upgrade-coordination.md}.
+///         domain's executor applies it; see {docs/ecosystem-upgrade-coordination.md}.
 /// @dev `manifestHash` commits to every value in the manifest, the domain included.
 interface IProxyUpgradeTransition is IManifestHash {
     /// @notice The whole manifest, exactly as it was pinned.
@@ -18,6 +18,10 @@ interface IProxyUpgradeTransition is IManifestHash {
 
     /// @notice The domain whose executor may apply this object.
     function domain() external view returns (ProxyUpgradeDomain);
+
+    /// @notice The `IProxyUpgradeEngine` the domain's executor delegatecalls to apply this object:
+    ///         the rows plus any follow-up calls the upgrade needs, as audited code.
+    function proxyUpgradeEngine() external view returns (address);
 
     /// @notice Every proxy participating in this upgrade, as complete typed rows (the slots marked
     ///         "not upgraded" are dropped).

@@ -5,7 +5,7 @@ pragma solidity 0.8.28;
 import {ManifestStorage} from "./ManifestStorage.sol";
 import {IProxyUpgradeTransition} from "./IProxyUpgradeTransition.sol";
 import {ProxyUpgradeRowLib} from "../libraries/ProxyUpgradeRowLib.sol";
-import {RegistryUnknownKey} from "../../../common/L1ContractErrors.sol";
+import {ZeroAddress} from "../../../common/L1ContractErrors.sol";
 import {ProxyUpgradeDomain, ProxyUpgradeRow, ProxyUpgradeTransitionManifest} from "../RegistryTypes.sol";
 
 /// @title Proxy upgrade transition — one instance per domain per protocol upgrade.
@@ -18,22 +18,21 @@ import {ProxyUpgradeDomain, ProxyUpgradeRow, ProxyUpgradeTransitionManifest} fro
 /// @dev Rows are source-checked edges (`expectedOldImpl -> implNew`). What each `implNew` RUNS is
 ///      what governance reviewed before approving this object; the object's own job is to refuse a
 ///      malformed inventory at construction. A target that is not a deployed contract at all is
-///      refused where the rows are applied ({ProxyUpgradeRowLib.applyRows}).
+///      refused where the rows are applied ({ProxyUpgradeRowLib.applyRows}), and so is a codeless
+///      `proxyUpgradeEngine` ({ProxyUpgradeExecutorBase}).
 contract ProxyUpgradeTransition is IProxyUpgradeTransition, ManifestStorage {
     /// @notice Pins the full manifest.
     /// @param _manifest The manifest to pin. Its inventory length is checked against the member
     ///        count of `_manifest.domain`'s contract enum — never a caller-supplied length.
     constructor(ProxyUpgradeTransitionManifest memory _manifest) ManifestStorage(abi.encode(_manifest)) {
-        ProxyUpgradeRow[] memory participating = ProxyUpgradeRowLib.toRows(
-            _manifest.proxyUpgrades,
-            ProxyUpgradeRowLib.inventoryLength(_manifest.domain)
+        // No participating rows is allowed: the transition then only runs its engine's hooks.
+        ProxyUpgradeRowLib.validateRows(
+            ProxyUpgradeRowLib.toRows(_manifest.proxyUpgrades, ProxyUpgradeRowLib.inventoryLength(_manifest.domain))
         );
-        // A transition that upgrades nothing is not a transition, it is a mistake: an upgrade that
-        // leaves a domain alone omits that domain's call instead.
-        if (participating.length == 0) {
-            revert RegistryUnknownKey();
+        // Every transition names the code that applies it; there is no implicit default.
+        if (_manifest.proxyUpgradeEngine == address(0)) {
+            revert ZeroAddress();
         }
-        ProxyUpgradeRowLib.validateRows(participating);
     }
 
     /// @inheritdoc IProxyUpgradeTransition
@@ -44,6 +43,11 @@ contract ProxyUpgradeTransition is IProxyUpgradeTransition, ManifestStorage {
     /// @inheritdoc IProxyUpgradeTransition
     function domain() external view returns (ProxyUpgradeDomain) {
         return getManifest().domain;
+    }
+
+    /// @inheritdoc IProxyUpgradeTransition
+    function proxyUpgradeEngine() external view returns (address) {
+        return getManifest().proxyUpgradeEngine;
     }
 
     /// @inheritdoc IProxyUpgradeTransition

@@ -9,7 +9,7 @@ import {L2InteropTestUtils} from "./L2InteropTestUtils.sol";
 import {IInteropCenter} from "contracts/interop/IInteropCenter.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {BundleAttributes, InteropBundle, InteropCallStarter} from "contracts/common/Messaging.sol";
-import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION} from "contracts/atomic-interop/IAtomicInterop.sol";
+import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED} from "contracts/atomic-interop/IAtomicInterop.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {
     AttributeAlreadySet,
@@ -21,7 +21,7 @@ import {L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT} from "contracts/common/l2-helpers/L2C
 
 /// @title L2InteropBundleSaltTestAbstract
 /// @notice Covers the user-provided `interopBundleSalt` bundle attribute: salt derivation, per-sender replay
-/// protection, and attribute parsing. See {protocol-docs/interop.md#replay-protection-and-bundle-uniqueness}.
+/// protection, and attribute parsing. See {docs/interop.md#replay-protection-and-bundle-uniqueness}.
 abstract contract L2InteropBundleSaltTestAbstract is L2InteropTestUtils {
     /// @notice Mirrors the salt-derivation logic implemented in `InteropCenter._sendBundle`.
     function _expectedSalt(address _sender, bytes32 _userSalt) internal pure returns (bytes32) {
@@ -66,11 +66,12 @@ abstract contract L2InteropBundleSaltTestAbstract is L2InteropTestUtils {
             IERC7786Attributes.atomicBundle,
             (
                 AtomicFlowPreimage({
-                    version: ATOMIC_FLOW_PREIMAGE_VERSION,
+                    version: ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED,
                     deadline: type(uint64).max,
                     settlementLayerChainId: 0,
                     legBundleHashes: new bytes32[](0),
-                    legSourceChainIds: new uint256[](0)
+                    legSourceChainIds: new uint256[](0),
+                    legDestinationChainIds: new uint256[](0)
                 }),
                 uint256(0)
             )

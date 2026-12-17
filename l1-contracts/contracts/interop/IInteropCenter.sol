@@ -9,12 +9,12 @@ import {AtomicFlowPreimage} from "../atomic-interop/IAtomicInterop.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Interface of the {InteropCenter}. See {protocol-docs/interop.md#zksync-interop-protocol}.
+/// @notice Interface of the {InteropCenter}. See {docs/interop.md#zksync-interop-protocol}.
 interface IInteropCenter {
     /// @notice Send-side metadata for an atomic bundle, parsed from the `atomicBundle` attribute.
     /// Deliberately NOT part of the cross-chain {InteropBundle}: `bundleHash` must not depend on the
     /// flowId preimage (circular — the preimage's leg hashes include this bundle's own hash). See
-    /// {protocol-docs/interop.md#atomic-bundles}.
+    /// {docs/interop.md#atomic-bundles}.
     struct AtomicSend {
         AtomicFlowPreimage flowPreimage;
         uint256 lowNullifierIndex;
@@ -77,7 +77,7 @@ interface IInteropCenter {
     /// @notice Returns the ZK token asset ID.
     function ZK_TOKEN_ASSET_ID() external view returns (bytes32);
 
-    /// @notice Returns the cached ZK token contract address.
+    /// @notice Returns the cached address of the token the fixed ZK fee is charged in.
     function zkToken() external view returns (IERC20);
 
     /// @notice Returns whether the given sender has already used the given salt for an interop bundle.
@@ -85,9 +85,10 @@ interface IInteropCenter {
     /// @param salt The user-provided salt.
     function isInteropBundleSaltUsed(address user, bytes32 salt) external view returns (bool);
 
-    /// @notice Returns ZK token address if available, zero address otherwise.
+    /// @notice Returns the token the fixed ZK fee is charged in: the ZK token, or the wrapped base token
+    ///         on a chain whose base token is ZK. Zero address if the ZK token is not available.
     /// @dev View function to check ZK token availability without modifying state.
-    /// @return The ZK token address or zero address if not available.
+    /// @return The fee token address or zero address if not available.
     function getZKTokenAddress() external view returns (address);
 
     /// @notice Returns the accumulated protocol fees (base token) for a coinbase.
@@ -101,7 +102,7 @@ interface IInteropCenter {
     function accumulatedZKFees(address coinbase) external view returns (uint256);
 
     /// @notice Returns the monotonic interop fee unit counter: one unit per call of every L2->L2 bundle sent since
-    /// the counter was introduced. See {protocol-docs/interop-fee.md}.
+    /// the counter was introduced. See {docs/interop-fee.md}.
     /// @return The number of interop fee units sent.
     function interopFeeUnits() external view returns (uint256);
 
@@ -122,7 +123,7 @@ interface IInteropCenter {
     function claimZKFees(address _receiver) external;
 
     /// @notice One-shot initialization for the InteropCenter; must never run again after v31.
-    ///      See {protocol-docs/interop.md#initialization-and-versioning-notes}.
+    ///      See {docs/interop.md#initialization-and-versioning-notes}.
     /// @param _l1ChainId The chain ID of L1.
     /// @param _owner The owner address.
     /// @param _zkTokenAssetId The ZK token asset ID.
@@ -156,14 +157,16 @@ interface IInteropCenter {
 
     /// @notice Simulates {sendBundle} and reports the `bundleHash` it would produce for the same caller and
     ///         inputs, without collecting value or committing to the atomic interop IMT.
-    /// @dev Quoter pattern: this ALWAYS reverts with `InteropPreviewHash(bundleHash)` — it never returns and
-    ///      can never commit state. This is deliberate: to make the hash byte-exact it runs the same stateful
-    ///      assembly as {sendBundle}, including the value-burning `initiateIndirectCall` for indirect legs;
-    ///      reverting guarantees that burn is rolled back no matter who calls it or from what context (so it
-    ///      cannot be weaponised to move funds). Invoke it via a static `eth_call` / `callStatic` and read the
-    ///      hash out of the revert reason. Callers derive the atomic `flowId` (which commits to `bundleHash`)
-    ///      from this value before the real send. Requires no `msg.value` and no `atomicBundle` attribute, and
-    ///      does not consume the `interopBundleSalt` uniqueness slot.
+    /// @dev Quoter pattern: this ALWAYS reverts, with `InteropPreviewHash(bundleHash)` once the bundle assembles
+    ///      — it never returns and can never commit state. This is deliberate: to make the hash byte-exact it runs
+    ///      the same stateful assembly as {sendBundle}, including the value-burning `initiateIndirectCall` for
+    ///      indirect legs; reverting guarantees that burn is rolled back no matter who calls it or from what
+    ///      context (so it cannot be weaponised to move funds). Invoke it via a static `eth_call` / `callStatic`
+    ///      and read the hash out of the revert reason. Callers derive the atomic `flowId` (which commits to
+    ///      `bundleHash`) from this value before the real send. Requires no `atomicBundle` attribute and does not
+    ///      consume the `interopBundleSalt` uniqueness slot. `msg.value` must cover the indirect calls'
+    ///      `indirectCallMessageValue`; pass the real send's. Any other revert means the bundle did not assemble.
+    ///      See {docs/interop.md#bundle-hash-preview}.
     /// @param _destinationChainId Same as {sendBundle}.
     /// @param _callStarters Same as {sendBundle}.
     /// @param _bundleAttributes Same as {sendBundle}.
@@ -171,11 +174,12 @@ interface IInteropCenter {
         bytes calldata _destinationChainId,
         InteropCallStarter[] calldata _callStarters,
         bytes[] calldata _bundleAttributes
-    ) external;
+    ) external payable;
 
     /// @notice Simulates {sendMessage} and reports the `bundleHash` of the single-call bundle it would produce
-    ///         for the same caller and inputs. Same quoter contract as {previewBundleHash}: it ALWAYS reverts
-    ///         with `InteropPreviewHash(bundleHash)` and must be invoked via a static `eth_call` / `callStatic`.
+    ///         for the same caller and inputs. Same quoter contract as {previewBundleHash}: it ALWAYS reverts,
+    ///         with `InteropPreviewHash(bundleHash)` once the bundle assembles, and must be invoked via a static
+    ///         `eth_call` / `callStatic`.
     /// @param _recipient Same as {sendMessage}.
     /// @param _payload Same as {sendMessage}.
     /// @param _attributes Same as {sendMessage}.
@@ -183,7 +187,7 @@ interface IInteropCenter {
         bytes calldata _recipient,
         bytes calldata _payload,
         bytes[] calldata _attributes
-    ) external;
+    ) external payable;
 
     /// @notice Parses the attributes of the call or bundle.
     /// @param _attributes ERC-7786 Attributes of the call or bundle.

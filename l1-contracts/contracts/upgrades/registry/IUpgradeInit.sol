@@ -9,12 +9,12 @@ pragma solidity ^0.8.21;
 ///         `callInitializeUpgrade` is set, `applyRows` invokes exactly `initializeUpgrade()` —
 ///         fixed selector, no arguments — on the freshly-upgraded proxy, and everything the
 ///         reinitializer needs lives in the new implementation's own audited code (constants,
-///         or immutables on L1 — both settled by the reviewed deployment). There is no
-///         runtime data channel at all: nothing offchain-authored can steer the call, and there
-///         is nothing to fetch.
+///         or immutables on L1 — both settled by the reviewed deployment) or in the live state
+///         of contracts the release reviews. There is no runtime data channel at all: nothing
+///         offchain-authored can steer the call.
 interface IProxyUpgradeInitializable {
-    /// @notice Reinitializes the proxy after an implementation swap. Implementations MUST guard
-    ///         against replay (a reinitializer version), since this is an external function on
-    ///         the proxy.
+    /// @notice Reinitializes the proxy after an implementation swap. Implementations MUST be safe
+    ///         to replay, since this is an external function on the proxy: a reinitializer version,
+    ///         or an idempotent call.
     function initializeUpgrade() external;
 }

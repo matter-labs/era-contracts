@@ -1,11 +1,11 @@
 //! Per-env config loader.
 //!
 //! Most ecosystem and gov commands need the same per-env addresses (bridgehub,
-//! CTM list with overrides, era chain id, deployer/owner, create2 factory).
+//! CTM list with overrides, deployer/owner, create2 factory).
 //! Rather than asking the user to pass every flag explicitly, commands that
 //! flatten an [`crate::common::EcosystemArgs`] expose `--env <name>` which
 //! reads `upgrade-envs/permanent-values/<env>.toml` (and the release upgrade input
-//! TOML for env-specific values like `era_chain_id` / `owner_address`) and
+//! TOML for release-specific values like `owner_address` and the salts) and
 //! fills the missing args.
 //!
 //! Any explicit CLI flag still wins — `--env` is purely a defaults source.
@@ -13,7 +13,7 @@
 //! Layout (relative to `l1-contracts/`):
 //!
 //!   upgrade-envs/permanent-values/<env>.toml      (bridgehub, ctms, create2)
-//!   <current upgrade-env dir>/<env>.toml          (owner, era_chain_id)
+//!   <current upgrade-env dir>/<env>.toml          (owner, salts)
 //!
 //! Older releases' inputs contain unquoted hex literals (e.g. `old_protocol_version =
 //! 0x1d…`) which `toml-rs` chokes on, so we parse it line-by-line for the
@@ -27,30 +27,23 @@ use alloy::primitives::{Address, B256};
 use anyhow::Context;
 use serde::Deserialize;
 
-use crate::common::forge::scripts::CURRENT_UPGRADE_ENV_DIR;
+use crate::common::forge::scripts::current_release;
 use crate::common::paths::resolve_l1_contracts_path;
+use crate::types::L1Network;
 
 /// The release's upgrade: the directory under `upgrade-envs/` that `upgrade-prepare-all`
 /// and the generate / replay pipeline (`ecosystem rehearse-upgrade`, `replay-bundle`)
-/// target when none is named. The last segment of [`CURRENT_UPGRADE_ENV_DIR`].
-pub const DEFAULT_UPGRADE: &str = last_path_segment(CURRENT_UPGRADE_ENV_DIR);
-
-const fn last_path_segment(path: &'static str) -> &'static str {
-    let bytes = path.as_bytes();
-    let mut start = bytes.len();
-    while start > 0 && bytes[start - 1] != b'/' {
-        start -= 1;
-    }
-    match std::str::from_utf8(bytes.split_at(start).1) {
-        Ok(segment) => segment,
-        Err(_) => panic!("upgrade-env dir is not UTF-8"),
-    }
+/// target when none is named. The release `configs/genesis/zksync-os/latest.json` is at
+/// (see [`current_release`]).
+pub fn default_upgrade() -> anyhow::Result<&'static str> {
+    Ok(&current_release()?.upgrade)
 }
+
 /// The release's upgrade-env directory. Salts, per-env inputs and the canonical output
 /// directory all live here. It is the same directory the prepare defaults use, so it moves with each
 /// release rather than trailing an older one.
-fn upgrade_env_dir() -> &'static str {
-    CURRENT_UPGRADE_ENV_DIR.trim_start_matches('/')
+fn upgrade_env_dir() -> anyhow::Result<String> {
+    Ok(current_release()?.env_dir())
 }
 const PERMANENT_VALUES_DIR: &str = "upgrade-envs/permanent-values";
 
@@ -159,6 +152,10 @@ pub struct CtmEntry {
 pub struct PermanentContracts {
     #[serde(default)]
     pub create2_factory_addr: Option<Address>,
+    /// The env's `TxOriginAsserter`, when its chain batches end with `assertTxOrigin()`
+    /// (`common::tx_origin`).
+    #[serde(default)]
+    pub tx_origin_asserter_addr: Option<Address>,
     // NOTE: `create2_factory_salt` deliberately does NOT live here. The salt
     // rotates every regen (the CREATE2 deployer would collide with previously
     // deployed addresses if reused), so it belongs in the v31 input TOML
@@ -177,7 +174,6 @@ pub struct PermanentContracts {
 #[derive(Debug, Default, Clone)]
 pub struct UpgradeInputs {
     pub owner_address: Option<Address>,
-    pub era_chain_id: Option<u64>,
     /// Whether THIS release replaces the ecosystem's governance set (a new
     /// `ProtocolUpgradeHandler` implementation plus Guardians / SecurityCouncil /
     /// EmergencyUpgradeBoard, wired in by one governance call — see
@@ -208,7 +204,7 @@ impl EnvConfig {
     /// Load `<l1-contracts>/upgrade-envs/permanent-values/<env>.toml` and the
     /// upgrade input TOML for the same env. Both files must exist.
     pub fn load(env: &str) -> anyhow::Result<Self> {
-        Self::load_from_upgrade_env_dir(env, upgrade_env_dir())
+        Self::load_from_upgrade_env_dir(env, &upgrade_env_dir()?)
     }
 
     /// `load` against an explicit upgrade-env directory (relative to `l1-contracts/`) instead of the
@@ -277,6 +273,13 @@ impl EnvConfig {
             .and_then(|p| p.create2_factory_addr)
     }
 
+    pub fn tx_origin_asserter(&self) -> Option<Address> {
+        self.permanent
+            .permanent_contracts
+            .as_ref()
+            .and_then(|p| p.tx_origin_asserter_addr)
+    }
+
     /// Per-upgrade-version CREATE2 salt from
     /// `<current upgrade-env dir>/<env>.toml [contracts]
     /// create2_factory_salt`. Distinct from `create2_factory_salt()` (which
@@ -318,11 +321,6 @@ impl EnvConfig {
         Ok(self.release_input()?.owner_address)
     }
 
-    /// The env's `era_chain_id` from the release input; errors like [`Self::owner_address`].
-    pub fn era_chain_id(&self) -> anyhow::Result<Option<u64>> {
-        Ok(self.release_input()?.era_chain_id)
-    }
-
     /// Whether this release replaces the ecosystem's governance set — see
     /// [`UpgradeInputs::redeploy_zk_governance`]; errors like [`Self::owner_address`].
     pub fn redeploys_zk_governance(&self) -> anyhow::Result<bool> {
@@ -353,15 +351,26 @@ impl EnvConfig {
             .with_context(|| format!("read {}", self.upgrade_input_path.display()))
     }
 
-    /// Whether this is the mainnet ecosystem. Drives testnet-vs-real contract
-    /// selection (e.g. the per-CTM verifier and the PUH redeploy: every
-    /// non-mainnet env gets the zeroed-delay `TestnetProtocolUpgradeHandler`).
+    /// Whether this is one of our mainnet ecosystems (Era or ZKsync OS). Drives testnet-vs-real
+    /// contract selection (e.g. the per-CTM verifier and the PUH redeploy: every non-mainnet env
+    /// gets the zeroed-delay `TestnetProtocolUpgradeHandler`).
     pub fn is_mainnet(&self) -> bool {
-        self.env == "mainnet"
+        matches!(self.env.as_str(), "mainnet" | "zksync-os-mainnet")
     }
 
     pub fn l1_chain_id(&self) -> Option<u64> {
         self.permanent.l1_chain_id
+    }
+
+    /// The L1 this env settles on, from its `l1_chain_id`.
+    pub fn l1_network(&self) -> anyhow::Result<L1Network> {
+        let chain_id = self.l1_chain_id().with_context(|| {
+            format!(
+                "{} has no l1_chain_id",
+                self.permanent_values_path.display()
+            )
+        })?;
+        L1Network::from_chain_id(chain_id)
     }
 
     pub fn ownable_proxies(&self) -> &[OwnableProxyEntry] {
@@ -399,13 +408,13 @@ impl EnvConfig {
 /// Default output dir for an env, e.g. `<upgrade-env dir>/output/<env>/`, without loading the env.
 pub fn default_protocol_ops_out_dir(env: &str) -> anyhow::Result<PathBuf> {
     Ok(resolve_l1_contracts_path()?
-        .join(upgrade_env_dir())
+        .join(upgrade_env_dir()?)
         .join("output")
         .join(env))
 }
 
 /// `upgrade-envs/<upgrade>/output/<env>/`: where generating `upgrade` for `env` writes.
-/// For [`DEFAULT_UPGRADE`] this is [`default_protocol_ops_out_dir`].
+/// For [`default_upgrade`] this is [`default_protocol_ops_out_dir`].
 pub fn protocol_ops_out_dir(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> {
     crate::common::upgrade_descriptor::validate_upgrade_name(upgrade)?;
     Ok(resolve_l1_contracts_path()?
@@ -421,8 +430,6 @@ fn parse_upgrade_input(content: &str) -> UpgradeInputs {
         let line = line.trim();
         if let Some(addr) = match_quoted_address(line, "owner_address") {
             out.owner_address = Some(addr);
-        } else if let Some(id) = match_unquoted_uint(line, "era_chain_id") {
-            out.era_chain_id = Some(id);
         } else if let Some(flag) = match_unquoted_bool(line, "redeploy_zk_governance") {
             out.redeploy_zk_governance = flag;
         }
@@ -528,17 +535,6 @@ fn match_unquoted_bool(line: &str, key: &str) -> Option<bool> {
     line[prefix.len()..].split('#').next()?.trim().parse().ok()
 }
 
-fn match_unquoted_uint(line: &str, key: &str) -> Option<u64> {
-    let prefix = format!("{key} = ");
-    if !line.starts_with(&prefix) {
-        return None;
-    }
-    let rest = &line[prefix.len()..];
-    // Strip optional trailing comment.
-    let value = rest.split('#').next()?.trim();
-    value.parse().ok()
-}
-
 fn match_quoted_h256(line: &str, key: &str) -> Option<B256> {
     let prefix = format!("{key} = \"");
     if !line.starts_with(&prefix) {
@@ -558,11 +554,11 @@ mod tests {
     /// PUH-governed env redeployed the whole governance set.
     #[test]
     fn zk_governance_redeploy_defaults_to_off() {
-        assert!(!parse_upgrade_input("era_chain_id = 270\n").redeploy_zk_governance);
+        assert!(!parse_upgrade_input("").redeploy_zk_governance);
         assert!(!parse_upgrade_input("redeploy_zk_governance = false\n").redeploy_zk_governance);
         assert!(parse_upgrade_input("redeploy_zk_governance = true\n").redeploy_zk_governance);
         assert!(
-            parse_upgrade_input("redeploy_zk_governance = true # the bootstrap release\n")
+            parse_upgrade_input("redeploy_zk_governance = true # a release that redeploys it\n")
                 .redeploy_zk_governance
         );
     }
@@ -613,7 +609,7 @@ mod tests {
     #[test]
     fn every_current_release_input_has_its_permanent_values() {
         let l1 = resolve_l1_contracts_path().unwrap();
-        let release_dir = l1.join(upgrade_env_dir());
+        let release_dir = l1.join(upgrade_env_dir().unwrap());
         let mut envs = 0;
         for entry in fs::read_dir(&release_dir).unwrap() {
             let path = entry.unwrap().path();
@@ -637,11 +633,11 @@ mod tests {
         assert!(envs > 0, "no release inputs in {}", release_dir.display());
     }
 
-    /// Every env declares `testnet_verifier`, and only the Ethereum-mainnet ecosystems (ours and adi's) run the
+    /// Every env declares `testnet_verifier`, and only the Ethereum-mainnet ecosystems (our two and adi's) run the
     /// production verifier: the flag decides whether an upgrade installs a verifier that accepts unproven batches.
     #[test]
     fn every_env_declares_testnet_verifier_and_only_mainnet_ecosystems_are_production() {
-        const PRODUCTION_ENVS: [&str; 2] = ["mainnet", "adi"];
+        const PRODUCTION_ENVS: [&str; 3] = ["mainnet", "adi", "zksync-os-mainnet"];
         let dir = resolve_l1_contracts_path()
             .unwrap()
             .join(PERMANENT_VALUES_DIR);
@@ -683,6 +679,27 @@ mod tests {
                 .require_zk_token_asset_id()
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_ne!(zk_token_asset_id, B256::ZERO, "{env}");
+            envs += 1;
+        }
+        assert!(envs > 0, "no permanent values in {}", dir.display());
+    }
+
+    /// Every env declares a non-zero `bridgehub_proxy_addr`: it is the reviewed Bridgehub every
+    /// registry package verified with `--env` is bound to (`registry::ecosystem_binding`).
+    #[test]
+    fn every_env_declares_a_bridgehub() {
+        let dir = resolve_l1_contracts_path()
+            .unwrap()
+            .join(PERMANENT_VALUES_DIR);
+        let mut envs = 0;
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let env = path.file_stem().unwrap().to_str().unwrap();
+            let cfg = EnvConfig::load(env).unwrap_or_else(|e| panic!("load {env}: {e}"));
+            assert_ne!(cfg.bridgehub(), Address::ZERO, "{env}");
             envs += 1;
         }
         assert!(envs > 0, "no permanent values in {}", dir.display());
@@ -737,9 +754,32 @@ mod tests {
         .expect("permanent values alone still load");
         assert_ne!(cfg.bridgehub(), Address::ZERO);
         assert!(cfg.owner_address().is_err());
-        assert!(cfg.era_chain_id().is_err());
         assert!(cfg.create2_factory_salt_for_upgrade().is_err());
         assert!(cfg.create2_factory_salt_for_upgrade_per_ctm().is_err());
+    }
+
+    /// Every env the workflows dispatch names the L1 it settles on, which picks their L1 RPC.
+    #[test]
+    fn every_dispatchable_env_names_its_l1() {
+        let network = |env: &str| EnvConfig::load(env).unwrap().l1_network().unwrap();
+        for env in ["mainnet", "zksync-os-mainnet", "adi"] {
+            assert_eq!(network(env), L1Network::Mainnet, "{env}");
+        }
+        for env in ["stage", "stage3", "testnet", "testnet3"] {
+            assert_eq!(network(env), L1Network::Sepolia, "{env}");
+        }
+    }
+
+    /// Both mainnet ecosystems get the real verifiers and the delayed `ProtocolUpgradeHandler`.
+    #[test]
+    fn only_the_mainnet_ecosystems_are_mainnet() {
+        let is_mainnet = |env: &str| EnvConfig::load(env).unwrap().is_mainnet();
+        for env in ["mainnet", "zksync-os-mainnet"] {
+            assert!(is_mainnet(env), "{env}");
+        }
+        for env in ["adi", "stage", "stage3", "testnet", "testnet3"] {
+            assert!(!is_mainnet(env), "{env}");
+        }
     }
 
     /// The generate / replay pipeline's default upgrade and the directory every release
@@ -747,7 +787,10 @@ mod tests {
     /// or `rehearse-upgrade` would pack one release's inputs under another's output dir.
     #[test]
     fn default_upgrade_is_the_release_env_dir() {
-        assert_eq!(upgrade_env_dir(), format!("upgrade-envs/{DEFAULT_UPGRADE}"));
+        assert_eq!(
+            upgrade_env_dir().unwrap(),
+            format!("upgrade-envs/{}", default_upgrade().unwrap())
+        );
     }
 
     /// Confirms `EnvConfig`'s on-demand readers pick up the

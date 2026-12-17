@@ -43,6 +43,8 @@ error InteropCallToL1NotToAssetRouter(address target);
 error InteroperableAddressChainReferenceNotEmpty(bytes interoperableAddress);
 // 0x884f49ba
 error InteroperableAddressNotEmpty(bytes interoperableAddress);
+// 0xaca31044
+error InteropHandlerCallCannotCarryValue(uint256 value);
 // 0x290dc1c0
 error InteropPreviewHash(bytes32 bundleHash);
 // 0x2d48e8cf
@@ -63,6 +65,8 @@ error MultiCallToL1NotSupported(uint256 callCount);
 error NonAtomicSendUnsupported();
 // 0xd72e81d8
 error NonZeroValueToL1NotSupported(uint256 value);
+// 0xbb9cc64e
+error PreviewHashFromIndirectCall();
 // 0x5af78ecd
 error ShadowAccountNotSupported();
 // 0x2f59bd0d

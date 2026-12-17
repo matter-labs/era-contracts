@@ -43,9 +43,11 @@ State the three SHAs at the top of the report. Every finding cites code at HEAD.
   each comment's author, body and date. Keep the unresolved ones, plus resolved ones with comments newer than SINCE.
 - `AGENTS.md`, plus every `docs/ai-review/docs/*.md` whose `## Relevant files` covers a changed path (`general.md`
   always). Read those in full and skip the rest.
+- `REVIEW.md` at the root: the "every file" section and each section whose path heading covers a changed path. Raise a
+  style-rule break as a `nit` naming the rule, and a "What to check" break as `should-fix` or `blocker`.
 - `git diff --stat BASE..HEAD`. Set generated artifacts aside: `AllContractsHashes.json`, `selectors`, `zkstack-out`,
-  chain states and genesis JSON. Check they are consistent with the code, or that a draft regenerates them later
-  (`ci-green.md`); don't read them line by line.
+  chain states and genesis JSON. Check they are consistent with the code, or that a draft regenerates them later;
+  don't read them line by line.
 
 ## 3. Start a second reviewer
 
@@ -90,12 +92,22 @@ changed function into its callers and callees. On top of the rules from step 2, 
 - **Completeness.** Every caller, config, doc, test and downstream consumer of a changed or removed thing is updated.
   Grep the whole repo. Downstream: `zksync-os-integration-tests` uses the `protocol_ops` crate and its paths, and
   `zksync-os-server` pins era-contracts SHAs in `local-chains/`.
+- **Completeness by meaning.** For each rule the change removes or relaxes (a revert, a check, a refusal), grep the
+  docs and comments for the words that state it, not only its symbol. For example, when a change lets through a case
+  that used to revert, docs that never named the deleted error can still say the case is refused.
 - **Minimal and neat.** Dead code goes entirely, including what the change orphans. Unused parameters are removed.
   Nothing duplicates an existing helper or pattern. No new flag or config for what can be read from L1. The scope
-  matches the title.
-- **Tests** assert outcomes, and mocks only isolate. A test that cannot fail is a finding.
-- **Contracts.** A comment-only edit still changes CBOR metadata, and with it the hashes and genesis. Deleting covered
-  code fails the coverage gate. L2-deployable contracts have no constructors or immutables.
+  matches the title. In a first review (no SINCE), ask once whether a much simpler design would do the same job.
+- **Reachability.** For each new flag, hook, config key or branch, name a caller that sets or reaches it; without one
+  it is dead code. For example, a virtual hook that nothing overrides always returns its default, so the path it gates
+  never runs.
+- **Tests** assert outcomes, and mocks only isolate. For each new or changed test, break the line it guards with a
+  one-line mutation in a throwaway `git worktree add --detach` of HEAD (never your checkout), and show the test go
+  from green to red there; remove the worktree at the end. A test that cannot fail is a finding.
+- **Contracts.** The build has no CBOR metadata, so a constructor-only edit leaves the runtime code unchanged: the
+  upgrade must declare that contract (`changedReleaseMembers()`, `changedEcosystemImplementations()`) or its prepare
+  keeps the live one. Deleting covered code fails the coverage gate. L2-deployable contracts have no constructors or
+  immutables.
 - **PR metadata.** The title (it becomes the squash commit) and the body describe what the code does now. TODOs carry a
   ticket.
 
@@ -135,5 +147,5 @@ Not checked  what you skipped, and why
 
 No restating the diff and no praise.
 
-**`quick` mode** is for a small or test-only PR that someone wants to stamp. Skip steps 3 and 4. Report at most 5
-bullets on what the change does, where the risk is, any problems you confirmed, and what you ran.
+**`quick` mode** is for a small or test-only PR that someone wants to stamp. Skip steps 3 and 4. Report briefly: what
+the change does, where the risk is, any problems you confirmed, and what you ran.

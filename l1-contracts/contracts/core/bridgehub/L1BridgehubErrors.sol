@@ -20,6 +20,8 @@ error ChainExists();
 error ChainHasNoBatchesInMessageRoot(uint256 chainId);
 // 0xf8d5f418
 error ChainNotReadyForMigration(uint256 chainId);
+// 0x032a5061
+error DAValidatorPairNotAllowed(uint256 chainId);
 // 0x68d91b49
 error DepthMoreThanOneForRecursiveMerkleProof();
 // 0x48857c1d
@@ -28,6 +30,8 @@ error IncorrectChainAssetId(bytes32 assetId, bytes32 assetIdFromChainId);
 error IncorrectSender(address prevMsgSender, address chainAdmin);
 // 0xd107dab8
 error InteropAlreadyEnabled(uint256 chainId);
+// 0xbe1fa8e0
+error InteropCannotBeDisabled(uint256 chainId);
 // 0x13b3ef48
 error InteropNotEnabled(uint256 chainId);
 // 0x927cf466
@@ -76,6 +80,8 @@ error OnlyChainAssetHandler(address sender, address chainAssetHandler);
 error OnlyGateway();
 // 0x8d14ca84
 error OnlyL1();
+// 0x38defdb9
+error ProtocolVersionTooLowForInterop(uint256 chainId, uint32 minorVersion);
 // 0xb78dbaa7
 error SecondBridgeAddressTooLow(address secondBridgeAddress, address minSecondBridgeAddress);
 // 0x6ad2fba2
@@ -86,6 +92,8 @@ error SettlementLayerMustNotBeL1();
 error SLHasDifferentCTM();
 // 0x90c7cbf1
 error SLNotWhitelisted();
+// 0x5b4c775b
+error UnknownChainFeature(bytes32 feature);
 // 0x92626457
 error WrongCounterPart(address addressOnCounterPart, address l2BridgehubAddress);
 // 0x7b968d06

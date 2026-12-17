@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
+import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {L2CanonicalTransaction} from "contracts/common/Messaging.sol";
 import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 
@@ -18,13 +19,9 @@ import {LogFinder} from "test-utils/LogFinder.sol";
 import {NEW_PRIORITY_REQUEST_SIGNATURE} from "test/foundry/TestConstants.sol";
 
 /// @notice Deploys an ecosystem whose CTM uses the multi-proof verifier, with Era and one more chain, so
-/// the chains can satisfy the interop preconditions. See {protocol-docs/interop-gating.md}.
+/// the chains can satisfy the interop preconditions. See {docs/interop-gating.md}.
 abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L2TxMocker {
     using LogFinder for Vm.Log[];
-
-    /// @dev `zisk_plonk_verifier_addr` of the multi-proof config. The tests only submit testnet proofs, which
-    /// never reach the ZiSK Plonk verifier, so any code there serves.
-    address internal constant ZISK_PLONK_VERIFIER = address(0xFe11);
 
     string internal constant MULTI_PROOF_CTM_CONFIG_PATH =
         "/test/foundry/l1/integration/deploy-scripts/script-config/config-deploy-ctm-multi-proof.toml";
@@ -32,11 +29,11 @@ abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, 
     L1MessageRoot internal messageRoot;
 
     function _deployInteropGatingEcosystem() internal {
-        vm.etch(ZISK_PLONK_VERIFIER, hex"fe");
         _deployL1Contracts(MULTI_PROOF_CTM_CONFIG_PATH);
         _deployTokens();
         _registerNewTokens(tokens);
 
+        enableZiskForTestChains = true;
         _deployEra();
         _deployZKChain(ETH_TOKEN_ADDRESS);
 
@@ -54,11 +51,11 @@ abstract contract InteropGatingDeployer is L1ContractDeployer, ZKChainDeployer, 
     }
 
     /// @notice Runs the full enabling procedure: the chain admin permanently requires the second proof system, then the
-    /// Bridgehub owner enables interop.
+    /// Bridgehub owner enables interop through the `ChainRegistrationSender`.
     function _enableInterop(uint256 _chainId) internal {
         _permanentlyRequireSecondProofSystem(_chainId);
         vm.prank(addresses.bridgehubOwnerAddress);
-        messageRoot.enableInterop(_chainId, true);
+        addresses.chainRegistrationSender.setChainFeatureEnabled(_chainId, INTEROP_FEATURE, true);
     }
 
     /// @notice Returns the L2 calldata of the single priority transaction `_chainId`'s diamond queued in `_logs`.

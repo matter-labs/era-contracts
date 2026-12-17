@@ -8,10 +8,8 @@ import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/tra
 import {ObjectAnchorLib} from "./ObjectAnchorLib.sol";
 import {CTM_CONTRACT_COUNT, L1_ECOSYSTEM_CONTRACT_COUNT} from "./ContractIdentifiers.sol";
 import {IProxyUpgradeInitializable} from "../IUpgradeInit.sol";
-import {IProxyUpgradeTransition} from "../objects/IProxyUpgradeTransition.sol";
 import {ProxyUpgradeDomain, ProxyUpgradeRow} from "../RegistryTypes.sol";
 import {
-    ProxyUpgradeDomainMismatch,
     ProxyUpgradeRowMismatch,
     RegistryDuplicateProxyRow,
     RegistryInventoryLengthMismatch,
@@ -22,11 +20,16 @@ import {
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice THE `ProxyUpgradeRow` semantics, shared by everything that carries rows (the proxy
-///         upgrade transitions of both domains and the bootstrap migration) and everything that
+///         upgrade transitions of both domains) and everything that
 ///         applies them: rows are SOURCE-CHECKED edges — a proxy already at
 ///         `implNew` is skipped (idempotence); a proxy at `expectedOldImpl` is upgraded; a proxy
 ///         at anything else reverts, so replaying a stale object can never downgrade a proxy that
 ///         a later upgrade has already moved on.
+/// @dev The skip covers the row's reinitializer too: a proxy already at `implNew` is not called
+///      again, which is what lets a transition be applied again. It cannot tell a swap whose
+///      reinitializer ran from one whose did not, so a proxy swapped by hand through an executor's
+///      `forward` must run its reinitializer in that same call (`upgradeAndCall`); see "Recovery"
+///      in {docs/upgrade-operations.md}.
 /// @dev Manifests carry rows as inventories indexed by the canonical contract enums
 ///      (`L1EcosystemContract` for the ecosystem domain, `CTMContract` for the CTM domain — one
 ///      enum per domain for deployment and upgrades alike), with the array length checked
@@ -94,24 +97,6 @@ library ProxyUpgradeRowLib {
         }
     }
 
-    /// @notice Applies a proxy upgrade transition of `_domain` through `_admin`: the object must be
-    ///         deployed code of that domain, then {applyRows} runs its rows.
-    /// @param _admin The applying executor's bound `ProxyAdmin`.
-    /// @param _transition The write-once transition governance approved.
-    /// @param _domain The domain the applying executor administers.
-    function applyTransition(
-        ProxyAdmin _admin,
-        IProxyUpgradeTransition _transition,
-        ProxyUpgradeDomain _domain
-    ) internal {
-        ObjectAnchorLib.requireCode(address(_transition));
-        ProxyUpgradeDomain transitionDomain = _transition.domain();
-        if (transitionDomain != _domain) {
-            revert ProxyUpgradeDomainMismatch(uint8(_domain), uint8(transitionDomain));
-        }
-        applyRows(_admin, _transition.rows());
-    }
-
     /// @notice Applies every row with the source-checked semantics above through `_admin`, the
     ///         applying contract's bound `ProxyAdmin`, which administers every proxy of its domain,
     ///         after {requireRowCode} over the whole set, then verifies every row's proxy runs its
@@ -139,6 +124,14 @@ library ProxyUpgradeRowLib {
             }
             emit ProxyImplementationUpgraded(address(proxy), newImpl);
         }
+        requireRowsApplied(_admin, _rows);
+    }
+
+    /// @notice Reverts unless every row's proxy runs its `implNew`.
+    /// @dev The executors run it again after their engine returns, so a follow-up hook that moves a
+    ///      proxy of the row set is caught too.
+    function requireRowsApplied(ProxyAdmin _admin, ProxyUpgradeRow[] memory _rows) internal view {
+        uint256 length = _rows.length;
         for (uint256 i = 0; i < length; ++i) {
             address liveImpl = _admin.getProxyImplementation(ITransparentUpgradeableProxy(_rows[i].proxy));
             if (liveImpl != _rows[i].implNew) {

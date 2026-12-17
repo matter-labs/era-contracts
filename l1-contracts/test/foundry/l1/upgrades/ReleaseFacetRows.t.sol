@@ -9,7 +9,8 @@ import {MockSelfDescribingFacet} from "contracts/dev-contracts/test/MockSelfDesc
 import {
     RegistryDuplicateFacetRow,
     RegistryDuplicateSelector,
-    RegistryTargetHasNoCode
+    RegistryTargetHasNoCode,
+    ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 import {GenesisFacet, ReleaseGenesisData, ReleaseManifest} from "contracts/upgrades/registry/RegistryTypes.sol";
 import {L2_ECOSYSTEM_CONTRACT_COUNT} from "contracts/upgrades/registry/libraries/ContractIdentifiers.sol";
@@ -80,6 +81,15 @@ contract ReleaseFacetRowsTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(RegistryTargetHasNoCode.selector, codeless));
         release.validate();
+    }
+
+    function test_constructorRejectsAZeroAddressFacet() public {
+        GenesisFacet[] memory rows = new GenesisFacet[](1);
+        rows[0] = GenesisFacet({facet: address(0), isFreezable: false});
+        ReleaseManifest memory manifest = _manifest(rows);
+
+        vm.expectRevert(ZeroAddress.selector);
+        new CTMRelease(manifest);
     }
 
     /// Two distinct facets describing one selector: construction does not read routing, so the

@@ -1,12 +1,17 @@
 import type { providers } from "ethers";
 import { ethers } from "ethers";
 import { getAbi } from "../core/contracts";
-import { ANVIL_DEFAULT_PRIVATE_KEY, L2_BRIDGEHUB_ADDR } from "../core/const";
+import {
+  ANVIL_DEFAULT_PRIVATE_KEY,
+  INTEROP_FEATURE,
+  L2_BRIDGEHUB_ADDR,
+  L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS,
+} from "../core/const";
 import type { CoreDeployedAddresses } from "../core/types";
 import { relayPriorityRequestsToChain, createProvider } from "../core/utils";
 
 /**
- * Opts chains into interop through the real L1 flow, see {protocol-docs/interop-gating.md#order-per-chain}.
+ * Opts chains into interop through the real L1 flow, see {docs/interop-gating.md#order-per-chain}.
  * The default Anvil account sends the chain admin calls and the Bridgehub and vault owner calls, so it must be
  * the chain admin and the Bridgehub and vault owner.
  */
@@ -21,7 +26,11 @@ export class InteropChainRegistrar {
 
   async enableInterop(chainId: number, diamondProxy: string): Promise<void> {
     const zkChain = new ethers.Contract(diamondProxy, getAbi("IZKChain"), this.l1Wallet);
-    const messageRoot = new ethers.Contract(this.l1Addresses.messageRoot, getAbi("L1MessageRoot"), this.l1Wallet);
+    const chainRegistrationSender = new ethers.Contract(
+      this.l1Addresses.chainRegistrationSender,
+      getAbi("ChainRegistrationSender"),
+      this.l1Wallet
+    );
     const l1Bridgehub = new ethers.Contract(this.l1Addresses.bridgehub, getAbi("L1Bridgehub"), this.l1Wallet);
     const ntv = new ethers.Contract(this.l1Addresses.l1NativeTokenVault, getAbi("L1NativeTokenVault"), this.l1Wallet);
     // When interop is enabled, a chain holds only ETH and its base token. The chains are created on this release,
@@ -31,13 +40,17 @@ export class InteropChainRegistrar {
     ];
 
     await this.requireChainAdmin(zkChain);
+    await this.setPublishingDAPair(zkChain);
     await (await zkChain.permanentlyRequireSecondProofSystem()).wait();
-    await (await messageRoot.enableInterop(chainId, true)).wait();
+    await (await chainRegistrationSender.setChainFeatureEnabled(chainId, INTEROP_FEATURE, true)).wait();
     for (const assetId of assetIds) {
       await (await ntv.moveChainBalanceToInteropPool(chainId, assetId)).wait();
     }
 
-    if (!(await zkChain.isSecondProofSystemRequired()) || !(await messageRoot.isInteropEnabled(chainId))) {
+    if (
+      !(await zkChain.isSecondProofSystemRequired()) ||
+      !(await chainRegistrationSender.isChainFeatureEnabled(chainId, INTEROP_FEATURE))
+    ) {
       throw new Error(
         `Enabling interop for chain ${chainId} did not require the second proof system and enable interop`
       );
@@ -48,8 +61,35 @@ export class InteropChainRegistrar {
       }
     }
     console.log(
-      `   ✅ Chain ${chainId}: second proof system required, interop enabled, balances moved to the interop pool`
+      `   ✅ Chain ${chainId}: publishing DA pair set, second proof system required, interop enabled, balances moved to the interop pool`
     );
+  }
+
+  /**
+   * Sets the ZKsync OS blobs DA pair that the CTM deployment registered on the `RollupDAManager`, see
+   * {docs/interop-gating.md#publishing-da-requirement}. The fixture chains are created without a DA pair.
+   */
+  private async setPublishingDAPair(zkChain: ethers.Contract): Promise<void> {
+    const rollupDAManager = new ethers.Contract(
+      await zkChain.getRollupDAManager(),
+      getAbi("RollupDAManager"),
+      this.l1Wallet
+    );
+    const updates = await rollupDAManager.queryFilter(
+      rollupDAManager.filters.DAPairUpdated(null, L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS)
+    );
+    const validators = [...new Set(updates.map((update) => update.args?.l1DAValidator as string))];
+    let l1DAValidator: string | undefined;
+    for (const validator of validators) {
+      if (await rollupDAManager.isPairAllowed(validator, L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS)) {
+        l1DAValidator = validator;
+        break;
+      }
+    }
+    if (!l1DAValidator) {
+      throw new Error(`RollupDAManager ${rollupDAManager.address} allows no ZKsync OS blobs DA pair`);
+    }
+    await (await zkChain.setDAValidatorPair(l1DAValidator, L2_DA_COMMITMENT_SCHEME_BLOBS_ZKSYNC_OS)).wait();
   }
 
   async allowInteropPeer(
@@ -85,7 +125,7 @@ export class InteropChainRegistrar {
 
   /**
    * Governance removes the pair (`chainId`, `peerChainId`) from `chainId`'s side, see
-   * {protocol-docs/interop-gating.md#interop-peer-whitelist}.
+   * {docs/interop-gating.md#interop-peer-whitelist}.
    */
   async deregisterInteropPair(
     chainId: number,

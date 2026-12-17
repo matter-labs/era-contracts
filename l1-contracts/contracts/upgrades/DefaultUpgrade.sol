@@ -26,7 +26,8 @@ contract DefaultUpgrade is BaseZkSyncUpgrade, IDefaultUpgrade {
     ///      No `validate()` either: the committed cut's init calldata names THIS transition
     ///      address, so the object is the committed one by construction, and its `validate()` ran
     ///      when it was committed; code present then is present now.
-    function upgradeFromTransition(address _transition) external returns (bytes32) {
+    ///      Virtual so a version's engine can add the steps of its own edge (`V36Upgrade`).
+    function upgradeFromTransition(address _transition) public virtual returns (bytes32) {
         _requireAllBatchesExecuted();
         ICTMTransition transition = ICTMTransition(_transition);
         // The derived cuts remove the departing RELEASE's routing, not the live one: a chain whose
@@ -55,7 +56,7 @@ contract DefaultUpgrade is BaseZkSyncUpgrade, IDefaultUpgrade {
     ///         cut names: the version edge and its schedule, the verifier of the TARGET release,
     ///         and the L2 protocol upgrade transaction composed from the object's plan and the
     ///         executing chain's own identity.
-    /// @param _object The `CTMTransition` or `RegistryBootstrapMigration` this cut points at.
+    /// @param _object The `CTMTransition` this cut points at.
     /// @dev The engine takes the whole edge from ONE object rather than from separately supplied
     ///      values, so a version, a schedule, a verifier and an L2 transaction belonging to
     ///      different upgrades cannot be assembled on the way in.

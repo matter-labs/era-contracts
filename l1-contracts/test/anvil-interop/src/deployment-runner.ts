@@ -303,6 +303,7 @@ export class DeploymentRunner {
         validiumL1DAValidator: ZERO_ADDRESS,
         rollupL1DAValidator: ZERO_ADDRESS,
         interopFeeManager: ZERO_ADDRESS,
+        governance: ZERO_ADDRESS,
       },
       chainAddresses: [],
       testTokens,
@@ -347,6 +348,7 @@ export class DeploymentRunner {
         rpcUrl: l2Chain.rpcUrl,
         baseToken,
         validiumMode: false,
+        enableZisk: chainConfig.interop === true,
       };
     });
   }
@@ -514,7 +516,6 @@ export class DeploymentRunner {
 
     const state = this.loadState();
     state.chains = chainInfo;
-    state.startedFrom = "freshDeploy";
     this.saveState(state);
 
     return { chains: chainInfo };
@@ -737,7 +738,6 @@ export class DeploymentRunner {
     // Populate deployment state so downstream tools (tests) work
     const state = this.loadState();
     state.chains = chainInfo;
-    state.startedFrom = "chainStates";
     state.l1Addresses = l1Addresses;
     state.ctmAddresses = ctmAddresses;
     state.chainAddresses = chainAddresses;

@@ -14,11 +14,6 @@
             "internalType": "address"
           },
           {
-            "name": "accessControlRestriction",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
             "name": "diamondProxy",
             "type": "address",
             "internalType": "address"

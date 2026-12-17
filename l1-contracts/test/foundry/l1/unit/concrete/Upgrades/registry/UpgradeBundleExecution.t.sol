@@ -73,7 +73,7 @@ contract SelfRepointingImpl {
 /// @notice An upgrade as governance executes it: ONE `Governance` proposal whose calls are the
 ///         domain executors' entrypoints in canonical order — `applyL1Upgrade`,
 ///         `applyInfrastructureUpgrade`, `applyCTMUpgrade` — or any subsequence of them
-///         ({protocol-docs/ecosystem-upgrade-coordination.md}). Covers the happy path and its events
+///         ({docs/ecosystem-upgrade-coordination.md}). Covers the happy path and its events
 ///         and end state, each leg alone, all-or-nothing execution across legs (a failure in any
 ///         call reverts every earlier swap), domain separation of the proxy upgrade objects, stale
 ///         and undeployed objects, and that no migration pause is needed or touched.
@@ -341,8 +341,8 @@ contract UpgradeBundleExecutionTest is CTMUpgradeExecutorFixture {
         _assertNothingApplied();
     }
 
-    /// @dev An executor that does not (yet) own its CTM cannot commit on it — the pre-bootstrap
-    ///      state — and the legs applied before the commit are rolled back with it.
+    /// @dev An executor that does not own its CTM cannot commit on it, and the legs applied before
+    ///      the commit are rolled back with it.
     function test_revertWhen_theExecutorDoesNotOwnItsCTM() public {
         Call[] memory giveAway = new Call[](1);
         giveAway[0] = Call({
@@ -503,7 +503,7 @@ contract UpgradeBundleExecutionTest is CTMUpgradeExecutorFixture {
             _bundle(_infrastructureLeg(address(substituted)), _transitionLeg(address(transition)))
         );
         // The proxy answers a non-admin by delegating to its implementation, which has no
-        // `implementation()` — a revert without data.
+        // `implementation()` — a revert without data, which the executor bubbles as it is.
         vm.expectRevert(bytes(""));
         _executeProposal(proposal);
         _assertNothingApplied();

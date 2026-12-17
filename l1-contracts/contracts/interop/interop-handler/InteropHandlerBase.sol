@@ -32,7 +32,7 @@ import {
     InvalidInteropCallVersion,
     ShadowAccountNotSupported
 } from "../InteropErrors.sol";
-import {InvalidSelector, PayloadTooShort, Unauthorized} from "../../common/L1ContractErrors.sol";
+import {InvalidSelector, NonEmptyMsgValue, PayloadTooShort, Unauthorized} from "../../common/L1ContractErrors.sol";
 
 /// @title InteropHandlerBase
 /// @author Matter Labs
@@ -180,8 +180,9 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     /// @dev The proof-specific execute/verify branches are delegated to virtual hooks (`_receiveExecuteBundle`
     ///      / `_receiveVerifyBundle`) implemented per layer; the unbundle branch is proof-agnostic and handled
     ///      here. The dispatched selectors are the derived contract's own `executeBundle`/`verifyBundle`
-    ///      selectors (which differ per layer by proof type). NOTE: never change these selectors — previously
-    ///      sent messages must stay executable.
+    ///      selectors (which differ per layer by proof type). NOTE: changing one of these selectors makes rescue
+    ///      messages already sent with the old one unexecutable, so it may only change while none can be in
+    ///      flight ({docs/interop.md#receivemessage-rescue-path}).
     /// @param sender ERC-7930 interoperable address of the message sender.
     /// @param payload ABI-encoded function call data with selector and parameters.
     /// @return selector The function selector of this receiveMessage function, as per ERC-7786.
@@ -192,6 +193,8 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
         bytes calldata payload
     ) external payable override returns (bytes4) {
         require(msg.sender == address(this), Unauthorized(msg.sender));
+        // None of the dispatched operations uses value, and the handler cannot pay it out again.
+        require(msg.value == 0, NonEmptyMsgValue());
 
         // Revert cleanly on a payload too short to carry a selector, instead of the slice-out-of-bounds panic.
         require(payload.length >= 4, PayloadTooShort());
@@ -299,9 +302,8 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
         _requireExecutable(_bundleHash, _status);
     }
 
-    /// @notice Shared pre-gate validation for the derived `verifyBundle`: destination-context check plus a
-    /// fresh-bundle (`Unreceived`) requirement. The handler then runs its typed proof gate and marks the
-    /// bundle `Verified`.
+    /// @notice Shared destination-context, fresh-bundle (`Unreceived`) and call-header checks for verification and
+    /// acceptance.
     /// @param _proofSourceChainId See {_validateExecutable}.
     function _validateVerifiable(
         bytes32 _bundleHash,
@@ -311,6 +313,10 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     ) internal view {
         _validateBundleDestinationContext(_bundleHash, _interopBundle, _proofSourceChainId);
         require(_status == BundleStatus.Unreceived, BundleAlreadyProcessed(_bundleHash));
+        uint256 callsLength = _interopBundle.calls.length;
+        for (uint256 i = 0; i < callsLength; ++i) {
+            _validateCallHeader(_interopBundle.calls[i]);
+        }
     }
 
     /// @notice Marks a proven bundle `Verified` and emits the event. Shared tail of the derived `verifyBundle`.
@@ -363,10 +369,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
                 }
             }
             InteropCall memory interopCall = _interopBundle.calls[i];
-            require(interopCall.version == INTEROP_CALL_VERSION, InvalidInteropCallVersion());
-            // `shadowAccount` is a reserved field this release does not support; reject `true` so a future
-            // shadow-account call fails fast here instead of being silently executed as a non-shadow call.
-            require(!interopCall.shadowAccount, ShadowAccountNotSupported());
+            _validateCallHeader(interopCall);
 
             _handleCallValue(interopCall.value, _sourceChainId);
 
@@ -380,6 +383,13 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
             }); // attributes are not supported yet
             require(selector == IERC7786Recipient.receiveMessage.selector, InvalidSelector(selector));
         }
+    }
+
+    /// @notice Checks whether this release supports the call's version and header.
+    function _validateCallHeader(InteropCall memory _interopCall) internal pure {
+        require(_interopCall.version == INTEROP_CALL_VERSION, InvalidInteropCallVersion());
+        // A future shadow-account call must not be silently executed as a non-shadow call.
+        require(!_interopCall.shadowAccount, ShadowAccountNotSupported());
     }
 
     /// @notice Validates that a bundle is being executed/verified in the correct destination context.

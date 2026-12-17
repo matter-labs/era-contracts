@@ -10,8 +10,10 @@ import {MsgValueMismatch, ZeroAddress} from "contracts/common/L1ContractErrors.s
 import {
     InteroperableAddressChainReferenceNotEmpty,
     IndirectCallCannotCarryValue,
-    IndirectCallOnlyToAssetRouter
+    IndirectCallOnlyToAssetRouter,
+    InteropHandlerCallCannotCarryValue
 } from "contracts/interop/InteropErrors.sol";
+import {L2_INTEROP_HANDLER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 
 import {
     L2_BRIDGEHUB_ADDR,
@@ -83,19 +85,23 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             });
     }
 
-    function _send(InteropCallStarter[] memory _calls, uint256 _value) internal {
-        bytes[] memory bundleAttributes = new bytes[](2);
+    /// @dev The bundle attributes of this suite's sends, without the `atomicBundle` attribute.
+    function _bundleAttributes() internal view returns (bytes[] memory bundleAttributes) {
+        bundleAttributes = new bytes[](2);
         bundleAttributes[0] = abi.encodeCall(
             IERC7786Attributes.unbundlerAddress,
             (InteroperableAddress.formatEvmV1(UNBUNDLER_ADDRESS))
         );
         bundleAttributes[1] = abi.encodeCall(IERC7786Attributes.useFixedFee, (false));
+    }
 
-        L2_INTEROP_CENTER.sendBundle{value: _value}(
-            InteroperableAddress.formatEvmV1(destinationChainId),
-            _calls,
-            _withAtomicBundle(bundleAttributes)
-        );
+    function _send(InteropCallStarter[] memory _calls, uint256 _value) internal returns (bytes32) {
+        return
+            L2_INTEROP_CENTER.sendBundle{value: _value}(
+                InteroperableAddress.formatEvmV1(destinationChainId),
+                _calls,
+                _withAtomicBundle(_bundleAttributes())
+            );
     }
 
     function test_regression_indirectCallMessageValuePassedCorrectly() public {
@@ -111,14 +117,14 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         _send(calls, indirectCallMessageValue);
     }
 
-    /// @notice Test that sending with incorrect msg.value reverts
-    /// @dev The total msg.value must equal interopCallValue + indirectCallMessageValue for same base token
-    function test_regression_incorrectMsgValueReverts() public {
+    /// @notice The preview spends an indirect call's `indirectCallMessageValue` just as the send does, so it
+    /// takes the same `msg.value` and reports the hash the send emits.
+    function test_previewBundleHash_takesIndirectCallMessageValue() public {
         uint256 indirectCallMessageValue = 50;
+        vm.deal(address(this), indirectCallMessageValue);
+
         InteropCallStarter[] memory calls = new InteropCallStarter[](1);
         calls[0] = _indirectCall(0, indirectCallMessageValue, hex"");
-        // Stub without expectCall: both branches revert after the starter ran (bundle assembly precedes
-        // the explicit msg.value check, and a mocked call is intercepted before any value transfer).
         vm.mockCall(
             L2_ASSET_ROUTER_ADDR,
             indirectCallMessageValue,
@@ -126,9 +132,39 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
         );
 
-        // Too little value.
+        bytes32 previewed = _decodePreviewHash(
+            address(this),
+            abi.encodeCall(
+                L2_INTEROP_CENTER.previewBundleHash,
+                (InteroperableAddress.formatEvmV1(destinationChainId), calls, _bundleAttributes())
+            ),
+            indirectCallMessageValue
+        );
+        bytes32 sent = _send(calls, indirectCallMessageValue);
+
+        assertEq(previewed, sent, "the preview must report the hash the send emits");
+    }
+
+    /// @notice Test that sending with incorrect msg.value reverts
+    /// @dev The total msg.value must equal interopCallValue + indirectCallMessageValue for same base token
+    function test_regression_incorrectMsgValueReverts() public {
+        uint256 indirectCallMessageValue = 50;
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = _indirectCall(0, indirectCallMessageValue, hex"");
+        // Stub without expectCall: both branches revert after the starter ran (bundle assembly precedes
+        // the explicit msg.value check).
+        vm.mockCall(
+            L2_ASSET_ROUTER_ADDR,
+            indirectCallMessageValue,
+            _starterCalldata(hex""),
+            abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
+        );
+
+        // Too little value. A mocked call still has to be affordable, so the center holds the shortfall:
+        // otherwise the starter call runs out of funds before the explicit check is reached.
         uint256 tooLittle = indirectCallMessageValue - 10;
         vm.deal(address(this), tooLittle);
+        vm.deal(address(L2_INTEROP_CENTER), indirectCallMessageValue - tooLittle);
         vm.expectRevert(abi.encodeWithSelector(MsgValueMismatch.selector, indirectCallMessageValue, tooLittle));
         _send(calls, tooLittle);
 
@@ -162,6 +198,24 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
 
         vm.deal(address(this), interopCallValue);
         vm.expectRevert(abi.encodeWithSelector(IndirectCallCannotCarryValue.selector, interopCallValue));
+        _send(calls, interopCallValue);
+    }
+
+    /// @notice A call to the destination's interop handler (a rescue call) consumes no value and the handler
+    /// rejects value, so such a call could never execute: the send is refused instead of burning the value.
+    function test_regression_interopHandlerCallWithValueReverts() public {
+        uint256 interopCallValue = 100;
+        bytes[] memory callAttributes = new bytes[](1);
+        callAttributes[0] = abi.encodeCall(IERC7786Attributes.interopCallValue, (interopCallValue));
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = InteropCallStarter({
+            to: InteroperableAddress.formatEvmV1(L2_INTEROP_HANDLER_ADDR),
+            data: hex"",
+            callAttributes: callAttributes
+        });
+
+        vm.deal(address(this), interopCallValue);
+        vm.expectRevert(abi.encodeWithSelector(InteropHandlerCallCannotCarryValue.selector, interopCallValue));
         _send(calls, interopCallValue);
     }
 
@@ -346,7 +400,7 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
     /// @notice Indirect call starters are restricted to the L2 asset router
     /// (`IndirectCallOnlyToAssetRouter`): the atomic timeout-recovery hook is dispatched to the asset
     /// router only, so any other starter's burn would be unrecoverable on timeout. See
-    /// {protocol-docs/interop.md#restrictions}.
+    /// {docs/interop.md#restrictions}.
     function test_indirectCallToNonRouterTargetReverts() public {
         address nonRouterStarter = makeAddr("nonRouterStarter");
         uint256 indirectCallMessageValue = 50;

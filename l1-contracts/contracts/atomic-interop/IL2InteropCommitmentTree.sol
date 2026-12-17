@@ -5,20 +5,20 @@ import {IMTLeaf} from "../common/libraries/IndexedMerkleTree.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Per-chain append-only **Indexed Merkle Tree** of atomic-interop commit values, supporting
+/// @notice Per-chain append-only **Indexed Merkle Tree** of atomic-interop commitment values, supporting
 /// O(log n) proofs of both membership and non-membership. The tree never publishes its root: the
 /// ZKsync OS bootloader snapshots it at every batch boundary into the chain batch root, which
 /// consuming chains authenticate via {AtomicInteropProof}. Each inserted leaf is reported to
-/// {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log so the tree stays reconstructible from L1 data.
+/// {INTEROP_COMMITMENT_LEAF_HOOK} as an L2->L1 log for reconstruction from published data.
 /// Deployed as an L2 genesis predeploy (no constructor; seeded in `initL2`).
-/// See {protocol-docs/atomicity/imt.md}.
+/// See {docs/atomicity/imt.md}.
 interface IL2InteropCommitmentTree {
     /// @notice Emitted whenever the root changes. For off-chain indexing only — cross-chain consumers
     /// read the root from the chain batch root, not from events or messages.
     event RootUpdated(uint256 indexed leafIndex, bytes32 root);
 
     /// @notice Insert `_value` into the indexed tree. Callable only by the configured appender.
-    /// @param _value The value to insert (a domain-tagged commit value, never 0).
+    /// @param _value The value to insert (a domain-tagged commit or participation value, never 0).
     /// @param _lowNullifierIndex Index of the existing leaf `L` with `L.value < _value` and
     /// (`L.nextValue == 0` or `_value < L.nextValue`). The caller (or the IMT engine) computes it
     /// from the current leaf set.

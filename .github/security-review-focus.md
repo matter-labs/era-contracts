@@ -9,21 +9,23 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
 - All chains settle on L1. Gateway is softly deprecated and chain migration is disabled
   (`CHAIN_MIGRATIONS_ENABLED = false` in `common/Config.sol`). Gateway-only and migration-only paths are not findings
   unless the change re-enables them.
-- An L2 to L2 send must be atomic and an L2 to L1 send must be non-atomic (`InteropCenter`). Public L2 to L2 execution
-  was removed: `L2InteropHandler` exposes only `executeAtomicBundle` and `verifyAtomicBundle`. Commit-based interop roots
-  revert in `Executor`. Atomic interop settles on L1 only (`AtomicFlowManager._checkSettlementLayerIsL1`).
-- `protocol-docs/` specifies the intended behavior. Accepted limitations are under "Known issues" in
-  `protocol-docs/atomicity/security.md` and `protocol-docs/interop-gating.md`, and in the security notes of
-  `protocol-docs/bridging.md`. A change that widens one of them is still a finding.
+- An L2 to L2 send must be atomic and an L2 to L1 send must be non-atomic (`InteropCenter`). In `L2InteropHandler`,
+  accepting a bundle must never substitute for proving finality before verification or execution. Commit-based interop
+  roots revert in `Executor`. Atomic interop settles on L1 only (`AtomicFlowManager._checkSettlementLayerIsL1`).
+- Check the accepted limitations in [atomicity](../docs/atomicity/security.md),
+  [interop gating](../docs/interop-gating.md) and [bridging](../docs/bridging.md).
+  A change that widens one of them is still a finding.
 
 ## Roles
 
 - Governance (the Bridgehub owner) and the CTM owner (`CTMUpgradeExecutor` and `CoreUpgradeExecutor`, which can
   `forward` arbitrary calls) are fully trusted. Review their implementation: scheduling, timelocks, cancellation,
   ownership handovers and initialization, across new selectors, multicalls and encodings. Do not review their decisions.
-- A chain admin (a `ChainAdmin` with restrictions such as `PermanentRestriction`) and the chain's validators are trusted
-  for that chain only. Check that they cannot affect other chains, unrelated assets, shared escrow or shared settlement.
-- The Bridgehub admin may create chains and register base-token asset IDs, nothing more.
+- A chain admin and the chain's validators are trusted for that chain only. Check that they cannot affect other chains,
+  unrelated assets, shared escrow or shared settlement. In `ChainAdminOwnable`, keep multicall owner-only and the
+  delegated setter limited to token multiplier updates.
+- The Bridgehub admin may create chains, register base-token asset IDs and nominate a successor. Only the nominee
+  can accept the role.
 - On L2, `ComplexUpgrader` and the bootloader are the privileged built-in callers.
 - Everyone else is untrusted, including token contracts, custom asset handlers, message payloads, proofs and tooling
   inputs. Permissionless token registration (asset IDs are namespaced by the registrant) and L1 to L2 submission
@@ -33,7 +35,7 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
 
 - A successful credit must have the backing its route requires. Trace lock, burn, mint, release, failed-deposit claims,
   refunds and fees together. One chain or asset handler must not spend another chain's backing in the shared vault
-  beyond the per-chain balance rules.
+  beyond the per-chain and interop pool balance rules.
 - Preserve sender, chain and asset identity through routers, forwarded calls and L1 to L2 address aliasing. A handler
   or tracker for one asset must not gain authority over another asset or the shared vault.
 - Withdrawal, failed-deposit, bundle and refund identifiers must not be reusable across routes or chains.
@@ -46,9 +48,8 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
   hash and interop fee units into the batch commitment. Chain-config changes require no unverified batches. Prove and
   execute must refer to the same stored batch and full public input.
 - Anyone can activate priority mode once its conditions hold. Its batches carry only L1 transactions, skip the interop
-  fee and cannot be reverted; only the CTM owner can deactivate it. `permanentlyAllowPriorityMode` cannot be undone and
-  locks fee parameters, the token multiplier, the pubdata pricing mode, the transaction filterer and L1 transaction
-  filtering.
+  fee and cannot be reverted. Only the CTM owner can deactivate it. Permanent opt-in locks capacity and pubdata pricing
+  mode and restricts transaction filtering. Check price bounds and update intervals across fee and multiplier changes.
 - Mailbox, Executor and Committer are freezable; Admin, Getters and Migrator are not. New or replaced facets must keep
   that split, and unfreeze must stay reachable.
 - The `*TestnetVerifier` contracts revert on chain ID 1. Test-only verifiers and DA stand-ins must stay out of
@@ -57,10 +58,13 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
 
 ## Interop
 
-- `enableInterop` in `L1MessageRoot` is one-way, and so is the second-proof-system requirement. Once a second proof
-  system is required, disabling one needs the Bridgehub owner, while enabling stays with the chain admin
-  (`setProofSystemStatus`). A chain whose balance backfill is pending has no balance cap. Chains without interop may use
-  only the native token vault or the chain asset handler.
+- Only the Bridgehub owner can enable interop through `ChainRegistrationSender`. Enabling is one-way. A second-proof
+  waiver must never bypass the protocol version or publishing DA pair checks. Preserve the DA requirement across upgrades.
+- The second-proof requirement is permanent. Once set, only the Bridgehub owner can disable ZiSK. During active
+  priority mode, only that owner can change proof system status in either direction.
+- For non-native assets, the vault caps disabled chains separately and enabled chains as one pool per asset. Check
+  backfills and transfers into the pool for double-counting. Chains without interop may use only the native token
+  vault or the chain asset handler.
 - Atomic flows check peer consent on send (`InteropCenter`) and on L1 registration (`ChainRegistrationSender`). Finality
   and timeout refunds are mutually exclusive: inclusion needs a batch timestamp at or before the deadline, and absence
   needs a root timestamp after it (`AtomicInteropProof`). Atomicity authorizes execution; it does not promise that each
@@ -80,10 +84,9 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
   replay.
 - L2 built-ins have no constructors or immutables. Genesis (`L2GenesisForceDeploymentsHelper`) and upgrades
   (`L2InventoryLib`) must set their state and agree on fixed addresses, implementations and ownership.
-  `L2WrappedBaseToken` and `L2AdminFactory` are not built-ins and do have constructors.
-- System hooks check their immediate fixed-address caller and return empty success to an unauthorized caller instead
-  of reverting (`protocol-docs/system/system-hooks.md`). Public entry points must not let anyone else reach a hook
-  through that caller.
+  `L2WrappedBaseToken` is deployed separately and has a constructor.
+- Privileged [call hooks](../docs/system/system-hooks.md) check their immediate caller. Hooks that mimic empty EVM
+  accounts return empty success to unauthorized callers. Check that public entry points cannot bypass the caller check.
 - `ServerNotifier.setUpgradeTimestamp` is only a signal to the node. The enforced boundary is the CTM protocol version
   deadline.
 - In tooling (`protocol-ops`, deploy scripts, upgrade-env inputs), trace configuration, RPC data and paths to file
@@ -92,26 +95,12 @@ Applies to ZKsync OS contracts, shared L1 contracts, genesis, deployment and upg
 
 ## Generated files
 
-Do not analyze or report findings in the contents of these reproducible generated outputs:
+Review the inputs, generators and checks behind contract hashes, selectors, ABI exports and chain states. Routine
+regeneration alone is not a finding. Flag changes that weaken validation or redirect reads or writes.
 
-- `AllContractsHashes.json`
-- `l1-contracts/selectors`
-- `l1-contracts/zkstack-out/**/*.json`
-- `configs/genesis/zksync-os/latest.json`
-- `l1-contracts/test/anvil-interop/chain-states/v0.35.0/*.json.gz`
-- `l1-contracts/test/anvil-interop/chain-states/v0.35.0/addresses.json`
-- `l1-contracts/scripts/registry-manifests/v35-local.json`
-
-The hashes, selectors, zkstack exports, genesis and chain-state outputs are regenerated and checked by
-`pre-merge-checks`. The local registry manifest is regenerated and drift-checked by the anvil upgrade test.
-Do not analyze their hex, bytecode or other generated contents, or report findings in those contents.
-
-Only skip the listed v0.35.0 chain-state outputs while CI regenerates that version. Previous-release fixtures are
-inputs to upgrade tests, not rebuilt outputs; keep them in scope.
-
-Review the sources, generators, inputs and CI checks that produce and validate these outputs. Changes that weaken
-regeneration or comparison checks remain in scope. Do not extend this list merely because a file looks generated.
-Historical upgrade records, deployment configurations and other registry manifests remain in scope.
+Review `configs/genesis/zksync-os/latest.json` as an input. The generator preserves `additional_storage_raw` and
+`protocol_semantic_version` from the committed file. A matching regenerated root cannot validate those choices.
+Historical chain states, upgrade records, deployment configurations and registry manifests remain in scope.
 
 ## Reporting
 

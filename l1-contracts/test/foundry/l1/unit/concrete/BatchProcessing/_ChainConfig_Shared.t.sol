@@ -9,7 +9,7 @@ import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.s
 // The executor fixture isolates DA and cryptographic verification. Configuration tests
 // advance batch state through the real commit/prove/revert entry points.
 abstract contract ChainConfigTest is ExecutorTest {
-    function setUp() public {
+    function setUp() public virtual {
         vm.warp(TESTNET_COMMIT_TIMESTAMP_NOT_OLDER + 1);
         newCommitBatchInfoZKsyncOS.firstBlockTimestamp = uint64(block.timestamp);
         newCommitBatchInfoZKsyncOS.lastBlockTimestamp = uint64(block.timestamp);

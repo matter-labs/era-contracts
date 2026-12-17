@@ -10,7 +10,6 @@ interface IFinalizeChainInit {
     // solhint-disable-next-line gas-struct-packing
     struct FinalizeChainInitParams {
         address chainAdmin;
-        address accessControlRestriction;
         address diamondProxy;
         address bridgehub;
         uint256 chainId;

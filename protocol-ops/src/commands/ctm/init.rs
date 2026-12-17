@@ -56,12 +56,6 @@ pub struct CtmInitArgs {
     /// Use testnet verifier
     #[clap(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true", help_heading = "Advanced input")]
     pub with_testnet_verifier: bool,
-    /// Deploy the Airbender + ZiSK multi-proof verifier lane.
-    #[clap(long, default_value_t = false, num_args = 0..=1, default_missing_value = "true", help_heading = "Advanced input")]
-    pub multi_proof_verifier: bool,
-    /// Pre-deployed snarkJS Plonk verifier used by the ZiSK verifier.
-    #[clap(long, help_heading = "Advanced input")]
-    pub zisk_plonk_verifier_addr: Option<Address>,
     /// Optional pre-deployed ZiSK range verifier override.
     #[clap(long, help_heading = "Advanced input")]
     pub zisk_range_verifier_addr: Option<Address>,
@@ -126,8 +120,6 @@ pub async fn run(args: CtmInitArgs) -> anyhow::Result<()> {
         owner: owner.address,
         reuse_gov_and_admin: args.reuse_gov_and_admin,
         with_testnet_verifier: args.with_testnet_verifier,
-        multi_proof_verifier: args.multi_proof_verifier,
-        zisk_plonk_verifier_addr: args.zisk_plonk_verifier_addr,
         zisk_range_verifier_addr: args.zisk_range_verifier_addr,
         zk_token_asset_id,
         create2_factory_salt: args.create2_factory_salt,
@@ -167,8 +159,6 @@ pub async fn ctm_init(
         owner: input.owner,
         reuse_gov_and_admin: input.reuse_gov_and_admin,
         with_testnet_verifier: input.with_testnet_verifier,
-        multi_proof_verifier: input.multi_proof_verifier,
-        zisk_plonk_verifier_addr: input.zisk_plonk_verifier_addr,
         zisk_range_verifier_addr: input.zisk_range_verifier_addr,
         zk_token_asset_id: input.zk_token_asset_id,
         create2_factory_salt: input.create2_factory_salt,
@@ -178,8 +168,8 @@ pub async fn ctm_init(
     logger::info(format!("[timing] ctm.deploy: {:.2?}", t.elapsed()));
     let deployed = &deploy_output.deployed_addresses;
     let ctm_proxy = deployed.state_transition.state_transition_proxy_addr;
-    // DeployCTM hands the CTM, its ProxyAdmin and the ServerNotifier to a CTMUpgradeExecutor
-    // (completing the CTM and notifier transfers itself) and nominates the ECOSYSTEM governance
+    // DeployCTM hands the CTM, its ProxyAdmin, the ServerNotifier and the RollupDAManager to a
+    // CTMUpgradeExecutor (completing every transfer itself) and nominates the ECOSYSTEM governance
     // as the executor's owner; owner operations on the CTM go through `forward` from then on.
     let ctm_executor = deploy_output.ctm_executor()?;
     let ecosystem_governance =
@@ -212,13 +202,6 @@ pub async fn ctm_init(
             .with_wallet(&chain_admin_owner)
             .with_timing_label("ctm.accept_admin"),
         runner
-            .script_call(AdminFunctionsAbi::governanceAcceptOwnerCall {
-                _governor: deployed.governance_addr,
-                _target: deployed.l1_rollup_da_manager,
-            })
-            .with_wallet(owner)
-            .with_timing_label("ctm.accept_rollup_da_manager_owner"),
-        runner
             .script_call(AdminFunctionsAbi::governanceAcceptOwnerConditionalCall {
                 _governor: input.owner,
                 _target: deployed.validator_timelock_addr,
@@ -249,8 +232,6 @@ pub struct CtmInitInput {
     pub owner: Address,
     pub reuse_gov_and_admin: bool,
     pub with_testnet_verifier: bool,
-    pub multi_proof_verifier: bool,
-    pub zisk_plonk_verifier_addr: Option<Address>,
     pub zisk_range_verifier_addr: Option<Address>,
     pub zk_token_asset_id: Option<B256>,
     pub create2_factory_salt: Option<B256>,

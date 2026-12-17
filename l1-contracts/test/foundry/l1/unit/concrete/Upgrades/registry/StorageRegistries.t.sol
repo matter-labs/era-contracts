@@ -2,6 +2,7 @@
 
 pragma solidity 0.8.28;
 
+import {DefaultProxyUpgradeEngine} from "contracts/upgrades/registry/engines/DefaultProxyUpgradeEngine.sol";
 import {Test} from "forge-std/Test.sol";
 
 import {ProxyUpgradeTransition} from "contracts/upgrades/registry/objects/ProxyUpgradeTransition.sol";
@@ -28,7 +29,12 @@ import {
     MAX_NEW_FACTORY_DEPS,
     ZKSYNC_OS_SYSTEM_UPGRADE_L2_TX_TYPE
 } from "contracts/common/Config.sol";
-import {L2_COMPLEX_UPGRADER_ADDR, L2_FORCE_DEPLOYER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {
+    L2_COMPLEX_UPGRADER_ADDR,
+    L2_FORCE_DEPLOYER_ADDR,
+    L2_NTV_BEACON_DEPLOYER_ADDR,
+    L2_WRAPPED_BASE_TOKEN_IMPL_ADDR
+} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
 import {BYTECODE_INFO_LENGTH} from "contracts/common/libraries/ZKSyncOSBytecodeInfo.sol";
 import {
@@ -44,18 +50,20 @@ import {
     RegistryDuplicateProxyRow,
     RegistrySelfEdgeProxyRow,
     RegistryDuplicateSelector,
+    RegistryEmptyFacetSet,
     RegistryEmptySelectors,
     RegistryInventoryLengthMismatch,
     RegistryMemberHasNoFixedAddress,
     RegistryTargetHasNoCode,
     ReleaseForceDeploymentMismatch,
-    RegistryUnknownKey,
+    ReleaseL2RowHasNoSystemProxy,
     TransitionDeadlineBeforeUpgrade,
     TransitionDeadlineZero,
     ZeroAddress
 } from "contracts/common/L1ContractErrors.sol";
 import {
     NewProtocolMajorVersionNotZero,
+    PreviousProtocolMajorVersionNotZero,
     ProtocolVersionMinorDeltaTooBig,
     ProtocolVersionTooSmall
 } from "contracts/upgrades/ZkSyncUpgradeErrors.sol";
@@ -85,6 +93,9 @@ import {
 ///         explicit routing + inline mandatory pins; transitions derive their facet delta
 ///         from the `(fromRelease, newRelease)` pair at initialization.
 contract StorageRegistriesTest is Test {
+    /// @dev The engine every transition fixture pins: the rows and nothing else.
+    DefaultProxyUpgradeEngine internal proxyUpgradeEngine = new DefaultProxyUpgradeEngine();
+
     ProxyUpgradeTransition internal coreTransition;
     CTMRelease internal fromRelease;
     CTMRelease internal newRelease;
@@ -101,7 +112,7 @@ contract StorageRegistriesTest is Test {
     address internal facetFrozen; // carried over unchanged, freezable
     address internal genesisUpgrade;
     address internal verifier;
-    address internal upgradeEngine;
+    address internal chainUpgradeEngine;
     address internal coreImplNew;
     /// @dev The pinned delegate-calldata composer of the default transition: a test-only stand-in
     ///      returning `DELEGATE_CALLDATA` regardless of its inputs, so this suite can pin a real
@@ -141,7 +152,7 @@ contract StorageRegistriesTest is Test {
         facetFrozen = address(new MockSelfDescribingFacet(_selectors1(bytes4(uint32(0x20)))));
         genesisUpgrade = _deployedStub("genesisUpgrade");
         verifier = _deployedStub("verifier");
-        upgradeEngine = _deployedStub("upgradeEngine");
+        chainUpgradeEngine = _deployedStub("chainUpgradeEngine");
         coreImplNew = _deployedStub("coreImplNew");
         delegateComposer = new FixedDelegateCalldataComposer(DELEGATE_CALLDATA);
         bridgehub = makeAddr("bridgehub");
@@ -168,6 +179,7 @@ contract StorageRegistriesTest is Test {
         // One participating slot in the enum-indexed inventory — every other slot's zero
         // `implNew` is the explicit "not upgraded" statement and produces no row.
         manifest.domain = ProxyUpgradeDomain.Core;
+        manifest.proxyUpgradeEngine = address(proxyUpgradeEngine);
         manifest.proxyUpgrades = new ProxyUpgradeRow[](L1_ECOSYSTEM_CONTRACT_COUNT);
         manifest.proxyUpgrades[uint256(L1EcosystemContract.L1Bridgehub)] = ProxyUpgradeRow({
             proxy: address(0xB001),
@@ -265,7 +277,7 @@ contract StorageRegistriesTest is Test {
             TransitionManifest({
                 fromRelease: address(fromRelease),
                 newRelease: address(newRelease),
-                upgradeEngine: upgradeEngine,
+                chainUpgradeEngine: chainUpgradeEngine,
                 oldProtocolVersionDeadline: type(uint256).max,
                 upgradeTimestamp: 1234567,
                 l2Plan: _l2Plan()
@@ -326,7 +338,7 @@ contract StorageRegistriesTest is Test {
         assertEq(transition.oldProtocolVersion(), OLD_VERSION);
         assertEq(transition.fromRelease(), address(fromRelease));
         assertEq(transition.newRelease(), address(newRelease));
-        assertEq(transition.upgradeEngine(), upgradeEngine);
+        assertEq(transition.chainUpgradeEngine(), chainUpgradeEngine);
 
         // Derived, not authored — and stored as final cuts: a FULL REINSTALL, removals first.
         // One Remove cut per departing facet (facet address zero per Diamond semantics), one Add
@@ -605,6 +617,44 @@ contract StorageRegistriesTest is Test {
         assertEq(_setFlags(patchTransition.releaseDiff()), 0, "a copy one version up differs nowhere else");
     }
 
+    /// @dev OZ L-01. A release built before an `L2EcosystemContract` append keeps its shorter
+    ///      table (modelled by serving `newRelease`'s table one slot short). An L1-only edge from it
+    ///      toward a release whose appended row is empty changes no member's row, so it constructs
+    ///      and its diff names no L2 table change.
+    function test_l1OnlyEdgeDepartingAPreAppendReleaseKeepsItsL2Description() public {
+        vm.mockCall(
+            address(newRelease),
+            abi.encodeCall(ICTMRelease.l2BytecodeInfos, ()),
+            abi.encode(new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT - 1))
+        );
+
+        CTMTransition patchTransition = new CTMTransition(_patchManifest());
+
+        ReleaseDiff memory diff = patchTransition.releaseDiff();
+        assertFalse(diff.l2BytecodeInfos, "an empty appended row is no change");
+        assertEq(_setFlags(diff), 0, "and the version-only patch changes nothing else");
+    }
+
+    /// @dev The member-by-member comparison still sees a changed row past the shorter table: a
+    ///      filled appended row derives a deployment, which a patch cannot carry.
+    function test_revertWhen_patchFillsARowAppendedAfterItsDepartingRelease() public {
+        vm.mockCall(
+            address(newRelease),
+            abi.encodeCall(ICTMRelease.l2BytecodeInfos, ()),
+            abi.encode(new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT - 1))
+        );
+        ReleaseManifest memory releaseManifest = _patchReleaseManifest();
+        releaseManifest.l2BytecodeInfos[L2_ECOSYSTEM_CONTRACT_COUNT - 1] = L2PlanFixtures.bytecodeInfo(hex"dd05");
+        L2PlanFixtures.syncForceDeployments(releaseManifest);
+        TransitionManifest memory manifest = _patchManifest();
+        manifest.newRelease = address(new CTMRelease(releaseManifest));
+        // A derived deployment needs a delegate before the edge rules are reached.
+        manifest.l2Plan = _l2Plan();
+
+        vm.expectRevert(PatchCannotCarryL2Upgrade.selector);
+        new CTMTransition(manifest);
+    }
+
     /// @dev The fixture releases differ in the admin facet alone, so the hop's diff is exactly the
     ///      facet flag — the same fact `facetCuts()` spells out in full.
     function test_releaseDiff_namesOnlyTheFacetsForTheFixtureHop() public view {
@@ -666,6 +716,16 @@ contract StorageRegistriesTest is Test {
         manifest.newRelease = address(new CTMRelease(_releaseManifest(facetNewAdmin, SemVer.packSemVer(1, 0, 0))));
 
         vm.expectRevert(NewProtocolMajorVersionNotZero.selector);
+        new CTMTransition(manifest);
+    }
+
+    /// @dev The departing side of the same rule: no transition departs a nonzero major.
+    function test_revertWhen_transitionDepartsANonzeroMajorVersion() public {
+        TransitionManifest memory manifest = _transitionManifest();
+        manifest.fromRelease = address(new CTMRelease(_releaseManifest(facetOldAdmin, SemVer.packSemVer(1, 0, 0))));
+        manifest.newRelease = address(new CTMRelease(_releaseManifest(facetNewAdmin, SemVer.packSemVer(1, 1, 0))));
+
+        vm.expectRevert(PreviousProtocolMajorVersionNotZero.selector);
         new CTMTransition(manifest);
     }
 
@@ -792,7 +852,7 @@ contract StorageRegistriesTest is Test {
         new CTMTransition(manifest);
 
         manifest = _transitionManifest();
-        manifest.upgradeEngine = address(0);
+        manifest.chainUpgradeEngine = address(0);
         vm.expectRevert(ZeroAddress.selector);
         new CTMTransition(manifest);
     }
@@ -851,15 +911,17 @@ contract StorageRegistriesTest is Test {
         new ProxyUpgradeTransition(manifest);
     }
 
-    /// @dev An all-inert CTM inventory changes nothing: an upgrade that leaves the CTM domain alone
-    ///      omits that leg instead of deploying an empty object.
-    function test_revertWhen_aCtmInventoryChangesNothing() public {
+    /// @dev An all-inert CTM inventory is a transition that only runs its engine's hooks.
+    function test_aCtmInventoryWithNoSwapsPinsOnlyItsEngine() public {
         ProxyUpgradeTransitionManifest memory manifest = ProxyUpgradeTransitionManifest({
             domain: ProxyUpgradeDomain.CTM,
-            proxyUpgrades: new ProxyUpgradeRow[](CTM_CONTRACT_COUNT)
+            proxyUpgrades: new ProxyUpgradeRow[](CTM_CONTRACT_COUNT),
+            proxyUpgradeEngine: address(proxyUpgradeEngine)
         });
-        vm.expectRevert(RegistryUnknownKey.selector);
-        new ProxyUpgradeTransition(manifest);
+        ProxyUpgradeTransition hooksOnly = new ProxyUpgradeTransition(manifest);
+        assertEq(hooksOnly.rows().length, 0, "no slot participates");
+        assertEq(hooksOnly.proxyUpgradeEngine(), address(proxyUpgradeEngine), "the engine is still pinned");
+        assertEq(uint8(hooksOnly.domain()), uint8(ProxyUpgradeDomain.CTM));
     }
 
     /// @dev The rows are exactly the participating slots, in slot order — never one with a zero
@@ -883,7 +945,11 @@ contract StorageRegistriesTest is Test {
         }
         vm.assume(participating != 0);
         ProxyUpgradeRow[] memory rows = new ProxyUpgradeTransition(
-            ProxyUpgradeTransitionManifest({domain: ProxyUpgradeDomain.Core, proxyUpgrades: slots})
+            ProxyUpgradeTransitionManifest({
+                domain: ProxyUpgradeDomain.Core,
+                proxyUpgrades: slots,
+                proxyUpgradeEngine: address(proxyUpgradeEngine)
+            })
         ).rows();
         assertEq(rows.length, participating, "one row per participating slot");
         uint256 next = 0;
@@ -1027,6 +1093,15 @@ contract StorageRegistriesTest is Test {
         assertEq(derived[1].newAddress, L2InventoryLib.fixedAddress(L2EcosystemContract.SystemContext));
     }
 
+    /// @dev The members no table fixture in this file places.
+    function test_fixedAddressOfBeaconDeployerAndWrappedBaseToken() public pure {
+        assertEq(
+            L2InventoryLib.fixedAddress(L2EcosystemContract.UpgradeableBeaconDeployer),
+            L2_NTV_BEACON_DEPLOYER_ADDR
+        );
+        assertEq(L2InventoryLib.fixedAddress(L2EcosystemContract.L2WrappedBaseToken), L2_WRAPPED_BASE_TOKEN_IMPL_ADDR);
+    }
+
     /// @dev The shell is stored once on the release and served beside the table.
     function test_releaseServesTheSharedSystemProxyShell() public {
         CTMRelease release = _tableRelease();
@@ -1038,7 +1113,9 @@ contract StorageRegistriesTest is Test {
         // for it is unexecutable and must refuse to derive — at transition construction, before
         // anything is committed.
         ReleaseManifest memory releaseManifest = _newReleaseManifest();
-        releaseManifest.l2BytecodeInfos[uint256(L2EcosystemContract.BeaconProxy)] = hex"dd03";
+        releaseManifest.l2BytecodeInfos[uint256(L2EcosystemContract.BeaconProxy)] = L2PlanFixtures.bytecodeInfo(
+            hex"dd03"
+        );
         CTMRelease rowRelease = new CTMRelease(releaseManifest);
 
         TransitionManifest memory manifest = _transitionManifest();
@@ -1055,7 +1132,9 @@ contract StorageRegistriesTest is Test {
     ///      table row in its slot is refused like any other bytecode-identity member.
     function test_revertWhen_transitionDerivesRowForTheDelegate() public {
         ReleaseManifest memory releaseManifest = _newReleaseManifest();
-        releaseManifest.l2BytecodeInfos[uint256(L2EcosystemContract.L2DefaultUpgrade)] = hex"dd04";
+        releaseManifest.l2BytecodeInfos[uint256(L2EcosystemContract.L2DefaultUpgrade)] = L2PlanFixtures.bytecodeInfo(
+            hex"dd04"
+        );
         CTMRelease rowRelease = new CTMRelease(releaseManifest);
 
         TransitionManifest memory manifest = _transitionManifest();
@@ -1493,7 +1572,62 @@ contract StorageRegistriesTest is Test {
         ReleaseManifest memory manifest = _newReleaseManifest();
         manifest.genesisFacets = new GenesisFacet[](0);
 
-        vm.expectRevert(abi.encodeWithSelector(RegistryEmptySelectors.selector, address(0)));
+        vm.expectRevert(RegistryEmptyFacetSet.selector);
+        new CTMRelease(manifest);
+    }
+
+    /// @dev OZ N-08. A zero facet address can never hold code, so it is refused where the release
+    ///      is built, like the other members, rather than at its first use by `validate()`.
+    function test_revertWhen_releaseNamesAZeroFacet() public {
+        ReleaseManifest memory manifest = _newReleaseManifest();
+        manifest.genesisFacets[1].facet = address(0);
+
+        vm.expectRevert(ZeroAddress.selector);
+        new CTMRelease(manifest);
+    }
+
+    /// @dev OZ L-02. `L2WrappedBaseToken` sits at its fixed address as a plain implementation, not
+    ///      behind a system proxy, so a row for it would derive an L2 upgrade that reverts on every
+    ///      chain; the release refuses it at construction.
+    function test_revertWhen_releaseFillsTheWrappedBaseTokenRow() public {
+        ReleaseManifest memory manifest = _newReleaseManifest();
+        manifest.l2BytecodeInfos[uint256(L2EcosystemContract.L2WrappedBaseToken)] = L2PlanFixtures.bytecodeInfo(
+            hex"dd06"
+        );
+        L2PlanFixtures.syncForceDeployments(manifest);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ReleaseL2RowHasNoSystemProxy.selector,
+                uint256(L2EcosystemContract.L2WrappedBaseToken)
+            )
+        );
+        new CTMRelease(manifest);
+    }
+
+    /// @dev OZ N-11. L2 force-deploys only canonical `BYTECODE_INFO_LENGTH` descriptors, so a table
+    ///      row with trailing bytes is refused where the release is built.
+    function test_revertWhen_releaseTableRowIsNotCanonical() public {
+        ReleaseManifest memory manifest = _newReleaseManifest();
+        manifest.l2BytecodeInfos[uint256(L2EcosystemContract.L2Bridgehub)] = bytes.concat(
+            L2PlanFixtures.bytecodeInfo(hex"dd07"),
+            hex"00"
+        );
+        L2PlanFixtures.syncForceDeployments(manifest);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(L2BytecodeInfoLength.selector, BYTECODE_INFO_LENGTH + 1, BYTECODE_INFO_LENGTH)
+        );
+        new CTMRelease(manifest);
+    }
+
+    /// @dev OZ N-11, the shell: every table member is deployed behind it, so it is held to the same
+    ///      length.
+    function test_revertWhen_releaseSystemProxyShellIsNotCanonical() public {
+        ReleaseManifest memory manifest = _newReleaseManifest();
+        manifest.l2SystemProxyBytecodeInfo = hex"5e11";
+
+        vm.expectRevert(abi.encodeWithSelector(L2BytecodeInfoLength.selector, 2, BYTECODE_INFO_LENGTH));
         new CTMRelease(manifest);
     }
 
@@ -1554,8 +1688,8 @@ contract StorageRegistriesTest is Test {
         // every chain's upgrade a no-op delegatecall that silently "succeeds".
         CTMTransition committed = new CTMTransition(_transitionManifest());
 
-        vm.etch(upgradeEngine, "");
-        vm.expectRevert(abi.encodeWithSelector(RegistryTargetHasNoCode.selector, upgradeEngine));
+        vm.etch(chainUpgradeEngine, "");
+        vm.expectRevert(abi.encodeWithSelector(RegistryTargetHasNoCode.selector, chainUpgradeEngine));
         committed.validate();
     }
 
@@ -1623,12 +1757,15 @@ contract StorageRegistriesTest is Test {
         assertEq(registry.rows()[0].proxy, address(0xB001), "the participating slot must survive");
     }
 
-    function test_revertWhen_everyInventorySlotIsInert() public {
-        // A registry whose whole inventory is "not upgraded" upgrades nothing — refused.
+    function test_everyInventorySlotInertStillNeedsAnEngine() public {
+        // A transition whose whole inventory is "not upgraded" only runs its engine's hooks, so the
+        // engine is the one thing it cannot leave out.
         ProxyUpgradeTransitionManifest memory manifest = _coreManifest();
         manifest.proxyUpgrades[uint256(L1EcosystemContract.L1Bridgehub)].implNew = address(0);
+        assertEq(new ProxyUpgradeTransition(manifest).rows().length, 0, "no slot participates");
 
-        vm.expectRevert(RegistryUnknownKey.selector);
+        manifest.proxyUpgradeEngine = address(0);
+        vm.expectRevert(ZeroAddress.selector);
         new ProxyUpgradeTransition(manifest);
     }
 
@@ -1697,6 +1834,7 @@ contract StorageRegistriesTest is Test {
     /// @dev Two participating CTM-domain slots: the CTM itself and the ServerNotifier.
     function _ctmManifestWithTwoRows() internal returns (ProxyUpgradeTransitionManifest memory manifest) {
         manifest.domain = ProxyUpgradeDomain.CTM;
+        manifest.proxyUpgradeEngine = address(proxyUpgradeEngine);
         manifest.proxyUpgrades = _ctmInventoryWithTwoRows();
     }
 

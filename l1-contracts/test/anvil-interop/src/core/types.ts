@@ -43,6 +43,8 @@ export interface CTMDeployedAddresses {
   validiumL1DAValidator: string;
   rollupL1DAValidator: string;
   interopFeeManager: string;
+  /** The CTM's own governance, `deployed_addresses.governance_addr` of the CTM deployment. */
+  governance: string;
 }
 
 export interface ChainConfig {
@@ -50,6 +52,7 @@ export interface ChainConfig {
   rpcUrl: string;
   baseToken: string;
   validiumMode: boolean;
+  enableZisk: boolean;
 }
 
 export interface ChainAddresses {
@@ -98,8 +101,6 @@ export interface ChainInfo {
 
 export interface DeploymentState {
   chains?: ChainInfo;
-  /** How the running chains were started: from the committed chain states, or by a fresh deployment. */
-  startedFrom?: "chainStates" | "freshDeploy";
   l1Addresses?: CoreDeployedAddresses;
   ctmAddresses?: CTMDeployedAddresses;
   chainAddresses?: ChainAddresses[];

@@ -182,11 +182,6 @@
                 "internalType": "address"
               },
               {
-                "name": "accessControlRestrictionAddress",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
                 "name": "create2Factory",
                 "type": "address",
                 "internalType": "address"

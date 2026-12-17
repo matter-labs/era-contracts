@@ -27,27 +27,35 @@ done
 echo "Stopping Anvil instances..."
 
 # Use current listeners so cleanup targets only the configured ports.
+sent_term=false
 for PORT in $ANVIL_PORTS; do
     PID=$(lsof -ti :$PORT -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$PID" ]; then
         echo "  Stopping process on port $PORT (PID: $PID)..."
         kill -TERM $PID 2>/dev/null || true
+        sent_term=true
     fi
 done
-sleep 2
+if [ "$sent_term" = true ]; then
+    sleep 2
+fi
 
 # Fallback: Kill processes LISTENING on known Anvil ports only (not system-wide)
 # -sTCP:LISTEN ensures we only kill Anvil server processes, not Node.js clients
 # that happen to have connections to those ports.
 echo "Checking known Anvil ports..."
+sent_kill=false
 for PORT in $ANVIL_PORTS; do
     PID=$(lsof -ti :$PORT -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$PID" ]; then
         echo "  Killing process on port $PORT (PID: $PID)..."
         kill -9 $PID 2>/dev/null || true
+        sent_kill=true
     fi
 done
-sleep 1
+if [ "$sent_kill" = true ]; then
+    sleep 1
+fi
 
 # Verify ports are free
 ALL_CLEAR=true
