@@ -31,7 +31,8 @@ deployment (block 11854783): the generate-ecosystem-upgrade-calldata workflow wi
 `deployer_address=0xd2d5391421f98A0086F4143D2EA0337a31Ca89E5`, or `rehearse-upgrade` with the same values
 locally. Both reproduced `ecosystem.toml`, `execution.json` and `EXECUTE.md` byte for byte until stage 1 began
 to pause migrations again under a `Governance` too (see [the upgrade's README](../../README.md)): a regeneration's
-stage 1 now has four calls where the executed one had three.
+stage 1 now has four calls where the executed one had three, and its `execution.json` schedules all three stages
+before executing them.
 
 `test_create_chain_zkos` names the script's sender as the test chain's admin (`DefaultCTMUpgrade`), so it
 follows the deployer the pipeline runs as; the artifact first generated on 2026-10-05 named forge's default

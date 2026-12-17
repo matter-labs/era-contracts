@@ -76,6 +76,11 @@ pub struct UpgradeBroadcastArgs {
     #[clap(long)]
     pub skip_unkeyed: bool,
 
+    /// Broadcast only the bundles whose `target` is one of these (repeatable), e.g. the
+    /// deployer's on a fork rehearsal that sends the other signers' bundles later.
+    #[clap(long = "only-target", value_name = "ADDR")]
+    pub only_targets: Vec<Address>,
+
     /// Gas-price ceiling (gwei, decimals allowed: `0.5`) for the stuck-tx bump
     /// loop, forwarded to the per-bundle sender. The cap also applies to the
     /// first broadcast, so a cap below the 1 gwei floor is the price every tx pays.
@@ -100,6 +105,35 @@ struct ManifestBundle {
     target: Address,
 }
 
+/// The bundles to send, in index order: those whose target is in `only_targets`, or all when it
+/// is empty. `Err` says why there are none.
+fn bundles_to_send(
+    mut bundles: Vec<ManifestBundle>,
+    only_targets: &[Address],
+) -> Result<Vec<ManifestBundle>, String> {
+    // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
+    // after the deployment.
+    if bundles.is_empty() {
+        return Err("manifest.bundles is empty: nothing to broadcast".to_string());
+    }
+    let manifest_bundles = bundles.len();
+    // Trust the manifest's index ordering — `prepare-all` writes bundles in
+    // execution order, but we sort defensively in case future versions emit
+    // them out of order (the index is the source of truth either way).
+    bundles.sort_by_key(|b| b.index);
+    if !only_targets.is_empty() {
+        bundles.retain(|bundle| only_targets.contains(&bundle.target));
+    }
+    if bundles.is_empty() {
+        let targets: Vec<String> = only_targets.iter().map(|t| format!("{t:#x}")).collect();
+        return Err(format!(
+            "none of the manifest's {manifest_bundles} bundle(s) targets --only-target {}: nothing to broadcast",
+            targets.join(", ")
+        ));
+    }
+    Ok(bundles)
+}
+
 pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     let manifest_path = args
         .manifest
@@ -114,16 +148,13 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
         .with_context(|| format!("read {}", manifest_path.display()))?;
     let mut manifest: Manifest = serde_json::from_str(&raw).context("parse manifest.json")?;
 
-    // Trust the manifest's index ordering — `prepare-all` writes bundles in
-    // execution order, but we sort defensively in case future versions emit
-    // them out of order (the index is the source of truth either way).
-    manifest.bundles.sort_by_key(|b| b.index);
-    // The prepare writes no bundles when every contract already exists, e.g. on a regeneration
-    // after the deployment.
-    if manifest.bundles.is_empty() {
-        logger::info("manifest.bundles is empty: nothing to broadcast");
-        return Ok(());
-    }
+    manifest.bundles = match bundles_to_send(manifest.bundles, &args.only_targets) {
+        Ok(bundles) => bundles,
+        Err(nothing) => {
+            logger::info(nothing);
+            return Ok(());
+        }
+    };
 
     let key_map = if args.unlocked {
         if !args.keys.is_empty() {
@@ -177,7 +208,7 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     let max_gas_price_wei = args.max_gas_price_wei;
     let mut broadcast = 0usize;
     let mut skipped = 0usize;
-    for bundle in &manifest.bundles {
+    for (position, bundle) in manifest.bundles.iter().enumerate() {
         // In keyed mode with --skip-unkeyed, skip bundles we hold no key for.
         if !args.unlocked && args.skip_unkeyed && !key_map.contains_key(&bundle.target) {
             logger::info(format!(
@@ -189,9 +220,10 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
         }
         let bundle_path = manifest_dir.join(&bundle.file);
         logger::info(format!(
-            "Bundle {} / {} (target {:#x}, file {})",
-            bundle.index,
+            "Bundle {} / {} (index {}, target {:#x}, file {})",
+            position + 1,
             manifest.bundles.len(),
+            bundle.index,
             bundle.target,
             bundle.file,
         ));
@@ -261,4 +293,60 @@ fn parse_keys(raw: &[String]) -> anyhow::Result<HashMap<Address, String>> {
         }
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::primitives::address;
+
+    use super::*;
+
+    const DEPLOYER: Address = address!("1111111111111111111111111111111111111111");
+    const GOVERNANCE: Address = address!("2222222222222222222222222222222222222222");
+
+    fn bundle(index: u32, target: Address) -> ManifestBundle {
+        ManifestBundle {
+            file: format!("bundle-{index}.json"),
+            index,
+            target,
+        }
+    }
+
+    fn indices(bundles: &[ManifestBundle]) -> Vec<u32> {
+        bundles.iter().map(|bundle| bundle.index).collect()
+    }
+
+    #[test]
+    fn only_target_keeps_its_bundles_in_index_order() {
+        let manifest = || {
+            vec![
+                bundle(2, DEPLOYER),
+                bundle(0, DEPLOYER),
+                bundle(1, GOVERNANCE),
+            ]
+        };
+        let sent =
+            |only_targets: &[Address]| indices(&bundles_to_send(manifest(), only_targets).unwrap());
+        assert_eq!(sent(&[]), [0, 1, 2]);
+        assert_eq!(sent(&[DEPLOYER]), [0, 2]);
+        assert_eq!(sent(&[GOVERNANCE, DEPLOYER]), [0, 1, 2]);
+    }
+
+    /// A target with no bundle in a non-empty manifest is not reported as an empty manifest.
+    #[test]
+    fn an_unmatched_only_target_is_named() {
+        let stranger = address!("3333333333333333333333333333333333333333");
+        assert_eq!(
+            bundles_to_send(Vec::new(), &[DEPLOYER]).unwrap_err(),
+            "manifest.bundles is empty: nothing to broadcast"
+        );
+        let manifest = vec![bundle(0, GOVERNANCE), bundle(1, GOVERNANCE)];
+        assert_eq!(
+            bundles_to_send(manifest, &[stranger, DEPLOYER]).unwrap_err(),
+            format!(
+                "none of the manifest's 2 bundle(s) targets --only-target {stranger:#x}, \
+                 {DEPLOYER:#x}: nothing to broadcast"
+            )
+        );
+    }
 }

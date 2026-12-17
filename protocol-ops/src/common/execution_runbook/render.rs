@@ -571,8 +571,32 @@ fn details_block(number: usize, tx: &RunbookTx) -> String {
 
 /// The whole page.
 pub fn render(runbook: &Runbook) -> String {
+    let mut blocks = vec![format!("# {}", runbook.title)];
+    blocks.extend(body(runbook, "##"));
+    blocks.join("\n\n") + "\n"
+}
+
+/// One page for runbooks sent one after the other, each under `## Part <n>: <its title>`.
+pub fn render_parts(title: &str, parts: &[Runbook]) -> String {
+    let mut blocks = vec![
+        format!("# {title}"),
+        format!(
+            "Send the {} parts in order: each part runs on the state the parts before it leave.",
+            parts.len()
+        ),
+    ];
+    for (i, part) in parts.iter().enumerate() {
+        blocks.push(format!("## Part {}: {}", i + 1, part.title));
+        blocks.extend(body(part, "###"));
+    }
+    blocks.join("\n\n") + "\n"
+}
+
+/// Everything under the title; a sender's txs go under a `heading`-level heading when there are
+/// several senders.
+fn body(runbook: &Runbook, heading: &str) -> Vec<String> {
     let sections = sections(&runbook.txs);
-    let mut blocks: Vec<String> = vec![format!("# {}", runbook.title)];
+    let mut blocks = Vec::new();
 
     let link_text = runbook.source_link.trim_start_matches("./");
     let whose = match runbook.source {
@@ -601,8 +625,9 @@ pub fn render(runbook: &Runbook) -> String {
     for (i, tx) in runbook.txs.iter().enumerate() {
         if let Some(seconds) = tx.time_increase {
             bullets.push(format!(
-                "- **Before tx {}:** the simulator advances time by {seconds} s here; on a real \
-                 chain, send it only once the deadline it checks has passed.",
+                "- **Before tx {}:** a replay advances time by {seconds} s here; on a real chain, \
+                 send it only once the delay it waits for (its operation's, or the deadline it \
+                 checks) has passed.",
                 i + 1
             ));
         }
@@ -635,7 +660,7 @@ pub fn render(runbook: &Runbook) -> String {
     for section in &sections {
         if multiple {
             blocks.push(format!(
-                "## {}: send from {}",
+                "{heading} {}: send from {}",
                 capitalized(&tx_range(section.start, section.end)),
                 runbook.sender(section.from)
             ));
@@ -650,7 +675,7 @@ pub fn render(runbook: &Runbook) -> String {
             blocks.push(details_block(i + 1, tx));
         }
     }
-    blocks.join("\n\n") + "\n"
+    blocks
 }
 
 fn capitalized(text: &str) -> String {

@@ -37,8 +37,8 @@ with `createNewVerifierOnlyUpgrade`, and skips the proxy upgrades, `setDefaultUp
 
 How the CTM owner sends the stages depends on the ecosystem:
 
-- a `Governance` with an EOA owner: one operation per stage, `scheduleTransparent(op, 0)` then `execute(op)`
-  (`[governance_operations]` in the output);
+- a `Governance` with an EOA owner: one operation per stage, each `scheduleTransparent(op, minDelay())` first, then,
+  once that delay has passed, each `execute(op)` in stage order (`[governance_operations]` in the output);
 - a ProtocolUpgradeHandler: one emergency proposal per stage through the Emergency Upgrade Board, each the
   board owner's `approveHash` on each member Safe then `executeEmergencyUpgrade`. `executeEmergencyUpgrade`
   unpauses migrations before it runs a proposal's calls, which undoes stage 0's pause, so stage 1 pauses them
@@ -51,6 +51,7 @@ has three calls, as the committed `zksync-os-mainnet` `ecosystem.toml` records.
 Either way the pipeline writes the transactions to `output/<env>/execution.json` and renders them as
 `output/<env>/EXECUTE.md`, both in its run's artifact: for a ProtocolUpgradeHandler through
 `EmergencyUpgradeCalldata.emergencyUpgradeEachStage`, for a `Governance` from `[governance_operations]` itself.
+Ethereum mainnet's ProtocolUpgradeHandler gets none: its board members are not 1-of-1 Safes.
 
 `createNewVerifierOnlyUpgrade` builds the cut itself: no facet cuts, `initAddress` = the stored
 `defaultUpgrade`, `initCalldata` = `upgradeVerifierOnly(0x2100000002)`. It also carries the chain creation

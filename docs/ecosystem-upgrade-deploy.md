@@ -6,7 +6,13 @@
 > `prepare = "prepare-all"`), outputs land under `upgrade-envs/v0.33.0-atomic-interop/output/<env>/`,
 > and `ecosystem verify-upgrade` takes no `--gw-rpc-url` (the v33 PUVT has no Gateway checks). The
 > workflow writes the dated `simulator/<date>-<upgrade>-<env>-1-ecosystem.json` scenario in place of
-> `transaction-simulator.json`, for every kind of upgrade.
+> `transaction-simulator.json`, for every kind of upgrade. There `rehearse-upgrade` itself writes
+> `sim-inputs/` and `EXECUTE.md`, the runbook of everything sent by hand after the deployer's bundles,
+> so step 1b only emits the scenario. It also writes the governance stages' transactions
+> (`execution.json`), which the runbook ends with, except on Ethereum mainnet's ProtocolUpgradeHandler.
+> On a legacy `Governance` they schedule all three stages with its `minDelay()` first, and the fork
+> replay advances the clock by that delay once, before the first `execute`, and by the stage timer's
+> delay before stage 1's.
 
 The v31 ecosystem upgrade is produced and shipped in **two steps**, each runnable
 locally and in CI:

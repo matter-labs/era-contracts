@@ -14,6 +14,7 @@
 //! Output is deterministic: transactions in source order, one section per run of consecutive
 //! txs from the same sender, no clock reads. The only facts that do not come from the list are
 //! the ones a fork check measured ([`check::check_on_fork`]); without a check they are left out.
+//! Runbooks sent one after the other can share a page, one part each ([`render_parts`]).
 //! The Markdown is written already formatted the way prettier formats it.
 
 mod check;
@@ -31,9 +32,9 @@ use anyhow::Context;
 
 use crate::common::env_config::{EnvConfig, OwnableProxyKind};
 
-pub use check::check_on_fork;
-pub use load::{default_runbook_path, load, LoadOptions};
-pub use render::render;
+pub use check::{check_on_fork, check_parts_on_fork, set_deadline_waits};
+pub use load::{default_runbook_path, load, load_txs, LoadOptions, SIM_INPUTS_DIR};
+pub use render::{render, render_parts};
 
 /// File name of the runbook, written next to the upgrade's outputs.
 pub const RUNBOOK_FILE: &str = "EXECUTE.md";
@@ -86,7 +87,7 @@ pub struct RunbookTx {
     pub data: Bytes,
     /// The Safe Transaction Builder file the tx is in, as linked from the runbook.
     pub safe_file: Option<String>,
-    /// Seconds the transaction simulator advances time before this tx.
+    /// Seconds a replay (the transaction simulator, a fork check) advances time before this tx.
     pub time_increase: Option<u64>,
 }
 
@@ -130,8 +131,17 @@ pub fn env_names(env_cfg: &EnvConfig) -> BTreeMap<Address, String> {
 
 /// Render `runbook` and write it to `path`.
 pub fn write(runbook: &Runbook, path: &Path) -> anyhow::Result<()> {
+    write_page(&render(runbook), path)
+}
+
+/// Render `parts` as one page titled `title` ([`render_parts`]) and write it to `path`.
+pub fn write_parts(title: &str, parts: &[Runbook], path: &Path) -> anyhow::Result<()> {
+    write_page(&render_parts(title, parts), path)
+}
+
+fn write_page(markdown: &str, path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    fs::write(path, render(runbook)).with_context(|| format!("write {}", path.display()))
+    fs::write(path, markdown).with_context(|| format!("write {}", path.display()))
 }
