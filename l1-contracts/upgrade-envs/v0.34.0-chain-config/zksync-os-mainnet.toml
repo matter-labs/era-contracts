@@ -5,7 +5,7 @@ era_chain_id = 324
 
 # Delay armed on the `GovernanceUpgradeTimer` this upgrade deploys, bounding the window between stage 0
 # and stage 1 becoming executable. The timer is a fresh contract each upgrade, so it is a per-release input.
-governance_upgrade_timer_initial_delay = 172800
+governance_upgrade_timer_initial_delay = 0
 
 # `bridgehub.owner()`, the signer of every governance stage.
 owner_address = "0x3d67838307eedEF76026b84170737254A5FaA438"
