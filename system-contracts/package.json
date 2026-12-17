@@ -1,6 +1,7 @@
 {
   "name": "system-contracts",
   "version": "0.1.0",
+  "private": true,
   "repository": "git@github.com:matter-labs/system-contracts.git",
   "license": "MIT",
   "dependencies": {

@@ -1,6 +1,7 @@
 {
   "name": "gas-bound-caller",
   "version": "0.1.0",
+  "private": true,
   "repository": "git@github.com:matter-labs/era-contracts.git",
   "license": "MIT",
   "dependencies": {
