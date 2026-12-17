@@ -252,33 +252,33 @@ export async function resolveContracts(
 }
 
 /**
- * Attempts to resolve a single address by fetching its bytecode and matching.
+ * Creates a resolver that builds one bytecode index for a coverage run.
+ * Build it on the first lookup because some specs have no unknown addresses to resolve.
  */
-export async function resolveByBytecode(
-  address: string,
-  provider: providers.JsonRpcProvider,
-  outDir: string,
-  bytecodeIndex?: Map<string, { artifactPath: string; fullBytecode: string }>
-): Promise<ResolvedContract | null> {
-  const index = bytecodeIndex || buildBytecodeIndex(outDir);
+export function createBytecodeResolver(outDir: string) {
+  let bytecodeIndex: ReturnType<typeof buildBytecodeIndex> | undefined;
 
-  try {
-    const code = await provider.getCode(address);
-    if (!code || code === "0x") return null;
+  return async (address: string, provider: providers.JsonRpcProvider): Promise<ResolvedContract | null> => {
+    const index = (bytecodeIndex ??= buildBytecodeIndex(outDir));
 
-    const artifactPath = matchBytecode(code, index);
-    if (!artifactPath) return null;
+    try {
+      const code = await provider.getCode(address);
+      if (!code || code === "0x") return null;
 
-    const sourceMap = loadContractSourceMap(artifactPath);
-    if (!sourceMap) return null;
+      const artifactPath = matchBytecode(code, index);
+      if (!artifactPath) return null;
 
-    return {
-      address: address.toLowerCase(),
-      name: sourceMap.name,
-      artifactPath,
-      sourceMap,
-    };
-  } catch {
-    return null;
-  }
+      const sourceMap = loadContractSourceMap(artifactPath);
+      if (!sourceMap) return null;
+
+      return {
+        address: address.toLowerCase(),
+        name: sourceMap.name,
+        artifactPath,
+        sourceMap,
+      };
+    } catch {
+      return null;
+    }
+  };
 }

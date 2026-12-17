@@ -87,7 +87,8 @@ pub async fn run(args: DevExecutionRunbookArgs) -> anyhow::Result<()> {
         let mut anvil = alloy::node_bindings::Anvil::new()
             .fork(fork_url)
             .arg("--auto-impersonate")
-            .arg("--disable-block-gas-limit")
+            .arg("--gas-limit")
+            .arg(crate::common::anvil::FORK_BLOCK_GAS_LIMIT.to_string())
             .timeout(ANVIL_STARTUP_TIMEOUT_MS);
         if let Some(block) = args.check_fork_block {
             anvil = anvil.fork_block_number(block);

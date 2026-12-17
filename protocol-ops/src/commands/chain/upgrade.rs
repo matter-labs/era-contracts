@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use crate::common::abi::admin_functions::IAdminFunctions::ChainUpgradeParams;
 use crate::common::abi::AdminFunctionsAbi;
 use crate::common::addresses::ZERO_ADDRESS;
-use crate::common::env_config::default_protocol_ops_out_dir;
 use crate::common::forge::ForgeRunner;
 use crate::common::logger;
 use crate::common::tx_origin;
@@ -32,9 +31,24 @@ struct ChainUpgradeOutput {
     access_control_restriction: Address,
     /// What the upgrade changes about the chain's DA setup, if anything.
     da_move: DaMove,
+    /// What the bundle does about L1 transaction filtering after the cut.
+    l1_tx_filtering: L1TxFiltering,
     /// The `TxOriginAsserter` whose `assertTxOrigin()` ends the bundle, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     tx_origin_asserter: Option<Address>,
+}
+
+/// What a chain upgrade does about ZKsync OS L1 transaction filtering.
+///
+/// Whether a chain's operator may filter priority transactions is that chain's decision, so
+/// `chain upgrade` has no default for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum L1TxFiltering {
+    /// Enable filtering in the same transaction as the cut.
+    Enable,
+    /// Leave the chain's setting as it is: disabled unless the chain enabled it earlier.
+    Unchanged,
 }
 
 /// The DA half of a chain upgrade: what the same `ChainAdmin.multicall` sets after the cut. The
@@ -44,8 +58,7 @@ struct ChainUpgradeOutput {
 struct DaMove {
     /// `None` leaves the chain's DA validator pair as it is.
     pair: Option<DaPair>,
-    /// `None` leaves the chain's pubdata content as the upgrade leaves it. Always `None` on Era,
-    /// which has no such axis.
+    /// `None` leaves the chain's pubdata content as the upgrade leaves it.
     pubdata_content: Option<PubdataContent>,
 }
 
@@ -69,6 +82,16 @@ struct DaPair {
 /// `--da-mode` — the DA validator pair and the pubdata content that mode implies. Keeping them in one transaction matters for a validium going to v33:
 /// between the cut and a separate DA transaction the chain would commit batches
 /// under a DA setup its new version no longer settles.
+///
+/// A chain entering v34 also gets ZiSK disabled in the same multicall, unless
+/// `--enable-zisk`: it starts with ZiSK enabled, and a chain on a multi-proof
+/// verifier would otherwise need a ZiSK proof for its first v34 batch.
+///
+/// `--l1-tx-filtering` is always given: `enable` makes the same multicall also
+/// enable L1 transaction filtering, `unchanged` leaves the chain's setting alone.
+/// With `enable`, the chain's node must produce the new version's blocks with
+/// the same value (`general.chain_config_upgrades` in its config), or it holds
+/// that version's batches.
 ///
 /// Pass `--chain-id` to target a single chain. Omit it to loop over every
 /// chain registered on the bridgehub (not with `--da-mode`, which describes one
@@ -94,10 +117,8 @@ pub struct ChainUpgradeArgs {
     pub access_control_restriction: Address,
 
     /// What kind of chain this should be after the upgrade, as far as its pubdata is concerned.
-    /// The delivery scheme and the pubdata content default from it and the chain's VM, and either
+    /// The delivery scheme and the pubdata content default from it, and either
     /// can be named explicitly with the two flags below. Requires `--l1-da-validator`.
-    ///
-    /// For chains that settle on a gateway use `chain gateway migrate-to`: the schemes differ.
     #[clap(long, value_enum, requires = "l1_da_validator", help_heading = "DA")]
     pub da_mode: Option<DAValidatorType>,
 
@@ -117,6 +138,17 @@ pub struct ChainUpgradeArgs {
     /// this accepts the setup it runs today, whatever it is.
     #[clap(long, default_value_t = false, help_heading = "DA")]
     pub acknowledge_unrecommended_noda: bool,
+
+    /// Keep ZiSK enabled when the upgrade takes the chain into v34. Without it the bundle disables
+    /// ZiSK in the same transaction as the cut. Upgrades that start at v34 or later never touch it.
+    #[clap(long, default_value_t = false)]
+    pub enable_zisk: bool,
+
+    /// What to do about L1 transaction filtering; there is no default. `enable` needs an upgrade
+    /// that lands on a version with the setter (v34 or later), or the bundle is refused. With
+    /// several chains (no `--chain-id`) the choice applies to each of them.
+    #[clap(long, value_enum)]
+    pub l1_tx_filtering: L1TxFiltering,
 
     /// Leave `TxOriginAsserter.assertTxOrigin()` out of the bundle on an env that configures an
     /// asserter (`[permanent_contracts] tx_origin_asserter_addr`), where every bundle ends with
@@ -174,7 +206,7 @@ pub async fn run(args: ChainUpgradeArgs) -> anyhow::Result<()> {
         if shared.out.is_none() {
             if let Some(ref cfg) = env_cfg {
                 shared.out = Some(
-                    default_protocol_ops_out_dir(&cfg.env)?
+                    cfg.protocol_ops_out_dir()
                         .join("chain-upgrades")
                         .join(cid.to_string()),
                 );
@@ -252,6 +284,20 @@ async fn run_one(
             .map(|c| c.to_string())
             .unwrap_or_else(|| "unchanged".to_string())
     ));
+    let enable_l1_tx_filtering = args.l1_tx_filtering == L1TxFiltering::Enable;
+    logger::info(format!(
+        "L1 tx filtering after the upgrade: {}",
+        if enable_l1_tx_filtering {
+            "enabled"
+        } else {
+            "unchanged"
+        }
+    ));
+    if enable_l1_tx_filtering {
+        logger::warn(
+            "The bundle enables L1 tx filtering: the chain's node must list              `l1_tx_filtering_enabled: true` for the new version under              `general.chain_config_upgrades` before the upgrade timestamp",
+        );
+    }
 
     // `--broadcast` against the anvil fork (applied inside the helper). In this
     // mode the target RPC is the anvil fork, so "broadcast" produces no
@@ -276,6 +322,8 @@ async fn run_one(
                 pubdataContent: da_move.pubdata_content.unwrap_or_default() as u8,
                 shouldSetDaValidatorPair: da_move.pair.is_some(),
                 shouldSetPubdataContent: da_move.pubdata_content.is_some(),
+                enableZisk: args.enable_zisk,
+                enableL1TxFiltering: enable_l1_tx_filtering,
             },
         })
         .with_gas_limit(crate::common::forge::DEFAULT_SCRIPT_GAS_LIMIT)
@@ -297,6 +345,7 @@ async fn run_one(
                 .then_some(sender.address),
             access_control_restriction,
             da_move,
+            l1_tx_filtering: args.l1_tx_filtering,
             tx_origin_asserter,
         },
         tx_origin_asserter,
@@ -309,7 +358,7 @@ async fn run_one(
 
 /// Work out what the upgrade should do to the chain's DA setup.
 ///
-/// `--da-mode` names the target and everything else follows from it and the chain's VM, so the
+/// `--da-mode` names the target and everything else follows from it, so the
 /// pair and the content cannot end up disagreeing. Without it the upgrade leaves the DA setup
 /// alone — except for a validium-priced chain crossing into a version that requires it to publish,
 /// which is refused rather than upgraded into a state where its batches stop proving.
@@ -323,9 +372,7 @@ async fn resolve_da_move(
     let ctm = crate::common::l1_contracts::resolve_ctm_proxy(l1_rpc_url, bridgehub, chain_id)
         .await
         .context("resolving CTM from L1")?;
-    let vm_type = crate::common::l1_contracts::resolve_vm_type(l1_rpc_url, ctm)
-        .await
-        .context("resolving the chain's VM from the CTM")?;
+    crate::common::l1_contracts::ensure_supported_os_ctm(l1_rpc_url, ctm).await?;
 
     let pair = match args.da_mode {
         Some(da_mode) => Some(DaPair {
@@ -334,14 +381,12 @@ async fn resolve_da_move(
                 .context("--da-mode requires --l1-da-validator")?,
             l2_da_commitment_scheme: args
                 .l2_da_commitment_scheme
-                .unwrap_or_else(|| L2DACommitmentScheme::from_da_and_vm_types(da_mode, vm_type)),
+                .unwrap_or_else(|| L2DACommitmentScheme::from_da_type(da_mode)),
         }),
         None => None,
     };
     // Follows from the kind of chain `--da-mode` says it now is; it has no knob of its own.
-    let pubdata_content = args
-        .da_mode
-        .and_then(|da_mode| PubdataContent::from_da_and_vm_types(da_mode, vm_type));
+    let pubdata_content = args.da_mode.map(PubdataContent::from_da_type);
 
     let da_move = DaMove {
         pair,
@@ -481,6 +526,45 @@ fn check_validium_da(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BRIDGEHUB: &str = "0x00000000000000000000000000000000000000b1";
+
+    fn parse(extra: &[&str]) -> Result<ChainUpgradeArgs, clap::Error> {
+        let mut argv = vec!["upgrade", "--bridgehub", BRIDGEHUB, "--chain-id", "270"];
+        argv.extend_from_slice(extra);
+        ChainUpgradeArgs::try_parse_from(argv)
+    }
+
+    /// Filtering is each chain's decision, so the command has no default for it.
+    #[test]
+    fn l1_tx_filtering_must_be_given() {
+        let error = parse(&[]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+        assert!(error.to_string().contains("--l1-tx-filtering"), "{error}");
+    }
+
+    #[test]
+    fn l1_tx_filtering_is_enable_or_unchanged() {
+        assert_eq!(
+            parse(&["--l1-tx-filtering", "enable"])
+                .unwrap()
+                .l1_tx_filtering,
+            L1TxFiltering::Enable
+        );
+        assert_eq!(
+            parse(&["--l1-tx-filtering", "unchanged"])
+                .unwrap()
+                .l1_tx_filtering,
+            L1TxFiltering::Unchanged
+        );
+        // `choose` is what the workflow's dropdown starts on.
+        for bad in ["choose", "true", "false", "disable", ""] {
+            assert!(parse(&["--l1-tx-filtering", bad]).is_err(), "{bad:?}");
+        }
+    }
 
     const LEFT_AS_IS: DaMove = DaMove {
         pair: None,

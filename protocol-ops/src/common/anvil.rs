@@ -13,6 +13,16 @@ const TOTAL_BATCHES_EXECUTED_SLOT: u64 = 11;
 const TOTAL_BATCHES_VERIFIED_SLOT: u64 = 12;
 const TOTAL_BATCHES_COMMITTED_SLOT: u64 = 13;
 
+/// Block gas limit of the anvil forks this tool starts. The forked block's own limit (60M on
+/// Sepolia) is too low: scripts like bridgehub multicalls exceed it and would spuriously run out
+/// of gas.
+///
+/// Not `--disable-block-gas-limit`, which sets the limit to `u64::MAX`. Anvil gives a call that
+/// names no gas the block gas limit, and since v1.10 a fork of a chain past Glamsterdam (EIP-8037;
+/// Sepolia) refuses a gas limit above `u32::MAX`, so every such `eth_call` failed there with
+/// "Transaction gas limit is greater than the block gas limit".
+pub const FORK_BLOCK_GAS_LIMIT: u64 = u32::MAX as u64;
+
 /// Start anvil forking the given RPC URL with auto-impersonation enabled.
 ///
 /// Auto-impersonation is on because simulate-mode forge runs always use
@@ -25,9 +35,8 @@ pub fn start_anvil_fork(fork_url: &str) -> anyhow::Result<AnvilInstance> {
     alloy::node_bindings::Anvil::new()
         .fork(fork_url)
         .arg("--auto-impersonate")
-        // Scripts like bridgehub multicalls can exceed the 30M default block
-        // gas limit; lift it so simulations don't spuriously OOG.
-        .arg("--disable-block-gas-limit")
+        .arg("--gas-limit")
+        .arg(FORK_BLOCK_GAS_LIMIT.to_string())
         .try_spawn()
         .context("failed to spawn anvil — is it installed?")
 }

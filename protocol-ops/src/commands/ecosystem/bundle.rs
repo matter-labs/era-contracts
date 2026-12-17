@@ -81,6 +81,11 @@ const ENV_ANVIL_PORTS: [(&str, u16); 7] = [
     ("stage3", 29_557),
 ];
 const REPLAY_PORT_OFFSET: u16 = 1;
+/// [`fork_with_upgrade`]'s fork takes whichever port is free: it runs beside any env's
+/// rehearsal or replay, and nothing outside the process needs to find it.
+const ANY_FREE_PORT: u16 = 0;
+/// Gas limit of a governance call sent on [`fork_with_upgrade`]'s fork.
+const GOVERNANCE_CALL_GAS_LIMIT: u64 = 30_000_000;
 const ANVIL_GAS_PRICE_WEI: u64 = 1_000_000_000;
 const ANVIL_STARTUP_TIMEOUT_MS: u64 = 60_000;
 const FORGE_MEMORY_LIMIT: &str = "--additional-args=--memory-limit=536870912";
@@ -442,8 +447,8 @@ fn anvil_port(env: &str) -> anyhow::Result<u16> {
         })
 }
 
-/// Start an anvil fork of `fork_url` on `port`, pinned to `fork_block` when given, with every
-/// account impersonatable. The fork is stopped when the returned instance is dropped.
+/// Start an anvil fork of `fork_url` on `port` (0: one the system picks), pinned to `fork_block`
+/// when given, with every account impersonatable. The fork is stopped when the returned instance is dropped.
 fn start_fork(
     port: u16,
     fork_url: &str,
@@ -453,7 +458,8 @@ fn start_fork(
         .port(port)
         .fork(fork_url)
         .arg("--auto-impersonate")
-        .arg("--disable-block-gas-limit")
+        .arg("--gas-limit")
+        .arg(crate::common::anvil::FORK_BLOCK_GAS_LIMIT.to_string())
         .arg("--gas-price")
         .arg(ANVIL_GAS_PRICE_WEI.to_string())
         .timeout(ANVIL_STARTUP_TIMEOUT_MS);
@@ -522,10 +528,8 @@ async fn fund_bundle_targets(
         .iter()
         .map(|bundle| bundle.target)
         .collect();
-    // Gateway-enabled envs burn ZK (the new gateway's base token) in a priority tx, so the
-    // mint must succeed there; elsewhere the ZK token is L1-native and the NTV cannot mint it,
-    // which is fine because nothing burns it.
-    let has_gateway = env_cfg.new_gateway().is_some();
+    // Best-effort: where the ZK token is L1-native the NTV cannot mint it, which is fine because
+    // nothing in the upgrade burns it.
     let zk_funding = U256::from(10u8).pow(U256::from(30u8));
     for target in &targets {
         set_balance(rpc_url, *target).await?;
@@ -534,11 +538,8 @@ async fn fund_bundle_targets(
             amount: zk_funding,
         }
         .abi_encode();
-        logger::info(format!(
-            "  bridgeMint({target:#x}){}",
-            if has_gateway { "" } else { " [best-effort]" }
-        ));
-        let minted = send_impersonated_tx(
+        logger::info(format!("  bridgeMint({target:#x}) [best-effort]"));
+        let _ = send_impersonated_tx(
             rpc_url,
             native_token_vault,
             zk_token,
@@ -546,9 +547,6 @@ async fn fund_bundle_targets(
             FUNDING_TX_GAS_LIMIT,
         )
         .await;
-        if has_gateway {
-            minted.context("ZK funding is required on a gateway-enabled env")?;
-        }
     }
 
     Ok(())
@@ -563,9 +561,14 @@ struct BundlePaths {
 
 /// Replay the whole manifest under impersonation (fork only).
 async fn broadcast_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
+    pin_base_fee(rpc_url).await?;
+    broadcast_manifest_impersonated(rpc_url, paths).await
+}
+
+/// [`broadcast_impersonated`] without the base fee pin, for a fork whose fees are its owner's.
+async fn broadcast_manifest_impersonated(rpc_url: &str, paths: &BundlePaths) -> anyhow::Result<()> {
     logger::step("upgrade-broadcast (impersonated)");
     fs::create_dir_all(&paths.work_dir)?;
-    pin_base_fee(rpc_url).await?;
     let args = [
         "upgrade-broadcast".to_string(),
         "--manifest".into(),
@@ -864,7 +867,7 @@ pub struct RehearseUpgradeArgs {
 pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<()> {
     warn_ignored_gw_rpc_url(args.gw_rpc_url.as_deref());
     let env_cfg = EnvConfig::load(&args.env)?;
-    let descriptor = UpgradeDescriptor::load(&args.upgrade)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&args.upgrade)?;
     anyhow::ensure!(
         !matches!(descriptor, UpgradeDescriptor::PrepareAll) || args.upgrade == DEFAULT_UPGRADE,
         "`prepare-all` is the {DEFAULT_UPGRADE} flow; {} cannot use it",
@@ -872,15 +875,10 @@ pub async fn run_rehearse_upgrade(args: RehearseUpgradeArgs) -> anyhow::Result<(
     );
     let output_dir = protocol_ops_out_dir(&args.upgrade, &env_cfg.env)?;
     logger::info(format!(
-        "Upgrade {} | env {} | bridgehub {:#x} | gateway {} | deployer {:#x} (impersonated)",
+        "Upgrade {} | env {} | bridgehub {:#x} | deployer {:#x} (impersonated)",
         args.upgrade,
         env_cfg.env,
         env_cfg.bridgehub(),
-        if env_cfg.new_gateway().is_some() {
-            "yes"
-        } else {
-            "no"
-        },
         args.deployer_address
     ));
 
@@ -1262,7 +1260,7 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     let metadata = verify_bundle_integrity(&bundle_dir)?;
     let env_cfg = EnvConfig::load(&metadata.env)?;
     // The bundle names the upgrade it was generated for; its descriptor says how to check it.
-    let descriptor = UpgradeDescriptor::load(&metadata.upgrade)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&metadata.upgrade)?;
     // `prepare-all` means this release's `upgrade-prepare-all` + PUVT. A bundle another line
     // generated with its own `prepare-all` (e.g. a v31 bundle) would be checked by the wrong
     // verifier — after a real broadcast, at that — so refuse it before anything is sent.
@@ -1401,6 +1399,279 @@ pub async fn run_replay_bundle(args: ReplayBundleArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+// ─── a fork with the upgrade applied ──────────────────────────────────────
+
+alloy::sol! {
+    /// One call of a governance stage: `[governance_calls] stage<N>_calls` is `abi.encode(Call[])`.
+    struct GovernanceCall {
+        address target;
+        uint256 value;
+        bytes data;
+    }
+
+    /// `GovernanceUpgradeTimer`: stage 0 starts it, stage 1 checks it.
+    interface IGovernanceUpgradeTimer {
+        function checkDeadline() external view;
+        function deadline() external view returns (uint256);
+    }
+}
+
+/// An anvil fork a deploy bundle's whole upgrade ran on. The fork stops when this is dropped.
+pub struct UpgradedFork {
+    anvil: alloy::node_bindings::AnvilInstance,
+}
+
+impl UpgradedFork {
+    pub fn rpc_url(&self) -> String {
+        self.anvil.endpoint()
+    }
+}
+
+/// Fork `fork_url` at the height the deploy bundle in `bundle_dir` records and run its upgrade
+/// there: every bundle of its manifest under impersonation, then governance stages 0, 1 and 2
+/// of its `ecosystem.toml`. For preparing what follows an ecosystem upgrade (the chains' own
+/// upgrades) before that upgrade has run on L1.
+///
+/// The bundle must be for `env` and, when given, `upgrade`. Its checks (PUVT) are not run:
+/// `replay-bundle --fork-url` does that, and needs the checkout the bundle was generated from,
+/// which this does not. `work_dir` receives the replay's `executed.json`.
+pub async fn fork_with_upgrade(
+    bundle_dir: &Path,
+    env: &str,
+    upgrade: Option<&str>,
+    fork_url: &str,
+    work_dir: &Path,
+) -> anyhow::Result<UpgradedFork> {
+    let bundle_dir = fs::canonicalize(bundle_dir)
+        .with_context(|| format!("deploy bundle not found: {}", bundle_dir.display()))?;
+    let metadata = verify_bundle_integrity(&bundle_dir)?;
+    anyhow::ensure!(
+        metadata.env == env,
+        "the deploy bundle is for env {}, not {env}",
+        metadata.env
+    );
+    if let Some(upgrade) = upgrade {
+        anyhow::ensure!(
+            metadata.upgrade == upgrade,
+            "the deploy bundle is for upgrade {}, not {upgrade}",
+            metadata.upgrade
+        );
+    }
+    let env_cfg = EnvConfig::load(&metadata.env)?;
+    let descriptor = UpgradeDescriptor::load_runnable(&metadata.upgrade)?;
+    let deployer = metadata
+        .deployer_address
+        .ok_or_else(|| anyhow::anyhow!("bundle metadata has no deployer_address"))?;
+    let paths = BundlePaths {
+        manifest: bundle_dir.join(MANIFEST_FILE),
+        ecosystem_toml: bundle_dir.join("ecosystem.toml"),
+        work_dir: work_dir.to_path_buf(),
+    };
+    logger::step(format!(
+        "Replaying the {} upgrade of {} on a fork ({})",
+        metadata.upgrade,
+        metadata.env,
+        bundle_dir.display()
+    ));
+    if metadata.l1.forked_at_block.is_none() {
+        logger::warn("the bundle records no fork height; forking at the chain tip, which reverts if its contracts are deployed");
+    }
+    let anvil = start_fork(ANY_FREE_PORT, fork_url, metadata.l1.forked_at_block)?;
+    let rpc_url = anvil.endpoint();
+    let chain_id = get_provider(&rpc_url)?
+        .get_chain_id()
+        .await
+        .context("eth_chainId on the fork")?;
+    for warning in ensure_bundle_chain_id(metadata.l1.chain_id, chain_id, false)? {
+        logger::warn(&warning);
+    }
+    fund_signers(&descriptor, &rpc_url, &env_cfg, deployer, &paths).await?;
+    pin_base_fee(&rpc_url).await?;
+    apply_upgrade_on_fork(&rpc_url, env_cfg.bridgehub(), &paths).await?;
+    Ok(UpgradedFork { anvil })
+}
+
+/// Run a prepared ecosystem upgrade on the anvil fork at `rpc_url`: every bundle of the manifest
+/// under impersonation, in order, then governance stages 0, 1 and 2 of the `ecosystem.toml`.
+/// The one implementation behind [`fork_with_upgrade`] and `ecosystem apply-upgrade-on-fork`.
+async fn apply_upgrade_on_fork(
+    rpc_url: &str,
+    bridgehub: Address,
+    paths: &BundlePaths,
+) -> anyhow::Result<()> {
+    let targets: BTreeSet<Address> = read_manifest(&paths.manifest)?
+        .bundles
+        .iter()
+        .map(|bundle| bundle.target)
+        .collect();
+    for target in targets {
+        set_balance(rpc_url, target).await?;
+    }
+    broadcast_manifest_impersonated(rpc_url, paths).await?;
+    execute_governance_stages(rpc_url, bridgehub, &paths.ecosystem_toml).await
+}
+
+/// Refuse a caller's fork whose next block would reject the bundles' transactions: the unlocked
+/// replay sends them at a fixed gas price, whatever the fork asks. [`fork_with_upgrade`] pins its
+/// own fork's base fee instead.
+fn ensure_replayable_base_fee(next_base_fee: u128) -> anyhow::Result<()> {
+    use crate::commands::dev::execute_safe::GAS_PRICE_FLOOR_WEI;
+    anyhow::ensure!(
+        next_base_fee <= GAS_PRICE_FLOOR_WEI,
+        "the fork's next block has a base fee of {next_base_fee} wei, but the bundles' transactions \
+         are sent at {GAS_PRICE_FLOOR_WEI} wei and would be rejected: start anvil with \
+         `--block-base-fee-per-gas 0`, which keeps the base fee at zero"
+    );
+    Ok(())
+}
+
+/// `ecosystem apply-upgrade-on-fork`: the arguments name the fork and the prepared upgrade.
+#[derive(Debug, Clone, Parser)]
+pub struct ApplyUpgradeOnForkArgs {
+    /// The anvil fork to run the upgrade on, started with `--auto-impersonate` and
+    /// `--block-base-fee-per-gas 0`: the bundles' transactions are sent at 1 gwei, so a higher
+    /// base fee is refused. Its fees and clock stay the caller's: only the timer's deadline
+    /// moves the clock.
+    #[clap(long)]
+    pub l1_rpc_url: String,
+    /// The ecosystem's Bridgehub: its owner sends the governance stages.
+    #[clap(long)]
+    pub bridgehub: Address,
+    /// `manifest.json` of the prepared upgrade (`upgrade-prepare-all --out <dir>` writes it).
+    #[clap(long)]
+    pub manifest: PathBuf,
+    /// The TOML holding `[governance_calls]`: the prepared upgrade's `ecosystem.toml`.
+    #[clap(long)]
+    pub governance_toml: PathBuf,
+    /// Directory for the replay's `executed.json`. Defaults to `fork-replay/` next to the manifest.
+    #[clap(long)]
+    pub out: Option<PathBuf>,
+}
+
+/// Run a prepared ecosystem upgrade on a fork the caller started, as [`fork_with_upgrade`] does
+/// on its own: for a test that prepares the upgrade itself and goes on to upgrade chains.
+pub async fn run_apply_upgrade_on_fork(args: ApplyUpgradeOnForkArgs) -> anyhow::Result<()> {
+    let client: String = get_provider(&args.l1_rpc_url)?
+        .raw_request("web3_clientVersion".into(), ())
+        .await
+        .context("web3_clientVersion on --l1-rpc-url")?;
+    anyhow::ensure!(
+        client.to_ascii_lowercase().starts_with("anvil"),
+        "--l1-rpc-url is {client}, not anvil: this command impersonates the upgrade's signers"
+    );
+    let next_base_fee = get_provider(&args.l1_rpc_url)?
+        .get_fee_history(1, alloy::eips::BlockNumberOrTag::Latest, &[])
+        .await
+        .context("eth_feeHistory on --l1-rpc-url")?
+        .next_block_base_fee()
+        .ok_or_else(|| anyhow::anyhow!("eth_feeHistory on --l1-rpc-url gave no base fee"))?;
+    ensure_replayable_base_fee(next_base_fee)?;
+    let manifest = fs::canonicalize(&args.manifest)
+        .with_context(|| format!("manifest not found: {}", args.manifest.display()))?;
+    let work_dir = match args.out {
+        Some(out) => out,
+        None => manifest
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("{} has no directory", manifest.display()))?
+            .join("fork-replay"),
+    };
+    // The fork has none of the upgrade yet: an earlier run's journal would skip its transactions.
+    let journal = work_dir.join("executed.json");
+    if journal.exists() {
+        fs::remove_file(&journal).with_context(|| format!("removing {}", journal.display()))?;
+    }
+    let paths = BundlePaths {
+        manifest,
+        ecosystem_toml: args.governance_toml,
+        work_dir,
+    };
+    apply_upgrade_on_fork(&args.l1_rpc_url, args.bridgehub, &paths).await
+}
+
+/// Decode a stage's `abi.encode(Call[])`, as `[governance_calls]` holds it.
+fn decode_governance_calls(encoded_hex: &str) -> anyhow::Result<Vec<GovernanceCall>> {
+    use alloy::sol_types::SolValue;
+    let encoded = alloy::hex::decode(encoded_hex.trim_start_matches("0x"))
+        .context("governance calls are not hex")?;
+    <Vec<GovernanceCall>>::abi_decode(&encoded).context("governance calls do not decode as Call[]")
+}
+
+/// Send governance stages 0, 1 and 2 of `ecosystem_toml` on the anvil fork at `rpc_url`, each
+/// call from the governance contract itself (the Bridgehub's owner): the state a legacy
+/// `Governance`'s `execute` or a ProtocolUpgradeHandler leaves, without the scheduling. Before a
+/// `GovernanceUpgradeTimer.checkDeadline()` the fork's clock moves to the timer's deadline.
+async fn execute_governance_stages(
+    rpc_url: &str,
+    bridgehub: Address,
+    ecosystem_toml: &Path,
+) -> anyhow::Result<()> {
+    use alloy::network::TransactionBuilder;
+    use alloy::rpc::types::TransactionRequest;
+
+    let governance = crate::common::l1_contracts::resolve_governance(rpc_url, bridgehub).await?;
+    set_balance(rpc_url, governance).await?;
+    let provider = get_provider(rpc_url)?;
+    for stage in 0..=2u8 {
+        let calls = decode_governance_calls(&upgrade::read_governance_stage_calls(
+            ecosystem_toml,
+            stage,
+        )?)
+        .with_context(|| format!("stage {stage} of {}", ecosystem_toml.display()))?;
+        logger::step(format!(
+            "governance stage {stage}: {} call(s) from {governance:#x}",
+            calls.len()
+        ));
+        for (i, call) in calls.iter().enumerate() {
+            let what = format!("stage {stage} call {} to {:#x}", i + 1, call.target);
+            if call.data.as_ref() == IGovernanceUpgradeTimer::checkDeadlineCall::SELECTOR {
+                pass_timer_deadline(rpc_url, call.target).await?;
+            }
+            let request = TransactionRequest::default()
+                .with_from(governance)
+                .with_to(call.target)
+                .with_value(call.value)
+                .with_input(call.data.clone())
+                .with_gas_limit(GOVERNANCE_CALL_GAS_LIMIT);
+            let receipt = provider
+                .send_transaction(request)
+                .await
+                .with_context(|| format!("{what} was rejected"))?
+                .get_receipt()
+                .await
+                .with_context(|| format!("{what}: no receipt"))?;
+            anyhow::ensure!(receipt.status(), "{what} reverted on the fork");
+        }
+    }
+    Ok(())
+}
+
+/// Advance the fork's clock so that `timer.checkDeadline()` passes in the next block.
+async fn pass_timer_deadline(rpc_url: &str, timer: Address) -> anyhow::Result<()> {
+    let provider = get_provider(rpc_url)?;
+    let deadline_data = provider
+        .call(
+            alloy::rpc::types::TransactionRequest::default()
+                .to(timer)
+                .input(IGovernanceUpgradeTimer::deadlineCall {}.abi_encode().into()),
+        )
+        .await
+        .with_context(|| format!("GovernanceUpgradeTimer({timer:#x}).deadline()"))?;
+    let deadline = IGovernanceUpgradeTimer::deadlineCall::abi_decode_returns(&deadline_data)
+        .context("decoding deadline()")?;
+    let now = provider
+        .get_block_by_number(alloy::eips::BlockNumberOrTag::Latest)
+        .await
+        .context("eth_getBlockByNumber(latest)")?
+        .ok_or_else(|| anyhow::anyhow!("the fork has no latest block"))?
+        .header
+        .timestamp;
+    let deadline = u64::try_from(deadline).context("timer deadline does not fit u64")?;
+    if now < deadline {
+        crate::common::anvil::evm_increase_time_and_mine(rpc_url, deadline - now).await?;
+    }
+    Ok(())
+}
+
 // ─── verify-bundle ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Parser)]
@@ -1416,6 +1687,54 @@ pub fn run_verify_bundle(args: VerifyBundleArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The replay's transactions pay 1 gwei: a fork asking for more is refused before anything is sent.
+    #[test]
+    fn a_fork_base_fee_above_the_replay_gas_price_is_refused() {
+        for accepted in [0, 1, 1_000_000_000] {
+            ensure_replayable_base_fee(accepted).unwrap();
+        }
+        let refused = ensure_replayable_base_fee(2_000_000_000)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("2000000000 wei"), "{refused}");
+        assert!(refused.contains("--block-base-fee-per-gas 0"), "{refused}");
+    }
+
+    /// A stage is `abi.encode(Call[])`, as `[governance_calls]` of an `ecosystem.toml` holds it.
+    #[test]
+    fn governance_calls_decode_from_an_encoded_call_list() {
+        use alloy::sol_types::SolValue;
+
+        let calls = vec![
+            GovernanceCall {
+                target: Address::repeat_byte(0x11),
+                value: U256::ZERO,
+                data: Bytes::from(IGovernanceUpgradeTimer::checkDeadlineCall::SELECTOR.to_vec()),
+            },
+            GovernanceCall {
+                target: Address::repeat_byte(0x22),
+                value: U256::from(7),
+                data: Bytes::from(vec![0xde, 0xad, 0xbe, 0xef, 0x01]),
+            },
+        ];
+        let encoded = format!("0x{}", alloy::hex::encode(calls.abi_encode()));
+        let decoded = decode_governance_calls(&encoded).unwrap();
+        assert_eq!(decoded.len(), 2);
+        for (decoded, call) in decoded.iter().zip(&calls) {
+            assert_eq!(decoded.target, call.target);
+            assert_eq!(decoded.value, call.value);
+            assert_eq!(decoded.data, call.data);
+        }
+        assert!(decode_governance_calls(&alloy::hex::encode(
+            Vec::<GovernanceCall>::new().abi_encode()
+        ))
+        .unwrap()
+        .is_empty());
+        for refused in ["0xzz", "0x1234"] {
+            assert!(decode_governance_calls(refused).is_err(), "{refused:?}");
+        }
+    }
 
     #[test]
     fn source_provenance_excludes_generated_outputs_but_tracks_inputs() {

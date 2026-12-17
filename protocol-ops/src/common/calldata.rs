@@ -50,6 +50,8 @@ const KNOWN_FUNCTIONS: &[(&str, &str)] = &[
         "ZK chain",
         "upgradeChainFromVersion(uint256,((address,uint8,bool,bytes4[])[],address,bytes))",
     ),
+    ("ZK chain", "setProofSystemStatus(uint8,bool)"),
+    ("ZK chain", "setZKsyncOSL1TxFiltering(bool)"),
     // ChainTypeManager
     (
         "ChainTypeManager",
@@ -132,6 +134,9 @@ pub(crate) const INLINE_CALLDATA_MAX_BYTES: usize = 4 + 2 * 32;
 const SEMVER_MINOR_OFFSET: u32 = 32;
 const SEMVER_MAJOR_OFFSET: u32 = 64;
 const SEMVER_PART_MASK: u64 = u32::MAX as u64;
+
+/// `ProofSystem.Zisk`, the only system `setProofSystemStatus` accepts on ZKsync OS.
+pub(crate) const PROOF_SYSTEM_ZISK: u8 = 2;
 
 fn known_functions() -> &'static [KnownFunction] {
     static TABLE: OnceLock<Vec<KnownFunction>> = OnceLock::new();
@@ -249,6 +254,24 @@ pub(crate) fn annotation(data: &[u8]) -> Option<String> {
                 UpgradeTimestampSubject::Version(version) => protocol_version(version),
             };
             Some(format!("{subject} at timestamp {}", uint(1)?))
+        }
+        "setProofSystemStatus" => {
+            let system = match uint(0)? {
+                system if system == U256::from(PROOF_SYSTEM_ZISK) => "ZiSK".to_string(),
+                system => format!("proof system {system}"),
+            };
+            let enabled = matches!(args.get(1), Some(DynSolValue::Bool(true)));
+            Some(format!(
+                "{system} {}",
+                if enabled { "enabled" } else { "disabled" }
+            ))
+        }
+        "setZKsyncOSL1TxFiltering" => {
+            let enabled = matches!(args.first(), Some(DynSolValue::Bool(true)));
+            Some(format!(
+                "L1 tx filtering {}",
+                if enabled { "enabled" } else { "disabled" }
+            ))
         }
         "scheduleTransparent" => Some(format!("delay {} s", uint(1)?)),
         "transferOwnership" | "setPendingAdmin" => Some(format!(

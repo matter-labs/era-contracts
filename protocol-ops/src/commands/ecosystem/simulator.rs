@@ -42,7 +42,7 @@ pub struct GovernanceTomlToSimulatorArgs {
     pub topology: crate::common::EcosystemArgs,
 
     /// Path to a protocol-ops governance TOML. Defaults to
-    /// `upgrade-envs/v0.33.0-atomic-interop/output/<env>/ecosystem.toml`
+    /// `<current upgrade-env dir>/output/<env>/ecosystem.toml`
     /// when `--env` is set — that's where `upgrade-prepare-all` writes the
     /// merged TOML (canonical tracked path).
     #[clap(long)]
@@ -56,7 +56,7 @@ pub struct GovernanceTomlToSimulatorArgs {
     /// Sender to put into every transaction. Defaults to the `owner()` of the
     /// TOML's `state_transition.chain_type_manager_proxy` when `--l1-rpc-url`
     /// is set (the governance that sends the stages), otherwise to the env's
-    /// `owner_address` from `upgrade-envs/v0.33.0-atomic-interop/<env>.toml`.
+    /// `owner_address` from `<current upgrade-env dir>/<env>.toml`.
     #[clap(long)]
     pub from: Option<Address>,
 
@@ -330,8 +330,7 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
             let cfg = env_cfg.as_ref().ok_or_else(|| {
                 anyhow::anyhow!("--governance-toml is required unless --env is set")
             })?;
-            crate::common::env_config::default_protocol_ops_out_dir(&cfg.env)?
-                .join("ecosystem.toml")
+            cfg.protocol_ops_out_dir().join("ecosystem.toml")
         }
     };
 
@@ -372,14 +371,15 @@ pub async fn run(args: GovernanceTomlToSimulatorArgs) -> anyhow::Result<()> {
     let from = match (args.from, &args.l1_rpc_url) {
         (Some(addr), _) => addr,
         (None, Some(l1_rpc_url)) => ctm_owner(&ecosystem, l1_rpc_url, args.block).await?,
-        (None, None) => env_cfg
-            .as_ref()
-            .and_then(|cfg| cfg.owner_address())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "--from is required unless --l1-rpc-url is set or --env resolves an owner_address"
-                )
-            })?,
+        (None, None) => match env_cfg.as_ref() {
+            Some(cfg) => cfg.owner_address()?,
+            None => None,
+        }
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "--from is required unless --l1-rpc-url is set or --env resolves an owner_address"
+            )
+        })?,
     };
     let mut names = env_cfg.as_ref().map(Names::from_env).unwrap_or_default();
     names.add_ecosystem_toml(&ecosystem);

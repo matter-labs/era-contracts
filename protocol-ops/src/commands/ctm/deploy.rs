@@ -13,18 +13,18 @@ use crate::common::{
     traits::{ReadConfig, SaveConfig},
     wallets::Wallet,
 };
-use crate::types::{L1Network, VMOption};
+use crate::types::L1Network;
 
 /// Input parameters for deploying CTM contracts.
 #[derive(Debug, Clone, Serialize)]
 pub struct CtmDeployInput {
     pub bridgehub: Address,
     pub owner: Address,
-    pub vm_type: VMOption,
     pub reuse_gov_and_admin: bool,
     pub with_testnet_verifier: bool,
     pub zk_token_asset_id: Option<B256>,
     pub create2_factory_salt: Option<B256>,
+    pub zisk_range_verifier_addr: Option<Address>,
 }
 
 /// Deploy CTM contracts.
@@ -35,6 +35,7 @@ pub fn deploy(
 ) -> anyhow::Result<DeployCTMOutput> {
     let l1_network = L1Network::from_l1_rpc(&runner.rpc_url)?;
     ensure_testnet_verifier_allowed(l1_network, input.with_testnet_verifier)?;
+    ensure_zisk_range_verifier_addr(input.zisk_range_verifier_addr)?;
     let mut initial_deployment_config = InitialDeploymentConfig::default();
 
     // CREATE2 factory address isn't configurable: the Solidity script
@@ -53,9 +54,7 @@ pub fn deploy(
         &initial_deployment_config,
         input.with_testnet_verifier,
         zk_token_asset_id,
-        // The legacy shared-bridge test support this gated was removed.
-        false,
-        input.vm_type,
+        input.zisk_range_verifier_addr,
     );
 
     let input_path = runner.input_path(&DEPLOY_CTM_INVOCATION)?;
@@ -70,7 +69,6 @@ pub fn deploy(
             outputPath: runner.script_rel_path(DEPLOY_CTM_INVOCATION.output_rel()),
             bridgehub: input.bridgehub,
             reuseGovAndAdmin: input.reuse_gov_and_admin,
-            skipL1Deployments: false,
         })
         .with_wallet(auth)
         .with_env(
@@ -99,6 +97,16 @@ fn ensure_testnet_verifier_allowed(
     Ok(())
 }
 
+fn ensure_zisk_range_verifier_addr(
+    zisk_range_verifier_addr: Option<Address>,
+) -> anyhow::Result<()> {
+    if zisk_range_verifier_addr.is_some_and(|address| address == Address::ZERO) {
+        bail!("zisk_range_verifier_addr must be non-zero when supplied");
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +128,19 @@ mod tests {
         ensure_testnet_verifier_allowed(L1Network::Sepolia, true).unwrap();
         ensure_testnet_verifier_allowed(L1Network::Holesky, true).unwrap();
         ensure_testnet_verifier_allowed(L1Network::Localhost, true).unwrap();
+    }
+
+    #[test]
+    fn accepts_default_or_supplied_range_verifier() {
+        // Without an override the deploy script deploys the ZiSK range verifier itself.
+        ensure_zisk_range_verifier_addr(None).unwrap();
+        ensure_zisk_range_verifier_addr(Some(Address::repeat_byte(0x11))).unwrap();
+    }
+
+    #[test]
+    fn rejects_zero_range_verifier() {
+        let err = ensure_zisk_range_verifier_addr(Some(Address::ZERO)).unwrap_err();
+
+        assert!(err.to_string().contains("zisk_range_verifier_addr"));
     }
 }

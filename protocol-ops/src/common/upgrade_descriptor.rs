@@ -61,6 +61,27 @@ enum RawDescriptor {
 pub const VERIFIER_ONLY_SCRIPT: &str =
     "deploy-scripts/upgrade/default-upgrade/ZKsyncOSVerifierOnlyUpgrade.s.sol:ZKsyncOSVerifierOnlyUpgrade";
 
+/// Refuse a verifier-only upgrade on a checkout without [`VERIFIER_ONLY_SCRIPT`]. This branch does
+/// not have it: the script is written against the contracts of the release it shipped with, so the
+/// upgrade is generated from that release's branch.
+pub fn ensure_verifier_only_script(upgrade: &str) -> anyhow::Result<()> {
+    ensure_verifier_only_script_in(&paths::resolve_l1_contracts_path()?, upgrade)
+}
+
+fn ensure_verifier_only_script_in(l1_contracts: &Path, upgrade: &str) -> anyhow::Result<()> {
+    let file = VERIFIER_ONLY_SCRIPT
+        .split(':')
+        .next()
+        .unwrap_or(VERIFIER_ONLY_SCRIPT);
+    anyhow::ensure!(
+        l1_contracts.join(file).is_file(),
+        "{upgrade} is a verifier-only upgrade, which this branch cannot prepare or check: \
+         {file} is not in this checkout. Run it from the branch of the release it belongs to \
+         (`main` for v0.33.2-verifier)"
+    );
+    Ok(())
+}
+
 /// `upgrade-envs/<upgrade>/<env>.toml`, the verifier-only prepare's input.
 pub fn verifier_only_input(upgrade: &str, env: &str) -> anyhow::Result<PathBuf> {
     Ok(upgrade_dir(upgrade)?.join(format!("{env}.toml")))
@@ -174,6 +195,16 @@ impl UpgradeDescriptor {
         let raw = std::fs::read_to_string(&path)
             .with_context(|| format!("read upgrade descriptor {}", path.display()))?;
         Self::parse(&raw).with_context(|| format!("parse {}", path.display()))
+    }
+
+    /// [`Self::load`] for a command about to run the upgrade: also refuses one this checkout
+    /// cannot run ([`ensure_verifier_only_script`]), before anything is forked or sent.
+    pub fn load_runnable(upgrade: &str) -> anyhow::Result<Self> {
+        let descriptor = Self::load(upgrade)?;
+        if matches!(descriptor, Self::VerifierOnly) {
+            ensure_verifier_only_script(upgrade)?;
+        }
+        Ok(descriptor)
     }
 
     /// The kind the workflows branch on: `prepare-all`, `verifier-only` or `forge-script`.
@@ -446,6 +477,50 @@ output = "execution.json"
                 .is_err()
         );
         assert!(UpgradeDescriptor::parse("prepare = \"prepare-all\"\nextra = 1\n").is_err());
+    }
+
+    #[test]
+    fn a_verifier_only_upgrade_needs_its_script_in_the_checkout() {
+        let l1_contracts = tempfile::tempdir().unwrap();
+        let error = ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("v0.33.2-verifier is a verifier-only upgrade"),
+            "{error}"
+        );
+        assert!(
+            error.contains("ZKsyncOSVerifierOnlyUpgrade.s.sol is not in this checkout"),
+            "{error}"
+        );
+        assert!(error.contains("`main`"), "{error}");
+
+        let script = l1_contracts
+            .path()
+            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap());
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        ensure_verifier_only_script_in(l1_contracts.path(), "v0.33.2-verifier").unwrap();
+    }
+
+    /// A command that runs an upgrade refuses the committed verifier-only one exactly when this
+    /// checkout lacks its script; the release's own upgrade always loads.
+    #[test]
+    fn a_runnable_descriptor_has_its_script() {
+        let Ok(root) = paths::resolve_l1_contracts_path() else {
+            return; // no checkout around the test binary
+        };
+        let has_script = root
+            .join(VERIFIER_ONLY_SCRIPT.split(':').next().unwrap())
+            .is_file();
+        assert_eq!(
+            UpgradeDescriptor::load_runnable("v0.33.2-verifier").is_ok(),
+            has_script
+        );
+        assert_eq!(
+            UpgradeDescriptor::load_runnable(crate::common::env_config::DEFAULT_UPGRADE).unwrap(),
+            UpgradeDescriptor::PrepareAll
+        );
     }
 
     /// Every committed `upgrade-envs/<upgrade>/upgrade.toml` parses.

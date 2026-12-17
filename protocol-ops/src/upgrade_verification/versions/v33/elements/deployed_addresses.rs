@@ -14,9 +14,8 @@ use crate::upgrade_verification::{
 };
 
 use alloy::{
-    hex::{self, FromHex},
-    primitives::{Address, FixedBytes, U256},
-    sol_types::{SolCall, SolConstructor},
+    primitives::{b256, keccak256, Address, FixedBytes, U256},
+    sol_types::{SolCall, SolConstructor, SolValue},
 };
 use serde::Deserialize;
 
@@ -49,13 +48,7 @@ mod core_signatures {
             constructor(address _wethToken, address _assetRouter, address _l1Nullifier);
         }
         contract V33L1AssetRouter {
-            constructor(
-                address _l1WethToken,
-                address _bridgehub,
-                address _l1Nullifier,
-                uint256 _eraChainId,
-                address _eraDiamondProxy
-            );
+            constructor(address _l1WethToken, address _bridgehub, address _l1Nullifier);
         }
         contract V33L1Nullifier {
             constructor(address _bridgehub, address _messageRoot);
@@ -83,15 +76,13 @@ mod core_signatures {
 /// Expected constructor signatures for every contract deployed by
 /// `CTMUpgrade_v33` (i.e. `verify_ctm_provenance` and
 /// `verify_ctm_base_provenance`).
-///
-/// `V33ChainTypeManager._interopCenter` is intentionally the L2 built-in
-/// `INTEROP_CENTER` address — the contract stores it in an L1-side
-/// `immutable` but uses it only when constructing L2-aliased messages
-/// (see `ChainTypeManagerBase.sol`). Pass `L2_INTEROP_CENTER_ADDR` here.
 mod ctm_signatures {
     alloy::sol! {
         contract V33AdminFacet {
             constructor(uint256 _l1ChainId, address _rollupDAManager);
+        }
+        contract V33DiamondInit {
+            constructor();
         }
         contract V33ExecutorFacet {
             constructor();
@@ -100,12 +91,7 @@ mod ctm_signatures {
             constructor(uint256 _l1ChainId);
         }
         contract V33MailboxFacet {
-            constructor(
-                uint256 _l1ChainId,
-                address _chainAssetHandler,
-                address _eip7702Checker,
-                bool _isTestnet
-            );
+            constructor(uint256 _l1ChainId, address _chainAssetHandler, address _eip7702Checker, bool _isTestnet);
         }
         contract V33MigratorFacet {
             constructor(uint256 _l1ChainId, bool _isTestnet);
@@ -118,11 +104,26 @@ mod ctm_signatures {
                 address _permissionlessValidator
             );
         }
-        contract V33DualVerifier {
-            constructor(address _fflonkVerifier, address _plonkVerifier);
-        }
         contract V33ZKsyncOSVerifier {
             constructor(address _plonkVerifier);
+        }
+        contract V34ZiskVerifier {
+            constructor(address _snarkVerifier);
+        }
+        contract V34ZiskTestnetVerifier {
+            constructor(address _innerVerifier);
+        }
+        contract V34MultiProofVerifier {
+            constructor(
+                address _airbenderVerifier,
+                address _ziskRangeVerifier,
+                address _airbenderV3Verifier,
+                address _owner,
+                bool _airbenderV2Optional
+            );
+        }
+        contract V34MultiProofTestnetVerifier {
+            constructor(address _innerVerifier);
         }
         contract V33GovernanceUpgradeTimer {
             constructor(
@@ -283,8 +284,6 @@ pub struct StateTransition {
 pub(crate) async fn verify_v33_provenance(
     artifact: &EcosystemUpgradeArtifact,
     verifiers: &Verifiers,
-    era_chain_id: u64,
-    message_root_era_gateway_chain_id: u64,
     result: &mut VerificationResult,
 ) -> Result<()> {
     result.print_info("== Deployment provenance ==");
@@ -321,29 +320,6 @@ pub(crate) async fn verify_v33_provenance(
         .await
         .unwrap_or_else(|err| panic!("Failed to call L1AssetRouter.nativeTokenVault(): {err}"));
 
-    // The era_chain_id-dependent constructors (L1AssetRouter / L1Nullifier)
-    // require both the chain id and the chain's diamond proxy. The env provides
-    // era_chain_id; the diamond proxy must resolve from Bridgehub.
-    let era_diamond_proxy = verifiers
-        .network_verifier
-        .try_get_chain_diamond_from_bridgehub(bridgehub_addr, U256::from(era_chain_id))
-        .await
-        .unwrap_or_else(|err| {
-            panic!("Failed to call Bridgehub.getZKChain({era_chain_id}) for provenance: {err}")
-        });
-    // Zero is a legitimate value here, not a failure. `DefaultCoreUpgrade` sets
-    // `config.eraDiamondProxyAddress = bridgehub.getZKChain(assetRouter.ERA_CHAIN_ID())` and
-    // embeds whatever comes back into the L1AssetRouter / L1Nullifier constructors. On an
-    // ecosystem whose `ERA_CHAIN_ID` names no registered chain that is address(0) — testnet's
-    // deployed L1AssetRouter carries exactly that — so provenance must compare against zero
-    // rather than refuse to run.
-    if era_diamond_proxy == Address::ZERO {
-        result.print_info(&format!(
-            "Bridgehub.getZKChain({era_chain_id}) is address(0); verifying constructor args \
-             against a zero Era diamond"
-        ));
-    }
-
     let governance = bridgehub
         .owner()
         .call()
@@ -356,26 +332,14 @@ pub(crate) async fn verify_v33_provenance(
         weth,
         nullifier,
         ntv_proxy,
-        era_diamond_proxy,
         governance,
     };
-    verify_core_provenance(
-        artifact,
-        verifiers,
-        era_chain_id,
-        message_root_era_gateway_chain_id,
-        result,
-        core_context,
-    )
-    .await?;
+    verify_core_provenance(artifact, verifiers, result, core_context).await?;
 
     for ctm in &artifact.ctms {
         verify_ctm_provenance(artifact, ctm, verifiers, l1_chain_id, result, core_context).await?;
     }
 
-    // Whether a new zk-governance set was deployed is a property of the *release*, not of the
-    // env's governance shape. v33 ships none, so its artifact carries no `[zk_governance]` table
-    // and there is nothing to trace provenance for — even though the handler is proxy-admin'd.
     let governance_admin = verifiers.network_verifier.get_proxy_admin(governance).await;
     if governance_admin != Address::ZERO && artifact.zk_governance.is_some() {
         verify_zk_governance_provenance(artifact, verifiers, result).await?;
@@ -642,15 +606,12 @@ struct CoreProvenanceContext {
     weth: Address,
     nullifier: Address,
     ntv_proxy: Address,
-    era_diamond_proxy: Address,
     governance: Address,
 }
 
 async fn verify_core_provenance(
     artifact: &EcosystemUpgradeArtifact,
     verifiers: &Verifiers,
-    era_chain_id: u64,
-    message_root_era_gateway_chain_id: u64,
     result: &mut VerificationResult,
     context: CoreProvenanceContext,
 ) -> Result<()> {
@@ -710,14 +671,13 @@ async fn verify_core_provenance(
             .abi_encode(),
             "l1-contracts/L1ChainAssetHandler",
         ),
-        // L1MessageRoot(_bridgehub, _eraGatewayChainId, _chainAssetHandler).
-        // Stage Sepolia uses the `L1MessageRootStageSepolia` variant; same
-        // ctor signature, different runtime bytecode.
+        // L1MessageRoot(_bridgehub, _eraGatewayChainId, _chainAssetHandler). The v33 flow
+        // deploys no Gateway; `DefaultCoreUpgrade` passes 0 for `_eraGatewayChainId`.
         (
             message_root_impl,
             V33L1MessageRoot::constructorCall::new((
                 context.bridgehub_addr,
-                U256::from(message_root_era_gateway_chain_id),
+                U256::ZERO,
                 chain_asset_handler_proxy,
             ))
             .abi_encode(),
@@ -756,15 +716,13 @@ async fn verify_core_provenance(
             .abi_encode(),
             "l1-contracts/CTMDeploymentTracker",
         ),
-        // L1AssetRouter impl(weth, bridgehub, nullifier, eraChainId, eraDiamondProxy).
+        // L1AssetRouter impl(weth, bridgehub, nullifier).
         (
             asset_router_impl,
             V33L1AssetRouter::constructorCall::new((
                 context.weth,
                 context.bridgehub_addr,
                 context.nullifier,
-                U256::from(era_chain_id),
-                context.era_diamond_proxy,
             ))
             .abi_encode(),
             "l1-contracts/L1AssetRouter",
@@ -892,9 +850,7 @@ async fn verify_ctm_provenance(
         ],
     )?;
 
-    let ctm_file = match ctm.flavor {
-        CtmFlavor::ZksyncOs => "l1-contracts/ZKsyncOSChainTypeManager",
-    };
+    let ctm_file = "l1-contracts/ChainTypeManager";
 
     // Single dispatch table: (address, encoded ctor args, expected file).
     let checks: Vec<(Address, Vec<u8>, &str)> = vec![
@@ -949,9 +905,6 @@ async fn verify_ctm_provenance(
             "l1-contracts/UpgradeStageValidator",
         ),
         // ChainTypeManager impl(bridgehub, interopCenter, bytecodesSupplier, permissionlessValidator).
-        // `L2_INTEROP_CENTER_ADDR` is the L2 built-in address, intentionally
-        // embedded in an L1-side immutable — the CTM only ever uses it when
-        // constructing L2-aliased messages (see ChainTypeManagerBase.sol).
         (
             ctm_impl,
             V33ChainTypeManager::constructorCall::new((
@@ -996,11 +949,10 @@ async fn verify_ctm_provenance(
     Ok(())
 }
 
-/// Per-CTM, per-flavor provenance for the contracts that ship one copy per
-/// CTM (verifiers, DiamondInit, default_upgrade, genesis_upgrade, getters/
-/// executor/admin facets, ServerNotifier, EIP7702Checker). The v33 upgrade
-/// deploys these once for Era and once for ZKsyncOS, so verification
-/// iterates per CTM and uses each CTM's own `flavor`.
+/// Per-CTM provenance for the contracts that ship one copy per CTM
+/// (verifiers, DiamondInit, default_upgrade, genesis_upgrade, getters/
+/// executor/admin facets, ServerNotifier, EIP7702Checker). Verification
+/// iterates per `[ctms.<flavor>]` entry (ZKsync OS only on this build).
 ///
 /// All required addresses come from the CTM's own `[ctms.<flavor>]`
 /// section via `required_address`.
@@ -1012,21 +964,9 @@ fn verify_ctm_base_provenance(
 ) -> Result<()> {
     use ctm_signatures::*;
 
-    let is_zksync_os = matches!(ctm.flavor, CtmFlavor::ZksyncOs);
     let scope = format!("ctms.{}", ctm.flavor.label());
 
-    // Per-flavor verifier file names. `AllContractsHashes.json` ships
-    // per-flavor verifiers since v30, so we match each CTM's deploys
-    // against the matching set.
-    let (verifier_plonk_file, verifier_fflonk_file, main_verifier_file, testnet_verifier_file) =
-        match ctm.flavor {
-            CtmFlavor::ZksyncOs => (
-                "l1-contracts/ZKsyncOSVerifierPlonk",
-                None,
-                "l1-contracts/ZKsyncOSVerifier",
-                "l1-contracts/ZKsyncOSTestnetVerifier",
-            ),
-        };
+    let verifier_plonk_file = "l1-contracts/ZKsyncOSVerifierPlonk";
     // No-arg CTM contracts. `eip7702_checker_addr` lives in the da-contracts
     // tree; everything else is l1-contracts.
     let no_args: &[(&[&str], &str)] = &[
@@ -1040,7 +980,7 @@ fn verify_ctm_base_provenance(
             &["state_transition", "getters_facet_addr"],
             "l1-contracts/GettersFacet",
         ),
-        // {Era,ZKsyncOS}VerifierPlonk() — no ctor args.
+        // ZKsyncOSVerifierPlonk() — no ctor args.
         (
             &["state_transition", "verifier_plonk_addr"],
             verifier_plonk_file,
@@ -1061,85 +1001,51 @@ fn verify_ctm_base_provenance(
         result.expect_create2_params(verifiers, &addr, Vec::<u8>::new(), expected_file);
     }
 
-    if let Some(verifier_fflonk_file) = verifier_fflonk_file {
-        let verifier_fflonk = required_address(
+    // DefaultUpgradeZKsyncOS() — no ctor args. This is the reusable per-chain upgrade the CTM keeps
+    // as its default (`setDefaultUpgrade`), so it must be the generic implementation.
+    let default_upgrade = required_address(
+        &ctm.value,
+        &scope,
+        &["state_transition", "default_upgrade_addr"],
+    )?;
+    result.expect_create2_params(
+        verifiers,
+        &default_upgrade,
+        Vec::<u8>::new(),
+        "l1-contracts/DefaultUpgradeZKsyncOS",
+    );
+
+    // V34UpgradeZKsyncOS() — no ctor args; the v34 cut's per-chain initializer. Only the v34
+    // release script (`CTMUpgrade_v34`) emits it, so it is checked when present.
+    if ctm
+        .value
+        .get("state_transition")
+        .and_then(|st| st.get("v34_upgrade_addr"))
+        .is_some()
+    {
+        let v34_upgrade = required_address(
             &ctm.value,
             &scope,
-            &["state_transition", "verifier_fflonk_addr"],
+            &["state_transition", "v34_upgrade_addr"],
         )?;
         result.expect_create2_params(
             verifiers,
-            &verifier_fflonk,
+            &v34_upgrade,
             Vec::<u8>::new(),
-            verifier_fflonk_file,
+            "l1-contracts/V34UpgradeZKsyncOS",
         );
     }
 
-    // Only ZKsync OS chains can be upgraded onto this release, so the per-chain upgrade contract
-    // and its registry exist for ZKsync OS CTMs only.
-    if is_zksync_os {
-        // PriorityOpLowerBound() — no ctor args; the registry the per-chain upgrade embeds.
-        let priority_op_lower_bound = required_address(
-            &ctm.value,
-            &scope,
-            &["state_transition", "priority_op_lower_bound_addr"],
-        )?;
-        result.expect_create2_params(
-            verifiers,
-            &priority_op_lower_bound,
-            Vec::<u8>::new(),
-            "l1-contracts/PriorityOpLowerBound",
-        );
-
-        // V32UpgradeZKsyncOS(IPriorityOpLowerBound) — the per-chain upgrade contract embeds the
-        // registry address as its single constructor argument, encoded as a left-padded 32-byte word.
-        let default_upgrade = required_address(
-            &ctm.value,
-            &scope,
-            &["state_transition", "default_upgrade_addr"],
-        )?;
-        let mut default_upgrade_ctor = vec![0u8; 32];
-        default_upgrade_ctor[12..].copy_from_slice(priority_op_lower_bound.as_slice());
-        result.expect_create2_params(
-            verifiers,
-            &default_upgrade,
-            default_upgrade_ctor,
-            "l1-contracts/V32UpgradeZKsyncOS",
-        );
-
-        // DefaultUpgradeZKsyncOS() — no ctor args. This is the contract the CTM
-        // *stores* as its `defaultUpgrade`, so every later patch upgrade
-        // delegates through it. Its provenance therefore matters as much as the
-        // one-shot cut's: without this, `setDefaultUpgrade` could name any live
-        // address and stage-1 verification would still pass, because the only
-        // other check compares it to the same artifact field.
-        let ctm_stored_default_upgrade = required_address(
-            &ctm.value,
-            &scope,
-            &["state_transition", "ctm_stored_default_upgrade_addr"],
-        )?;
-        result.expect_create2_params(
-            verifiers,
-            &ctm_stored_default_upgrade,
-            Vec::<u8>::new(),
-            "l1-contracts/DefaultUpgradeZKsyncOS",
-        );
-    }
-
-    // DiamondInit(bool _isZKsyncOS) — encoded as a single 32-byte word.
+    // DiamondInit() — no constructor arguments.
     let diamond_init = required_address(
         &ctm.value,
         &scope,
         &["state_transition", "diamond_init_addr"],
     )?;
-    let mut encoded = vec![0u8; 32];
-    if is_zksync_os {
-        encoded[31] = 1;
-    }
     result.expect_create2_params(
         verifiers,
         &diamond_init,
-        encoded,
+        V33DiamondInit::constructorCall::new(()).abi_encode(),
         "l1-contracts/DiamondInit",
     );
 
@@ -1176,52 +1082,765 @@ fn verify_ctm_base_provenance(
         "l1-contracts/AdminFacet",
     );
 
-    // Main verifier / *TestnetVerifier. Era receives both verifier implementations;
-    // ZKsync OS receives only PLONK.
-    //
-    let verifier = required_address(&ctm.value, &scope, &["state_transition", "verifier_addr"])?;
-    let plonk = required_address(
-        &ctm.value,
-        &scope,
-        &["state_transition", "verifier_plonk_addr"],
-    )?;
-    let verifier_file = if !verifiers.env.is_mainnet() {
-        testnet_verifier_file
-    } else {
-        main_verifier_file
-    };
-    let encoded = if is_zksync_os {
-        V33ZKsyncOSVerifier::constructorCall::new((plonk,)).abi_encode()
-    } else {
-        let fflonk = required_address(
-            &ctm.value,
-            &scope,
-            &["state_transition", "verifier_fflonk_addr"],
-        )?;
-        V33DualVerifier::constructorCall::new((fflonk, plonk)).abi_encode()
-    };
-    result.expect_create2_params(verifiers, &verifier, encoded, verifier_file);
+    let layout = expected_verifier_layout(&ctm.value, &scope, verifiers.env.is_mainnet())?;
+    for deployment in &layout.deployments {
+        result.expect_create2_params(
+            verifiers,
+            &deployment.address,
+            &deployment.constructor_args,
+            deployment.file,
+        );
+    }
+    if let Some(error) = layout.error {
+        result.report_error(&error);
+    }
+    let v3 = &layout.airbender_v3_adapter;
+    if let Some(args) =
+        result.expect_create2_file(verifiers, &v3.adapter, AIRBENDER_V3_ADAPTER_FILE)
+    {
+        match check_airbender_v3_adapter(v3, &args, &AirbenderV3Pins::IMPORTED) {
+            Ok(()) => result.report_ok(&format!(
+                "{AIRBENDER_V3_ADAPTER_FILE} at {:#x} deploys the pinned GkrWhirVerifier at {:#x}",
+                v3.adapter, v3.gkr_whir_verifier
+            )),
+            Err(error) => result.report_error(&format!(
+                "{AIRBENDER_V3_ADAPTER_FILE} at {:#x}: {error}",
+                v3.adapter
+            )),
+        }
+    }
 
     Ok(())
 }
 
-fn parse_bytes32_hex(label: &str, value: &str) -> Result<FixedBytes<32>> {
-    FixedBytes::<32>::from_hex(value)
-        .with_context(|| format!("{label} must be a 0x-prefixed 32-byte hex string"))
+const AIRBENDER_V3_ADAPTER_FILE: &str = "l1-contracts/ZKsyncOSAirbenderV3Verifier";
+
+/// The Airbender v3 verifier the adapter must deploy: the artifacts zksync-airbender v0.7.0-rc.1
+/// (`b18faac88`) publishes, imported unmodified into `l1-contracts/contracts/vendor/airbender-v3/`
+/// (`verifier.json`, `setup.json`).
+#[derive(Debug)]
+struct AirbenderV3Pins {
+    /// keccak256 of `GkrWhirVerifier`'s creation code, without constructor arguments (`verifier.json`
+    /// `creation_code`).
+    creation_code_keccak256: FixedBytes<32>,
+    /// The setup data contract's runtime hash (`setup.json` `contract.runtime_hash`).
+    setup_runtime_hash: FixedBytes<32>,
+    /// The wrap program's final PC (`setup.json` `final_pc`).
+    final_pc: u32,
 }
 
-fn parse_optional_bytes32_hex(label: &str, value: Option<&str>) -> Result<FixedBytes<32>> {
-    match value {
-        Some(value) => parse_bytes32_hex(label, value),
-        None => Ok(FixedBytes::<32>::ZERO),
+impl AirbenderV3Pins {
+    /// Kept in sync with the imported artifacts and `ZKsyncOSAirbenderV3VerifierTest` by this module's tests.
+    const IMPORTED: Self = Self {
+        creation_code_keccak256: b256!(
+            "c5c184d1ff651cb9947f96ea465f65fa97dbea9c9a816428b98cf482db0b5d62"
+        ),
+        setup_runtime_hash: b256!(
+            "0e6b2c3178d3cbbefec96074e4ad3a4092c58dde7baa8e3ded4cc29b04012bf6"
+        ),
+        final_pc: 278_032,
+    };
+}
+
+/// The Airbender v3 adapter's recorded addresses.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ExpectedAirbenderV3Adapter {
+    adapter: Address,
+    setup_data: Address,
+    gkr_whir_verifier: Address,
+}
+
+/// Holds the adapter's constructor arguments `(creationCode, setupData, setupRuntimeHash, finalPc)`
+/// to the pinned verifier and the recorded setup data contract, and the recorded
+/// `gkr_whir_verifier_addr` to the address the adapter's constructor CREATE2s it at (zero salt,
+/// the adapter as the verifier's registry).
+fn check_airbender_v3_adapter(
+    expected: &ExpectedAirbenderV3Adapter,
+    constructor_args: &[u8],
+    pins: &AirbenderV3Pins,
+) -> std::result::Result<(), String> {
+    type Args = (
+        alloy::sol_types::sol_data::Bytes,
+        alloy::sol_types::sol_data::Address,
+        alloy::sol_types::sol_data::FixedBytes<32>,
+        alloy::sol_types::sol_data::Uint<32>,
+    );
+    let (creation_code, setup_data, setup_runtime_hash, final_pc) =
+        <Args as alloy::sol_types::SolType>::abi_decode_params(constructor_args)
+            .map_err(|error| format!("undecodable constructor arguments: {error}"))?;
+    if keccak256(&creation_code) != pins.creation_code_keccak256 {
+        return Err(format!(
+            "GkrWhirVerifier creation code hashes to {}, not the pinned {}",
+            keccak256(&creation_code),
+            pins.creation_code_keccak256
+        ));
     }
+    if setup_data != expected.setup_data {
+        return Err(format!(
+            "setup data contract is {setup_data:#x}, not gkr_whir_verifier_setup_data_addr {:#x}",
+            expected.setup_data
+        ));
+    }
+    if setup_runtime_hash != pins.setup_runtime_hash || final_pc != pins.final_pc {
+        return Err(format!(
+            "setup runtime hash {setup_runtime_hash} and final PC {final_pc} are not the pinned {} and {}",
+            pins.setup_runtime_hash, pins.final_pc
+        ));
+    }
+    let mut init_code = creation_code.to_vec();
+    init_code.extend(
+        (
+            expected.adapter,
+            setup_data,
+            setup_runtime_hash,
+            U256::from(final_pc),
+        )
+            .abi_encode_params(),
+    );
+    let deployed = expected
+        .adapter
+        .create2(FixedBytes::ZERO, keccak256(&init_code));
+    if deployed != expected.gkr_whir_verifier {
+        return Err(format!(
+            "deploys GkrWhirVerifier at {deployed:#x}, not gkr_whir_verifier_addr {:#x}",
+            expected.gkr_whir_verifier
+        ));
+    }
+    Ok(())
 }
 
-fn zksync_os_genesis_batch_commitment() -> FixedBytes<32> {
-    FixedBytes::<32>::from(U256::from(1).to_be_bytes::<32>())
+/// A CREATE2 deployment a CTM's artifact must record.
+#[derive(Debug, PartialEq, Eq)]
+struct ExpectedDeployment {
+    address: Address,
+    file: &'static str,
+    constructor_args: Vec<u8>,
 }
 
-fn hex_bytes(label: &str, value: &str) -> Result<Vec<u8>> {
-    hex::decode(value.trim_start_matches("0x"))
-        .with_context(|| format!("{label} must be 0x-prefixed hex"))
+/// What `verify_ctm_base_provenance` holds a CTM's verifier addresses to.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ExpectedVerifierLayout {
+    deployments: Vec<ExpectedDeployment>,
+    /// The Airbender v3 adapter, whose constructor arguments carry the verifier's creation code
+    /// and which deploys the verifier itself.
+    airbender_v3_adapter: ExpectedAirbenderV3Adapter,
+    /// A mismatch between two recorded addresses that no deployment check would catch.
+    error: Option<String>,
+}
+
+/// The verifiers `DeployCTM.deployMultiProofVerifiers` installs
+/// ({protocol-docs/multi-proof-verification.md}), each with the constructor arguments that tie it
+/// to the next one, from the addresses under `[ctms.<flavor>.state_transition]`:
+///
+/// - `airbender_verifier_addr`: the ZKsync OS verifier, over `verifier_plonk_addr`;
+/// - `zisk_verifier_addr`: the ZiSK range verifier, over `zisk_snark_verifier_addr`. Both are
+///   required: only `ctm init` takes an operator's range verifier (`zisk_range_verifier_addr`),
+///   an upgrade always deploys the two;
+/// - off mainnet, `zisk_testnet_verifier_addr`, wrapping the range verifier;
+/// - the Airbender v3 component ({docs/airbender-v3-verifier.md}): `airbender_v3_adapter_addr`,
+///   which deploys `gkr_whir_verifier_addr` itself over `gkr_whir_verifier_setup_data_addr`
+///   ([`check_airbender_v3_adapter`]), and `airbender_v3_verifier_addr`, a ZKsync OS verifier of
+///   the Airbender one's lane over the adapter. The setup data contract is not Solidity and not in
+///   `AllContractsHashes.json`: the verifier's constructor holds its code to the pinned runtime hash;
+/// - `multi_proof_verifier_addr`, over the Airbender verifier, the range verifier (the testnet
+///   wrapper off mainnet) and the Airbender v3 verifier, owned by CTM governance
+///   (`admin.ecosystem_admin_addr`) with `airbenderV2Optional` off: an upgrade never lets chains opt
+///   out of Airbender, only a later governance call does;
+/// - `verifier_addr`, the one chains use: the multi-proof verifier itself on mainnet, its testnet
+///   wrapper elsewhere.
+fn expected_verifier_layout(
+    ctm: &toml::Value,
+    scope: &str,
+    is_mainnet: bool,
+) -> Result<ExpectedVerifierLayout> {
+    use ctm_signatures::*;
+
+    let address = |key: &str| required_address(ctm, scope, &["state_transition", key]);
+    let mut layout = ExpectedVerifierLayout::default();
+    let mut expect = |address: Address, file: &'static str, constructor_args: Vec<u8>| {
+        layout.deployments.push(ExpectedDeployment {
+            address,
+            file,
+            constructor_args,
+        })
+    };
+
+    let zksync_os_verifier_file = if is_mainnet {
+        "l1-contracts/ZKsyncOSVerifier"
+    } else {
+        "l1-contracts/ZKsyncOSTestnetVerifier"
+    };
+    let airbender = address("airbender_verifier_addr")?;
+    expect(
+        airbender,
+        zksync_os_verifier_file,
+        V33ZKsyncOSVerifier::constructorCall::new((address("verifier_plonk_addr")?,)).abi_encode(),
+    );
+
+    let zisk = address("zisk_verifier_addr")?;
+    let zisk_snark = address("zisk_snark_verifier_addr")?;
+    expect(zisk_snark, "l1-contracts/PilfflonkVerifier", Vec::new());
+    expect(
+        zisk,
+        "l1-contracts/ZiskVerifier",
+        V34ZiskVerifier::constructorCall::new((zisk_snark,)).abi_encode(),
+    );
+
+    let zisk_range = if is_mainnet {
+        zisk
+    } else {
+        let wrapper = address("zisk_testnet_verifier_addr")?;
+        expect(
+            wrapper,
+            "l1-contracts/ZiskTestnetVerifier",
+            V34ZiskTestnetVerifier::constructorCall::new((zisk,)).abi_encode(),
+        );
+        wrapper
+    };
+
+    let airbender_v3_adapter = ExpectedAirbenderV3Adapter {
+        adapter: address("airbender_v3_adapter_addr")?,
+        setup_data: address("gkr_whir_verifier_setup_data_addr")?,
+        gkr_whir_verifier: address("gkr_whir_verifier_addr")?,
+    };
+    let airbender_v3 = address("airbender_v3_verifier_addr")?;
+    expect(
+        airbender_v3,
+        zksync_os_verifier_file,
+        V33ZKsyncOSVerifier::constructorCall::new((airbender_v3_adapter.adapter,)).abi_encode(),
+    );
+
+    let multi_proof = address("multi_proof_verifier_addr")?;
+    let governance = required_address(ctm, scope, &["admin", "ecosystem_admin_addr"])?;
+    expect(
+        multi_proof,
+        "l1-contracts/MultiProofVerifier",
+        V34MultiProofVerifier::constructorCall::new((
+            airbender,
+            zisk_range,
+            airbender_v3,
+            governance,
+            false,
+        ))
+        .abi_encode(),
+    );
+
+    let verifier = address("verifier_addr")?;
+    if is_mainnet {
+        if verifier != multi_proof {
+            layout.error = Some(format!(
+                "{scope}.state_transition.verifier_addr is {verifier:#x}, not the \
+                 multi_proof_verifier_addr {multi_proof:#x}"
+            ));
+        }
+    } else {
+        layout.deployments.push(ExpectedDeployment {
+            address: verifier,
+            file: "l1-contracts/MultiProofTestnetVerifier",
+            constructor_args: V34MultiProofTestnetVerifier::constructorCall::new((multi_proof,))
+                .abi_encode(),
+        });
+    }
+    layout.airbender_v3_adapter = airbender_v3_adapter;
+
+    Ok(layout)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::sol_types::SolConstructor;
+
+    use super::{
+        check_airbender_v3_adapter, expected_verifier_layout, AirbenderV3Pins,
+        ExpectedAirbenderV3Adapter, ExpectedDeployment,
+    };
+    use alloy::primitives::{keccak256, Address, FixedBytes, U256};
+    use alloy::sol_types::SolValue;
+
+    const PLONK: Address = Address::repeat_byte(0x01);
+    const AIRBENDER: Address = Address::repeat_byte(0x02);
+    const ZISK_SNARK: Address = Address::repeat_byte(0x03);
+    const ZISK: Address = Address::repeat_byte(0x04);
+    const ZISK_TESTNET: Address = Address::repeat_byte(0x05);
+    const MULTI_PROOF: Address = Address::repeat_byte(0x06);
+    const MULTI_PROOF_TESTNET: Address = Address::repeat_byte(0x07);
+    const V3_SETUP: Address = Address::repeat_byte(0x08);
+    const GKR_WHIR: Address = Address::repeat_byte(0x09);
+    const V3_ADAPTER: Address = Address::repeat_byte(0x0a);
+    const AIRBENDER_V3: Address = Address::repeat_byte(0x0b);
+    const GOVERNANCE: Address = Address::repeat_byte(0x0c);
+
+    /// The Airbender v3 component's entries, the same on every lane.
+    const AIRBENDER_V3_ENTRIES: [(&str, Address); 4] = [
+        ("gkr_whir_verifier_setup_data_addr", V3_SETUP),
+        ("gkr_whir_verifier_addr", GKR_WHIR),
+        ("airbender_v3_adapter_addr", V3_ADAPTER),
+        ("airbender_v3_verifier_addr", AIRBENDER_V3),
+    ];
+
+    const V3_ADAPTER_LAYOUT: ExpectedAirbenderV3Adapter = ExpectedAirbenderV3Adapter {
+        adapter: V3_ADAPTER,
+        setup_data: V3_SETUP,
+        gkr_whir_verifier: GKR_WHIR,
+    };
+
+    /// A `[ctms.<flavor>]` table whose `state_transition` holds `entries`, with `GOVERNANCE` as
+    /// the ecosystem admin.
+    fn ctm(entries: &[(&str, Address)]) -> toml::Value {
+        let mut state_transition = toml::Table::new();
+        for (key, address) in entries {
+            state_transition.insert(key.to_string(), format!("{address:#x}").into());
+        }
+        let mut admin = toml::Table::new();
+        admin.insert(
+            "ecosystem_admin_addr".to_string(),
+            format!("{GOVERNANCE:#x}").into(),
+        );
+        let mut ctm = toml::Table::new();
+        ctm.insert("state_transition".to_string(), state_transition.into());
+        ctm.insert("admin".to_string(), admin.into());
+        ctm.into()
+    }
+
+    /// The multi-proof verifier over `sub_verifiers`, owned by `GOVERNANCE`, with
+    /// `airbenderV2Optional` off.
+    fn multi_proof_deployment(sub_verifiers: [Address; 3]) -> ExpectedDeployment {
+        let [airbender, zisk_range, airbender_v3] = sub_verifiers;
+        ExpectedDeployment {
+            address: MULTI_PROOF,
+            file: "l1-contracts/MultiProofVerifier",
+            constructor_args: super::ctm_signatures::V34MultiProofVerifier::constructorCall::new((
+                airbender,
+                zisk_range,
+                airbender_v3,
+                GOVERNANCE,
+                false,
+            ))
+            .abi_encode(),
+        }
+    }
+
+    /// Constructor arguments as the deploy scripts encode them: one word per address.
+    fn words(addresses: &[Address]) -> Vec<u8> {
+        addresses
+            .iter()
+            .flat_map(|address| address.into_word().0)
+            .collect()
+    }
+
+    fn deployment(address: Address, file: &'static str, args: &[Address]) -> ExpectedDeployment {
+        ExpectedDeployment {
+            address,
+            file,
+            constructor_args: words(args),
+        }
+    }
+
+    // The regression: off mainnet `verifier_addr` is the multi-proof testnet wrapper, which the
+    // check used to hold to the ZKsync OS testnet verifier's bytecode. Every verifier is now tied
+    // to the next one by its constructor arguments.
+    #[test]
+    fn testnet_verifier_is_the_multi_proof_testnet_wrapper() {
+        let mut entries = vec![
+            ("verifier_plonk_addr", PLONK),
+            ("airbender_verifier_addr", AIRBENDER),
+            ("zisk_snark_verifier_addr", ZISK_SNARK),
+            ("zisk_verifier_addr", ZISK),
+            ("zisk_testnet_verifier_addr", ZISK_TESTNET),
+            ("multi_proof_verifier_addr", MULTI_PROOF),
+            ("verifier_addr", MULTI_PROOF_TESTNET),
+        ];
+        entries.extend(AIRBENDER_V3_ENTRIES);
+        let layout = expected_verifier_layout(&ctm(&entries), "ctms.zksync_os", false).unwrap();
+
+        assert_eq!(
+            layout.deployments,
+            vec![
+                deployment(AIRBENDER, "l1-contracts/ZKsyncOSTestnetVerifier", &[PLONK]),
+                deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
+                deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
+                deployment(ZISK_TESTNET, "l1-contracts/ZiskTestnetVerifier", &[ZISK]),
+                deployment(
+                    AIRBENDER_V3,
+                    "l1-contracts/ZKsyncOSTestnetVerifier",
+                    &[V3_ADAPTER]
+                ),
+                multi_proof_deployment([AIRBENDER, ZISK_TESTNET, AIRBENDER_V3]),
+                deployment(
+                    MULTI_PROOF_TESTNET,
+                    "l1-contracts/MultiProofTestnetVerifier",
+                    &[MULTI_PROOF]
+                ),
+            ]
+        );
+        assert_eq!(layout.error, None);
+        assert_eq!(layout.airbender_v3_adapter, V3_ADAPTER_LAYOUT);
+    }
+
+    // Mainnet has no testnet wrappers: chains use the multi-proof verifier itself, which takes the
+    // ZiSK range verifier directly.
+    #[test]
+    fn mainnet_verifier_is_the_multi_proof_verifier_itself() {
+        let entries = [
+            ("verifier_plonk_addr", PLONK),
+            ("airbender_verifier_addr", AIRBENDER),
+            ("zisk_snark_verifier_addr", ZISK_SNARK),
+            ("zisk_verifier_addr", ZISK),
+            ("multi_proof_verifier_addr", MULTI_PROOF),
+        ];
+        let with_verifier = |verifier: Address| {
+            let mut entries = entries.to_vec();
+            entries.extend(AIRBENDER_V3_ENTRIES);
+            entries.push(("verifier_addr", verifier));
+            expected_verifier_layout(&ctm(&entries), "ctms.zksync_os", true).unwrap()
+        };
+
+        let layout = with_verifier(MULTI_PROOF);
+        assert_eq!(
+            layout.deployments,
+            vec![
+                deployment(AIRBENDER, "l1-contracts/ZKsyncOSVerifier", &[PLONK]),
+                deployment(ZISK_SNARK, "l1-contracts/PilfflonkVerifier", &[]),
+                deployment(ZISK, "l1-contracts/ZiskVerifier", &[ZISK_SNARK]),
+                deployment(AIRBENDER_V3, "l1-contracts/ZKsyncOSVerifier", &[V3_ADAPTER]),
+                multi_proof_deployment([AIRBENDER, ZISK, AIRBENDER_V3]),
+            ]
+        );
+        assert_eq!(layout.error, None);
+        assert_eq!(layout.airbender_v3_adapter, V3_ADAPTER_LAYOUT);
+
+        // Any other `verifier_addr` is an error: no deployment check covers it on mainnet.
+        let error = with_verifier(MULTI_PROOF_TESTNET).error.unwrap();
+        assert!(error.contains("verifier_addr"), "{error}");
+        assert!(error.contains("multi_proof_verifier_addr"), "{error}");
+    }
+
+    // An upgrade always deploys the ZiSK SNARK verifier and the range verifier over it, so an
+    // artifact that names a range verifier without the SNARK verifier is refused: the range
+    // verifier would otherwise go unchecked.
+    #[test]
+    fn a_range_verifier_without_its_snark_verifier_is_refused() {
+        let error = expected_verifier_layout(
+            &ctm(&[
+                ("verifier_plonk_addr", PLONK),
+                ("airbender_verifier_addr", AIRBENDER),
+                ("zisk_verifier_addr", ZISK),
+                ("zisk_testnet_verifier_addr", ZISK_TESTNET),
+                ("multi_proof_verifier_addr", MULTI_PROOF),
+                ("verifier_addr", MULTI_PROOF_TESTNET),
+            ]),
+            "ctms.zksync_os",
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("ctms.zksync_os.state_transition.zisk_snark_verifier_addr"),
+            "{error:#}"
+        );
+    }
+
+    // An artifact without the multi-proof addresses is refused, not checked as a single verifier.
+    #[test]
+    fn an_artifact_without_the_multi_proof_addresses_is_refused() {
+        let error = expected_verifier_layout(
+            &ctm(&[("verifier_plonk_addr", PLONK), ("verifier_addr", AIRBENDER)]),
+            "ctms.zksync_os",
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("ctms.zksync_os.state_transition.airbender_verifier_addr"),
+            "{error:#}"
+        );
+    }
+
+    // The Airbender v3 component is required on every lane: an artifact without it is refused.
+    #[test]
+    fn an_artifact_without_the_airbender_v3_addresses_is_refused() {
+        let error = expected_verifier_layout(
+            &ctm(&[
+                ("verifier_plonk_addr", PLONK),
+                ("airbender_verifier_addr", AIRBENDER),
+                ("zisk_snark_verifier_addr", ZISK_SNARK),
+                ("zisk_verifier_addr", ZISK),
+                ("multi_proof_verifier_addr", MULTI_PROOF),
+                ("verifier_addr", MULTI_PROOF),
+            ]),
+            "ctms.zksync_os",
+            true,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("ctms.zksync_os.state_transition.airbender_v3_adapter_addr"),
+            "{error:#}"
+        );
+    }
+
+    // Each mirror encodes one word per parameter of the Solidity constructor it stands for.
+    #[test]
+    fn verifier_constructor_mirrors_match_solidity_sources() {
+        use super::ctm_signatures::*;
+
+        let a = Address::ZERO;
+        for (name, source, encoded) in [
+            (
+                "ZKsyncOSVerifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSVerifier.sol"
+                ),
+                V33ZKsyncOSVerifier::constructorCall::new((a,)).abi_encode(),
+            ),
+            (
+                "ZiskVerifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZiskVerifier.sol"
+                ),
+                V34ZiskVerifier::constructorCall::new((a,)).abi_encode(),
+            ),
+            (
+                "ZiskTestnetVerifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZiskTestnetVerifier.sol"
+                ),
+                V34ZiskTestnetVerifier::constructorCall::new((a,)).abi_encode(),
+            ),
+            (
+                "MultiProofVerifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/MultiProofVerifier.sol"
+                ),
+                V34MultiProofVerifier::constructorCall::new((a, a, a, a, false)).abi_encode(),
+            ),
+            (
+                "MultiProofTestnetVerifier",
+                include_str!(
+                    "../../../../../../l1-contracts/contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol"
+                ),
+                V34MultiProofTestnetVerifier::constructorCall::new((a,)).abi_encode(),
+            ),
+        ] {
+            let params = source
+                .split_once("constructor(")
+                .unwrap_or_else(|| panic!("{name} has no constructor"))
+                .1
+                .split_once(')')
+                .unwrap()
+                .0;
+            assert_eq!(encoded.len(), params.split(',').count() * 32, "{name}");
+        }
+        // PilfflonkVerifier is deployed with no arguments.
+        assert!(!include_str!(
+            "../../../../../../l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol"
+        )
+        .contains("constructor("));
+        // `check_airbender_v3_adapter` decodes the adapter's arguments as
+        // `(bytes, address, bytes32, uint32)`.
+        let adapter = include_str!(
+            "../../../../../../l1-contracts/contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol"
+        );
+        let params: Vec<&str> = adapter
+            .split_once("constructor(")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0
+            .split(',')
+            .map(|param| param.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(params, ["bytes", "address", "bytes32", "uint32"]);
+    }
+
+    /// The adapter's constructor arguments for `creation_code` and the address it deploys the
+    /// verifier at, with `pins` matching that code.
+    fn adapter_fixture(
+        creation_code: &[u8],
+    ) -> (Vec<u8>, ExpectedAirbenderV3Adapter, AirbenderV3Pins) {
+        let pins = AirbenderV3Pins {
+            creation_code_keccak256: keccak256(creation_code),
+            setup_runtime_hash: FixedBytes::repeat_byte(0x5e),
+            final_pc: 275_060,
+        };
+        let args = (
+            creation_code.to_vec(),
+            V3_SETUP,
+            pins.setup_runtime_hash,
+            U256::from(pins.final_pc),
+        )
+            .abi_encode_params();
+        let mut init_code = creation_code.to_vec();
+        init_code.extend(
+            (
+                V3_ADAPTER,
+                V3_SETUP,
+                pins.setup_runtime_hash,
+                U256::from(pins.final_pc),
+            )
+                .abi_encode_params(),
+        );
+        let expected = ExpectedAirbenderV3Adapter {
+            adapter: V3_ADAPTER,
+            setup_data: V3_SETUP,
+            gkr_whir_verifier: V3_ADAPTER.create2(FixedBytes::ZERO, keccak256(&init_code)),
+        };
+        (args, expected, pins)
+    }
+
+    #[test]
+    fn airbender_v3_adapter_deploys_the_pinned_verifier() {
+        let (args, expected, pins) = adapter_fixture(b"verifier creation code");
+        check_airbender_v3_adapter(&expected, &args, &pins).unwrap();
+    }
+
+    #[test]
+    fn airbender_v3_adapter_mismatches_are_refused() {
+        let (args, expected, pins) = adapter_fixture(b"verifier creation code");
+
+        let (other_code, ..) = adapter_fixture(b"another verifier");
+        let error = check_airbender_v3_adapter(&expected, &other_code, &pins).unwrap_err();
+        assert!(error.contains("creation code"), "{error}");
+
+        let other_setup = ExpectedAirbenderV3Adapter {
+            setup_data: Address::repeat_byte(0xee),
+            ..expected
+        };
+        let error = check_airbender_v3_adapter(&other_setup, &args, &pins).unwrap_err();
+        assert!(
+            error.contains("gkr_whir_verifier_setup_data_addr"),
+            "{error}"
+        );
+
+        let other_pc = AirbenderV3Pins {
+            final_pc: pins.final_pc + 1,
+            ..pins
+        };
+        let error = check_airbender_v3_adapter(&expected, &args, &other_pc).unwrap_err();
+        assert!(error.contains("final PC"), "{error}");
+
+        let other_verifier = ExpectedAirbenderV3Adapter {
+            gkr_whir_verifier: Address::repeat_byte(0xee),
+            ..expected
+        };
+        let error = check_airbender_v3_adapter(&other_verifier, &args, &pins).unwrap_err();
+        assert!(error.contains("gkr_whir_verifier_addr"), "{error}");
+
+        let error = check_airbender_v3_adapter(&expected, &args[..64], &pins).unwrap_err();
+        assert!(error.contains("undecodable"), "{error}");
+    }
+
+    // The pins mirror the imported `verifier.json` and `setup.json` and the adapter test's creation-code pin.
+    #[test]
+    fn airbender_v3_pins_match_the_imported_artifacts() {
+        let pins = AirbenderV3Pins::IMPORTED;
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../l1-contracts/contracts/vendor/airbender-v3/setup.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest["contract"]["runtime_hash"].as_str().unwrap(),
+            pins.setup_runtime_hash.to_string()
+        );
+        assert_eq!(
+            manifest["final_pc"].as_u64().unwrap(),
+            u64::from(pins.final_pc)
+        );
+        let verifier: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../l1-contracts/contracts/vendor/airbender-v3/verifier.json"
+        ))
+        .unwrap();
+        let creation_code: alloy::primitives::Bytes =
+            verifier["creation_code"].as_str().unwrap().parse().unwrap();
+        assert_eq!(keccak256(&creation_code), pins.creation_code_keccak256);
+        let adapter_test = include_str!(
+            "../../../../../../l1-contracts/test/foundry/l1/unit/concrete/Verifier/ZKsyncOSAirbenderV3VerifierTest.t.sol"
+        );
+        assert!(adapter_test.contains(&format!(
+            "CREATION_CODE_KECCAK256 =\n        {}",
+            pins.creation_code_keccak256
+        )));
+    }
+
+    #[test]
+    fn current_constructor_mirrors_match_canonical_contracts() {
+        use super::{core_signatures::*, ctm_signatures::*};
+        use alloy::primitives::Address;
+
+        for (artifact, encoded, expected_types) in [
+            (
+                include_str!("../../../../../../l1-contracts/zkstack-out/L1AssetRouter.sol/L1AssetRouter.json"),
+                V33L1AssetRouter::constructorCall::new((Address::from([1; 20]), Address::from([2; 20]), Address::from([3; 20]))).abi_encode(),
+                vec!["address", "address", "address"],
+            ),
+            (
+                include_str!("../../../../../../l1-contracts/zkstack-out/L1Nullifier.sol/L1Nullifier.json"),
+                V33L1Nullifier::constructorCall::new((Address::from([1; 20]), Address::from([2; 20]))).abi_encode(),
+                vec!["address", "address"],
+            ),
+            (
+                include_str!("../../../../../../l1-contracts/zkstack-out/Executor.sol/ExecutorFacet.json"),
+                V33ExecutorFacet::constructorCall::new(()).abi_encode(),
+                vec![],
+            ),
+        ] {
+            let artifact: serde_json::Value = serde_json::from_str(artifact).unwrap();
+            let constructor = artifact.as_array().unwrap().iter().find(|entry| entry["type"] == "constructor");
+            let types: Vec<_> = constructor.into_iter().flat_map(|entry| entry["inputs"].as_array().unwrap()).map(|input| input["type"].as_str().unwrap()).collect();
+            assert_eq!(types, expected_types);
+            assert_eq!(encoded.len(), types.len() * 32);
+        }
+
+        let diamond_init = include_str!(
+            "../../../../../../l1-contracts/contracts/state-transition/chain-deps/DiamondInit.sol"
+        );
+        let params = diamond_init
+            .split_once("constructor(")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0;
+        assert!(params.trim().is_empty());
+        assert!(V33DiamondInit::constructorCall::new(())
+            .abi_encode()
+            .is_empty());
+    }
+
+    // The L1Nullifier mirror drifted when the constructor dropped its Era arguments (the Rust side
+    // kept encoding four words against the two the deploy scripts record); pin the mirror's
+    // parameter list to the Solidity constructor.
+    #[test]
+    fn l1_nullifier_constructor_matches_solidity_source() {
+        let solidity_source =
+            include_str!("../../../../../../l1-contracts/contracts/bridge/L1Nullifier.sol");
+        let params = solidity_source
+            .split_once("constructor(")
+            .expect("L1Nullifier constructor must exist")
+            .1
+            .split_once(')')
+            .expect("constructor parameter list must be closed")
+            .0;
+        assert_eq!(
+            params.trim(),
+            "IL1Bridgehub _bridgehub, IMessageRootBase _messageRoot",
+            "protocol-ops V33L1Nullifier must follow L1Nullifier's constructor"
+        );
+        // Tie the Rust mirror itself to the source: both constructor parameters are single
+        // words, so the encoding the verifier compares against must be exactly one word per
+        // Solidity parameter. Reverting the mirror to the four-argument shape fails here (and
+        // the two-tuple `constructorCall::new` above stops compiling).
+        let solidity_arity = params.split(',').count();
+        let encoded = super::core_signatures::V33L1Nullifier::constructorCall::new((
+            alloy::primitives::Address::ZERO,
+            alloy::primitives::Address::ZERO,
+        ))
+        .abi_encode();
+        assert_eq!(
+            encoded.len(),
+            solidity_arity * 32,
+            "V33L1Nullifier must encode one word per Solidity constructor parameter"
+        );
+    }
 }

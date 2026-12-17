@@ -11,10 +11,12 @@ use std::io::{BufReader, Write};
 use zksync_crypto::flonk::FflonkVerificationKey;
 use zksync_crypto::{calculate_fflonk_verification_key_hash, calculate_verification_key_hash};
 
+pub mod airbender_v3;
 pub mod fflonk;
 pub mod plonk;
 pub mod types;
 pub mod utils;
+pub mod zisk;
 
 use fflonk::insert_residue_elements_and_commitments as fflonk_insert_residue_elements_and_commitments;
 use plonk::insert_residue_elements_and_commitments as plonk_insert_residue_elements_and_commitments;
@@ -24,8 +26,9 @@ use structopt::StructOpt;
 
 #[derive(Debug, Clone)]
 enum Variant {
-    Era,
     ZKsyncOS,
+    Zisk,
+    AirbenderV3,
     Custom,
 }
 
@@ -34,11 +37,12 @@ impl FromStr for Variant {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "era" => Ok(Variant::Era),
             "zksync-os" | "zksyncos" => Ok(Variant::ZKsyncOS),
+            "zisk" => Ok(Variant::Zisk),
+            "airbender-v3" | "airbenderv3" => Ok(Variant::AirbenderV3),
             "custom" => Ok(Variant::Custom),
             _ => Err(format!(
-                "Invalid variant '{}'. Valid options: era, zksync-os, custom",
+                "Invalid variant '{}'. Valid options: zksync-os, zisk, airbender-v3, custom",
                 s
             )),
         }
@@ -51,7 +55,7 @@ impl FromStr for Variant {
     about = "Tool for generating verifier contract using scheduler json key"
 )]
 struct Opt {
-    /// Variant to use: era, zksync-os, or custom
+    /// Variant to use: zksync-os, zisk, airbender-v3, or custom
     #[structopt(long = "variant", default_value = "custom")]
     variant: Variant,
 
@@ -76,6 +80,30 @@ struct Opt {
     /// Output path to verifier contract file.
     #[structopt(long = "plonk_output_path", default_value = "data/VerifierPlonk.sol")]
     plonk_output_path: String,
+
+    /// ZiSK VK input JSON (inner programVK, aggregator programVK,
+    /// rootCVadcopFinal).
+    #[structopt(long = "zisk_vk_path", default_value = "data/ZiSK_vk.json")]
+    zisk_vk_path: String,
+
+    /// ZiSK verifier output path.
+    #[structopt(long = "zisk_output_path", default_value = "data/ZiskVerifier.sol")]
+    zisk_output_path: String,
+
+    /// Airbender v3 chain-hash input JSON (the six recursion chain hashes the
+    /// adapter accepts and their provenance).
+    #[structopt(
+        long = "airbender_v3_chain_hashes_path",
+        default_value = "data/AirbenderV3_chain_hashes.json"
+    )]
+    airbender_v3_chain_hashes_path: String,
+
+    /// Airbender v3 chain-hash constants output path.
+    #[structopt(
+        long = "airbender_v3_output_path",
+        default_value = "data/ZKsyncOSAirbenderV3ChainHashes.sol"
+    )]
+    airbender_v3_output_path: String,
 }
 
 struct ResolvedPaths {
@@ -86,14 +114,6 @@ struct ResolvedPaths {
 
 fn resolve_paths(opt: &Opt) -> ResolvedPaths {
     match opt.variant {
-        Variant::Era => ResolvedPaths {
-            plonk_input: "data/Era_plonk_scheduler_key.json".to_string(),
-            plonk_output: "data/EraVerifierPlonk.sol".to_string(),
-            fflonk: Some((
-                "data/Era_fflonk_scheduler_key.json".to_string(),
-                "data/EraVerifierFflonk.sol".to_string(),
-            )),
-        },
         Variant::ZKsyncOS => ResolvedPaths {
             plonk_input: "data/ZKsyncOS_plonk_scheduler_key.json".to_string(),
             plonk_output: "data/ZKsyncOSVerifierPlonk.sol".to_string(),
@@ -107,19 +127,39 @@ fn resolve_paths(opt: &Opt) -> ResolvedPaths {
                 opt.fflonk_output_path.clone(),
             )),
         },
+        // The ZiSK and Airbender v3 variants resolve their own paths and return
+        // before this point.
+        Variant::Zisk | Variant::AirbenderV3 => unreachable!(),
     }
 }
 
 fn resolve_contract_name(variant: &Variant) -> String {
     match variant {
-        Variant::Era => "Era".to_string(),
         Variant::ZKsyncOS => "ZKsyncOS".to_string(),
         Variant::Custom => "".to_string(),
+        // The ZiSK and Airbender v3 variants name their own files and return
+        // before this point.
+        Variant::Zisk | Variant::AirbenderV3 => unreachable!(),
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let opt = Opt::from_args();
+
+    // The ZiSK variant uses a completely different pipeline: it renders
+    // ZiskVerifier from the ZiSK VK JSON, not from a scheduler key.
+    if matches!(opt.variant, Variant::Zisk) {
+        return zisk::generate_zisk_verifier(&opt.zisk_vk_path, &opt.zisk_output_path);
+    }
+
+    // The Airbender v3 variant renders only the chain-hash constants the
+    // hand-written ZKsyncOSAirbenderV3Verifier adapter imports.
+    if matches!(opt.variant, Variant::AirbenderV3) {
+        return airbender_v3::generate_airbender_v3_chain_hashes(
+            &opt.airbender_v3_chain_hashes_path,
+            &opt.airbender_v3_output_path,
+        );
+    }
 
     let paths = resolve_paths(&opt);
     let contract_name = resolve_contract_name(&opt.variant);
