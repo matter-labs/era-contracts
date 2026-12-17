@@ -97,8 +97,17 @@ uint256 constant PUBLIC_INPUT_SHIFT = 32;
 /// @dev Proof type used by the ZKsync OS PLONK verifier.
 uint256 constant ZKSYNC_OS_PLONK_VERIFICATION_TYPE = 2;
 
-/// @dev Proof type containing both Airbender and ZiSK proofs.
-uint256 constant ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE = 5;
+/// @dev Proof type containing Airbender v2 and Airbender v3 proofs.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_MULTI_PROOF_VERIFICATION_TYPE = 6;
+
+/// @dev Proof type containing Airbender v2, Airbender v3 and ZiSK proofs.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_ZISK_MULTI_PROOF_VERIFICATION_TYPE = 7;
+
+/// @dev Proof type containing an Airbender v3 proof alone, for a chain that opted out of Airbender v2.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE = 8;
+
+/// @dev Proof type containing Airbender v3 and ZiSK proofs, for a chain that opted out of Airbender v2.
+uint256 constant ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE = 9;
 
 /// @dev Proof type used by the proof-skipping ZKsync OS testnet verifier.
 uint256 constant ZKSYNC_OS_MOCK_VERIFICATION_TYPE = 3;
@@ -116,12 +125,14 @@ uint256 constant ZKSYNC_OS_MOCK_PROOF_MAGIC = 13;
 uint256 constant ZISK_SNARK_PROOF_LENGTH = 69;
 
 // Enum ordinals are storage bit positions; append new systems without reordering.
+// `Airbender` is Airbender v2; Airbender v3 has no `ProofSystem` and is always required.
 enum ProofSystem {
     Boojum,
     Airbender,
     Zisk
 }
 
+/// @dev The disable bits by name; `airbender` is Airbender v2.
 struct DisabledProofSystems {
     bool boojum;
     bool airbender;

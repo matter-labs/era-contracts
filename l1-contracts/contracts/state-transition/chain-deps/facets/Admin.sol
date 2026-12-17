@@ -15,12 +15,15 @@ import {
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
+    ZKSYNC_OS_AIRBENDER_V3_ONLY_VERIFICATION_TYPE as V3_ONLY,
+    ZKSYNC_OS_AIRBENDER_V3_ZISK_ONLY_MULTI_PROOF_VERIFICATION_TYPE as V3_ZISK,
     ZKSYNC_OS_DEFAULT_MAX_TX_GAS_LIMIT,
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT
 } from "../../../common/Config.sol";
 import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
 import {ZKChainBase} from "./ZKChainBase.sol";
 import {IChainTypeManager} from "../../IChainTypeManager.sol";
+import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
 import {IL1GenesisUpgrade} from "../../../upgrades/IL1GenesisUpgrade.sol";
 import {
     L1DAValidatorAddressIsZero,
@@ -39,6 +42,7 @@ import {
     FeeParamsChangeTooLarge,
     HashMismatch,
     InvalidDAForPermanentRollup,
+    InvalidDisabledProofSystemsMask,
     InvalidProofSystem,
     InvalidL2DACommitmentScheme,
     InvalidPubdataPricingMode,
@@ -409,7 +413,7 @@ contract AdminFacet is ZKChainBase, IAdmin {
 
     /// @inheritdoc IAdmin
     function setProofSystemStatus(ProofSystem _proofSystem, bool _enabled) external onlyAdmin {
-        if (_proofSystem != ProofSystem.Zisk) {
+        if (_proofSystem != ProofSystem.Zisk && _proofSystem != ProofSystem.Airbender) {
             revert InvalidProofSystem(uint8(_proofSystem));
         }
         // The emergency switch must also work while committed batches wait for a proof.
@@ -418,8 +422,17 @@ contract AdminFacet is ZKChainBase, IAdmin {
         uint8 newDisabledProofSystems = _enabled
             ? oldDisabledProofSystems & ~proofSystemMask
             : oldDisabledProofSystems | proofSystemMask;
+        bool disablingAirbender = _proofSystem == ProofSystem.Airbender && !_enabled;
+        if (disablingAirbender && !_canDisableAirbenderV2(newDisabledProofSystems)) {
+            revert InvalidDisabledProofSystemsMask(newDisabledProofSystems);
+        }
         s.disabledProofSystems = newDisabledProofSystems;
         emit NewDisabledProofSystems(oldDisabledProofSystems, newDisabledProofSystems);
+    }
+
+    function _canDisableAirbenderV2(uint8 _mask) internal view returns (bool) {
+        uint256 mode = IZKsyncOSVerifier(address(s.verifier)).getProofMode(_mask);
+        return mode == V3_ONLY || mode == V3_ZISK;
     }
 
     /// @inheritdoc IAdmin

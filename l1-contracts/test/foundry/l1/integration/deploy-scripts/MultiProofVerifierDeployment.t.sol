@@ -6,10 +6,12 @@ import {Test} from "forge-std/Test.sol";
 import {CTMDeployedAddresses} from "deploy-scripts/utils/Types.sol";
 import {DeployCTMScript} from "deploy-scripts/ctm/DeployCTM.s.sol";
 import {DeployCTML1OrGateway} from "deploy-scripts/ctm/DeployCTML1OrGateway.sol";
-import {MultiProofVerifier} from "contracts/state-transition/verifiers/MultiProofVerifier.sol";
+import {IMultiProofVerifier} from "contracts/state-transition/chain-interfaces/IMultiProofVerifier.sol";
+import {Ownable2Step} from "@openzeppelin/contracts-v4/access/Ownable2Step.sol";
 import {MultiProofTestnetVerifier} from "contracts/state-transition/verifiers/MultiProofTestnetVerifier.sol";
 import {ZiskTestnetVerifier} from "contracts/state-transition/verifiers/ZiskTestnetVerifier.sol";
 import {ZiskVerifier} from "contracts/state-transition/verifiers/ZiskVerifier.sol";
+import {ZKsyncOSAirbenderV3Verifier} from "contracts/state-transition/verifiers/ZKsyncOSAirbenderV3Verifier.sol";
 import {ZKsyncOSVerifier} from "contracts/state-transition/verifiers/ZKsyncOSVerifier.sol";
 import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsyncOSTestnetVerifier.sol";
 
@@ -17,6 +19,9 @@ import {ZKsyncOSTestnetVerifier} from "contracts/state-transition/verifiers/ZKsy
 ///      only the verifier fields of the config, so this reaches them directly
 ///      instead of standing up a Bridgehub for the whole CTM deployment.
 contract MultiProofVerifierDeployer is DeployCTMScript {
+    /// @dev The CTM governance the deploy makes the multi-proof verifier's owner.
+    address public constant GOVERNANCE = address(uint160(uint256(keccak256("ctmGovernance"))));
+
     function deployMultiProofLane(address _owner, bool _testnet) public {
         deployMultiProofLane(_owner, _testnet, address(0));
     }
@@ -25,7 +30,12 @@ contract MultiProofVerifierDeployer is DeployCTMScript {
         config.multiProof.ziskRangeVerifierAddr = _ziskRange;
         config.testnetVerifier = _testnet;
         config.ownerAddress = _owner;
+        ctmAddresses.admin.governance = GOVERNANCE;
         deployVerifiers();
+    }
+
+    function setAirbenderV2Optional(bool _airbenderV2Optional) public {
+        config.multiProof.airbenderV2Optional = _airbenderV2Optional;
     }
 
     function writeOutput(string memory _path) public {
@@ -71,6 +81,86 @@ contract MultiProofVerifierDeploymentTest is Test {
         );
     }
 
+    /// @dev CTM governance owns the multi-proof verifier, whose Airbender
+    ///      opt-out gate starts as the config sets it: off by default.
+    function testFuzz_multiProofVerifier_ownedByGovernanceWithTheConfiguredGate(
+        bool _testnet,
+        bool _airbenderV2Optional
+    ) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        IMultiProofVerifier byDefault = IMultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
+        assertEq(Ownable2Step(address(byDefault)).owner(), deployer.GOVERNANCE(), "owned by CTM governance");
+        assertFalse(byDefault.airbenderV2Optional(), "off by default");
+
+        deployer.setAirbenderV2Optional(_airbenderV2Optional);
+        deployer.deployMultiProofLane(owner, _testnet);
+        IMultiProofVerifier configured = IMultiProofVerifier(deployer.getAddresses().multiProof.multiProofVerifier);
+        assertEq(Ownable2Step(address(configured)).owner(), deployer.GOVERNANCE(), "owned by CTM governance");
+        assertEq(configured.airbenderV2Optional(), _airbenderV2Optional, "configured gate");
+    }
+
+    /// @dev Airbender v3 sits behind a second ZKsync OS verifier of the same
+    ///      lane as the Airbender one, with the adapter in its PLONK slot.
+    function testFuzz_airbenderV3_wiring(bool _testnet) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        CTMDeployedAddresses memory addresses = deployer.getAddresses();
+
+        ZKsyncOSVerifier airbenderV3Verifier = ZKsyncOSVerifier(addresses.multiProof.airbenderV3Verifier);
+        assertEq(
+            address(IMultiProofVerifier(addresses.multiProof.multiProofVerifier).AIRBENDER_V3_VERIFIER()),
+            address(airbenderV3Verifier),
+            "Airbender v3 inner verifier"
+        );
+        assertTrue(address(airbenderV3Verifier) != addresses.multiProof.airbenderVerifier, "separate from Airbender");
+        assertEq(airbenderV3Verifier.isTestnetVerifier(), _testnet, "same lane as Airbender");
+        assertEq(
+            address(airbenderV3Verifier.PLONK_VERIFIER()),
+            addresses.multiProof.airbenderV3Adapter,
+            "adapter in the PLONK slot"
+        );
+        assertEq(
+            ZKsyncOSAirbenderV3Verifier(addresses.multiProof.airbenderV3Adapter).GKR_WHIR_VERIFIER(),
+            addresses.multiProof.gkrWhirVerifier,
+            "adapter wraps the imported verifier"
+        );
+    }
+
+    /// @dev The adapter deploys `GkrWhirVerifier` over itself, as the registry, and the setup data contract of
+    ///      the imported `setup.json`; the verifier's constructor rejects a setup data contract whose code hash is not the
+    ///      manifest's.
+    function testFuzz_airbenderV3_verifierAndSetupData(bool _testnet) public {
+        deployer.deployMultiProofLane(owner, _testnet);
+        CTMDeployedAddresses memory addresses = deployer.getAddresses();
+
+        string memory manifest = vm.readFile(
+            string.concat(vm.projectRoot(), "/contracts/vendor/airbender-v3/setup.json")
+        );
+        assertEq(
+            addresses.multiProof.gkrWhirVerifierSetupData.codehash,
+            vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
+            "setup data contract of the imported manifest"
+        );
+        address adapter = addresses.multiProof.airbenderV3Adapter;
+        bytes memory initCode = bytes.concat(
+            vm.parseJsonBytes(
+                vm.readFile(string.concat(vm.projectRoot(), "/contracts/vendor/airbender-v3/verifier.json")),
+                ".creation_code"
+            ),
+            abi.encode(
+                adapter,
+                addresses.multiProof.gkrWhirVerifierSetupData,
+                vm.parseJsonBytes32(manifest, ".contract.runtime_hash"),
+                uint32(vm.parseJsonUint(manifest, ".final_pc"))
+            )
+        );
+        assertEq(
+            addresses.multiProof.gkrWhirVerifier,
+            vm.computeCreate2Address(bytes32(0), keccak256(initCode), adapter),
+            "verifier deployed by the adapter, with the adapter as its registry"
+        );
+        assertGt(addresses.multiProof.gkrWhirVerifier.code.length, 0, "verifier deployed");
+    }
+
     /// @dev The testnet lane puts `MultiProofTestnetVerifier` in the CTM, over
     ///      `MultiProofVerifier`, over the ZKsync OS verifier.
     function test_testnetLane_composition() public {
@@ -87,7 +177,7 @@ contract MultiProofVerifierDeploymentTest is Test {
             "testnet wrapper wraps MultiProofVerifier"
         );
         assertEq(
-            address(MultiProofVerifier(multiProof).AIRBENDER_VERIFIER()),
+            address(IMultiProofVerifier(multiProof).AIRBENDER_VERIFIER()),
             addresses.multiProof.airbenderVerifier,
             "Airbender inner verifier"
         );
@@ -96,7 +186,7 @@ contract MultiProofVerifierDeploymentTest is Test {
             "Airbender inner accepts canonical fake components"
         );
         assertEq(
-            address(MultiProofVerifier(multiProof).ZISK_RANGE_VERIFIER()),
+            address(IMultiProofVerifier(multiProof).ZISK_RANGE_VERIFIER()),
             addresses.multiProof.ziskTestnetVerifier,
             "ZiSK testnet range verifier"
         );
@@ -118,7 +208,7 @@ contract MultiProofVerifierDeploymentTest is Test {
             "chain verifier is MultiProofVerifier"
         );
         assertEq(
-            address(MultiProofVerifier(addresses.multiProof.multiProofVerifier).ZISK_RANGE_VERIFIER()),
+            address(IMultiProofVerifier(addresses.multiProof.multiProofVerifier).ZISK_RANGE_VERIFIER()),
             addresses.multiProof.ziskVerifier,
             "production lane uses the real ZiSK verifier"
         );
@@ -143,7 +233,7 @@ contract MultiProofVerifierDeploymentTest is Test {
         deployer.deployMultiProofLane(owner, _testnet, rangeVerifier);
         CTMDeployedAddresses memory addresses = deployer.getAddresses();
 
-        address selected = address(MultiProofVerifier(addresses.multiProof.multiProofVerifier).ZISK_RANGE_VERIFIER());
+        address selected = address(IMultiProofVerifier(addresses.multiProof.multiProofVerifier).ZISK_RANGE_VERIFIER());
         if (_testnet) {
             assertEq(selected, addresses.multiProof.ziskTestnetVerifier);
             selected = address(ZiskTestnetVerifier(selected).INNER_VERIFIER());
@@ -174,6 +264,22 @@ contract MultiProofVerifierDeploymentTest is Test {
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_verifier_addr"),
             addresses.multiProof.airbenderVerifier
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_setup_data_addr"),
+            addresses.multiProof.gkrWhirVerifierSetupData
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.gkr_whir_verifier_addr"),
+            addresses.multiProof.gkrWhirVerifier
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_v3_adapter_addr"),
+            addresses.multiProof.airbenderV3Adapter
+        );
+        assertEq(
+            vm.parseTomlAddress(output, ".deployed_addresses.state_transition.airbender_v3_verifier_addr"),
+            addresses.multiProof.airbenderV3Verifier
         );
         assertEq(
             vm.parseTomlAddress(output, ".deployed_addresses.state_transition.multi_proof_verifier_addr"),
@@ -228,6 +334,8 @@ contract MultiProofVerifierDeploymentTest is Test {
         deployer.deployMultiProofLane(owner, false);
         (, plonk) = DeployCTML1OrGateway.getSubVerifiers(deployer.getAddresses().stateTransition.verifiers.verifier);
         assertEq(plonk, deployer.getAddresses().stateTransition.verifiers.verifierPlonk, "prod lane PLONK");
-        assertFalse(MultiProofVerifier(deployer.getAddresses().stateTransition.verifiers.verifier).isTestnetVerifier());
+        assertFalse(
+            IMultiProofVerifier(deployer.getAddresses().stateTransition.verifiers.verifier).isTestnetVerifier()
+        );
     }
 }

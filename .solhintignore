@@ -9,5 +9,7 @@ l1-contracts/node_modules
 l1-contracts/snapshots/*
 # ZiSK's generated pilfflonk verifier, vendored unmodified
 l1-contracts/contracts/state-transition/verifiers/PilfflonkVerifier.sol
+# The Airbender v3 L1 verifier's registry interface, from zksync-airbender, vendored unmodified
+l1-contracts/contracts/vendor/airbender-v3
 
 lib/*
