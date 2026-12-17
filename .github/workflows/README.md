@@ -1,4 +1,4 @@
-# Calldata Generation Workflows
+# GitHub Workflows
 
 Each `generate-*.yaml` workflow invokes a `protocol_ops` subcommand inside a released
 `ghcr.io/matter-labs/protocol-ops` image, via `protocol-ops.sh --tag <docker-tag>` (the wrapper
@@ -122,3 +122,15 @@ PRs from this repository, not forks. One dispatch commits hashes + selectors + z
 chain states. Then mark the PR ready for review and merge once `pre-merge-verified` is green.
 
 Coverage compares combined Foundry and Anvil line coverage against the exact base commit. CI reuses a valid base report or generates it alongside the PR. Changes to helpers, comments, remappings, or coverage tooling do not block that comparison by themselves. Each revision uses its own test and coverage code, so review changes to measurement logic alongside the reported delta. Missing or invalid reports and coverage decreases still fail.
+
+## AI security review
+
+[AI security review](ai-security-review.yaml) runs on ready, human-authored PRs from this repository targeting
+`draft/v0.36.0`. It skips drafts, forks and bot-triggered events. Findings are advisory. An incomplete review fails
+the workflow.
+
+The caller skips direct PRs from `draft/v0.35.0` to `draft/v0.36.0` and all source branches starting with `sync/`.
+Reserve `sync/` for branch synchronization. Ordinary feature branches remain eligible even if they contain merge
+commits. Review the combined changes and conflict resolutions manually on skipped PRs.
+
+When adding a release target, update the base branch filter and the explicit synchronization pairs together.
