@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use alloy::primitives::{keccak256, Address, U256};
 
 use super::load::network_name;
-use super::{Runbook, RunbookTx, SourceKind};
+use super::{timer, Runbook, RunbookTx, SourceKind};
 use crate::common::calldata::{self as decode, InnerCall, WrapperKind, INLINE_CALLDATA_MAX_BYTES};
 use crate::common::tx_origin;
 
@@ -169,10 +169,16 @@ fn sender_bullet(runbook: &Runbook, sections: &[Section]) -> String {
             format!("Sender for all {count} txs")
         };
         let mut bullet = format!("- **{lead}:** {}.", runbook.sender(only.from));
-        if runbook.is_owner(only.from) {
-            let approvals = count - 1;
+        if let Some((board, _, _)) = runbook.emergency().filter(|_| runbook.is_owner(only.from)) {
+            let safes: BTreeSet<Address> = runbook
+                .txs
+                .iter()
+                .map(|tx| tx.to)
+                .filter(|to| *to != board)
+                .collect();
             bullet.push_str(&format!(
-                " It owns the {approvals} member Safes of the Emergency Upgrade Board."
+                " It owns the {} member Safes of the Emergency Upgrade Board.",
+                safes.len()
             ));
         }
         return bullet;
@@ -310,7 +316,9 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
                 });
                 if let Some((scheduled_at, _, _, delay)) = schedule {
                     let wait = match delay.as_deref() {
-                        Some(delay) if delay != "delay 0 s" => {
+                        Some(delay)
+                            if delay != "delay 0 s" && decode::is_governance_execute(&tx.data) =>
+                        {
                             format!(" and its {delay} has passed")
                         }
                         _ => String::new(),
@@ -337,6 +345,44 @@ fn what_bullets(runbook: &Runbook) -> Vec<String> {
         }
     }
     bullets
+}
+
+/// What to wait for before `txs[i]` when it checks an upgrade timer's deadline: the timer's delay,
+/// counted from the tx before it that started the timer.
+fn timer_bullet(runbook: &Runbook, i: usize) -> Option<String> {
+    let timers = timer::deadline_checks(&runbook.txs[i]);
+    if timers.is_empty() {
+        return None;
+    }
+    let facts = runbook.facts.as_ref();
+    let delay = facts.and_then(|facts| facts.timer_delays.get(&i).copied());
+    if delay == Some(0) {
+        return None;
+    }
+    let started = runbook.txs[..i]
+        .iter()
+        .rposition(|tx| {
+            timer::timer_starts(tx)
+                .iter()
+                .any(|started| timers.contains(started))
+        })
+        .map(|j| format!("tx {} started the upgrade timer", j + 1))
+        .unwrap_or_else(|| "the upgrade timer was started".to_string());
+    let number = i + 1;
+    let warp = facts
+        .and_then(|facts| facts.warps.get(&i))
+        .map(|warp| format!(" The fork check advances time by {warp} s here."))
+        .unwrap_or_default();
+    Some(match delay {
+        Some(seconds) => format!(
+            "- **Before tx {number}:** wait until {seconds} s after {started}; its \
+             `checkDeadline()` reverts before then.{warp}"
+        ),
+        None => format!(
+            "- **Before tx {number}:** wait until the timer's `INITIAL_DELAY()` has passed since \
+             {started}; its `checkDeadline()` reverts before then."
+        ),
+    })
 }
 
 /// Who may send the `assertTxOrigin()` txs, if there are any: the call checks `tx.origin`, not
@@ -605,6 +651,8 @@ pub fn render(runbook: &Runbook) -> String {
                  chain, send it only once the deadline it checks has passed.",
                 i + 1
             ));
+        } else {
+            bullets.extend(timer_bullet(runbook, i));
         }
     }
     bullets.extend(

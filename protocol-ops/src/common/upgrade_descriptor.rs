@@ -9,7 +9,7 @@
 //!   an upgrade that only replaces the ZKsync OS verifier (new VK, same facets). Any upgrade
 //!   directory can use it: the directory needs nothing but this file and one `<env>.toml` input
 //!   per environment ([`VERIFIER_ONLY_SCRIPT`]'s). Its checks and its execution transactions are
-//!   built in (`commands::ecosystem::verifier_only_check`, [`verifier_only_execution`]).
+//!   built in (`commands::ecosystem::verifier_only_check`, [`emergency_stages_execution`]).
 //! - `prepare = "forge-script"`: one forge script, run on a fork as the deployer. Its
 //!   broadcasts become the deployer's bundle, packed exactly like `upgrade-prepare-all`'s.
 //!   The upgrade supplies its own checks, since PUVT only knows the release's upgrade. An optional
@@ -86,11 +86,12 @@ pub fn verifier_only_prepare(upgrade: &str) -> anyhow::Result<ForgeScriptUpgrade
     })
 }
 
-/// How a verifier-only upgrade is executed on a ProtocolUpgradeHandler env: one emergency proposal
-/// of its Emergency Upgrade Board per stage, written to `output/<env>/execution.json`, so each
-/// stage can be executed on its own. (A legacy-`Governance` env takes its transactions from the
-/// prepare's `[governance_operations]` instead.)
-pub fn verifier_only_execution(upgrade: &str) -> anyhow::Result<ExecutionScript> {
+/// How a `prepare-all` upgrade (verifier-only or the release's) is executed on a
+/// ProtocolUpgradeHandler env: one emergency proposal of its Emergency Upgrade Board per governance
+/// stage of `output/<env>/ecosystem.toml`, written to `output/<env>/execution.json`, so each stage
+/// can be executed on its own. (A legacy-`Governance` env gets one `Governance` operation per stage
+/// instead, `commands::ecosystem::governance_execution`.)
+pub fn emergency_stages_execution(upgrade: &str) -> anyhow::Result<ExecutionScript> {
     validate_upgrade_name(upgrade)?;
     Ok(ExecutionScript {
         script: "deploy-scripts/upgrade/EmergencyUpgradeCalldata.s.sol:EmergencyUpgradeCalldata"
@@ -336,7 +337,7 @@ verify_chain = ["bash", "upgrade-envs/example-upgrade/check.sh", "--published-on
             ]
         );
         prepare.calldata("testnet").unwrap();
-        let execution = verifier_only_execution("v0.33.2-verifier").unwrap();
+        let execution = emergency_stages_execution("v0.33.2-verifier").unwrap();
         assert_eq!(
             execution.args_for("testnet")[2],
             "/upgrade-envs/v0.33.2-verifier/output/testnet/execution.json"

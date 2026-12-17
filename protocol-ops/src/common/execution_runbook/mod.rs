@@ -21,6 +21,7 @@ mod load;
 mod render;
 #[cfg(test)]
 mod tests;
+mod timer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -31,7 +32,7 @@ use anyhow::Context;
 
 use crate::common::env_config::{EnvConfig, OwnableProxyKind};
 
-pub use check::check_on_fork;
+pub use check::{check_all_on_fork, check_on_fork};
 pub use load::{default_runbook_path, load, LoadOptions};
 pub use render::render;
 
@@ -101,6 +102,12 @@ pub struct CheckFacts {
     pub nonces: Vec<(Address, u64)>,
     /// Senders that had no code at the fork block.
     pub eoa_senders: BTreeSet<Address>,
+    /// For each tx (by index) that checks an upgrade timer's deadline, the timer's delay.
+    pub timer_delays: BTreeMap<usize, u64>,
+    /// For each tx (by index) the check advanced the fork's clock before, by how many seconds: the
+    /// longest of its `time_increase`, its timers' delay and the delay of the Governance operation
+    /// it runs with `execute`.
+    pub warps: BTreeMap<usize, u64>,
     /// What had already been replayed on the fork before the txs, e.g. `the deploy bundle`.
     pub replayed_after: Option<String>,
 }
