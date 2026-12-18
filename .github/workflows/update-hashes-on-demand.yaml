@@ -40,6 +40,7 @@ jobs:
               pull_number: parseInt(context.payload.inputs?.pr_number || '${{ inputs.pr_number }}', 10),
             });
             core.setOutput("head_ref", pr.data.head.ref);
+            core.setOutput("head_sha", pr.data.head.sha);
             core.setOutput("head_repo", pr.data.head.repo.full_name);
 
             // We only want to allow updating PRs from this repo, not from forks
@@ -47,10 +48,19 @@ jobs:
               core.setFailed(`PR head repo is ${pr.data.head.repo.full_name}, expected ${context.repo.owner}/${context.repo.repo}`);
             }
 
+      # The full checkout already fetched every branch. After persist-credentials: false
+      # a second fetch would be anonymous. Fail if the PR moved since that checkout.
       - name: Checkout PR branch
+        env:
+          PR_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          PR_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
         run: |
-          git fetch origin "${{ steps.pr.outputs.head_ref }}"
-          git checkout "${{ steps.pr.outputs.head_ref }}"
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify "refs/remotes/origin/$PR_HEAD_REF")" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::PR head changed during checkout. Re-run regeneration."
+            exit 1
+          fi
+          git checkout --detach "$PR_HEAD_SHA"
 
       - name: Use Node.js
         uses: actions/setup-node@v6
@@ -65,9 +75,11 @@ jobs:
         run: yarn
 
       - name: Run command
+        env:
+          PR_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
         run: |
           set -euo pipefail
-          echo "Updating PR #${{ github.event.inputs.pr_number || inputs.pr_number }} on branch ${{ steps.pr.outputs.head_ref }}"
+          echo "Updating PR #${{ github.event.inputs.pr_number || inputs.pr_number }} on branch $PR_HEAD_REF"
           # Recursive checkout already populated submodules at their (branch-identical) pins; a plain
           # `git submodule update` can fail on pins the submodule remote no longer advertises directly
           # (e.g. lib/@matterlabs/zksync-contracts), so keep it non-fatal.

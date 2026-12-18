@@ -55,6 +55,11 @@ jobs:
           submodules: recursive
           path: zk-governance
 
+      # Cold Rust builds can exhaust a hosted runner before BuildKit exports the image.
+      - name: Free space used by the unused Android SDK
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/local/lib/android/sdk
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 

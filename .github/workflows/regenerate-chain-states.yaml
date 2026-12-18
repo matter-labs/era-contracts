@@ -41,6 +41,7 @@ jobs:
               pull_number: parseInt(context.payload.inputs?.pr_number || '${{ inputs.pr_number }}', 10),
             });
             core.setOutput("head_ref", pr.data.head.ref);
+            core.setOutput("head_sha", pr.data.head.sha);
             core.setOutput("head_repo", pr.data.head.repo.full_name);
 
             if (pr.data.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
@@ -54,10 +55,19 @@ jobs:
       - name: Stash this revision's composite actions
         run: cp -r .github/actions "$RUNNER_TEMP/gha-actions"
 
+      # The full checkout already fetched every branch. After persist-credentials: false
+      # a second fetch would be anonymous. Fail if the PR moved since that checkout.
       - name: Checkout PR branch
+        env:
+          PR_HEAD_REF: ${{ steps.pr.outputs.head_ref }}
+          PR_HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
         run: |
-          git fetch origin "${{ steps.pr.outputs.head_ref }}"
-          git checkout "${{ steps.pr.outputs.head_ref }}"
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify "refs/remotes/origin/$PR_HEAD_REF")" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::PR head changed during checkout. Re-run regeneration."
+            exit 1
+          fi
+          git checkout --detach "$PR_HEAD_SHA"
           # The recursive checkout above already populated submodules at their
           # (branch-identical) pins via the checkout action's smarter fetch. A
           # plain `git submodule update` can fail on pins the submodule remote no
