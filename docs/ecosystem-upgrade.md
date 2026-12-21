@@ -175,6 +175,10 @@ anything otherwise, so the manifest is first filtered down to the deployer's bun
 admin's bundle is handed to its signer, and the governance stages are calldata in
 `ecosystem.toml`, not bundles. The testnet README shows the filtering step.
 
+`--gcp-kms-key <deployer>=projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>`
+replaces `--key` for a signer whose key lives in GCP KMS (`EC_SIGN_SECP256K1_SHA256`); the
+command authenticates with Application Default Credentials and never sees the key.
+
 A re-run is not fully idempotent: it skips CREATE2 deployments whose target already has code and
 transactions that revert with one of a few known "already done" selectors, and the hashes are
 written per bundle, so a bundle interrupted half-way loses the hashes of the transactions it had

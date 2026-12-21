@@ -646,6 +646,34 @@ pub async fn execute_one_bundle(
     journal: &mut ResumeJournal,
     max_gas_price_wei: u128,
 ) -> anyhow::Result<()> {
+    execute_one_bundle_with_wallet(
+        safe_file,
+        l1_rpc_url,
+        local_wallet(private_key)?,
+        journal,
+        max_gas_price_wei,
+    )
+    .await
+}
+
+/// Build a wallet that signs locally with a hex private key (`0x` prefix optional).
+pub fn local_wallet(private_key: &str) -> anyhow::Result<EthereumWallet> {
+    let pk_hex = private_key.strip_prefix("0x").unwrap_or(private_key);
+    let pk_bytes = alloy::hex::decode(pk_hex).context("invalid private key (expected hex)")?;
+    let signer = PrivateKeySigner::from_slice(&pk_bytes)
+        .context("invalid private key (failed to construct signer)")?;
+    Ok(EthereumWallet::from(signer))
+}
+
+/// [`execute_one_bundle`] for any signer, e.g. a KMS-backed one. Every tx is sent from the
+/// wallet's default signer.
+pub async fn execute_one_bundle_with_wallet(
+    safe_file: &Path,
+    l1_rpc_url: &str,
+    wallet: EthereumWallet,
+    journal: &mut ResumeJournal,
+    max_gas_price_wei: u128,
+) -> anyhow::Result<()> {
     logger::step(format!("Execute Safe file: {}", safe_file.display()));
 
     let content = fs::read_to_string(safe_file)
@@ -657,12 +685,7 @@ pub async fn execute_one_bundle(
         .and_then(|t| t.as_array())
         .ok_or_else(|| anyhow::anyhow!("Safe file missing or invalid `.transactions` array"))?;
 
-    let pk_hex = private_key.strip_prefix("0x").unwrap_or(private_key);
-    let pk_bytes = alloy::hex::decode(pk_hex).context("invalid private key (expected hex)")?;
-    let signer = PrivateKeySigner::from_slice(&pk_bytes)
-        .context("invalid private key (failed to construct signer)")?;
-    let from = signer.address();
-    let wallet = EthereumWallet::from(signer);
+    let from = wallet.default_signer().address();
 
     // Build provider with signer. ProviderBuilder::new() includes
     // recommended fillers (chain_id, gas, nonce); we override nonce and gas

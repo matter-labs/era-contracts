@@ -13,6 +13,7 @@ pub mod ethereum;
 pub mod execution_runbook;
 pub mod files;
 pub mod forge;
+pub mod gcp_kms;
 pub mod governance_calls;
 pub mod l1_contracts;
 pub mod logger;
