@@ -6,7 +6,6 @@ import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/ac
 import {PausableUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/security/PausableUpgradeable.sol";
 
 import {InteropHandlerBase} from "./InteropHandlerBase.sol";
-import {BundleExecutionBase} from "./BundleExecutionBase.sol";
 
 import {L2_INTEROP_CENTER_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {BUNDLE_IDENTIFIER, BundleStatus, InteropBundle, MessageInclusionProof} from "../../common/Messaging.sol";
@@ -14,7 +13,7 @@ import {ETH_TOKEN_ADDRESS} from "../../common/Config.sol";
 import {DataEncoding} from "../../common/libraries/DataEncoding.sol";
 import {IMessageRootBase} from "../../core/message-root/IMessageRoot.sol";
 import {InteropWithdrawalNonZeroValue} from "../../bridge/L1BridgeContractErrors.sol";
-import {ZeroAddress} from "../../common/L1ContractErrors.sol";
+import {InvalidSelector, ZeroAddress} from "../../common/L1ContractErrors.sol";
 import {
     InteropCallToL1NotToAssetRouter,
     MessageNotIncluded,
@@ -115,28 +114,25 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
     //////////////////////////////////////////////////////////////*/
 
     /// @inheritdoc InteropHandlerBase
-    function _getExecuteBundleSelector() internal pure override returns (bytes4) {
-        return this.executeBundle.selector;
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _getVerifyBundleSelector() internal pure override returns (bytes4) {
-        return this.verifyBundle.selector;
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _receiveExecuteBundle(
+    function _dispatchRescue(
         bytes calldata _payload,
         uint256 _senderChainId,
         address _senderAddress,
         bytes calldata _sender
     ) internal override {
+        bytes4 selector = bytes4(_payload[:4]);
+        require(
+            selector == this.executeBundle.selector || selector == this.verifyBundle.selector,
+            InvalidSelector(selector)
+        );
         (bytes memory bundle, MessageInclusionProof memory proof) = abi.decode(
             _payload[4:],
             (bytes, MessageInclusionProof)
         );
-
-        // Enforce the bundle's execution-address permission against the wrapped message's sender.
+        if (selector == this.verifyBundle.selector) {
+            this.verifyBundle(bundle, proof);
+            return;
+        }
         (InteropBundle memory interopBundle, bytes32 bundleHash, ) = _getBundleData(bundle);
         _requireRescueExecutionAllowed({
             _bundleHash: bundleHash,
@@ -145,45 +141,33 @@ contract L1InteropHandler is InteropHandlerBase, Ownable2StepUpgradeable, Pausab
             _senderAddress: _senderAddress,
             _sender: _sender
         });
-
         this.executeBundle(bundle, proof);
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _receiveVerifyBundle(bytes calldata _payload) internal override {
-        (bytes memory bundle, MessageInclusionProof memory proof) = abi.decode(
-            _payload[4:],
-            (bytes, MessageInclusionProof)
-        );
-
-        // Bundle verification is permissionless
-        this.verifyBundle(bundle, proof);
     }
 
     /*//////////////////////////////////////////////////////////////
                         Environment-specific hooks
     //////////////////////////////////////////////////////////////*/
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     /// @dev Blocks `executeBundle`/`unbundleBundle` while paused, halting withdrawal finalization.
     function _ensureNotPaused() internal view override {
         _requireNotPaused();
     }
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     /// @dev Deliberate double-defense: also enforced at send time on L2 (`NonZeroValueToL1NotSupported`),
     /// re-verified here in case a malformed bundle ever reaches L1.
     function _handleCallValue(uint256 _value, uint256 /* _sourceChainId */) internal pure override {
         require(_value == 0, InteropWithdrawalNonZeroValue(_value));
     }
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     /// @dev On L1 the base token is ETH; bundles destined for L1 carry L1's ETH asset ID.
     function _getExpectedDestinationBaseTokenAssetId() internal view override returns (bytes32) {
         return DataEncoding.encodeNTVAssetId(block.chainid, ETH_TOKEN_ADDRESS);
     }
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     /// @dev Pins the target to the canonical L1 AssetRouter regardless of `_to`, confining the L1 execution
     /// surface to its `finalizeDeposit` path (whose `receiveMessage` validates selector/sender/source-chain).
     /// A well-formed withdrawal already carries `_to == L1_ASSET_ROUTER`; anything else reverts.

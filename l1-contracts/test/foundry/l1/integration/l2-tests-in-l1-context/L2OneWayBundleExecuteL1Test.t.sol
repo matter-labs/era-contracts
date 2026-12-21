@@ -4,13 +4,12 @@ pragma solidity ^0.8.20;
 
 import {L2InteropHandler} from "contracts/interop/interop-handler/L2InteropHandler.sol";
 import {AtomicFinalityProof} from "contracts/atomic-interop/IAtomicInterop.sol";
-import {CounterpartSourceChain} from "contracts/interop/InteropErrors.sol";
+import {CounterpartSourceChain, InvalidInteropRootSource} from "contracts/interop/InteropErrors.sol";
 import {InvalidCaller} from "contracts/common/L1ContractErrors.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 
 import {AssetRouterBase} from "contracts/bridge/asset-router/AssetRouterBase.sol";
 import {IAssetHandler} from "contracts/bridge/interfaces/IAssetHandler.sol";
-import {IInteropAssetHandler} from "contracts/bridge/interfaces/IInteropAssetHandler.sol";
 import {INTEROP_ROOT_WRITERS_FEATURE, L1_TO_L2_INTEROP_FEATURE} from "contracts/common/Config.sol";
 import {
     AmountMustBeGreaterThanZero,
@@ -63,9 +62,31 @@ import {SharedL2OneWayBundles} from "./_SharedL2OneWayBundles.sol";
 
 import {OneWayBundleProofBuilder} from "test-utils/OneWayBundleProofBuilder.sol";
 
-/// @notice `L2CounterpartInteropHandler.executeBundle`: one-way bundles of the chain's L1 and of a chain whose roots come from
+/// @notice Both L2 handlers execute one-way bundles of the chain's L1 and of a chain whose roots come from
 /// an interop root writer. See {protocol-docs/interop.md#executing-a-one-way-bundle-on-an-l2}.
 contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
+    L2InteropHandler internal mainHandler = L2InteropHandler(L2_INTEROP_HANDLER_ADDR);
+
+    function test_oneWayHandlersRejectEachOthersSources() public {
+        _setUpL1Source();
+        _setUpWriterSource();
+        (bytes memory l1Bundle, MessageInclusionProof memory l1Proof) = _deliver(
+            L1_CHAIN_ID,
+            _nativeTransferBundle(L1_CHAIN_ID)
+        );
+        (bytes memory writerBundle, MessageInclusionProof memory writerProof) = _deliver(
+            WRITER_SOURCE_CHAIN_ID,
+            _nativeTransferBundle(WRITER_SOURCE_CHAIN_ID)
+        );
+        vm.expectRevert(abi.encodeWithSelector(InvalidInteropRootSource.selector, L1_CHAIN_ID));
+        interopHandler.executeBundle(l1Bundle, l1Proof);
+        vm.expectRevert(abi.encodeWithSelector(InvalidInteropRootSource.selector, WRITER_SOURCE_CHAIN_ID));
+        mainHandler.executeBundle(writerBundle, writerProof);
+        _assertWrongHandlerRejected(L2_COUNTERPART_INTEROP_HANDLER_ADDR, L1_CHAIN_ID, l1AssetRouter);
+        mainHandler.executeBundle(l1Bundle, l1Proof);
+        interopHandler.executeBundle(writerBundle, writerProof);
+    }
+
     function test_atomicHandlerRejectsCounterpartSource() public {
         _setUpWriterSource();
         bytes memory bundle = abi.encode(_nativeTransferBundle(WRITER_SOURCE_CHAIN_ID));
@@ -96,9 +117,9 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         _setUpWriterSource();
         vm.startPrank(L2_ASSET_ROUTER_ADDR);
         vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, L2_INTEROP_HANDLER_ADDR));
-        vault.bridgeMintFromInterop(L2_INTEROP_HANDLER_ADDR, sourceAssetRouter, WRITER_SOURCE_CHAIN_ID, bytes32(0), "");
+        vault.bridgeMint(L2_INTEROP_HANDLER_ADDR, sourceAssetRouter, WRITER_SOURCE_CHAIN_ID, bytes32(0), "");
         vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, L2_COUNTERPART_INTEROP_HANDLER_ADDR));
-        vault.bridgeMintFromInterop(
+        vault.bridgeMint(
             L2_COUNTERPART_INTEROP_HANDLER_ADDR,
             L2_ASSET_ROUTER_ADDR,
             INTEROP_DESTINATION_CHAIN_ID,
@@ -129,17 +150,17 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         bytes32 bundleHash = keccak256(bundle);
         address expectedToken = vault.calculateCreate2TokenAddress(L1_CHAIN_ID, originToken);
 
-        vm.expectEmit(true, false, false, false, L2_COUNTERPART_INTEROP_HANDLER_ADDR);
+        vm.expectEmit(true, false, false, false, L2_INTEROP_HANDLER_ADDR);
         emit IInteropHandlerBase.BundleExecuted(bundleHash);
         // Anyone executes a bundle.
         vm.prank(makeAddr("anyone"));
-        interopHandler.executeBundle(bundle, proof);
+        mainHandler.executeBundle(bundle, proof);
 
         assertEq(vault.tokenAddress(assetId), expectedToken, "same token as a priority deposit deploys");
         assertEq(IERC20(expectedToken).balanceOf(receiver), AMOUNT);
         assertEq(IERC20(expectedToken).totalSupply(), AMOUNT);
-        assertTrue(interopHandler.bundleStatus(bundleHash) == BundleStatus.FullyExecuted);
-        assertTrue(interopHandler.callStatus(bundleHash, 0) == CallStatus.Executed);
+        assertTrue(mainHandler.bundleStatus(bundleHash) == BundleStatus.FullyExecuted);
+        assertTrue(mainHandler.callStatus(bundleHash, 0) == CallStatus.Executed);
         (, uint256 totalSuccessfulDepositsFromL1) = L2AssetTracker(L2_ASSET_TRACKER_ADDR).interopInfo(assetId);
         assertEq(totalSuccessfulDepositsFromL1, AMOUNT, "counted like a priority deposit");
     }
@@ -224,7 +245,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         );
 
         vm.expectRevert(abi.encodeWithSelector(InteropCounterpartsNotSet.selector, L1_CHAIN_ID));
-        interopHandler.executeBundle(bundle, proof);
+        mainHandler.executeBundle(bundle, proof);
     }
 
     /// @notice Removing the counterparts stops the bundles already sent, and setting them again resumes them.
@@ -313,14 +334,14 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
 
         _setChainFeature(L1_TO_L2_INTEROP_FEATURE, false);
         vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, L1_TO_L2_INTEROP_FEATURE));
-        interopHandler.executeBundle(l1Bundle, l1Proof);
+        mainHandler.executeBundle(l1Bundle, l1Proof);
         // Each source has its own feature.
         _setChainFeature(INTEROP_ROOT_WRITERS_FEATURE, false);
         vm.expectRevert(abi.encodeWithSelector(ChainFeatureNotEnabled.selector, INTEROP_ROOT_WRITERS_FEATURE));
         interopHandler.executeBundle(sourceBundle, sourceProof);
 
         _setChainFeature(L1_TO_L2_INTEROP_FEATURE, true);
-        interopHandler.executeBundle(l1Bundle, l1Proof);
+        mainHandler.executeBundle(l1Bundle, l1Proof);
     }
 
     /// @notice A bundle of L1 waits while the chain settles elsewhere, so its mint is always counted as a deposit
@@ -334,10 +355,10 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         _mockSettlementLayer(GATEWAY_CHAIN_ID);
 
         vm.expectRevert(abi.encodeWithSelector(NotSettlingOnL1.selector, GATEWAY_CHAIN_ID));
-        interopHandler.executeBundle(bundle, proof);
+        mainHandler.executeBundle(bundle, proof);
 
         _mockSettlementLayer(L1_CHAIN_ID);
-        interopHandler.executeBundle(bundle, proof);
+        mainHandler.executeBundle(bundle, proof);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -353,7 +374,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         _storeRoot(L1_CHAIN_ID, _sourceRoot(L1_CHAIN_ID, otherSender, bundle));
 
         vm.expectRevert(abi.encodeWithSelector(UnauthorizedMessageSender.selector, l1InteropCenter, otherSender));
-        interopHandler.executeBundle(bundle, _proof(L1_CHAIN_ID, otherSender, L1_CHAIN_ID));
+        mainHandler.executeBundle(bundle, _proof(L1_CHAIN_ID, otherSender, L1_CHAIN_ID));
     }
 
     function test_executeBundle_revertWhen_notASingleCall() public {
@@ -478,7 +499,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         vm.expectRevert(
             abi.encodeWithSelector(SettlementLayerIsWriterSource.selector, WRITER_SOURCE_CHAIN_ID, L1_CHAIN_ID)
         );
-        interopHandler.executeBundle(bundle, _proof(L1_CHAIN_ID, l1InteropCenter, WRITER_SOURCE_CHAIN_ID));
+        mainHandler.executeBundle(bundle, _proof(L1_CHAIN_ID, l1InteropCenter, WRITER_SOURCE_CHAIN_ID));
     }
 
     /// @notice A writer source is proven only against its own roots: a leaf under its chain id inside a root of L1
@@ -605,7 +626,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
             _transferBundle(WRITER_SOURCE_CHAIN_ID, assetId, hex"1234")
         );
         bytes memory mintCall = abi.encodeCall(
-            IInteropAssetHandler.bridgeMintFromInterop,
+            IAssetHandler.bridgeMint,
             (L2_COUNTERPART_INTEROP_HANDLER_ADDR, sourceAssetRouter, WRITER_SOURCE_CHAIN_ID, assetId, hex"1234")
         );
         vm.mockCall(customHandler, mintCall, "");
@@ -619,7 +640,7 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         _setUpWriterSource();
         (bytes32 assetId, address customHandler) = _registerCustomHandler();
         bytes memory mintCall = abi.encodeCall(
-            IInteropAssetHandler.bridgeMintFromInterop,
+            IAssetHandler.bridgeMint,
             (L2_INTEROP_HANDLER_ADDR, L2_ASSET_ROUTER_ADDR, INTEROP_DESTINATION_CHAIN_ID, assetId, hex"1234")
         );
         vm.mockCall(customHandler, mintCall, "");
@@ -640,7 +661,10 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
         (bytes32 assetId, address customHandler) = _registerCustomHandler();
         vm.mockCall(customHandler, abi.encodeWithSelector(IAssetHandler.bridgeMint.selector), "");
 
-        vm.expectCall(customHandler, abi.encodeCall(IAssetHandler.bridgeMint, (L1_CHAIN_ID, assetId, hex"1234")));
+        vm.expectCall(
+            customHandler,
+            abi.encodeCall(IAssetHandler.bridgeMint, (address(0), address(0), L1_CHAIN_ID, assetId, hex"1234"))
+        );
         vm.prank(AddressAliasHelper.applyL1ToL2Alias(l1AssetRouter));
         AssetRouterBase(L2_ASSET_ROUTER_ADDR).finalizeDeposit(L1_CHAIN_ID, assetId, hex"1234");
     }
@@ -662,7 +686,11 @@ contract L2OneWayBundleExecuteL1Test is SharedL2OneWayBundles {
             _transferBundle(_sourceChainId, baseTokenAssetId, _mintData(L1_CHAIN_ID, originToken))
         );
         vm.expectRevert(abi.encodeWithSelector(AssetIdNotSupported.selector, baseTokenAssetId));
-        interopHandler.executeBundle(bundle, proof);
+        if (_sourceChainId == L1_CHAIN_ID) {
+            mainHandler.executeBundle(bundle, proof);
+        } else {
+            interopHandler.executeBundle(bundle, proof);
+        }
     }
 
     /*//////////////////////////////////////////////////////////////

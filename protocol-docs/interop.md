@@ -251,15 +251,15 @@ recursive proof logic (`MessageVerification` / `MessageHashing`); the terminal s
 to an imported L1 aggregate root in `L2InteropRootStorage`. Recursion depth is limited to one hop.
 A proof may name any settlement layer whose roots the chain holds; the roots of a writer's source chain
 serve only that chain's own messages ([interop root writers](#interop-root-writers)).
-`L2CounterpartInteropHandler` uses this path for [one-way bundles](#executing-a-one-way-bundle-on-an-l2) only: all
+Both L2 handlers use this path for [one-way bundles](#executing-a-one-way-bundle-on-an-l2) only: all
 supported L2 -> L2 interop is atomic and authenticates each leg through `AtomicFlowManager` instead. L1
 withdrawals use `L1InteropHandler` and the L1 `MessageRoot` directly.
 
 ## Destination-side processing (interop handlers)
 
-`InteropHandlerBase` owns the proof-independent behavior: bundle decoding, destination-context checks,
+`InteropHandlerBase` shares the following behavior across handlers: bundle decoding, destination-context checks,
 execution/unbundling permissions, status transitions, call dispatch, and the `receiveMessage` rescue
-path. The derived handlers authenticate a fresh bundle differently:
+path. For atomic transfers and withdrawals, the handlers differ as follows.
 
 | Concern                                | L2 (`L2InteropHandler`)                           | L1 (`L1InteropHandler`)                               |
 | -------------------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
@@ -271,13 +271,11 @@ path. The derived handlers authenticate a fresh bundle differently:
 | execution pause                        | none                                              | owner-controlled pausable gate                        |
 | call target                            | bundle-selected ERC-7786 recipient                | canonical L1 asset router only                        |
 
-The separate `L2CounterpartInteropHandler` at `0x10016` executes one-way bundles from chains with
-registered counterparts. The atomic handler excludes those sources from acceptance, verification,
-execution and unbundling. The L2 asset router accepts any caller and forwards the delivery context
-to the selected asset handler. The native token vault checks both the delivering handler and remote
-router against the source chain before minting or releasing tokens. Custom handlers authorize their
-own context through `IInteropAssetHandler.bridgeMintFromInterop`.
-See [Executing a one-way bundle on an L2](#executing-a-one-way-bundle-on-an-l2).
+`L2InteropHandler` also executes one-way transfers from the settlement L1. Its atomic entry points
+and unbundling exclude L1 and sources with registered counterparts. The separate
+`L2CounterpartInteropHandler` at `0x10016` handles only mirror settlement layers whose roots come
+from a writer. Both use the same [one-way execution checks](#executing-a-one-way-bundle-on-an-l2).
+The [asset handler](./bridging.md#finalization-destination-side) authenticates delivery before minting.
 
 Before verification or execution, `_validateBundleDestinationContext` checks
 `destinationChainId == block.chainid` and the expected destination base-token asset ID. On L1 it also
@@ -347,7 +345,7 @@ L2 -> L1 withdrawal has always been one. v37 adds two more routes with the same 
 | Route                           | Sent by                        | Proven against                                                   | Executed by                                 |
 | ------------------------------- | ------------------------------ | ---------------------------------------------------------------- | ------------------------------------------- |
 | L2 -> its L1                    | `InteropCenter.sendBundle`     | the chain's batch root in the L1 `MessageRoot`                   | `L1InteropHandler.executeBundle`            |
-| L1 -> an L2 that settles on it  | `L1InteropCenter.sendBundle`   | L1's root in `L2InteropRootStorage`, imported by the bootloader  | `L2CounterpartInteropHandler.executeBundle` |
+| L1 -> an L2 that settles on it  | `L1InteropCenter.sendBundle`   | L1's root in `L2InteropRootStorage`, imported by the bootloader  | `L2InteropHandler.executeBundle`            |
 | writer source -> an L2          | the source's `L1InteropCenter` | the source's root in `L2InteropRootStorage`, written by a writer | `L2CounterpartInteropHandler.executeBundle` |
 | L2 -> a writer source of the L2 | `InteropCenter.sendBundle`     | the chain's batch root in the source's `MessageRoot`             | the source's `L1InteropHandler`             |
 
@@ -435,14 +433,15 @@ Nothing in a node builds this proof today; it is built from the L1's `AppendedCh
 
 A one-way bundle is authenticated by real addresses, with no alias:
 
-| Check                             | Where                                       | Value                                                           |
-| --------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
-| message sender of an L1's bundle  | `L2CounterpartInteropHandler.executeBundle` | the source's interop center (the message root wrote the sender) |
-| call sender of its transfer       | `L2NativeTokenVault.bridgeMintFromInterop`  | the source's asset router                                       |
-| target of its transfer            | the bundle, built on the L1                 | the L2's asset router, the same built-in address on every chain |
-| target of a transfer back         | `L2AssetRouter.initiateIndirectCall`        | the destination's asset router                                  |
-| message sender of a transfer back | `L1InteropHandler`                          | the L2's `InteropCenter`, a built-in address                    |
-| call sender of a transfer back    | `L1AssetRouter._isValidInteropSender`       | the L2's asset router, a built-in address                       |
+| Check                                       | Where                                       | Value                                                           |
+| ------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
+| message sender on the settlement L1         | `L2InteropHandler.executeBundle`            | the source's interop center (the message root wrote the sender) |
+| message sender on a mirror settlement layer | `L2CounterpartInteropHandler.executeBundle` | the registered interop center of the writer source              |
+| call sender of its transfer                 | `L2NativeTokenVault.bridgeMint`             | the source's asset router                                       |
+| target of its transfer                      | the bundle, built on the L1                 | the L2's asset router, the same built-in address on every chain |
+| target of a transfer back                   | `L2AssetRouter.initiateIndirectCall`        | the destination's asset router                                  |
+| message sender of a transfer back           | `L1InteropHandler`                          | the L2's `InteropCenter`, a built-in address                    |
+| call sender of a transfer back              | `L1AssetRouter._isValidInteropSender`       | the L2's asset router, a built-in address                       |
 
 The L2 learns the two addresses of the other side from one registry:
 `L2Bridgehub.interopCounterparts(chainId)` returns `InteropCounterparts {interopCenter, assetRouter}`, zero
@@ -465,19 +464,20 @@ writer source, so both run the same code, and clearing the entry stops both dire
 
 ### Executing a one-way bundle on an L2
 
-`L2CounterpartInteropHandler.executeBundle(bytes bundle, MessageInclusionProof proof)` has the signature and the selector
-of `L1InteropHandler.executeBundle`. In order:
+Both L2 handlers expose `executeBundle(bytes bundle, MessageInclusionProof proof)` with the same
+selector as `L1InteropHandler.executeBundle`. The caller selects the handler by source.
 
-1. The usual checks of an execution: the bundle's `executionAddress`, if any, and its status, which must be
-   `Unreceived` (`BundleAlreadyProcessed`).
-2. The destination context: `bundle.sourceChainId == proof.chainId` (`WrongSourceChainId`), the destination is
-   this chain and the base token is this chain's.
-3. **The gate.** The L2 must have counterparts for `proof.chainId` (`InteropCounterpartsNotSet`). On a chain
-   that never opted in the function stops here, before any proof. The chain feature behind the counterparts
-   must still be enabled (`ChainFeatureNotEnabled`): `L1_TO_L2_INTEROP_FEATURE` for the chain's L1,
-   `INTEROP_ROOT_WRITERS_FEATURE` for a writer source. For the chain's L1, the chain must currently settle on
-   L1 (`NotSettlingOnL1`), which keeps the deposit accounting right
-   ({protocol-docs/bridging.md#one-way-bundles-and-the-deposit-accounting}).
+- `L2InteropHandler` requires the configured L1 as the proof source, the `L1_TO_L2_INTEROP_FEATURE`
+  flag and current settlement on that L1. This keeps [deposit accounting](./bridging.md#one-way-bundles-and-the-deposit-accounting)
+  consistent.
+- `L2CounterpartInteropHandler` rejects that L1 and requires `INTEROP_ROOT_WRITERS_FEATURE`.
+  Only a root written by the current writer generation counts.
+
+Both handlers then run the same checks.
+
+1. The executor must match the bundle's `executionAddress` if specified. The bundle must be `Unreceived`.
+2. The bundle source must equal `proof.chainId`, and the destination chain and base token must match this chain.
+3. The source must have registered counterparts (`InteropCounterpartsNotSet`).
 4. The message's sender must be the counterparts' interop center (`UnauthorizedMessageSender`).
 5. **The shape.** One call (`OneWayBundleNotSingleCall`), to this chain's asset router
    (`OneWayCallNotToAssetRouter`), without value (`OneWayCallValueNotZero`). The L2 handler does not pin call
@@ -488,7 +488,7 @@ of `L1InteropHandler.executeBundle`. In order:
    `proof.chainId` itself (`ProofNotSelfRooted`). A one-hop proof is refused: a stored root is a message root,
    never a batch root.
 7. The bundle is marked `FullyExecuted` and its call runs. The asset router forwards the delivery
-   context; the NTV accepts it only from the counterpart handler and the registered remote asset router.
+   context to the NTV, which checks the local handler for that source and the registered remote router.
    Custom asset handlers apply their own delivery policy.
 
 There is no `verifyBundle` on this path, so `unbundleBundle`, which needs `Verified`, is unreachable for

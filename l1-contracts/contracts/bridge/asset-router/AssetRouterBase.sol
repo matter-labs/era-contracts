@@ -276,16 +276,36 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes calldata _transferData,
         address _nativeTokenVault
     ) internal {
-        address assetHandler = assetHandlerAddress[_assetId];
+        _mintAsset({
+            _interopHandler: address(0),
+            _senderAddress: address(0),
+            _sourceChainId: _sourceChainId,
+            _assetId: _assetId,
+            _transferData: _transferData,
+            _nativeTokenVault: _nativeTokenVault
+        });
+    }
 
-        if (assetHandler != address(0)) {
-            IAssetHandler(assetHandler).bridgeMint{value: msg.value}(_sourceChainId, _assetId, _transferData);
-        } else {
-            _setAssetHandler(_assetId, _nativeTokenVault);
-            // `msg.value` is forwarded (even though the NTV may not support non-zero value) so ETH cannot
-            // get stuck in the router; value support is decided at the asset handler layer.
-            IAssetHandler(_nativeTokenVault).bridgeMint{value: msg.value}(_sourceChainId, _assetId, _transferData); // ToDo: Maybe it's better to receive amount and receiver here? transferData may have different encoding
+    function _mintAsset(
+        address _interopHandler,
+        address _senderAddress,
+        uint256 _sourceChainId,
+        bytes32 _assetId,
+        bytes calldata _transferData,
+        address _nativeTokenVault
+    ) internal {
+        address handler = assetHandlerAddress[_assetId];
+        if (handler == address(0)) {
+            handler = _nativeTokenVault;
+            _setAssetHandler(_assetId, handler);
         }
+        IAssetHandler(handler).bridgeMint{value: msg.value}({
+            _interopHandler: _interopHandler,
+            _senderAddress: _senderAddress,
+            _chainId: _sourceChainId,
+            _assetId: _assetId,
+            _data: _transferData
+        });
     }
 
     /*//////////////////////////////////////////////////////////////

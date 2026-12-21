@@ -16,7 +16,7 @@ import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.sol";
 
 import {IBridgedStandardToken} from "../interfaces/IBridgedStandardToken.sol";
-import {IInteropAssetHandler} from "../interfaces/IInteropAssetHandler.sol";
+import {IL2AssetHandler} from "../interfaces/IL2AssetHandler.sol";
 import {IL2NativeTokenVault} from "./IL2NativeTokenVault.sol";
 import {NativeTokenVaultBase} from "./NativeTokenVaultBase.sol";
 
@@ -91,17 +91,41 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
     /// @dev The decimals of the base token.
     uint256 public BASE_TOKEN_DECIMALS;
 
-    /// @inheritdoc IInteropAssetHandler
-    function bridgeMintFromInterop(
-        address _interopHandler,
-        address _senderAddress,
+    /// @inheritdoc IL2AssetHandler
+    /// @dev The mint data is forwarded verbatim from the bundle, so the refund targets the data's
+    /// `originalCaller` regardless of its `remoteReceiver`. `_chainId` must be the destination chain used
+    /// at burn time so `_handleBridgeFromChain` undoes the matching `_handleBridgeToChain`.
+    function bridgeRecoverFailedTransfer(
         uint256 _chainId,
         bytes32 _assetId,
         bytes calldata _data
-    ) external payable override onlyAssetRouter requireZeroValue(msg.value) whenNotPaused {
+    ) external payable override requireZeroValue(msg.value) onlyAssetRouter whenNotPaused {
+        // slither-disable-next-line unused-return
+        (address originalCaller, , address originTokenAddress, uint256 amount, bytes memory erc20Data) = DataEncoding
+            .decodeBridgeMintData(_data);
+        bool isNative = originChainId[_assetId] == block.chainid;
+        _disburseFailedTransfer({
+            _chainId: _chainId,
+            _assetId: _assetId,
+            _receiver: originalCaller,
+            _amount: amount,
+            _isNative: isNative,
+            _originToken: originTokenAddress,
+            _erc20Data: erc20Data
+        });
+        emit BridgeRecoverFailedTransfer(_chainId, _assetId, originalCaller, amount);
+    }
+
+    function _validateInteropMint(
+        address _interopHandler,
+        address _senderAddress,
+        uint256 _chainId
+    ) internal view override {
         address counterpart = IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_chainId).assetRouter;
         bool hasCounterpart = counterpart != address(0);
-        address expected = hasCounterpart ? L2_COUNTERPART_INTEROP_HANDLER_ADDR : L2_INTEROP_HANDLER_ADDR;
+        address expected = hasCounterpart && _chainId != L1_CHAIN_ID
+            ? L2_COUNTERPART_INTEROP_HANDLER_ADDR
+            : L2_INTEROP_HANDLER_ADDR;
         require(_interopHandler == expected, InvalidCaller(_interopHandler));
         require(
             hasCounterpart
@@ -109,8 +133,6 @@ contract L2NativeTokenVault is IL2NativeTokenVault, NativeTokenVaultBase {
                 : _chainId != L1_CHAIN_ID && _senderAddress == L2_ASSET_ROUTER_ADDR,
             Unauthorized(_senderAddress)
         );
-        (address receiver, uint256 amount) = _bridgeMintToken(_chainId, _assetId, _data);
-        emit BridgeMint(_chainId, _assetId, receiver, amount);
     }
 
     /// @dev Only allows calls from the complex upgrader contract on L2.

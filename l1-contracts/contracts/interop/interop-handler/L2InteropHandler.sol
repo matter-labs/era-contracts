@@ -2,38 +2,37 @@
 
 pragma solidity ^0.8.24;
 
-import {CounterpartSourceChain} from "../InteropErrors.sol";
-import {L2_BASE_TOKEN_HOLDER, L2_NATIVE_TOKEN_VAULT} from "../../common/l2-helpers/L2ContractInterfaces.sol";
+import {
+    L2_BASE_TOKEN_HOLDER,
+    L2_NATIVE_TOKEN_VAULT,
+    L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT
+} from "../../common/l2-helpers/L2ContractInterfaces.sol";
 import {
     L2_ATOMIC_FLOW_MANAGER_ADDR,
     L2_BRIDGEHUB_ADDR,
     L2_COMPLEX_UPGRADER_ADDR
 } from "../../common/l2-helpers/L2ContractAddresses.sol";
 import {InteropHandlerBase} from "./InteropHandlerBase.sol";
-import {BundleExecutionBase} from "./BundleExecutionBase.sol";
 import {V31_INTEROP_HANDLER_L1_CHAIN_ID_SLOT} from "../InteropConstants.sol";
 import {IL2InteropHandler} from "./IL2InteropHandler.sol";
 import {IAtomicFlowManager} from "../../atomic-interop/IAtomicFlowManager.sol";
 import {AtomicFinalityProof, AtomicFlowPreimage} from "../../atomic-interop/IAtomicInterop.sol";
-import {BundleStatus, InteropBundle} from "../../common/Messaging.sol";
-import {Unauthorized} from "../../common/L1ContractErrors.sol";
+import {BundleStatus, InteropBundle, MessageInclusionProof} from "../../common/Messaging.sol";
+import {InvalidSelector, Unauthorized} from "../../common/L1ContractErrors.sol";
+import {L1_TO_L2_INTEROP_FEATURE} from "../../common/Config.sol";
 import {IL2Bridgehub} from "../../core/bridgehub/IL2Bridgehub.sol";
+import {
+    ChainFeatureNotEnabled,
+    CounterpartSourceChain,
+    InvalidInteropRootSource,
+    NotSettlingOnL1
+} from "../InteropErrors.sol";
 
 /// @title L2InteropHandler
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @dev L2 system contract that serves as the entry-point for executing, verifying and unbundling interop bundles.
-/// The generic bundle logic lives in `InteropHandlerBase`; this contract wires in the L2 system-contract
-/// behaviour and the **atomic** execution model: L2->L2 interop is proven via the AtomicFlowManager's IMT
-/// (`AtomicFinalityProof`), not via L1 message inclusion.
+/// @notice Handles atomic L2 bundles and one-way transfers from the settlement L1.
 contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
-    function _checkSourceChain(uint256 _sourceChainId) internal view override {
-        require(
-            IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_sourceChainId).interopCenter == address(0),
-            CounterpartSourceChain(_sourceChainId)
-        );
-    }
-
     /// @dev Only allows calls from the complex upgrader contract on L2.
     modifier onlyUpgrader() {
         if (msg.sender != L2_COMPLEX_UPGRADER_ADDR) {
@@ -127,32 +126,59 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
     }
 
     /*//////////////////////////////////////////////////////////////
+                        One-way bundle execution
+    //////////////////////////////////////////////////////////////*/
+
+    /// @inheritdoc IL2InteropHandler
+    function executeBundle(bytes calldata _bundle, MessageInclusionProof calldata _proof) external override {
+        IL2Bridgehub bridgehub = IL2Bridgehub(L2_BRIDGEHUB_ADDR);
+        uint256 l1ChainId = bridgehub.L1_CHAIN_ID();
+        require(_proof.chainId == l1ChainId, InvalidInteropRootSource(_proof.chainId));
+        require(
+            bridgehub.isChainFeatureEnabled(L1_TO_L2_INTEROP_FEATURE),
+            ChainFeatureNotEnabled(L1_TO_L2_INTEROP_FEATURE)
+        );
+        uint256 settlementLayer = L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT.currentSettlementLayerChainId();
+        require(settlementLayer == l1ChainId, NotSettlingOnL1(settlementLayer));
+        _executeOneWayBundle(_bundle, _proof, false);
+    }
+
+    function _getBundleData(
+        bytes memory _bundle
+    ) internal view override returns (InteropBundle memory bundle, bytes32 bundleHash, BundleStatus status) {
+        (bundle, bundleHash, status) = super._getBundleData(_bundle);
+        IL2Bridgehub bridgehub = IL2Bridgehub(L2_BRIDGEHUB_ADDR);
+        require(
+            bundle.sourceChainId != bridgehub.L1_CHAIN_ID() &&
+                bridgehub.interopCounterparts(bundle.sourceChainId).interopCenter == address(0),
+            CounterpartSourceChain(bundle.sourceChainId)
+        );
+    }
+
+    /*//////////////////////////////////////////////////////////////
                     receiveMessage dispatch hooks
     //////////////////////////////////////////////////////////////*/
 
     /// @inheritdoc InteropHandlerBase
-    function _getExecuteBundleSelector() internal pure override returns (bytes4) {
-        return this.executeAtomicBundle.selector;
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _getVerifyBundleSelector() internal pure override returns (bytes4) {
-        return this.verifyAtomicBundle.selector;
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _receiveExecuteBundle(
+    function _dispatchRescue(
         bytes calldata _payload,
         uint256 _senderChainId,
         address _senderAddress,
         bytes calldata _sender
     ) internal override {
-        (bytes memory bundle, AtomicFinalityProof memory finality) = abi.decode(
+        bytes4 selector = bytes4(_payload[:4]);
+        require(
+            selector == this.executeAtomicBundle.selector || selector == this.verifyAtomicBundle.selector,
+            InvalidSelector(selector)
+        );
+        (bytes memory bundle, AtomicFinalityProof memory proof) = abi.decode(
             _payload[4:],
             (bytes, AtomicFinalityProof)
         );
-
-        // Enforce the bundle's execution-address permission against the wrapped message's sender.
+        if (selector == this.verifyAtomicBundle.selector) {
+            this.verifyAtomicBundle(bundle, proof);
+            return;
+        }
         (InteropBundle memory interopBundle, bytes32 bundleHash, ) = _getBundleData(bundle);
         _requireRescueExecutionAllowed({
             _bundleHash: bundleHash,
@@ -161,26 +187,14 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
             _senderAddress: _senderAddress,
             _sender: _sender
         });
-
-        this.executeAtomicBundle(bundle, finality);
-    }
-
-    /// @inheritdoc InteropHandlerBase
-    function _receiveVerifyBundle(bytes calldata _payload) internal override {
-        (bytes memory bundle, AtomicFinalityProof memory finality) = abi.decode(
-            _payload[4:],
-            (bytes, AtomicFinalityProof)
-        );
-
-        // Bundle verification is permissionless
-        this.verifyAtomicBundle(bundle, finality);
+        this.executeAtomicBundle(bundle, proof);
     }
 
     /*//////////////////////////////////////////////////////////////
                         Environment-specific hooks
     //////////////////////////////////////////////////////////////*/
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     function _handleCallValue(uint256 _value, uint256 _sourceChainId) internal override {
         if (_value > 0) {
             // Transfer base tokens from the BaseTokenHolder instead of minting.
@@ -188,7 +202,7 @@ contract L2InteropHandler is InteropHandlerBase, IL2InteropHandler {
         }
     }
 
-    /// @inheritdoc BundleExecutionBase
+    /// @inheritdoc InteropHandlerBase
     function _getExpectedDestinationBaseTokenAssetId() internal view override returns (bytes32) {
         return L2_NATIVE_TOKEN_VAULT.BASE_TOKEN_ASSET_ID();
     }

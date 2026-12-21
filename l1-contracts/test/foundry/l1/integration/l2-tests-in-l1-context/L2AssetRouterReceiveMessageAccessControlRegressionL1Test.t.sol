@@ -11,7 +11,7 @@ import {
     L2_NATIVE_TOKEN_VAULT_ADDR
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {IERC7786Recipient} from "contracts/interop/IERC7786Recipient.sol";
-import {IInteropAssetHandler} from "contracts/bridge/interfaces/IInteropAssetHandler.sol";
+import {IAssetHandler} from "contracts/bridge/interfaces/IAssetHandler.sol";
 import {IL2NativeTokenVault} from "contracts/bridge/ntv/IL2NativeTokenVault.sol";
 import {L2AssetRouter} from "contracts/bridge/asset-router/L2AssetRouter.sol";
 import {AssetRouterBase} from "contracts/bridge/asset-router/AssetRouterBase.sol";
@@ -36,11 +36,16 @@ contract L2AssetRouterReceiveMessageAccessControlRegressionL1Test is Test, Share
     }
 
     function testFuzz_vaultRejectsUnauthorizedDelivery(address _caller) public {
-        vm.assume(_caller != L2_INTEROP_HANDLER_ADDR);
+        vm.assume(_caller != L2_INTEROP_HANDLER_ADDR && _caller != address(0));
         vm.expectRevert(abi.encodeWithSelector(InvalidCaller.selector, _caller));
         _deliver(_caller, L2_ASSET_ROUTER_ADDR, ASSET_ID, "");
         assertEq(l2AssetRouter.assetHandlerAddress(ASSET_ID), address(0));
         assertEq(IL2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR).tokenAddress(ASSET_ID), address(0));
+    }
+
+    function test_cannotImpersonateRouterAuthenticatedDeposit() public {
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, address(0)));
+        _deliver(address(0), address(0), ASSET_ID, "");
     }
 
     function test_vaultRejectsWrongRemoteRouter() public {
@@ -64,7 +69,7 @@ contract L2AssetRouterReceiveMessageAccessControlRegressionL1Test is Test, Share
     function test_cannotCallVaultDirectlyWithForgedDeliveryContext() public {
         vm.prank(attacker);
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, attacker));
-        IL2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR).bridgeMintFromInterop(
+        IAssetHandler(L2_NATIVE_TOKEN_VAULT_ADDR).bridgeMint(
             L2_INTEROP_HANDLER_ADDR,
             L2_ASSET_ROUTER_ADDR,
             sourceChainId,
@@ -100,20 +105,20 @@ contract L2AssetRouterReceiveMessageAccessControlRegressionL1Test is Test, Share
 }
 
 /// @dev Isolates routing from handler policy; records the entire context without authorizing the transport.
-contract RecordingInteropAssetHandler is IInteropAssetHandler {
+contract RecordingInteropAssetHandler {
     address public caller;
     address public sender;
     uint256 public source;
     bytes32 public asset;
     bytes public data;
 
-    function bridgeMintFromInterop(
+    function bridgeMint(
         address _interopHandler,
         address _senderAddress,
         uint256 _chainId,
         bytes32 _assetId,
         bytes calldata _data
-    ) external payable override {
+    ) external payable {
         require(msg.sender == L2_ASSET_ROUTER_ADDR, Unauthorized(msg.sender));
         caller = _interopHandler;
         sender = _senderAddress;

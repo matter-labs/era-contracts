@@ -29,7 +29,6 @@ const REQUIRED_CONTRACTS = [
   "IUpgradePrepare.sol",
   "IL1NativeTokenVault.sol",
   "IL2NativeTokenVault.sol",
-  "IInteropAssetHandler.sol",
   "IL1AssetRouter.sol",
   "IL2AssetRouter.sol",
   "IL2AssetTracker.sol",

@@ -294,8 +294,8 @@ chain until three switches are set, by two parties:
   are, and a bundle has no refund. Sends also stop while the chain's deposits are paused for a migration.
 - The order is: the chain on v0.37.0, the feature, the counterparts, then the destination.
 
-Dormancy. After the upgrade, on a chain where nothing was set: `L2CounterpartInteropHandler.executeBundle` reverts at the
-counterparts lookup; the `InteropCenter` has no new destination, since a non-atomic send to anything but L1 still
+Dormancy. After the upgrade, on an unconfigured chain, both one-way handlers reject execution at their
+feature gates; the `InteropCenter` has no new destination, since a non-atomic send to anything but L1 still
 reverts with `NonAtomicSendUnsupported`; the native token vault accepts interop only through the atomic
 handler from the canonical remote router. The asset tracker reads `isWriterSource`, false for every
 chain. Outbound routing and inbound NTV authentication read the counterpart configuration; the tracker

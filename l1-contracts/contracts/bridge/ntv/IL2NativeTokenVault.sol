@@ -2,12 +2,12 @@
 
 pragma solidity ^0.8.20;
 
+import {IL2AssetHandler} from "../interfaces/IL2AssetHandler.sol";
 import {INativeTokenVaultBase} from "./INativeTokenVaultBase.sol";
-import {IInteropAssetHandler} from "../interfaces/IInteropAssetHandler.sol";
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-interface IL2NativeTokenVault is INativeTokenVaultBase, IInteropAssetHandler {
+interface IL2NativeTokenVault is INativeTokenVaultBase, IL2AssetHandler {
     event FinalizeDeposit(
         address indexed l1Sender,
         address indexed l2Receiver,

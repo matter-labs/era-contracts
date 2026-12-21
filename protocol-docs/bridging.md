@@ -159,32 +159,29 @@ accounting of a deposit, on both sides, without being a priority transaction.
 payload and selects the registered asset handler, defaulting to the native token vault for an unknown
 asset. The source chain is the source of the message, not necessarily the origin of the token.
 
-On L2, the router accepts any delivery caller and forwards its actual address, the claimed remote
-router, source chain, asset and transfer data to `IInteropAssetHandler.bridgeMintFromInterop`.
-Every receiving asset handler must implement this interface and authorize that context before
-minting or releasing assets. Merely receiving a call from the asset router authenticates neither
-the transport nor the remote sender. There is no fallback to the legacy `bridgeMint` entry point
-for an interop delivery.
+Both routers call `IAssetHandler.bridgeMint(interopHandler, senderAddress, chainId, assetId, data)`.
+The handler must authenticate its local router before using the first two arguments.
 
-The native token vault accepts this entry point only from the asset router, and checks:
+- For L1 finalization and L2 priority deposits, the router authenticates delivery and passes two zero
+  addresses. L1 checks its configured handler and the remote L2 router for interop. L2 checks the
+  aliased L1 router for priority deposits.
+- For L2 interop, the router passes the actual nonzero caller of `receiveMessage` and the claimed
+  remote sender. Each asset handler must authorize both before releasing funds. The chain asset
+  handler rejects this path. Custom handlers define their own policy.
 
-- a source with registered counterparts uses `L2CounterpartInteropHandler` and the registered remote
-  asset router;
-- a source without counterparts uses `L2InteropHandler`, is not L1, and names the canonical L2 asset
-  router as its remote sender.
+The L2 native token vault checks the pair for each source.
 
-Custom handlers choose their own delivery policy. Their interop entry point must check the immediate
-caller is the asset router before trusting the forwarded delivery context. A custom handler that
-only implements `bridgeMint` remains usable for priority deposits, but must add the new entry point
-before receiving interop transfers. Before activating this router on an existing chain, drain the
-in-flight transfers of legacy custom handlers or upgrade those handlers to the new interface;
-otherwise their incoming bundles cannot execute.
+| Source                       | Local handler                 | Remote sender                 |
+| ---------------------------- | ----------------------------- | ----------------------------- |
+| Settlement L1                | `L2InteropHandler`            | Registered L1 router          |
+| Mirror settlement layer      | `L2CounterpartInteropHandler` | Registered counterpart router |
+| Peer L2 without counterparts | `L2InteropHandler`            | Canonical L2 router           |
 
-On L1 the router still authenticates its configured `L1InteropHandler` and the remote L2 asset router,
-then calls the selected handler's `bridgeMint`. The L2 priority-deposit `finalizeDeposit` entry point
-retains its aliased-L1-router authorization and calls `bridgeMint` as before. Both L2 finalization
-paths reject the chain's own base-token asset ID. The source-side L2 router still refuses an outbound
-custom-handler transfer toward a counterpart other than L1 (`AssetHandlerNotAllowed`).
+The changed `bridgeMint` selector applies to every asset handler on both layers. Upgrade custom
+handlers together with their routers. The encoded `finalizeDeposit` payload stays the same.
+Both L2 finalization paths reject the chain's own base-token asset ID. The source-side L2 router
+still refuses an outbound custom-handler transfer toward a counterpart other than L1
+(`AssetHandlerNotAllowed`).
 
 Both routers require the payload selector to be `finalizeDeposit` and the ERC-7930 sender chain to
 match its source-chain argument. The internal self-call carrying the delivery context cannot be

@@ -42,7 +42,7 @@ contract L2NativeTokenVaultBridgeMintL1Test is Test, SharedL2ContractL1Deployer 
         // and mints to the receiver. We deliberately do NOT mock the token (a mock would inject code at the deploy
         // target and collide with CREATE2).
         vm.prank(L2_ASSET_ROUTER_ADDR);
-        IAssetHandler(address(l2NativeTokenVault)).bridgeMint(originChainId, assetId, data);
+        IAssetHandler(address(l2NativeTokenVault)).bridgeMint(address(0), address(0), originChainId, assetId, data);
 
         assertNotEq(l2NativeTokenVault.originChainId(assetId), 0);
         assertNotEq(l2NativeTokenVault.tokenAddress(assetId), address(0));

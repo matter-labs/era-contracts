@@ -25,8 +25,8 @@ refunds of bundles sent before the upgrade.
 | `AtomicFlowManager`           | L2    | Commits, accepts, finalizes, and authorizes recovery for atomic L2 -> L2 legs. |
 | `L2InteropCommitmentTree`     | L2    | Stores the append-only indexed tree of flow-bound participation values.        |
 | `L2InteropRootStorage`        | L2    | Stores imported settlement roots and timestamps, and writer-added roots.       |
-| `L2InteropHandler`            | L2    | Accepts, verifies, and executes or unbundles atomic L2 -> L2 bundles.          |
-| `L2CounterpartInteropHandler` | L2    | Executes one-way bundles from chains with registered counterparts.             |
+| `L2InteropHandler`            | L2    | Handles atomic L2 -> L2 bundles and one-way settlement L1 -> L2 transfers.     |
+| `L2CounterpartInteropHandler` | L2    | Executes one-way bundles from mirror settlement layers.                        |
 | `L1InteropHandler`            | L1    | Proves and finalizes restricted L2 -> L1 withdrawal bundles.                   |
 | `L1InteropCenter`             | L1    | Sends one-way bundles from L1 as local messages of the message root.           |
 | `MessageRoot`                 | L1    | Aggregates per-chain batch roots and authenticates imported dependencies.      |
@@ -212,8 +212,8 @@ the submitter's responsibility and is not prepaid by these protocol fees.
 The interop protocol is asset-agnostic after the indirect starter produces a call. The L2 asset router
 selects a registered handler by asset ID; the handler owns burn/mint or lock/unlock semantics. The NTV
 provides the native standardized path, while custom handlers can represent third-party assets without
-changing bundle encoding. On L2, the router accepts any delivery caller and forwards its actual
-address and the claimed remote sender to `IInteropAssetHandler.bridgeMintFromInterop`. Each handler
+changing bundle encoding. On L2, the router accepts any nonzero delivery caller and forwards its actual
+address and the claimed remote sender to `IAssetHandler.bridgeMint`. Each handler
 must authenticate both the router call and that delivery context; the NTV pins the expected built-in
 handler and remote router for the source chain.
 
