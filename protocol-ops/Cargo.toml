@@ -16,6 +16,7 @@ alloy = { version = "2.0.5", features = [
     "providers",
     "signer-local",
     "signer-mnemonic",
+    "signer-gcp",
     "sol-types",
     "dyn-abi",
     "rpc-types",
