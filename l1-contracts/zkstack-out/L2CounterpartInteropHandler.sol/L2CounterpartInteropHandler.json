@@ -106,6 +106,35 @@
   },
   {
     "type": "function",
+    "name": "receiveMessage",
+    "inputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "sender",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "payload",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes4",
+        "internalType": "bytes4"
+      }
+    ],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
     "name": "unbundleBundle",
     "inputs": [
       {
@@ -311,6 +340,17 @@
   },
   {
     "type": "error",
+    "name": "InvalidInteropRootSource",
+    "inputs": [
+      {
+        "name": "sourceChainId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidProofLengthForFinalNode",
     "inputs": []
   },
@@ -332,14 +372,8 @@
   },
   {
     "type": "error",
-    "name": "NotSettlingOnL1",
-    "inputs": [
-      {
-        "name": "settlementLayerChainId",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ]
+    "name": "NonEmptyMsgValue",
+    "inputs": []
   },
   {
     "type": "error",
@@ -376,6 +410,11 @@
   },
   {
     "type": "error",
+    "name": "PayloadTooShort",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "ProofNotSelfRooted",
     "inputs": [
       {
@@ -394,6 +433,17 @@
     "type": "error",
     "name": "ShadowAccountNotSupported",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "Unauthorized",
+    "inputs": [
+      {
+        "name": "caller",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
   },
   {
     "type": "error",
