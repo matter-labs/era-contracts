@@ -79,7 +79,7 @@ name: "Ecosystem Upgrade Calldata: Regenerate + Verify"
 # deploy and verify from — that is the artifact to hand to whoever deploys.
 #
 # ── 2. Deploy the new contracts ─────────────────────────────────────────────
-# In CI (signs with the `deploy-<net>` environment's `DEPLOYER_PRIVATE_KEY`, after a
+# In CI (signs with the `deploy-<net>` environment's GCP KMS key, after a
 # reviewer other than the dispatcher approves):
 #
 #   gh workflow run deploy-ecosystem-upgrade.yaml --ref <branch> \

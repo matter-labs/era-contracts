@@ -215,7 +215,7 @@ the deploy bundle from. It uploads `transactions.txt` as
   change only `l1-contracts/upgrade-envs/*/output/`. Regenerate after any
   other change.
 - **A person dispatches it, and a second person approves it.** Only the `deploy`
-  job reads a deployer key, and it runs in the `deploy-mainnet` or
+  job can sign as the deployer, and it runs in the `deploy-mainnet` or
   `deploy-sepolia` GitHub environment, which waits for a reviewer other than the
   dispatcher. The workflow rejects bot dispatches or bot re-runs of either
   step and all re-runs of step 2 (resume instead, below). Before approving,
@@ -236,13 +236,33 @@ the deploy bundle from. It uploads `transactions.txt` as
 Which L1 it signs against comes from the bundle's `bundle-metadata.json`
 (`l1.chain_id`), **not** from the `environment` name: chain ID `1` uses the
 `deploy-mainnet` environment and `L1_RPC_URL_MAINNET`, while `11155111` uses
-`deploy-sepolia` and `L1_RPC_URL_SEPOLIA`. The key is the environment's own
-`DEPLOYER_PRIVATE_KEY`: each environment holds its L1's key under that one name,
-and no repository or organization secret may use it. Before reading the key, the job requires `eth_chainId` from that
-RPC to equal the bundle's chain ID. `protocol_ops` refuses a key that does not sign
-as the deployer the bundle was prepared for, since `--skip-unkeyed` would
-otherwise drop every bundle and report success having deployed nothing.
+`deploy-sepolia` and `L1_RPC_URL_SEPOLIA`. Each environment signs with its own
+GCP KMS key (below); the key never leaves KMS. Before signing, the job requires
+`eth_chainId` from that RPC to equal the bundle's chain ID. `protocol_ops`
+refuses a key that does not sign as the deployer the bundle was prepared for,
+since `--skip-unkeyed` would otherwise drop every bundle and report success
+having deployed nothing.
 `ETHERSCAN_API_KEY` is optional (verify only).
+
+**The deployer key lives in GCP KMS.** Each of `deploy-mainnet` and
+`deploy-sepolia` has its own `EC_SIGN_SECP256K1_SHA256` key and these
+environment variables:
+
+| Variable                         | Value                                                                                               |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`              |
+| `GCP_SERVICE_ACCOUNT`            | the service account to impersonate; leave unset to grant the key to the federated identity directly |
+| `DEPLOYER_GCP_KMS_KEY`           | `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>`                      |
+
+The `deploy` job exchanges its GitHub OIDC token for GCP credentials; no job
+holds a long-lived credential. Grant `roles/cloudkms.signerVerifier` on each key
+only to tokens from that environment: the provider's attribute condition must
+pin the repository by ID (`assertion.repository_id`, which survives renames,
+unlike its name) and the environment
+(`assertion.environment == 'deploy-mainnet'`), so no other job or environment
+can sign. The key's address is the deployer: pass it as
+`deployer_address` to step 1. A KMS key is a new address, so bundles prepared
+for an earlier deployer must be regenerated.
 
 **Mainnet runs from a protected branch.** An admin must list each approved
 branch by its exact name in `deploy-mainnet`. Restrict creation and deletion of

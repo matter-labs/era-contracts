@@ -31,12 +31,14 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 #              protocol_ops, validates the bundle, picks the L1 from it, and
 #              prepares the receipt journal. Everything that can fail without
 #              the deployer key fails here, before anyone is asked to approve.
-#   deploy     the only job that reads a deployer key. It runs in the GitHub
+#   deploy     the only job that can sign as the deployer. It runs in the GitHub
 #              environment of the bundle's L1 (`deploy-mainnet` or
 #              `deploy-sepolia`), so a reviewer other than the dispatcher
-#              approves it first. It installs and builds nothing: it runs the
-#              protocol_ops binary `resolve` built (checked by sha256) on the
-#              bundle `resolve` checked (checked by digest), with curl and jq.
+#              approves it first, and signs through that environment's GCP KMS
+#              key; the key never leaves KMS. It installs and builds nothing:
+#              it runs the protocol_ops binary `resolve` built (checked by
+#              sha256) on the bundle `resolve` checked (checked by digest),
+#              with curl and jq.
 #   check      a verifier-only or forge-script upgrade's own read-only check of
 #              the broadcast. No deployer key.
 #   etherscan  Etherscan verification. No deployer key.
@@ -64,12 +66,18 @@ name: "Ecosystem Upgrade: Deploy + Verify"
 #   l1.chain_id = 11155111  → environment deploy-sepolia, L1_RPC_URL_SEPOLIA,
 #                             Etherscan `--chain sepolia`
 #
-# The key is the environment secret DEPLOYER_PRIVATE_KEY, which each environment
-# holds for its own L1. No repository or organization secret may use that name.
-# Every secret is referenced by a fixed name: a computed one (`secrets[...]`)
-# hands the runner every secret. protocol_ops refuses a key that does not sign as
-# the bundle's `deployer_address`, so `--skip-unkeyed` cannot drop every bundle
-# and "succeed" having deployed nothing.
+# Each environment holds, as environment variables (not secrets: none of them
+# grants anything by itself):
+#   GCP_WORKLOAD_IDENTITY_PROVIDER  projects/<n>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+#   GCP_SERVICE_ACCOUNT             optional; the account to impersonate. Empty: the
+#                                   job's federated identity calls KMS directly.
+#   DEPLOYER_GCP_KMS_KEY            projects/…/cryptoKeyVersions/<n>, EC_SIGN_SECP256K1_SHA256
+# Only the job's OIDC token, whose `environment` claim GCP checks, unlocks the
+# key (docs/ecosystem-upgrade-deploy.md). Every secret is referenced by a fixed
+# name: a computed one (`secrets[...]`) hands the runner every secret.
+# protocol_ops refuses a key that does not sign as the bundle's
+# `deployer_address`, so `--skip-unkeyed` cannot drop every bundle and
+# "succeed" having deployed nothing.
 #
 # Only the environments sit outside this file: the checks in `resolve` are the
 # dispatched branch's own code. `deploy-mainnet` admits only branches an admin
@@ -600,9 +608,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The only job that reads a deployer key, in the bundle's L1's environment: it
-  # waits for a reviewer, and once the keys are environment secrets no other job
-  # or branch can read them. Nothing is installed or built here, and no
+  # The only job that can sign as the deployer, in the bundle's L1's environment:
+  # it waits for a reviewer, and GCP grants the KMS key only to that
+  # environment's OIDC token. Nothing is installed or built here, and no
   # repository code runs: only the binary and bundle `resolve` checked.
   deploy:
     needs: resolve
@@ -610,6 +618,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: ${{ needs.resolve.outputs.l1_network == 'mainnet' && 'deploy-mainnet' || 'deploy-sepolia' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write # The OIDC token GCP exchanges for access to the environment's KMS key.
     steps:
       # resolve's checks, again: "Re-run failed jobs" re-runs only this job, with
       # resolve's outputs and the journal from before the failed broadcast, so calls
@@ -696,18 +708,23 @@ jobs:
           fi
           echo "RPC chain id verified: $want"
 
+      # Short-lived credentials for this job's federated identity, written outside
+      # the uploaded deploy-result and deleted when the job ends.
+      - name: Authenticate to GCP for the deployer KMS key
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
       # Broadcast ONLY the deployer bundles (target == deployer), robustly, one
-      # at a time. Writes transactions.txt next to --out for the PUVT. The key is
-      # passed by variable name, so it is never on a command line.
+      # at a time. Writes transactions.txt next to --out for the PUVT.
       - name: Broadcast deployer bundles to L1
         env:
           L1_RPC_URL_MAINNET: ${{ secrets.L1_RPC_URL_MAINNET }}
           L1_RPC_URL_SEPOLIA: ${{ secrets.L1_RPC_URL_SEPOLIA }}
           L1_NETWORK: ${{ needs.resolve.outputs.l1_network }}
           DEPLOYER_ADDR: ${{ needs.resolve.outputs.deployer_address }}
-          # Each deploy environment holds its own L1's key under this one name, and
-          # nothing outside them does, so this job reads only its environment's key.
-          DEPLOYER_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          DEPLOYER_GCP_KMS_KEY: ${{ vars.DEPLOYER_GCP_KMS_KEY }}
           MAX_GAS_PRICE_GWEI: ${{ inputs.max_gas_price_gwei }}
         run: |
           set -euo pipefail
@@ -716,16 +733,17 @@ jobs:
             sepolia) L1_RPC_URL="$L1_RPC_URL_SEPOLIA" ;;
             *) echo "::error::no L1 RPC for '$L1_NETWORK'"; exit 1 ;;
           esac
-          if [ -z "$DEPLOYER_KEY" ]; then
-            echo "::error::Missing DEPLOYER_PRIVATE_KEY in environment deploy-$L1_NETWORK"; exit 1
+          if [ -z "$DEPLOYER_GCP_KMS_KEY" ]; then
+            echo "::error::Missing variable DEPLOYER_GCP_KMS_KEY in environment deploy-$L1_NETWORK"; exit 1
           fi
           MANIFEST="$DEPLOY_BUNDLE_DIR/prepare/manifest.json"
           echo "Manifest: $MANIFEST"
           echo "Deployer: $DEPLOYER_ADDR"
+          echo "KMS key: $DEPLOYER_GCP_KMS_KEY"
           "$PROTOCOL_OPS" ecosystem upgrade-broadcast \
             --manifest "$MANIFEST" \
             --l1-rpc-url "$L1_RPC_URL" \
-            --key-env "${DEPLOYER_ADDR}=DEPLOYER_KEY" \
+            --gcp-kms-key "${DEPLOYER_ADDR}=${DEPLOYER_GCP_KMS_KEY}" \
             --skip-unkeyed \
             --max-gas-price-gwei "$MAX_GAS_PRICE_GWEI" \
             --out "$DEPLOY_OUTDIR/deploy-executed.json"

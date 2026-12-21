@@ -2,7 +2,16 @@
 // what the provenance gate accepts, and that bundle text is parsed, never evaluated. Steps run
 // here with stubs for forge, curl and protocol_ops; nothing touches a network or a key.
 const assert = require("node:assert/strict");
-const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} = require("node:fs");
 const { tmpdir } = require("node:os");
 const { createRequire } = require("node:module");
 const { join } = require("node:path");
@@ -45,22 +54,33 @@ function runStep(step, { env = {}, cwd, prelude = "" } = {}) {
 
 // ─── Which job holds what ─────────────────────────────────────────────────────
 
-test("only the deploy job can read a deployer key, in the environment of the bundle's L1", () => {
-  for (const [name, job] of Object.entries(workflow.jobs)) {
-    if (name !== "deploy") assert.doesNotMatch(JSON.stringify(job), /DEPLOYER_PRIVATE_KEY/, name);
-  }
+test("only the deploy job can sign, with the KMS key of the bundle's L1's environment", () => {
+  assert.doesNotMatch(readFileSync(join(workflowsDir, "deploy-ecosystem-upgrade.yaml"), "utf8"), /PRIVATE_KEY/);
   assert.doesNotMatch(JSON.stringify(resolve), /secrets\./, "resolve reads no secret");
   assert.equal(
     deploy.environment,
-    "${{ needs.resolve.outputs.l1_network == 'mainnet' && 'deploy-mainnet' || 'deploy-sepolia' }}",
+    "${{ needs.resolve.outputs.l1_network == 'mainnet' && 'deploy-mainnet' || 'deploy-sepolia' }}"
   );
-  const readers = deploy.steps.filter((s) => JSON.stringify(s.env ?? {}).includes("DEPLOYER_PRIVATE_KEY"));
+  // GCP grants the key to this job's OIDC token, so no other job may request one.
+  assert.equal(workflow.permissions["id-token"], undefined);
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    assert.equal(job.permissions?.["id-token"], name === "deploy" ? "write" : undefined, name);
+    if (name !== "deploy") assert.doesNotMatch(JSON.stringify(job), /GCP|KMS/, name);
+  }
+  const auth = stepOf(deploy, "Authenticate to GCP for the deployer KMS key");
+  assert.deepEqual(auth.with, {
+    workload_identity_provider: "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
+    service_account: "${{ vars.GCP_SERVICE_ACCOUNT }}",
+  });
+  const readers = deploy.steps.filter((s) => JSON.stringify(s.env ?? {}).includes("DEPLOYER_GCP_KMS_KEY"));
   assert.deepEqual(
     readers.map((s) => s.name),
-    ["Broadcast deployer bundles to L1"],
+    ["Broadcast deployer bundles to L1"]
   );
-  // One name in both environments: the environment the bundle's L1 selects supplies its own key.
-  assert.equal(readers[0].env.DEPLOYER_KEY, "${{ secrets.DEPLOYER_PRIVATE_KEY }}");
+  assert.equal(readers[0].env.DEPLOYER_GCP_KMS_KEY, "${{ vars.DEPLOYER_GCP_KMS_KEY }}");
+  // Authentication comes right before the broadcast, after every check that needs no key.
+  const names = deploy.steps.map((s) => s.name);
+  assert.equal(names.indexOf(auth.name) + 1, names.indexOf("Broadcast deployer bundles to L1"));
 });
 
 // A computed name (`secrets[...]`, or `toJSON(secrets)`) makes GitHub send the runner every
@@ -77,7 +97,15 @@ test("the deploy job refuses a re-run or a bot, before it downloads anything", (
   const step = deploy.steps[0];
   assert.equal(step.name, "Refuse a re-run, or a run a bot started");
   const run = (env) =>
-    runStep(step, { env: { GITHUB_RUN_ATTEMPT: "1", GITHUB_RUN_ID: "30", GITHUB_ACTOR: "alice", GITHUB_TRIGGERING_ACTOR: "alice", ...env } });
+    runStep(step, {
+      env: {
+        GITHUB_RUN_ATTEMPT: "1",
+        GITHUB_RUN_ID: "30",
+        GITHUB_ACTOR: "alice",
+        GITHUB_TRIGGERING_ACTOR: "alice",
+        ...env,
+      },
+    });
   assert.equal(run({}).status, 0);
   const rerun = run({ GITHUB_RUN_ATTEMPT: "2" });
   assert.equal(rerun.status, 1);
@@ -89,7 +117,13 @@ test("the deploy job refuses a re-run or a bot, before it downloads anything", (
 
 test("the deploy job installs, builds and checks out nothing", () => {
   for (const step of deploy.steps) {
-    if (step.uses) assert.match(step.uses, /^actions\/(download|upload)-artifact@[0-9a-f]{40}$/, step.name);
+    if (step.uses) {
+      assert.match(
+        step.uses,
+        /^(actions\/(download|upload)-artifact|google-github-actions\/auth)@[0-9a-f]{40}$/,
+        step.name
+      );
+    }
     if (step.run) assert.doesNotMatch(step.run, /\b(yarn|npm|npx|cargo|forge|cast|rustup|git)\b/, step.name);
   }
 });
@@ -256,7 +290,12 @@ test("a generation run of this commit passes the gate", async () => {
 
 test("both the original and triggering generation actors must be people", async () => {
   for (const field of ["actor", "triggering_actor"]) {
-    for (const actor of [null, { type: "Bot", login: "bot" }, { type: "User", login: "actions[bot]" }, { type: "User" }]) {
+    for (const actor of [
+      null,
+      { type: "Bot", login: "bot" },
+      { type: "User", login: "actions[bot]" },
+      { type: "User" },
+    ]) {
       const { failure } = await runGate({ runs: { 10: { [field]: actor } } });
       assert.match(failure, /generation run 10 must be dispatched and re-run by a person/, field);
     }
@@ -292,7 +331,11 @@ test("commits after the generation commit may only add generated outputs", async
     ],
     ["a diverged commit", { status: "diverged", files: [] }, /not an ancestor/],
     ["a commit behind the generation", { status: "behind", files: [] }, /not an ancestor/],
-    ["a truncated file list", { status: "ahead", files: Array.from({ length: 300 }, (_, i) => outputFile(i)) }, /too many files/],
+    [
+      "a truncated file list",
+      { status: "ahead", files: Array.from({ length: 300 }, (_, i) => outputFile(i)) },
+      /too many files/,
+    ],
   ]) {
     const { failure } = await runGate({ env: { GITHUB_SHA: SHA_B }, diff });
     assert.match(failure, reason, label);
@@ -308,7 +351,10 @@ test("only a successful, proven generation run is accepted", async () => {
     [generation({ head_branch: "vg/other" }), /ran on 'vg\/other', this deploy on 'release\/x'/],
     [{ env: { GITHUB_REF_NAME: "deploy/x" } }, /Generate on the branch you deploy from/],
     [{ jobs: [] }, /no single successful verify-bundle-handoff/],
-    [{ jobs: [{ id: 1, name: "verify-bundle-handoff", conclusion: "failure" }] }, /no single successful verify-bundle-handoff/],
+    [
+      { jobs: [{ id: 1, name: "verify-bundle-handoff", conclusion: "failure" }] },
+      /no single successful verify-bundle-handoff/,
+    ],
     [{ env: { GENERATE_RUN_ID: "10a" } }, /generate_run_id must be a positive integer/],
     [{ env: { GENERATE_RUN_ID: "11" } }, /Not Found/],
   ]) {
@@ -331,7 +377,8 @@ test("a person dispatches, once, and verify-only runs restore nothing", async ()
 
 test("a resumed journal comes from a deploy run a reviewer approved", async () => {
   const resumeRun = { path: DEPLOY, event: "workflow_dispatch", html_url: "https://github.com/o/r/actions/runs/20" };
-  const resume = (reviews, run = resumeRun) => runGate({ env: { RESUME_DEPLOY_RUN_ID: "20" }, runs: { 20: run }, reviews });
+  const resume = (reviews, run = resumeRun) =>
+    runGate({ env: { RESUME_DEPLOY_RUN_ID: "20" }, runs: { 20: run }, reviews });
   const review = (state, ...names) => ({ state, environments: names.map((name) => ({ name })) });
 
   const ok = await resume([review("approved", "deploy-mainnet")]);
@@ -349,11 +396,16 @@ test("the resume run's approved environment must be this run's", () => {
   const network = stepOf(resolve, "Select the L1 (and so the deploy environment) from the bundle");
   withDir("network-test-", (directory) => {
     const meta = (chainId, deployer = A1) =>
-      writeFileSync(join(directory, "bundle-metadata.json"), JSON.stringify({ l1: { chain_id: chainId }, deployer_address: deployer }));
+      writeFileSync(
+        join(directory, "bundle-metadata.json"),
+        JSON.stringify({ l1: { chain_id: chainId }, deployer_address: deployer })
+      );
     const run = (env) => {
       const output = join(directory, "out");
       writeFileSync(output, "");
-      const result = runStep(network, { env: { DEPLOY_BUNDLE_DIR: directory, GITHUB_OUTPUT: output, ENVIRONMENT: "mainnet", ...env } });
+      const result = runStep(network, {
+        env: { DEPLOY_BUNDLE_DIR: directory, GITHUB_OUTPUT: output, ENVIRONMENT: "mainnet", ...env },
+      });
       return { ...result, output: readFileSync(output, "utf8") };
     };
     meta(1);
@@ -530,10 +582,14 @@ test("the bundle must come from the proven run, commit and environment, from a c
 });
 
 const treeDigest = (directory) =>
-  spawnSync("bash", ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"], {
-    cwd: directory,
-    encoding: "utf8",
-  }).stdout.trim();
+  spawnSync(
+    "bash",
+    ["-c", "find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1"],
+    {
+      cwd: directory,
+      encoding: "utf8",
+    }
+  ).stdout.trim();
 
 function runDeployCheck(tamper = () => {}) {
   return withDir("deploy-check-test-", (workspace) => {
@@ -545,14 +601,22 @@ function runDeployCheck(tamper = () => {}) {
     mkdirSync(join(workspace, "deploy-result"));
     writeFileSync(join(workspace, "deploy-result/resume-metadata.json"), "{}");
     const expected = {
-      PROTOCOL_OPS_SHA256: spawnSync("sha256sum", [join(temp, "bin/protocol_ops")], { encoding: "utf8" }).stdout.split(" ")[0],
+      PROTOCOL_OPS_SHA256: spawnSync("sha256sum", [join(temp, "bin/protocol_ops")], { encoding: "utf8" }).stdout.split(
+        " "
+      )[0],
       BUNDLE_DIGEST: treeDigest(join(workspace, "deploy-inputs")),
       JOURNAL_DIGEST: treeDigest(join(workspace, "deploy-result")),
     };
     tamper(workspace, temp);
     writeFileSync(join(workspace, "env"), "");
     return runStep(stepOf(deploy, "Check the binary, bundle and journal are the ones resolve checked"), {
-      env: { GITHUB_WORKSPACE: workspace, RUNNER_TEMP: temp, GITHUB_ENV: join(workspace, "env"), BUNDLE_DIR: "./bundle", ...expected },
+      env: {
+        GITHUB_WORKSPACE: workspace,
+        RUNNER_TEMP: temp,
+        GITHUB_ENV: join(workspace, "env"),
+        BUNDLE_DIR: "./bundle",
+        ...expected,
+      },
     });
   });
 }
@@ -577,7 +641,12 @@ test("the RPC must serve the bundle's chain", () => {
       runStep(stepOf(deploy, "Check the L1 RPC serves the bundle's chain"), {
         prelude: `curl() { printf '%s' '${reply}'; }`,
         cwd: directory,
-        env: { DEPLOY_BUNDLE_DIR: directory, L1_RPC_URL_MAINNET: rpc, L1_RPC_URL_SEPOLIA: "https://sepolia.invalid", L1_NETWORK: network },
+        env: {
+          DEPLOY_BUNDLE_DIR: directory,
+          L1_RPC_URL_MAINNET: rpc,
+          L1_RPC_URL_SEPOLIA: "https://sepolia.invalid",
+          L1_NETWORK: network,
+        },
       });
     assert.equal(run('{"result":"0x1"}').status, 0);
     assert.equal(run('{"result":"0xaa36a7"}').status, 1);
@@ -590,13 +659,13 @@ test("the RPC must serve the bundle's chain", () => {
   });
 });
 
-test("the broadcast passes the key by variable name, never on the command line", () => {
+test("the broadcast signs as the bundle's deployer with the environment's KMS key", () => {
   withDir("broadcast-test-", (directory) => {
     const stub = join(directory, "protocol_ops");
     writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > "${directory}/argv"\n`);
     chmodSync(stub, 0o755);
-    const key = `0x${"5a".repeat(32)}`;
-    const run = (deployerKey) =>
+    const kmsKey = "projects/p/locations/global/keyRings/r/cryptoKeys/deployer/cryptoKeyVersions/1";
+    const run = (deployerKmsKey) =>
       runStep(stepOf(deploy, "Broadcast deployer bundles to L1"), {
         env: {
           PROTOCOL_OPS: stub,
@@ -606,18 +675,17 @@ test("the broadcast passes the key by variable name, never on the command line",
           L1_RPC_URL_SEPOLIA: "https://sepolia.invalid",
           L1_NETWORK: "mainnet",
           DEPLOYER_ADDR: A1,
-          DEPLOYER_KEY: deployerKey,
+          DEPLOYER_GCP_KMS_KEY: deployerKmsKey,
           MAX_GAS_PRICE_GWEI: "500",
         },
       });
-    const result = run(key);
+    const result = run(kmsKey);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const argv = readFileSync(join(directory, "argv"), "utf8").split("\n");
-    const keyEnv = argv.indexOf(`${A1}=DEPLOYER_KEY`);
-    assert.notEqual(keyEnv, -1, argv.join(" "));
-    assert.equal(argv[keyEnv - 1], "--key-env");
-    assert.ok(!argv.join(" ").includes(key.slice(2)));
-    assert.ok(!argv.includes("--key"));
+    const signer = argv.indexOf(`${A1}=${kmsKey}`);
+    assert.notEqual(signer, -1, argv.join(" "));
+    assert.equal(argv[signer - 1], "--gcp-kms-key");
+    assert.ok(!argv.includes("--key") && !argv.includes("--key-env"));
     assert.equal(argv[argv.indexOf("--l1-rpc-url") + 1], "https://rpc.invalid");
     assert.equal(run("").status, 1);
   });
@@ -642,7 +710,13 @@ function runVerification(log, { key = "test-placeholder", kind } = {}) {
       [[ "$*" != *bad* ]]
     }
     sleep() { :; }`;
-    const env = { ETHERSCAN_API_KEY: key, ETHERSCAN_CHAIN: "mainnet", DEPLOY_BUNDLE_DIR: directory, UPGRADE: "u", UPGRADE_KIND: kind ?? "" };
+    const env = {
+      ETHERSCAN_API_KEY: key,
+      ETHERSCAN_CHAIN: "mainnet",
+      DEPLOY_BUNDLE_DIR: directory,
+      UPGRADE: "u",
+      UPGRADE_KIND: kind ?? "",
+    };
     const result = runStep(verification, { cwd: join(directory, "l1-contracts"), prelude, env });
     const calls = join(directory, "calls");
     return {
@@ -660,7 +734,7 @@ test("each logged contract is verified once, from the package that builds it", (
     `noise\nforge verify-contract ${A1} Good\n` +
       `[log] forge verify-contract ${A1} Good\n` +
       `forge verify-contract ${A2} RollupL1DAValidator --constructor-args 0x1234\n` +
-      `forge verify-contract ${A3} CommitterFacet --constructor-args 0x\n`,
+      `forge verify-contract ${A3} CommitterFacet --constructor-args 0x\n`
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /3 succeeded, 0 failed/);
@@ -704,12 +778,13 @@ test("a missing key, a missing or empty log fail closed; only a forge-script bun
   assert.equal(runVerification(`forge verify-contract ${A1} Good\n`, { key: "" }).status, 1);
   assert.equal(runVerification("").status, 1);
   assert.equal(runVerification("no verification lines\n").status, 1);
-  for (const kind of ["verifier-only", "prepare-all", ""]) assert.equal(runVerification(null, { kind }).status, 1, kind);
+  for (const kind of ["verifier-only", "prepare-all", ""])
+    assert.equal(runVerification(null, { kind }).status, 1, kind);
   assert.equal(runVerification(null, { kind: "forge-script" }).status, 0);
 });
 
 test("the post-broadcast check gets no key and runs only for upgrades that declare one", () => {
   assert.equal(check.if, "${{ needs.resolve.outputs.upgrade_kind != 'prepare-all' }}");
   assert.deepEqual(check.needs, ["resolve", "deploy"]);
-  assert.doesNotMatch(JSON.stringify(check), /DEPLOYER_PRIVATE_KEY/);
+  assert.doesNotMatch(JSON.stringify(check), /GCP|KMS|PRIVATE_KEY/);
 });
