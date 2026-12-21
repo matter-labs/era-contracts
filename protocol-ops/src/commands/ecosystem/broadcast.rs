@@ -2,9 +2,9 @@
 //!
 //! Reads the `manifest.json` produced by `upgrade-prepare-all` and replays
 //! every bundle file in order against any RPC (anvil fork OR real L1), each
-//! under the matching signer's private key. The bundles are Safe Transaction
+//! under the matching signer's key. The bundles are Safe Transaction
 //! Builder–compatible JSON, but this command never touches Safe UI: every tx
-//! is signed locally with the supplied EOA key and submitted via
+//! is signed with the supplied EOA key (local or GCP KMS) and submitted via
 //! `eth_sendRawTransaction`. That covers both deployer-EOA bundles and any
 //! signer that happens to be a single-key EOA (stage's securityCouncil is
 //! one such case — see `permanent-values/stage.toml`).
@@ -17,15 +17,18 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+use alloy::network::EthereumWallet;
 use alloy::primitives::{Address, B256};
 use alloy::signers::local::PrivateKeySigner;
+use alloy::signers::Signer;
 use anyhow::Context;
 use clap::Parser;
 use serde::{Deserialize, Deserializer};
 
 use crate::commands::dev::execute_safe::{
-    execute_one_bundle, execute_one_bundle_unlocked, ResumeJournal,
+    execute_one_bundle_unlocked, execute_one_bundle_with_wallet, local_wallet, ResumeJournal,
 };
+use crate::common::gcp_kms::gcp_kms_signer;
 use crate::common::logger;
 
 #[derive(Debug, Clone, Parser)]
@@ -55,6 +58,13 @@ pub struct UpgradeBroadcastArgs {
     /// processes on the machine can read it. Repeatable; combines with `--key`.
     #[clap(long = "key-env", value_name = "ADDR=VAR")]
     pub key_envs: Vec<String>,
+
+    /// Like `--key`, but signs with a GCP KMS key:
+    /// `0xADDR=projects/{project}/locations/{location}/keyRings/{ring}/cryptoKeys/{key}/cryptoKeyVersions/{version}`.
+    /// The key must use `EC_SIGN_SECP256K1_SHA256`. Credentials come from Application Default
+    /// Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, workload identity, or `gcloud auth`).
+    #[clap(long = "gcp-kms-key", value_name = "ADDR=KEY_VERSION")]
+    pub gcp_kms_keys: Vec<String>,
 
     /// Fork-rehearsal mode: dispatch every bundle via `eth_sendTransaction`
     /// with `from = bundle.target` instead of locally signing. Requires the
@@ -143,12 +153,26 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
     }
 
     let key_map = if args.unlocked {
-        if !args.keys.is_empty() || !args.key_envs.is_empty() {
-            logger::info("--unlocked is set; ignoring --key / --key-env flags".to_string());
+        if !args.keys.is_empty() || !args.key_envs.is_empty() || !args.gcp_kms_keys.is_empty() {
+            logger::info(
+                "--unlocked is set; ignoring --key / --key-env / --gcp-kms-key flags".to_string(),
+            );
         }
         HashMap::new()
     } else {
-        parse_keys(&args.keys, &args.key_envs, |name| std::env::var(name).ok())?
+        let mut wallets = HashMap::new();
+        for (address, key) in
+            parse_keys(&args.keys, &args.key_envs, |name| std::env::var(name).ok())?
+        {
+            wallets.insert(address, local_wallet(&key)?);
+        }
+        for (address, wallet) in gcp_kms_wallets(&args.gcp_kms_keys).await? {
+            anyhow::ensure!(
+                wallets.insert(address, wallet).is_none(),
+                "duplicate key for {address:#x} across --key / --key-env / --gcp-kms-key"
+            );
+        }
+        wallets
     };
 
     // Pre-flight: in keyed mode every required signer must have a key
@@ -165,7 +189,7 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
         }
         if !missing.is_empty() {
             anyhow::bail!(
-                "no `--key` supplied for signer(s): {}. Pass their keys, or `--skip-unkeyed` to broadcast only the keyed (e.g. deployer) bundles.",
+                "no `--key`, `--key-env` or `--gcp-kms-key` supplied for signer(s): {}. Pass their keys, or `--skip-unkeyed` to broadcast only the keyed (e.g. deployer) bundles.",
                 missing
                     .iter()
                     .map(|a| format!("{a:#x}"))
@@ -222,11 +246,10 @@ pub async fn run(args: UpgradeBroadcastArgs) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("bundle #{} ({})", bundle.index, bundle.file))?;
         } else {
-            let key = &key_map[&bundle.target];
-            execute_one_bundle(
+            execute_one_bundle_with_wallet(
                 &bundle_path,
                 &args.l1_rpc_url,
-                key,
+                key_map[&bundle.target].clone(),
                 &mut journal,
                 max_gas_price_wei,
             )
@@ -316,11 +339,36 @@ fn parse_keys(
     Ok(map)
 }
 
+/// Resolve `--gcp-kms-key 0xADDR=KEY_VERSION` args, each checked to sign as its declared address.
+/// Like [`parse_keys`], errors name an entry by its position, never by its text.
+async fn gcp_kms_wallets(raw: &[String]) -> anyhow::Result<Vec<(Address, EthereumWallet)>> {
+    let mut wallets = Vec::with_capacity(raw.len());
+    for (i, entry) in raw.iter().enumerate() {
+        let label = format!("--gcp-kms-key #{}", i + 1);
+        let (addr_str, key_version) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("{label} must be in form `0xADDR=KEY_VERSION`"))?;
+        let declared: Address = addr_str
+            .parse()
+            .map_err(|_| anyhow::anyhow!("{label} does not start with a valid address"))?;
+        let signer = gcp_kms_signer(key_version)
+            .await
+            .with_context(|| label.clone())?;
+        let derived = signer.address();
+        anyhow::ensure!(
+            derived == declared,
+            "{label}: the key for {declared:#x} actually signs as {derived:#x}; refuse to broadcast under the wrong sender",
+        );
+        wallets.push((declared, signer.into()));
+    }
+    Ok(wallets)
+}
+
 #[cfg(test)]
 mod tests {
     use alloy::signers::local::PrivateKeySigner;
 
-    use super::parse_keys;
+    use super::{gcp_kms_wallets, parse_keys};
 
     /// A fresh signer: its address and its key as `0x` hex.
     fn signer() -> (String, String) {
@@ -406,5 +454,23 @@ mod tests {
         let env = |_: &str| Some(key.clone());
         let err = parse_keys(&[format!("{addr}={key}")], &[format!("{addr}=K")], env).unwrap_err();
         assert!(err.to_string().contains("duplicate --key"), "{err}");
+    }
+
+    /// A malformed entry, including a private key passed instead of a KMS key name, is refused
+    /// before KMS is called and without printing the key.
+    #[tokio::test]
+    async fn a_malformed_gcp_kms_key_is_refused_without_repeating_it() {
+        let (addr, key) = signer();
+        let bare = key.trim_start_matches("0x");
+        for entry in [
+            format!("{addr}={key}"),
+            format!("{addr}=projects/p/keyRings/r"),
+            format!("{key}=projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1"),
+            key.clone(),
+        ] {
+            let err = format!("{:#}", gcp_kms_wallets(&[entry]).await.unwrap_err());
+            assert!(err.contains("--gcp-kms-key #1"), "{err}");
+            assert!(!err.contains(bare), "{err}");
+        }
     }
 }
