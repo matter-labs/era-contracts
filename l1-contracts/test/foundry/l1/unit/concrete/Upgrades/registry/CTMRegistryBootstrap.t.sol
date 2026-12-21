@@ -190,12 +190,12 @@ contract CTMRegistryBootstrapTest is Test {
     // slot is an explicit statement.
     function test_revertWhen_l2BytecodeTableHasWrongLength() public {
         ReleaseManifest memory manifest = _genesisManifest();
-        manifest.l2BytecodeInfos = new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT - 1);
+        manifest.l2BytecodeInfos = new bytes[](L2_ECOSYSTEM_CONTRACT_COUNT - 2);
         vm.expectRevert(
             abi.encodeWithSelector(
                 RegistryInventoryLengthMismatch.selector,
                 L2_ECOSYSTEM_CONTRACT_COUNT,
-                L2_ECOSYSTEM_CONTRACT_COUNT - 1
+                L2_ECOSYSTEM_CONTRACT_COUNT - 2
             )
         );
         new CTMRelease(manifest);

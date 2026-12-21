@@ -13,7 +13,7 @@ import {DeduplicateBytecodesCountMismatch} from "../ecosystem/DeployScriptErrors
 
 /// @dev Fixed-address L2EcosystemContract entries backed by l1-contracts bytecodes,
 ///      upgraded via universal force deployments.
-uint256 constant FIXED_ADDRESS_CORE_CONTRACTS_COUNT = 14;
+uint256 constant FIXED_ADDRESS_CORE_CONTRACTS_COUNT = 15;
 /// @dev System contracts (0x800x) with l1-contracts EVM bytecodes for proxy upgrades.
 uint256 constant SYSTEM_PROXY_UPGRADE_CONTRACTS_COUNT = 4;
 
@@ -81,6 +81,7 @@ library SystemContractsProcessing {
         // Stateless parser called by the InteropCenter on every send; must be co-deployed with it.
         ids[i++] = L2EcosystemContract.InteropAttributeParser;
         ids[i++] = L2EcosystemContract.L2InteropHandler;
+        ids[i++] = L2EcosystemContract.L2CounterpartInteropHandler;
         // Atomic-interop built-ins, see
         // {protocol-docs/chain-lifecycle.md#zksync-os-genesis-force-deployments-atomic-interop-built-ins}.
         ids[i++] = L2EcosystemContract.L2InteropCommitmentTree;

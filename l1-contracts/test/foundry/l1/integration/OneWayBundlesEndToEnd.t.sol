@@ -38,6 +38,7 @@ import {
     L2_BOOTLOADER_ADDRESS,
     L2_BRIDGEHUB_ADDR,
     L2_INTEROP_CENTER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR,
     L2_INTEROP_HANDLER_ADDR,
     L2_INTEROP_ROOT_STORAGE_ADDR,
     L2_NATIVE_TOKEN_VAULT_ADDR,
@@ -50,7 +51,7 @@ import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropCenter} from "contracts/interop/InteropCenter.sol";
 import {L2InteropRootStorage} from "contracts/interop/L2InteropRootStorage.sol";
-import {L2InteropHandler} from "contracts/interop/interop-handler/L2InteropHandler.sol";
+import {IL2InteropHandler} from "contracts/interop/interop-handler/IL2InteropHandler.sol";
 import {
     BundleAlreadyProcessed,
     ChainFeatureNotEnabled,
@@ -149,7 +150,7 @@ abstract contract OneWayBundlesEndToEndBase is OneWayBundlesDeployer {
     /// @dev The chain id of the L1 the ecosystem is deployed on, and of every L1 contract's `block.chainid`.
     uint256 internal l1ChainId;
 
-    L2InteropHandler internal l2InteropHandler = L2InteropHandler(payable(L2_INTEROP_HANDLER_ADDR));
+    IL2InteropHandler internal l2InteropHandler;
     InteropCenter internal l2InteropCenter = InteropCenter(L2_INTEROP_CENTER_ADDR);
     L2InteropRootStorage internal l2RootStorage = L2InteropRootStorage(L2_INTEROP_ROOT_STORAGE_ADDR);
     L2NativeTokenVault internal l2Vault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);
@@ -458,6 +459,7 @@ contract OneWayBundlesWithL1EndToEndTest is OneWayBundlesEndToEndBase {
     }
 
     function _configureChain() internal override {
+        l2InteropHandler = IL2InteropHandler(L2_INTEROP_HANDLER_ADDR);
         _relayToChain(_enableFeatureOnL1());
         _relayToChain(_setCounterpartsOnL1(true));
     }
@@ -598,6 +600,7 @@ contract OneWayBundlesWithWriterSourceEndToEndTest is OneWayBundlesEndToEndBase 
     }
 
     function _configureChain() internal override {
+        l2InteropHandler = IL2InteropHandler(L2_COUNTERPART_INTEROP_HANDLER_ADDR);
         _onChain();
         _serviceTransaction(
             L2_BRIDGEHUB_ADDR,

@@ -207,7 +207,13 @@ contract L1ChainAssetHandlerTest is L1ContractDeployer, ZKChainDeployer, TokenDe
     function test_bridgeMint_revertWhen_chainMigrationsDisabled_L2() public {
         vm.expectRevert(abi.encodeWithSelector(ChainMigrationsDisabled.selector));
         vm.prank(L2_ASSET_ROUTER_ADDR);
-        IChainAssetHandlerBase(address(l2ChainAssetHandler)).bridgeMint(eraZKChainId, bytes32(0), "");
+        IChainAssetHandlerBase(address(l2ChainAssetHandler)).bridgeMint(
+            address(0),
+            address(0),
+            eraZKChainId,
+            bytes32(0),
+            ""
+        );
     }
 
     function test_bridgeBurn_revertWhen_chainMigrationsDisabled_L1() public {
@@ -221,7 +227,7 @@ contract L1ChainAssetHandlerTest is L1ContractDeployer, ZKChainDeployer, TokenDe
         address handler = ecosystemAddresses.bridgehub.proxies.chainAssetHandler;
         vm.expectRevert(abi.encodeWithSelector(ChainMigrationsDisabled.selector));
         vm.prank(address(addresses.sharedBridge));
-        IChainAssetHandlerBase(handler).bridgeMint(eraZKChainId, bytes32(0), "");
+        IChainAssetHandlerBase(handler).bridgeMint(address(0), address(0), eraZKChainId, bytes32(0), "");
     }
 
     function test_migrationsEnabled_falseOnProductionHandlers() public view {
@@ -486,7 +492,13 @@ contract L1ChainAssetHandlerTest is L1ContractDeployer, ZKChainDeployer, TokenDe
         data.chainId = eraZKChainId;
         data.migrationNumber = _incomingMigrationNumber;
         vm.prank(address(addresses.sharedBridge));
-        IChainAssetHandlerBase(address(_l1ChainAssetHandler())).bridgeMint(eraZKChainId, bytes32(0), abi.encode(data));
+        IChainAssetHandlerBase(address(_l1ChainAssetHandler())).bridgeMint(
+            address(0),
+            address(0),
+            eraZKChainId,
+            bytes32(0),
+            abi.encode(data)
+        );
     }
 
     function test_bridgeMint_revertWhen_chainNeverLeftL1() public {

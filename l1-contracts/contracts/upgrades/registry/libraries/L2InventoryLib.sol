@@ -13,6 +13,7 @@ import {
     L2_BRIDGEHUB_ADDR,
     L2_CHAIN_ASSET_HANDLER_ADDR,
     L2_COMPLEX_UPGRADER_ADDR,
+    L2_COUNTERPART_INTEROP_HANDLER_ADDR,
     L2_INTEROP_ATTRIBUTE_PARSER_ADDR,
     L2_INTEROP_CENTER_ADDR,
     L2_INTEROP_COMMITMENT_TREE_ADDR,
@@ -67,6 +68,7 @@ library L2InventoryLib {
         if (_member == L2EcosystemContract.InteropCenter) {
             return L2_INTEROP_CENTER_ADDR;
         }
+        if (_member == L2EcosystemContract.L2CounterpartInteropHandler) return L2_COUNTERPART_INTEROP_HANDLER_ADDR;
         if (_member == L2EcosystemContract.InteropAttributeParser) {
             return L2_INTEROP_ATTRIBUTE_PARSER_ADDR;
         }

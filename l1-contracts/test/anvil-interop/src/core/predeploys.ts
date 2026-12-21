@@ -14,6 +14,7 @@ import {
   L2_GENESIS_UPGRADE_ADDR,
   L2_INTEROP_COMMITMENT_TREE_ADDR,
   L2_INTEROP_HANDLER_ADDR,
+  L2_COUNTERPART_INTEROP_HANDLER_ADDR,
   L2_INTEROP_ROOT_STORAGE_ADDR,
   L2_MESSAGE_ROOT_ADDR,
   L2_MESSAGE_VERIFICATION_ADDR,
@@ -57,6 +58,7 @@ export const PREDEPLOY_SYSTEM_CONTRACTS: readonly SystemContractPredeploy[] = [
   { address: INTEROP_CENTER_ADDR, contractName: "InteropCenter" },
   { address: INTEROP_ATTRIBUTE_PARSER_ADDR, contractName: "InteropAttributeParser" },
   { address: L2_INTEROP_HANDLER_ADDR, contractName: "L2InteropHandler" },
+  { address: L2_COUNTERPART_INTEROP_HANDLER_ADDR, contractName: "L2CounterpartInteropHandler" },
   { address: L2_INTEROP_COMMITMENT_TREE_ADDR, contractName: "L2InteropCommitmentTree" },
   { address: L2_ATOMIC_FLOW_MANAGER_ADDR, contractName: "AtomicFlowManager" },
   // The ZKsync OS genesis image predeploys the ecosystem registry; the genesis init writes it

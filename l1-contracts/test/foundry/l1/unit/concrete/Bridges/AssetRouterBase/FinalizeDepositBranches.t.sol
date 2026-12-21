@@ -14,7 +14,13 @@ contract MockAssetHandler is IAssetHandler {
     bytes32 public lastAssetId;
     bytes public lastTransferData;
 
-    function bridgeMint(uint256 _chainId, bytes32 _assetId, bytes calldata _transferData) external payable override {
+    function bridgeMint(
+        address,
+        address,
+        uint256 _chainId,
+        bytes32 _assetId,
+        bytes calldata _transferData
+    ) external payable override {
         called = true;
         lastChainId = _chainId;
         lastAssetId = _assetId;

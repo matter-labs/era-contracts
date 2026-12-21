@@ -2,6 +2,8 @@
 
 pragma solidity 0.8.28;
 
+import {Unauthorized} from "../../common/L1ContractErrors.sol";
+
 import {EnumerableMap} from "@openzeppelin/contracts-v4/utils/structs/EnumerableMap.sol";
 
 import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable-v4/access/Ownable2StepUpgradeable.sol";
@@ -355,14 +357,18 @@ abstract contract ChainAssetHandlerBase is
 
     /// @notice `IAssetHandler` entry point that receives a chain on the settlement layer:
     /// deploys/re-registers it there. See {protocol-docs/chain-lifecycle.md#role}.
+    /// @param _interopHandler Must be zero for chain migrations.
     /// @param _assetId The assetId of the chain's CTM.
     /// @param _bridgehubMintData The data for the mint.
     // slither-disable-next-line locked-ether
     function bridgeMint(
+        address _interopHandler,
+        address,
         uint256, // unused originChainId: chain assets are identified by _assetId.
         bytes32 _assetId,
         bytes calldata _bridgehubMintData
     ) external payable override requireZeroValue(msg.value) onlyAssetRouter whenNotPaused whenMigrationsEnabled {
+        require(_interopHandler == address(0), Unauthorized(_interopHandler));
         _requireMigrationsNotPausedFor(_assetId);
         BridgehubMintCTMAssetData memory bridgehubMintData = abi.decode(
             _bridgehubMintData,

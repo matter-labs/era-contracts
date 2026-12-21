@@ -186,6 +186,8 @@ contract MockValueTrackingAssetHandler is IAssetHandler {
 
     /// @notice Records the msg.value received during bridgeMint
     function bridgeMint(
+        address,
+        address,
         uint256 /* _chainId */,
         bytes32 /* _assetId */,
         bytes calldata /* _data */

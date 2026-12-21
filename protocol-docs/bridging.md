@@ -155,36 +155,39 @@ accounting of a deposit, on both sides, without being a priority transaction.
 
 ### Finalization (destination side)
 
-`finalizeDeposit(sourceChainId, assetId, transferData)` is the finalization entry point: there is no
-legacy withdrawal-message path on this branch, every finalization arrives as an interop bundle call. It
-looks up the asset handler and calls `bridgeMint`; if no handler is registered yet, it registers the NTV as the handler and
-mints through it (`msg.value` is forwarded so ETH cannot get stuck in the router; whether non-zero value is
-supported is decided at the handler layer). `_sourceChainId` is the source chain of the _message_, not
-necessarily the origin chain of the token; since chains can be malicious and supply arbitrary transfer
-data, any data that affects chains other than the source chain must be validated with special care.
+`receiveMessage` (ERC-7786) decodes a `finalizeDeposit(sourceChainId, assetId, transferData)`
+payload and selects the registered asset handler, defaulting to the native token vault for an unknown
+asset. The source chain is the source of the message, not necessarily the origin of the token.
 
-Authorization:
+Both routers call `IAssetHandler.bridgeMint(interopHandler, senderAddress, chainId, assetId, data)`.
+The handler must authenticate its local router before using the first two arguments.
 
-- Cross-chain messages reach `finalizeDeposit` only through `receiveMessage` (ERC-7786), called by the
-  chain's interop handler (`L2InteropHandler` system contract on L2, configured `l1InteropHandler` on L1)
-  while executing an interop bundle. `receiveMessage` re-invokes the payload via a self-call and enforces:
-  - the ERC-7930 sender is the asset-router counterpart on the source chain
-    (`_isValidInteropSender`): on L1, any non-L1 chain with sender `L2_ASSET_ROUTER_ADDR`; on L2, for a chain
-    the L2 has interop counterparts for ({protocol-docs/interop.md#counterpart-addressing}), exactly the
-    counterparts' asset router, and otherwise any non-L1 chain with sender equal to this router's own address
-    (identical on all ZK chains);
-  - the payload selector is exactly `finalizeDeposit` and the payload is long enough;
-  - the message sender's chain ID equals the payload's `_sourceChainId`. Under the honest-proof trust
-    model these are always equal, but the check guarantees a payload can never finalize a deposit under a
-    chain ID other than the one whose message inclusion was proven — asset accounting depends on this.
-  - Reverts of the inner call are bubbled up verbatim so callers can react to specific errors (e.g. the
-    TBM flow retries withdrawals on `InsufficientChainBalance`).
-- On L2, `finalizeDeposit` is additionally callable by the aliased L1 asset router (L1 -> L2 deposits) and
-  rejects the chain's own base-token asset ID. An asset whose handler is not the native token vault is refused
-  from, and in `initiateIndirectCall` toward, a counterpart other than L1 (`AssetHandlerNotAllowed`): only the
-  vault applies the rules of that link ([L2 Asset Tracker](#l2-asset-tracker)). On L1 it is `onlySelf`, i.e. reachable only through
-  `receiveMessage`'s self-call.
-- Replay protection is the interop handler's `bundleStatus` mapping: a bundle executes at most once.
+- For L1 finalization and L2 priority deposits, the router authenticates delivery and passes two zero
+  addresses. L1 checks its configured handler and the remote L2 router for interop. L2 checks the
+  aliased L1 router for priority deposits.
+- For L2 interop, the router passes the actual nonzero caller of `receiveMessage` and the claimed
+  remote sender. Each asset handler must authorize both before releasing funds. The chain asset
+  handler rejects this path. Custom handlers define their own policy.
+
+The L2 native token vault checks the pair for each source.
+
+| Source                       | Local handler                 | Remote sender                 |
+| ---------------------------- | ----------------------------- | ----------------------------- |
+| Settlement L1                | `L2InteropHandler`            | Registered L1 router          |
+| Mirror settlement layer      | `L2CounterpartInteropHandler` | Registered counterpart router |
+| Peer L2 without counterparts | `L2InteropHandler`            | Canonical L2 router           |
+
+The changed `bridgeMint` selector applies to every asset handler on both layers. Upgrade custom
+handlers together with their routers. The encoded `finalizeDeposit` payload stays the same.
+Both L2 finalization paths reject the chain's own base-token asset ID. The source-side L2 router
+still refuses an outbound custom-handler transfer toward a counterpart other than L1
+(`AssetHandlerNotAllowed`).
+
+Both routers require the payload selector to be `finalizeDeposit` and the ERC-7930 sender chain to
+match its source-chain argument. The internal self-call carrying the delivery context cannot be
+called directly by an external account. Value is forwarded to the selected handler, which decides
+whether it supports nonzero value, and handler reverts are propagated unchanged. Replay protection
+is provided by the authorized interop handler's bundle status, not by the router.
 
 ## Native Token Vault
 
@@ -417,9 +420,9 @@ mintData)` on the asset handler registered for the asset (`assetHandlerAddress[a
   `L2AssetTracker.assertRecoveryIsAccountingNeutral` assert `destChainId != L1_CHAIN_ID`. The reason is
   accounting: `totalWithdrawalsToL1` must stay append-only for a future settlement-layer migration, where a
   revertable withdrawal would corrupt the migrated balance.
-- **Message forgery**: finalization is only reachable through the interop handler with a proven message,
-  the sender must be the counterpart asset router, the payload selector is pinned to `finalizeDeposit`, and
-  the sender chain ID must equal the payload's source chain ID.
+- **Message forgery**: the L1 router authenticates delivery; on L2 each receiving asset handler must
+  authenticate the forwarded delivery context. The NTV requires the source's authorized handler and remote
+  router. Both routers pin the payload selector and source-chain consistency.
 - **Forged bridged tokens**: on L1, an inbound transfer of an L1-native asset exceeding the outstanding
   `bridgedOut` amount is blocked rather than recorded.
 - **Reentrancy/ordering**: chain-balance bookkeeping is always updated before funds are released, so a

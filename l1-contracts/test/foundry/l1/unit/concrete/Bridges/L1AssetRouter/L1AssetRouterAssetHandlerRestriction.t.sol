@@ -26,7 +26,7 @@ contract RecordingAssetHandler {
         return hex"";
     }
 
-    function bridgeMint(uint256, bytes32, bytes calldata) external payable {
+    function bridgeMint(address, address, uint256, bytes32, bytes calldata) external payable {
         ++calls;
     }
 

@@ -2,10 +2,17 @@
 // We use a floating point pragma here so it can be used within other projects that interact with the ZKsync ecosystem without using our exact pragma version.
 pragma solidity ^0.8.24;
 
+import {L2_INTEROP_ROOT_STORAGE, L2_MESSAGE_VERIFICATION} from "../../common/l2-helpers/L2ContractInterfaces.sol";
+import {L2_ASSET_ROUTER_ADDR, L2_BRIDGEHUB_ADDR} from "../../common/l2-helpers/L2ContractAddresses.sol";
+import {MessageHashing} from "../../common/libraries/MessageHashing.sol";
+import {IL2Bridgehub} from "../../core/bridgehub/IL2Bridgehub.sol";
 import {InteroperableAddress} from "../../vendor/draft-InteroperableAddress.sol";
 
 import {IInteropHandlerBase} from "./IInteropHandlerBase.sol";
 import {
+    BUNDLE_IDENTIFIER,
+    L2Message,
+    MessageInclusionProof,
     INTEROP_BUNDLE_VERSION,
     INTEROP_CALL_VERSION,
     BundleStatus,
@@ -17,6 +24,14 @@ import {IERC7786Recipient} from "../IERC7786Recipient.sol";
 import {ReentrancyGuard} from "../../common/ReentrancyGuard.sol";
 import {InteropDataEncoding} from "../InteropDataEncoding.sol";
 import {
+    InteropCounterpartsNotSet,
+    MessageNotIncluded,
+    OneWayBundleNotSingleCall,
+    OneWayCallNotToAssetRouter,
+    OneWayCallValueNotZero,
+    ProofNotSelfRooted,
+    UnauthorizedMessageSender,
+    WriterRootNotCurrent,
     BundleAlreadyProcessed,
     CallAlreadyExecuted,
     CallNotExecutable,
@@ -37,14 +52,7 @@ import {InvalidSelector, NonEmptyMsgValue, PayloadTooShort, Unauthorized} from "
 /// @title InteropHandlerBase
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
-/// @notice Shared, proof-agnostic logic for executing, verifying and unbundling interop bundles. Both the L2
-/// system contract (`L2InteropHandler`) and the L1-side `L1InteropHandler` inherit this base.
-/// @dev The proof-typed entry points (`executeBundle`/`verifyBundle`) live in the derived contracts, because the
-/// two layers authenticate a bundle differently: L2->L2 interop is atomic and proven via the AtomicFlowManager's
-/// IMT (`AtomicFinalityProof`), while L2->L1 withdrawals are proven via L1 message inclusion
-/// (`MessageInclusionProof`). This base owns only the pieces that do not depend on the proof type: bundle
-/// decoding, the bundle/call status state machine, `unbundleBundle`, call execution, and the ERC-7786
-/// `receiveMessage` rescue dispatch (whose proof-specific branches route back through virtual hooks).
+/// @notice Shared bundle validation, execution, replay protection and rescue dispatch.
 abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, ReentrancyGuard {
     /// @dev Deprecated. This slot previously held the L1 chain id, which is no longer used (the handler operates
     /// on `block.chainid`). Retained — not removed — to preserve the upgradeable storage layout.
@@ -86,24 +94,66 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
         return _to;
     }
 
-    /// @notice The selector of the derived contract's `executeBundle`, used by `receiveMessage` dispatch.
-    /// @dev It differs per layer because the proof type in the signature differs.
-    function _getExecuteBundleSelector() internal view virtual returns (bytes4);
+    /// @notice Dispatches proof-specific rescue calls on handlers that support them.
+    function _dispatchRescue(bytes calldata _payload, uint256, address, bytes calldata) internal virtual {
+        revert InvalidSelector(bytes4(_payload[:4]));
+    }
 
-    /// @notice The selector of the derived contract's `verifyBundle`, used by `receiveMessage` dispatch.
-    function _getVerifyBundleSelector() internal view virtual returns (bytes4);
+    /// @notice Executes a one-way transfer on L2. See {protocol-docs/interop.md#executing-a-one-way-bundle-on-an-l2}.
+    function _executeOneWayBundle(
+        bytes calldata _bundle,
+        MessageInclusionProof calldata _proof,
+        bool _writerBacked
+    ) internal {
+        (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus status) = _decodeBundle(_bundle);
 
-    /// @notice Proof-specific `receiveMessage` handler for the `executeBundle` selector. The derived contract
-    /// decodes its own proof type, re-checks execution permission for `sender`, and re-enters `executeBundle`.
-    function _receiveExecuteBundle(
-        bytes calldata _payload,
-        uint256 _senderChainId,
-        address _senderAddress,
-        bytes calldata _sender
-    ) internal virtual;
+        _validateExecutable(bundleHash, interopBundle, status);
+        _validateVerifiable(bundleHash, interopBundle, _proof.chainId, status);
+        address center = IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_proof.chainId).interopCenter;
+        require(center != address(0), InteropCounterpartsNotSet(_proof.chainId));
+        require(_proof.message.sender == center, UnauthorizedMessageSender(center, _proof.message.sender));
 
-    /// @notice Proof-specific `receiveMessage` handler for the `verifyBundle` selector (permissionless).
-    function _receiveVerifyBundle(bytes calldata _payload) internal virtual;
+        require(interopBundle.calls.length == 1, OneWayBundleNotSingleCall(interopBundle.calls.length));
+        InteropCall memory interopCall = interopBundle.calls[0];
+        require(interopCall.to == L2_ASSET_ROUTER_ADDR, OneWayCallNotToAssetRouter(interopCall.to));
+        require(interopCall.value == 0, OneWayCallValueNotZero(interopCall.value));
+
+        _verifyOneWayProof(_bundle, _proof, _writerBacked);
+        _markFullyExecutedAndRun(bundleHash, interopBundle);
+    }
+
+    function _verifyOneWayProof(
+        bytes calldata _bundle,
+        MessageInclusionProof calldata _proof,
+        bool _writerBacked
+    ) private view {
+        require(
+            L2_MESSAGE_VERIFICATION.proveL2MessageInclusionShared({
+                _chainId: _proof.chainId,
+                _blockOrBatchNumber: _proof.l1BatchNumber,
+                _index: _proof.l2MessageIndex,
+                // The proven data is the bundle being executed, whatever data the proof carries.
+                _message: L2Message({
+                    txNumberInBatch: _proof.message.txNumberInBatch,
+                    sender: _proof.message.sender,
+                    data: bytes.concat(BUNDLE_IDENTIFIER, _bundle)
+                }),
+                _proof: _proof.proof
+            }),
+            MessageNotIncluded()
+        );
+        MessageHashing.SettlementLayerReference memory root = MessageHashing.readSettlementLayerReference(_proof.proof);
+        require(
+            root.settlementLayerChainId == _proof.chainId,
+            ProofNotSelfRooted(_proof.chainId, root.settlementLayerChainId)
+        );
+        if (_writerBacked) {
+            require(
+                L2_INTEROP_ROOT_STORAGE.isCurrentWriterRoot(_proof.chainId, root.settlementLayerBatchNumber),
+                WriterRootNotCurrent(_proof.chainId, root.settlementLayerBatchNumber)
+            );
+        }
+    }
 
     /*//////////////////////////////////////////////////////////////
                             Public entry points
@@ -177,12 +227,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     /// @notice ERC-7786 recipient entry point, used as a rescue mechanism when the sender is a contract whose
     ///         unbundler/executor is itself: it cannot call `unbundleBundle`/`executeBundle` directly, so it
     ///         sends a bundle whose call targets this handler's `receiveMessage` with the encoded call.
-    /// @dev The proof-specific execute/verify branches are delegated to virtual hooks (`_receiveExecuteBundle`
-    ///      / `_receiveVerifyBundle`) implemented per layer; the unbundle branch is proof-agnostic and handled
-    ///      here. The dispatched selectors are the derived contract's own `executeBundle`/`verifyBundle`
-    ///      selectors (which differ per layer by proof type). NOTE: changing one of these selectors makes rescue
-    ///      messages already sent with the old one unexecutable, so it may only change while none can be in
-    ///      flight ({protocol-docs/interop.md#receivemessage-rescue-path}).
+    /// @dev See {protocol-docs/interop.md#receivemessage-rescue-path}.
     /// @param sender ERC-7930 interoperable address of the message sender.
     /// @param payload ABI-encoded function call data with selector and parameters.
     /// @return selector The function selector of this receiveMessage function, as per ERC-7786.
@@ -202,14 +247,10 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
 
         (uint256 senderChainId, address senderAddress) = InteroperableAddress.parseEvmV1Calldata(sender);
 
-        if (selector == _getExecuteBundleSelector()) {
-            _receiveExecuteBundle(payload, senderChainId, senderAddress, sender);
-        } else if (selector == _getVerifyBundleSelector()) {
-            _receiveVerifyBundle(payload);
-        } else if (selector == this.unbundleBundle.selector) {
+        if (selector == this.unbundleBundle.selector) {
             _handleUnbundleBundle(payload, senderChainId, senderAddress, sender);
         } else {
-            revert InvalidSelector(selector);
+            _dispatchRescue(payload, senderChainId, senderAddress, sender);
         }
 
         return IERC7786Recipient.receiveMessage.selector;
@@ -226,7 +267,18 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     /// @return currentStatus The current BundleStatus of the bundle that gets decoded.
     function _getBundleData(
         bytes memory _bundle
-    ) internal view returns (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus currentStatus) {
+    )
+        internal
+        view
+        virtual
+        returns (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus currentStatus)
+    {
+        return _decodeBundle(_bundle);
+    }
+
+    function _decodeBundle(
+        bytes memory _bundle
+    ) private view returns (InteropBundle memory interopBundle, bytes32 bundleHash, BundleStatus currentStatus) {
         // Revert with a clean error on an empty bundle instead of the panic `abi.decode` would produce.
         require(_bundle.length != 0, EmptyBundle());
         interopBundle = abi.decode(_bundle, (InteropBundle));
@@ -258,7 +310,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
     }
 
     /// @notice Execution-address permission gate for the `receiveMessage` rescue path, shared by the derived
-    /// `_receiveExecuteBundle` implementations (which differ only in proof type).
+    /// `_dispatchRescue` implementations (which differ only in proof type).
     /// @dev On the rescue path the executor is the wrapped message's sender (`_senderChainId`/`_senderAddress`),
     /// not `msg.sender` (which is always this contract here); permissionless when no `executionAddress` is set.
     function _requireRescueExecutionAllowed(

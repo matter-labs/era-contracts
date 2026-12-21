@@ -143,7 +143,7 @@ contract L2NativeTokenVaultOriginTokenRegressionL1Test is Test, SharedL2Contract
         // mock the token here (a mock would inject code at the deploy target and collide with CREATE2); the legacy
         // shared-bridge "adopt existing token" path that previously skipped the deploy has been removed.
         vm.prank(L2_ASSET_ROUTER_ADDR);
-        IAssetHandler(address(l2NativeTokenVault)).bridgeMint(originChainId, assetId, data);
+        IAssetHandler(address(l2NativeTokenVault)).bridgeMint(address(0), address(0), originChainId, assetId, data);
 
         assertEq(
             l2NativeTokenVault.tokenAddress(assetId),

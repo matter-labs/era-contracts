@@ -400,7 +400,7 @@ contract L1NativeTokenVaultTest is L1NativeTokenVaultTestBase {
             _erc20Metadata: BridgeHelper.getERC20Getters(address(testToken), block.chainid)
         });
         vm.prank(address(assetRouter));
-        nativeTokenVault.bridgeMint(chainId, tokenAssetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), chainId, tokenAssetId, mintData);
 
         assertEq(nativeTokenVault.bridgedOut(tokenAssetId), 0, "net bridged-out back to zero after round trip");
     }
@@ -430,7 +430,7 @@ contract L1NativeTokenVaultTest is L1NativeTokenVaultTestBase {
         });
         vm.prank(address(assetRouter));
         vm.expectRevert(abi.encodeWithSelector(InsufficientChainBalance.selector, chainId, tokenAssetId, amount + 1));
-        nativeTokenVault.bridgeMint(chainId, tokenAssetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), chainId, tokenAssetId, mintData);
     }
 
     function test_bridgedOut_UntouchedForNonNativeToken() public {
@@ -583,7 +583,7 @@ contract L1NativeTokenVaultTest is L1NativeTokenVaultTestBase {
 
         vm.prank(address(assetRouter));
         vm.expectRevert(abi.encodeWithSelector(InsufficientChainBalance.selector, chainId, tokenAssetId, amount));
-        nativeTokenVault.bridgeMint(chainId, tokenAssetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), chainId, tokenAssetId, mintData);
 
         nativeTokenVault.populateBridgedOut(_assetIdArray(tokenAssetId));
         // The chain's own balance cap needs its pre-upgrade balance as well.
@@ -591,7 +591,7 @@ contract L1NativeTokenVaultTest is L1NativeTokenVaultTestBase {
 
         uint256 balanceBefore = testToken.balanceOf(owner);
         vm.prank(address(assetRouter));
-        nativeTokenVault.bridgeMint(chainId, tokenAssetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), chainId, tokenAssetId, mintData);
 
         assertEq(testToken.balanceOf(owner) - balanceBefore, amount, "withdrawal paid out");
         assertEq(nativeTokenVault.bridgedOut(tokenAssetId), 0, "withdrawal consumed the populated amount");

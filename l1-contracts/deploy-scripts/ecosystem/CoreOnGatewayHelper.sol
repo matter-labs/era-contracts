@@ -133,6 +133,7 @@ library CoreOnGatewayHelper {
         if (_c == L2EcosystemContract.L2ChainAssetHandler) return "L2ChainAssetHandler";
         if (_c == L2EcosystemContract.InteropCenter) return "InteropCenter";
         if (_c == L2EcosystemContract.InteropAttributeParser) return "InteropAttributeParser";
+        if (_c == L2EcosystemContract.L2CounterpartInteropHandler) return "L2CounterpartInteropHandler";
         if (_c == L2EcosystemContract.L2InteropCommitmentTree) return "L2InteropCommitmentTree";
         if (_c == L2EcosystemContract.AtomicFlowManager) return "AtomicFlowManager";
         if (_c == L2EcosystemContract.L2InteropHandler) return "L2InteropHandler";
@@ -168,6 +169,7 @@ library CoreOnGatewayHelper {
         if (_c == L2EcosystemContract.L2AssetTracker) return ZKsyncOSUpgradeType.SystemProxy;
         if (_c == L2EcosystemContract.InteropCenter) return ZKsyncOSUpgradeType.SystemProxy;
         if (_c == L2EcosystemContract.InteropAttributeParser) return ZKsyncOSUpgradeType.SystemProxy;
+        if (_c == L2EcosystemContract.L2CounterpartInteropHandler) return ZKsyncOSUpgradeType.SystemProxy;
         if (_c == L2EcosystemContract.L2InteropHandler) return ZKsyncOSUpgradeType.SystemProxy;
         if (_c == L2EcosystemContract.L2InteropCommitmentTree) {
             return ZKsyncOSUpgradeType.SystemProxy;

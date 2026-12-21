@@ -173,6 +173,16 @@
     "name": "bridgeMint",
     "inputs": [
       {
+        "name": "_interopHandler",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "_senderAddress",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
         "name": "_chainId",
         "type": "uint256",
         "internalType": "uint256"

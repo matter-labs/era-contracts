@@ -41,8 +41,7 @@ interface IL2InteropHandler is IInteropHandlerBase {
     /// @param _finality The flow definition + one IMT inclusion proof per commitment.
     function verifyAtomicBundle(bytes memory _bundle, AtomicFinalityProof calldata _finality) external;
 
-    /// @notice Executes a one-way bundle of a chain this chain has interop counterparts for: its own L1, or a chain
-    /// whose roots come from an interop root writer. Same signature as `L1InteropHandler.executeBundle`.
+    /// @notice Executes a one-way bundle from the settlement L1. Same signature as `L1InteropHandler.executeBundle`.
     /// See {protocol-docs/interop.md#executing-a-one-way-bundle-on-an-l2}.
     /// @param _bundle ABI-encoded InteropBundle to execute.
     /// @param _proof Inclusion proof of the bundle's message in a root of its source chain.

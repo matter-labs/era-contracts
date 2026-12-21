@@ -19,6 +19,8 @@ interface IAssetHandler {
         uint256 amount
     );
 
+    /// @param _interopHandler Local delivery caller, or zero for a router-authenticated deposit.
+    /// @param _senderAddress Claimed remote sender for interop, zero for a router-authenticated deposit.
     /// @param _chainId the chainId that the message is from
     /// @param _assetId the assetId of the asset being bridged
     /// @param _data the actual data specified for the function
@@ -27,7 +29,13 @@ interface IAssetHandler {
     /// so if your AssetHandler implementation relies on it, it is better to explicitly check it.
     /// @dev Note, that it is the responsibility of the asset handler to ensure that the provided data
     /// is correct, since a malicious `_chainId` can provide arbitrary data here.
-    function bridgeMint(uint256 _chainId, bytes32 _assetId, bytes calldata _data) external payable;
+    function bridgeMint(
+        address _interopHandler,
+        address _senderAddress,
+        uint256 _chainId,
+        bytes32 _assetId,
+        bytes calldata _data
+    ) external payable;
 
     /// @notice Burns bridged tokens and returns the calldata for L2 <-> L1 message.
     /// @dev In case of native token vault _data is the tuple of _depositAmount and _l2Receiver.

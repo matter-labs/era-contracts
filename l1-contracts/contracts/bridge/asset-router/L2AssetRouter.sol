@@ -220,18 +220,30 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
         return L2_INTEROP_HANDLER_ADDR;
     }
 
+    function _isInteropHandler(address _caller) internal pure override returns (bool) {
+        // Zero denotes a router-authenticated deposit in bridgeMint.
+        return _caller != address(0);
+    }
+
+    function _interopFinalizationPayload(
+        address _senderAddress,
+        bytes calldata _payload
+    ) internal view override returns (bytes memory) {
+        (uint256 sourceChainId, bytes32 assetId, bytes memory transferData) = abi.decode(
+            _payload[4:],
+            (uint256, bytes32, bytes)
+        );
+        return
+            abi.encodeCall(
+                this.finalizeInteropDeposit,
+                (msg.sender, _senderAddress, sourceChainId, assetId, transferData)
+            );
+    }
+
     /// @inheritdoc AssetRouterBase
-    /// @dev Interop is only initiated on L2s, so the source may not be L1; the sender must be this same
-    /// router (identical address on every ZK chain). See {protocol-docs/bridging.md#finalization-destination-side}.
-    function _isValidInteropSender(
-        uint256 _senderChainId,
-        address _senderAddress
-    ) internal view override returns (bool) {
-        address counterpartAssetRouter = _counterpartAssetRouter(_senderChainId);
-        if (counterpartAssetRouter != address(0)) {
-            return _senderAddress == counterpartAssetRouter;
-        }
-        return _senderChainId != L1_CHAIN_ID && _senderAddress == address(this);
+    /// @dev Asset handlers authenticate the delivery context on L2.
+    function _isValidInteropSender(uint256, address) internal pure override returns (bool) {
+        return true;
     }
 
     /// @notice The asset router of a chain this chain exchanges one-way bundles with, zero for any other chain.
@@ -240,8 +252,7 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
         return IL2Bridgehub(L2_BRIDGEHUB_ADDR).interopCounterparts(_chainId).assetRouter;
     }
 
-    /// @notice Reverts if an asset with a custom handler crosses a one-way link with a chain other than L1: only the
-    /// native token vault applies the rules of that link.
+    /// @notice Checks the asset handler for an outbound one-way transfer or a legacy deposit.
     /// See {protocol-docs/interop.md#one-way-bundles-with-a-writer-source}.
     /// @param _chainId The chain on the other side of the transfer, never L1.
     /// @param _assetId The transferred asset.
@@ -287,7 +298,32 @@ contract L2AssetRouter is AssetRouterBase, IL2AssetRouter, ReentrancyGuard, IAto
             _checkOneWayAssetHandler(_sourceChainId, _assetId);
         }
         _finalizeDeposit(_sourceChainId, _assetId, _transferData, _getNativeTokenVaultAddr());
+        emit DepositFinalizedAssetRouter(_sourceChainId, _assetId, _transferData);
+    }
 
+    /// @notice Routes an interop message with its original delivery context to the asset handler.
+    /// @param _interopHandler Handler that called this router's receiveMessage.
+    /// @param _senderAddress Claimed asset router on the source chain.
+    /// @param _sourceChainId Claimed source chain of the transfer.
+    /// @param _assetId Asset being transferred.
+    /// @param _transferData Transfer data from the source router.
+    function finalizeInteropDeposit(
+        address _interopHandler,
+        address _senderAddress,
+        uint256 _sourceChainId,
+        bytes32 _assetId,
+        bytes calldata _transferData
+    ) external payable nonReentrant {
+        require(msg.sender == address(this), Unauthorized(msg.sender));
+        require(_assetId != BASE_TOKEN_ASSET_ID, AssetIdNotSupported(BASE_TOKEN_ASSET_ID));
+        _mintAsset({
+            _interopHandler: _interopHandler,
+            _senderAddress: _senderAddress,
+            _sourceChainId: _sourceChainId,
+            _assetId: _assetId,
+            _transferData: _transferData,
+            _nativeTokenVault: _getNativeTokenVaultAddr()
+        });
         emit DepositFinalizedAssetRouter(_sourceChainId, _assetId, _transferData);
     }
 

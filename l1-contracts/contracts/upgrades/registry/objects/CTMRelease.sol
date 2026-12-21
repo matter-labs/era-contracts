@@ -56,7 +56,10 @@ contract CTMRelease is ICTMRelease, ManifestStorage {
         // explicit statement (content is governance-reviewed data, like the rest of the
         // manifest). Checked against the count at THIS release's construction — later enum
         // appends grow the table of later releases only.
-        if (_manifest.l2BytecodeInfos.length != L2_ECOSYSTEM_CONTRACT_COUNT) {
+        // A release changing only L1 may retain the legacy L2 inventory byte-for-byte, even
+        // when it bumps the protocol version. That inventory ends just before the new handler.
+        bool legacyTable = _manifest.l2BytecodeInfos.length == uint256(L2EcosystemContract.L2CounterpartInteropHandler);
+        if (!legacyTable && _manifest.l2BytecodeInfos.length != L2_ECOSYSTEM_CONTRACT_COUNT) {
             revert RegistryInventoryLengthMismatch(L2_ECOSYSTEM_CONTRACT_COUNT, _manifest.l2BytecodeInfos.length);
         }
         _requireForceDeploymentsMatchTable(_manifest);

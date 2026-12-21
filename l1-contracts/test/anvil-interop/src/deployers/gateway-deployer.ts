@@ -9,6 +9,7 @@ import {
   INTEROP_CENTER_ADDR,
   INTEROP_ATTRIBUTE_PARSER_ADDR,
   L2_INTEROP_HANDLER_ADDR,
+  L2_COUNTERPART_INTEROP_HANDLER_ADDR,
   L2_MESSAGE_VERIFICATION_ADDR,
 } from "../core/const";
 import { assertContractDeployed, createProvider } from "../core/utils";
@@ -51,6 +52,7 @@ export class GatewayDeployer {
       { addr: INTEROP_CENTER_ADDR, name: "InteropCenter" },
       { addr: INTEROP_ATTRIBUTE_PARSER_ADDR, name: "InteropAttributeParser" },
       { addr: L2_INTEROP_HANDLER_ADDR, name: "L2InteropHandler" },
+      { addr: L2_COUNTERPART_INTEROP_HANDLER_ADDR, name: "L2CounterpartInteropHandler" },
       { addr: L2_MESSAGE_VERIFICATION_ADDR, name: "L2MessageVerification" },
     ];
 

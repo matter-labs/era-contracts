@@ -44,7 +44,8 @@ enum L2EcosystemContract {
     RemovedGWAssetTracker,
     // The ComplexUpgrader (0x800f) behind its system proxy; see the ComplexUpgrader transition in
     // {protocol-docs/chain-lifecycle.md}.
-    L2ComplexUpgrader
+    L2ComplexUpgrader,
+    L2CounterpartInteropHandler
 }
 
 /// @notice Canonical identifier for CTM / state-transition contracts.

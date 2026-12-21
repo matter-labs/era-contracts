@@ -30,7 +30,7 @@ pub const FORCE_DEPLOYED_L2_ECOSYSTEM_SLOTS: [(&str, usize); 9] = [
 
 /// `L2InventoryLib.fixedAddress`: every `L2EcosystemContract` member that has a fixed L2 address,
 /// with its slot. The source-sync test below holds it against the library and the enum.
-pub const L2_ECOSYSTEM_FIXED_ADDRESSES: [(&str, usize, Address); 21] = [
+pub const L2_ECOSYSTEM_FIXED_ADDRESSES: [(&str, usize, Address); 22] = [
     ("L2Bridgehub", 0, L2_BRIDGEHUB_ADDR),
     ("L2AssetRouter", 1, L2_ASSET_ROUTER_ADDR),
     ("L2NativeTokenVault", 2, L2_NATIVE_TOKEN_VAULT_ADDR),
@@ -64,6 +64,11 @@ pub const L2_ECOSYSTEM_FIXED_ADDRESSES: [(&str, usize, Address); 21] = [
         L2_REMOVED_GW_ASSET_TRACKER_ADDR,
     ),
     ("L2ComplexUpgrader", 26, L2_COMPLEX_UPGRADER_ADDR),
+    (
+        "L2CounterpartInteropHandler",
+        27,
+        L2_COUNTERPART_INTEROP_HANDLER_ADDR,
+    ),
 ];
 
 /// The committed pins of the snarkJS Plonk backend `ZiskVerifier` delegates to, relative to the
@@ -122,7 +127,7 @@ pub const CTM_CONTRACTS: [&str; 21] = [
 
 /// `enum L2EcosystemContract`, in declaration order: the slot names of a release's L2 bytecode
 /// table. The source-sync test below fails the build if the enum changes.
-pub const L2_ECOSYSTEM_CONTRACTS: [&str; 27] = [
+pub const L2_ECOSYSTEM_CONTRACTS: [&str; 28] = [
     "L2Bridgehub",
     "L2AssetRouter",
     "L2NativeTokenVault",
@@ -150,6 +155,7 @@ pub const L2_ECOSYSTEM_CONTRACTS: [&str; 27] = [
     "SystemContext",
     "RemovedGWAssetTracker",
     "L2ComplexUpgrader",
+    "L2CounterpartInteropHandler",
 ];
 
 /// Builds an L2 built-in address from a 16-bit offset into the
@@ -223,6 +229,7 @@ pub const L2_SYSTEM_CONTRACT_PROXY_ADMIN_ADDR: Address = l2_addr(0x0c);
 pub const L2_INTEROP_CENTER_ADDR: Address = l2_addr(0x0d);
 pub const L2_INTEROP_HANDLER_ADDR: Address = l2_addr(0x0e);
 pub const L2_ASSET_TRACKER_ADDR: Address = l2_addr(0x0f);
+pub const L2_COUNTERPART_INTEROP_HANDLER_ADDR: Address = l2_addr(0x16);
 pub const L2_INTEROP_ATTRIBUTE_PARSER_ADDR: Address = l2_addr(0x15);
 pub const L2_INTEROP_COMMITMENT_TREE_ADDR: Address = l2_addr(0x12);
 pub const L2_ATOMIC_FLOW_MANAGER_ADDR: Address = l2_addr(0x14);

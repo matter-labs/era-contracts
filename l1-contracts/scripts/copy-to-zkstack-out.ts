@@ -49,6 +49,7 @@ const REQUIRED_CONTRACTS = [
   "TestnetERC20Token.sol",
   "L1AssetRouter.sol",
   "L2InteropHandler.sol",
+  "L2CounterpartInteropHandler.sol",
   "IERC7786Attributes.sol",
   "L2ComplexUpgrader.sol",
   "L2GenesisUpgrade.sol",

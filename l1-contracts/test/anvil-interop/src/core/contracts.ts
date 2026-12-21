@@ -64,6 +64,7 @@ const ARTIFACTS = {
   InteropCenter: "InteropCenter.sol/InteropCenter.json",
   InteropAttributeParser: "InteropAttributeParser.sol/InteropAttributeParser.json",
   L2InteropHandler: "L2InteropHandler.sol/L2InteropHandler.json",
+  L2CounterpartInteropHandler: "L2CounterpartInteropHandler.sol/L2CounterpartInteropHandler.json",
   ITransparentUpgradeableProxy: "TransparentUpgradeableProxy.sol/ITransparentUpgradeableProxy.json",
   L1AssetRouter: "L1AssetRouter.sol/L1AssetRouter.json",
   L1Messenger: "L1Messenger.sol/L1Messenger.json",

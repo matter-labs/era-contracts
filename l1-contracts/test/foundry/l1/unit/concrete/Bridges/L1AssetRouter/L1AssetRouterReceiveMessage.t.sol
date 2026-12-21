@@ -23,7 +23,7 @@ import {
 contract MockRevertingAssetHandler {
     error HandlerReverted();
 
-    function bridgeMint(uint256, bytes32, bytes calldata) external payable {
+    function bridgeMint(address, address, uint256, bytes32, bytes calldata) external payable {
         revert HandlerReverted();
     }
 }

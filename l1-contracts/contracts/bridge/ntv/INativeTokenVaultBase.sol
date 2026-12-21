@@ -2,15 +2,11 @@
 
 pragma solidity 0.8.28;
 
-import {IL2AssetHandler} from "../interfaces/IL2AssetHandler.sol";
-
 /// @title Base Native token vault contract interface
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice The NTV is an Asset Handler for the L1AssetRouter to handle native tokens
-/// @dev Inherits {IL2AssetHandler} for `bridgeRecoverFailedTransfer`, the atomic-interop recovery
-/// surface shared by every recoverable asset handler.
-interface INativeTokenVaultBase is IL2AssetHandler {
+interface INativeTokenVaultBase {
     /// @notice Returns the chain ID of the origin chain for a given asset ID
     function originChainId(bytes32 assetId) external view returns (uint256);
 

@@ -951,7 +951,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         bytes memory mintData = _mintData(address(token), 1);
         vm.prank(address(assetRouter));
         vm.expectRevert(stdError.arithmeticError);
-        nativeTokenVault.bridgeMint(OTHER_CHAIN_ID, assetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), OTHER_CHAIN_ID, assetId, mintData);
 
         // And the backfill can't be lowered to repair it.
         vm.prank(owner);
@@ -1040,7 +1040,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
     function _withdraw(uint256 _chainId, bytes32 _assetId, address _token, uint256 _amount) internal {
         bytes memory mintData = _mintData(_token, _amount);
         vm.prank(address(assetRouter));
-        nativeTokenVault.bridgeMint(_chainId, _assetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), _chainId, _assetId, mintData);
     }
 
     /// @dev Takes `_amount` of the native test token out of `_chainId`, by a withdrawal if `_isWithdrawal`
@@ -1060,7 +1060,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         }
         vm.prank(address(assetRouter));
         if (_isWithdrawal) {
-            nativeTokenVault.bridgeMint(_chainId, tokenAssetId, data);
+            nativeTokenVault.bridgeMint(address(0), address(0), _chainId, tokenAssetId, data);
         } else {
             nativeTokenVault.bridgeConfirmTransferResult(_chainId, TxStatus.Failure, tokenAssetId, owner, data);
         }
@@ -1079,7 +1079,7 @@ contract L1NativeTokenVaultChainBalanceTest is L1NativeTokenVaultTestBase {
         vm.expectRevert(
             abi.encodeWithSelector(ChainBalanceExceeded.selector, _chainId, _assetId, _totalWithdrawn, _limit)
         );
-        nativeTokenVault.bridgeMint(_chainId, _assetId, mintData);
+        nativeTokenVault.bridgeMint(address(0), address(0), _chainId, _assetId, mintData);
     }
 
     // add this to be excluded from coverage report

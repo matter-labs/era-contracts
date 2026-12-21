@@ -250,15 +250,21 @@ contract L1ChainAssetHandlerMigrationPauseTest is Test {
 
         vm.expectRevert(MigrationPaused.selector);
         vm.prank(assetRouter);
-        handler.bridgeMint(1, assetA, hex"");
+        handler.bridgeMint(address(0), address(0), 1, assetA, hex"");
 
         // ctmB is not paused, so its mint clears the pause gate and fails further in, decoding
         // the mint data this test does not construct.
-        _assertClearsPauseGate(assetRouter, abi.encodeCall(handler.bridgeMint, (1, assetB, hex"")));
+        _assertClearsPauseGate(
+            assetRouter,
+            abi.encodeCall(handler.bridgeMint, (address(0), address(0), 1, assetB, hex""))
+        );
 
         // And once A's pause lifts, A's mint clears the gate the same way.
         _unpauseCTM(executorA, ctmA);
-        _assertClearsPauseGate(assetRouter, abi.encodeCall(handler.bridgeMint, (1, assetA, hex"")));
+        _assertClearsPauseGate(
+            assetRouter,
+            abi.encodeCall(handler.bridgeMint, (address(0), address(0), 1, assetA, hex""))
+        );
     }
 
     /// @dev Past the gate the call still fails, on data these tests do not construct, but with an
