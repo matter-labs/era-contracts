@@ -7,7 +7,10 @@
  *
  * `--env` reads its configs only from `upgrade-envs/`, so the run writes the env's pair there from the fixture
  * and, in the image, mounts it over the same paths.
- * Not `chain upgrade`: the fixture's chains still have the previous upgrade's L2 transaction pending.
+ * The chain's bundles are prepared as `generate-chain-upgrade-calldata.yaml` prepares them before the deploy: from
+ * the downloaded bundle replayed on a fork (`--ecosystem-bundle`). The same package, in the older staged format,
+ * also goes through `ecosystem apply-upgrade-on-fork` on a fork of its own, and so does a copy of it whose bundle
+ * cannot land, which that command must refuse.
  */
 
 import { spawnSync } from "child_process";
@@ -18,12 +21,21 @@ import * as zlib from "zlib";
 import { ethers } from "ethers";
 import { AnvilManager } from "../daemons/anvil-manager";
 import { DeploymentRunner } from "../deployment-runner";
-import { readStateVersion } from "../core/anvil-config";
+import { parse as parseToml } from "toml";
+import { readStateVersion, readUpgradeSourceGenesisRoot } from "../core/anvil-config";
 import { ANVIL_DEFAULT_PRIVATE_KEY } from "../core/const";
 import { getAbi } from "../core/contracts";
 import type { DeploymentState } from "../core/types";
 import { createProvider, impersonateAndRun } from "../core/utils";
-import { deployChainAdmins, executeSafeBundles, runProtocolOps, transferL1Ownership } from "./pipeline-upgrade-runner";
+import { BatchSettler } from "./batch-settlement";
+import { decodeGovernanceCalls, encodeGovernanceCalls } from "./governance-bundle";
+import {
+  deployChainAdmins,
+  executeSafeBundles,
+  runFailingProtocolOps,
+  runProtocolOps,
+  transferL1Ownership,
+} from "./pipeline-upgrade-runner";
 import { selectUpgradeChains } from "./upgrade-test-utils";
 
 const ENV = "anvil-interop";
@@ -72,6 +84,54 @@ function envConfigs(
   };
 }
 
+/**
+ * A single-bundle package's governance in the staged format older deploy bundles carry: the CTM-domain
+ * ProxyAdmin splits (in CTM-key order), then the bundle, the order its replay runs them in, cut into three
+ * nonempty stages, so a replay that skips a stage falls short of the bundle's end state.
+ */
+function stagedGovernanceToml(ecosystemToml: string): string {
+  const ecosystem = parseToml(ecosystemToml) as {
+    governance_calls: { calls: string };
+    ctms?: Record<string, { ctm_proxy_admin_split?: { calls: string } }>;
+  };
+  const ctms = ecosystem.ctms ?? {};
+  const calls = [
+    ...Object.keys(ctms)
+      .sort()
+      .flatMap((key) => decodeGovernanceCalls(ctms[key].ctm_proxy_admin_split?.calls ?? "0x")),
+    ...decodeGovernanceCalls(ecosystem.governance_calls.calls),
+  ];
+  if (calls.length < 3) {
+    throw new Error(`the package's governance has ${calls.length} calls, too few for three stages`);
+  }
+  const cuts = [0, Math.floor(calls.length / 3), Math.floor((2 * calls.length) / 3), calls.length];
+  return [
+    "[governance_calls]",
+    ...[0, 1, 2].map((i) => `stage${i}_calls = "${encodeGovernanceCalls(calls.slice(cuts[i], cuts[i + 1]))}"`),
+    "",
+  ].join("\n");
+}
+
+/**
+ * The package with its bundle's core leg (`applyL1Upgrade`) dropped: governance still executes the bundle,
+ * which leaves the ecosystem's proxies on their old implementations. Only a bootstrap package gets that far:
+ * an upgrade package that names a core transition without its leg is refused when it loads.
+ */
+function withoutCoreLeg(ecosystemToml: string): string {
+  const bundle = (parseToml(ecosystemToml) as { governance_calls: { calls: string } }).governance_calls.calls;
+  const applyL1Upgrade = new ethers.utils.Interface(getAbi("CoreUpgradeExecutor")).getSighash("applyL1Upgrade");
+  const migrate = new ethers.utils.Interface(getAbi("RegistryBootstrapMigration")).getSighash("migrate");
+  const calls = decodeGovernanceCalls(bundle);
+  if (!calls.some((call) => call.data.startsWith(migrate))) {
+    throw new Error("the package is no bootstrap: its replay without the core leg needs another mutation");
+  }
+  const kept = calls.filter((call) => !call.data.startsWith(applyL1Upgrade));
+  if (kept.length !== calls.length - 1 || ecosystemToml.split(bundle).length !== 2) {
+    throw new Error("the package's bundle has no single core leg to drop");
+  }
+  return ecosystemToml.replace(bundle, encodeGovernanceCalls(kept));
+}
+
 export async function runReleaseFlow(): Promise<void> {
   const tag = process.env.PROTOCOL_OPS_TAG || undefined;
   const image = tag && `ghcr.io/matter-labs/protocol-ops${tag.startsWith("sha256:") ? "@" : ":"}${tag}`;
@@ -82,6 +142,8 @@ export async function runReleaseFlow(): Promise<void> {
   const l1Config = config.chains.find((chain) => chain.role === "l1")!;
   // The partner's chain: one that settles on L1, so its operations are L1 bundles.
   const [chain] = selectUpgradeChains(chainAddresses, config.chains, ["directSettled"]);
+  // The fork replays' L1 fork, on the port after L1's: the flow starts no other chain.
+  const forkConfig = { ...l1Config, port: l1Config.port + 1 };
   const upgrade = fs
     .readdirSync(upgradeEnvsDir)
     .filter((dir) => dir.startsWith("v") && fs.existsSync(path.join(upgradeEnvsDir, dir, "upgrade.toml")))
@@ -95,6 +157,8 @@ export async function runReleaseFlow(): Promise<void> {
   );
 
   const anvilManager = new AnvilManager();
+  // Keyed by chain id, so the L1 fork needs a manager of its own.
+  const forkManager = new AnvilManager();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "release-flow-"));
   // The deploy workflow's downloaded bundle, mounted read-only, and its results.
   const bundle = path.join(work, "bundle");
@@ -103,10 +167,11 @@ export async function runReleaseFlow(): Promise<void> {
   fs.mkdirSync(result);
   // A protocol-ops command through protocol-ops.sh, in the image when a tag is set, with both mounted, and the
   // env's configs over the image's.
-  const po = (command: string) =>
-    runProtocolOps([...(tag ? ["--tag", tag] : []), ...words(command)], {
-      EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" "),
-    });
+  const poArgs = (command: string) => [...(tag ? ["--tag", tag] : []), ...words(command)];
+  const poEnv = { EXTRA_MOUNTS: [`${bundle}:${bundle}:ro`, `${result}:${result}`, ...configMounts].join(" ") };
+  const po = (command: string) => runProtocolOps(poArgs(command), poEnv);
+  // The same, for a command that must fail; returns what it printed.
+  const poFailing = (command: string) => runFailingProtocolOps(poArgs(command), poEnv);
   try {
     for (const [file, contents] of Object.entries(configs)) {
       fs.writeFileSync(path.join(upgradeEnvsDir, file), contents);
@@ -117,6 +182,13 @@ export async function runReleaseFlow(): Promise<void> {
     const l1 = anvilManager.getL1Chain()!.rpcUrl;
     const provider = createProvider(l1);
     const deployer = new ethers.Wallet(ANVIL_DEFAULT_PRIVATE_KEY, provider);
+    // The chain's genesis upgrade batch, which blocks its next upgrade until settled. Before the handover:
+    // the deployer is still the chain's admin and validator.
+    const settler = await BatchSettler.create(deployer, [chain], {
+      genesisBatchHash: readUpgradeSourceGenesisRoot(),
+      genesisIndexRepeatedStorageChanges: 0,
+    });
+    await settler.settleNextBatch([chain]);
     // Production-shaped ownership, and the ChainAdmin a chain gets at registration, as the upgrade test's.
     await transferL1Ownership(provider, deployer, l1Addresses, ctmAddresses);
     await deployChainAdmins(provider, deployer, [chain]);
@@ -142,6 +214,72 @@ export async function runReleaseFlow(): Promise<void> {
       ) {
         throw new Error("the bundle's metadata does not record the image and its commits");
       }
+    }
+
+    const ctm = new ethers.Contract(ctmAddresses.chainTypeManager, getAbi("IChainTypeManager"), provider);
+    const oldVersion: ethers.BigNumber = await ctm.protocolVersion();
+
+    console.log(`\n── chain bundles before the deploy: chain ${chain.chainId} ──`);
+    const chainBundles = path.join(result, "chain-bundles");
+    // The settler's no-DA validator pair is the harness's, so the upgrade leaves the chain's DA as it is.
+    po(`chain upgrade-bundles --env ${ENV} --l1-rpc-url ${l1} --chains ${chain.chainId} --upgrade ${upgrade}
+        --ecosystem-bundle ${bundle} --upgrade-timestamp ${UPGRADE_TIMESTAMP} --l1-tx-filtering unchanged
+        --acknowledge-unrecommended-noda true --out ${chainBundles}`);
+    const chainManifest = JSON.parse(
+      fs.readFileSync(path.join(chainBundles, "chain-upgrades", String(chain.chainId), "manifest.json"), "utf8")
+    ) as { bundles: unknown[] };
+    // The timestamp's bundle, then the upgrade's.
+    if (chainManifest.bundles.length !== 2) {
+      throw new Error(`chain ${chain.chainId}'s manifest has ${chainManifest.bundles.length} bundles, not 2`);
+    }
+    const simulator = path.join(chainBundles, "simulator");
+    const [scenario, ...others] = fs
+      .readdirSync(simulator)
+      .filter((file) => file.endsWith(`-${upgrade}-${ENV}-2-chain-${chain.chainId}.json`));
+    const scenarioTxs = scenario
+      ? (JSON.parse(fs.readFileSync(path.join(simulator, scenario), "utf8")) as Array<{ tag: string }>)
+      : [];
+    if (
+      others.length > 0 ||
+      scenarioTxs.length === 0 ||
+      scenarioTxs.some((tx) => !tx.tag.startsWith(`chain_upgrade_${chain.chainId}`))
+    ) {
+      throw new Error(`${simulator} has no single scenario of chain ${chain.chainId}'s bundles`);
+    }
+    if (!(await ctm.protocolVersion()).eq(oldVersion)) {
+      throw new Error("preparing the chain bundles changed L1, not only its fork");
+    }
+
+    console.log("\n── staged governance on a fork ──");
+    await forkManager.startChain({ ...forkConfig, forkUrl: l1, blockTime: 0 });
+    const fork = forkManager.getL1Chain()!.rpcUrl;
+    const ecosystemToml = fs.readFileSync(path.join(bundle, "ecosystem.toml"), "utf8");
+    const stagedToml = path.join(result, "staged-ecosystem.toml");
+    fs.writeFileSync(stagedToml, stagedGovernanceToml(ecosystemToml));
+    po(`ecosystem apply-upgrade-on-fork --l1-rpc-url ${fork} --bridgehub ${l1Addresses.bridgehub}
+        --manifest ${bundle}/prepare/manifest.json --governance-toml ${stagedToml} --out ${result}/staged-replay`);
+    const stagedVersion: ethers.BigNumber = await ctm.connect(createProvider(fork)).protocolVersion();
+    await forkManager.stopAll();
+    if (stagedVersion.eq(oldVersion)) {
+      throw new Error(`the staged replay left the fork's CTM at version ${oldVersion}`);
+    }
+
+    console.log("\n── a bundle that executes without landing, on a fork ──");
+    await forkManager.startChain({ ...forkConfig, forkUrl: l1, blockTime: 0 });
+    const unlandedFork = forkManager.getL1Chain()!.rpcUrl;
+    const unlandedToml = path.join(result, "unlanded-ecosystem.toml");
+    fs.writeFileSync(unlandedToml, withoutCoreLeg(ecosystemToml));
+    const refusal = poFailing(`ecosystem apply-upgrade-on-fork --env ${ENV} --l1-rpc-url ${unlandedFork}
+        --bridgehub ${l1Addresses.bridgehub} --manifest ${bundle}/prepare/manifest.json
+        --governance-toml ${unlandedToml} --out ${result}/unlanded-replay`);
+    const unlandedVersion: ethers.BigNumber = await ctm.connect(createProvider(unlandedFork)).protocolVersion();
+    await forkManager.stopAll();
+    if (!refusal.includes("did not leave the state its package describes")) {
+      throw new Error("the replay of the bundle without its core leg failed before its post-state check");
+    }
+    // The rest of the bundle ran.
+    if (!unlandedVersion.eq(stagedVersion)) {
+      throw new Error(`the bundle without its core leg left the fork's CTM at version ${unlandedVersion}`);
     }
 
     console.log("\n── deploy ──");
@@ -170,6 +308,10 @@ export async function runReleaseFlow(): Promise<void> {
         (await signer.sendTransaction({ to: call.to, data: call.data, value })).wait()
       );
     }
+    const newVersion: ethers.BigNumber = await ctm.protocolVersion();
+    if (!newVersion.eq(stagedVersion)) {
+      throw new Error(`governance took the CTM to version ${newVersion}, the staged replay to ${stagedVersion}`);
+    }
 
     console.log(`\n── chain ${chain.chainId} ──`);
     // A partner's chain command, then its bundles sent.
@@ -188,7 +330,6 @@ export async function runReleaseFlow(): Promise<void> {
       }
       await executeSafeBundles(dir, l1, "chain-operation");
     };
-    const ctm = new ethers.Contract(ctmAddresses.chainTypeManager, getAbi("IChainTypeManager"), provider);
 
     // INC-38's call: the timestamp must land on the version the chain upgrades from.
     await chainOp(`set-upgrade-timestamp --upgrade-timestamp ${UPGRADE_TIMESTAMP}`);
@@ -206,9 +347,26 @@ export async function runReleaseFlow(): Promise<void> {
         throw new Error(`${VALIDATOR} has no ${role} for chain ${chain.chainId}`);
       }
     }
+
+    // The bundles prepared on the fork, sent on L1 now that the upgrade has run there.
+    await executeSafeBundles(path.join(chainBundles, "chain-upgrades", String(chain.chainId)), l1, "chain-operation");
+    const chainVersion: ethers.BigNumber = await ctm.getProtocolVersion(chain.chainId);
+    if (!chainVersion.eq(newVersion)) {
+      throw new Error(`chain ${chain.chainId} is at version ${chainVersion} after its upgrade, not ${newVersion}`);
+    }
     console.log("\n✅ Release flow passed");
   } finally {
+    await forkManager.stopAll();
     await anvilManager.stopAll();
+    if (image && process.getuid && process.getgid) {
+      // The image runs as root: on Linux the directories its commands made under `result` are root's.
+      spawnSync(
+        "docker",
+        words(`run --rm --platform linux/amd64 -v ${work}:${work} --entrypoint chown ${image}
+          -R ${process.getuid()}:${process.getgid()} ${work}`),
+        { stdio: "inherit" }
+      );
+    }
     fs.rmSync(work, { recursive: true, force: true });
     for (const file of Object.keys(configs)) {
       fs.rmSync(path.join(upgradeEnvsDir, file), { force: true });

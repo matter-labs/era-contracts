@@ -972,6 +972,30 @@ export function runProtocolOps(args: string[], extraEnv?: Record<string, string>
   }
 }
 
+/** {@link runProtocolOps} for a command that must fail: echoes what it printed and returns it. */
+export function runFailingProtocolOps(args: string[], extraEnv?: Record<string, string>): string {
+  const result = spawnSync("./protocol-ops.sh", args, {
+    cwd: contractsRootDir,
+    stdio: ["inherit", "pipe", "pipe"],
+    encoding: "utf8",
+    maxBuffer: PROTOCOL_OPS_REPORT_MAX_BYTES,
+    env: {
+      ...process.env,
+      ...extraEnv,
+      PROTOCOL_CONTRACTS_ROOT: contractsRootDir,
+    },
+  });
+  process.stdout.write(result.stdout ?? "");
+  process.stderr.write(result.stderr ?? "");
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status === 0) {
+    throw new Error(`protocol-ops succeeded, though it must fail: ${args.join(" ")}`);
+  }
+  return `${result.stdout}${result.stderr}`;
+}
+
 /** {@link runProtocolOps}, echoing what it printed on stdout and returning it. */
 function runProtocolOpsForReport(args: string[]): string {
   const result = spawnSync("./protocol-ops.sh", args, {

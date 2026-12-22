@@ -69,23 +69,23 @@ impl RegistryPackage {
     /// is REFUSED rather than verified as the nearest match: it is an input this tool cannot
     /// review.
     pub(crate) fn load(ecosystem_toml: &Path) -> anyhow::Result<Self> {
-        Self::load_if_registry(ecosystem_toml)?.with_context(|| {
-            format!(
-                "{} is neither kind of package this tool reviews: its governance bundle calls no \
-                 executor entrypoint (applyL1Upgrade, applyInfrastructureUpgrade, \
-                 applyCTMUpgrade), no `migrate()` and no `forward` that replaces a transition, so \
-                 this tool cannot say what it does",
-                ecosystem_toml.display()
-            )
-        })
+        Self::load_if_registry(ecosystem_toml)?.with_context(|| neither_kind(ecosystem_toml))
     }
 
-    /// [`Self::load`], except that a bundle carrying none of the three kinds' calls is `None`
-    /// rather than refused: a governance TOML that is not a registry package at all.
+    /// [`Self::load`], except that a TOML with no registry summary (`[core.registry]`,
+    /// `[ctms.*.registry]`) whose bundle carries none of the three kinds' calls is `None` rather
+    /// than refused: a governance TOML that is not a registry package at all.
     pub(crate) fn load_if_registry(ecosystem_toml: &Path) -> anyhow::Result<Option<Self>> {
         let root = read_toml(ecosystem_toml)?;
-        let calls = bundle_in(&root)?;
-        ctm_proxy_admin_split_of(&root, &calls)?;
+        Self::from_toml_if_registry(ecosystem_toml, &root)
+    }
+
+    pub(crate) fn from_toml_if_registry(
+        ecosystem_toml: &Path,
+        root: &toml::Value,
+    ) -> anyhow::Result<Option<Self>> {
+        let calls = bundle_in(root)?;
+        ctm_proxy_admin_split_of(root, &calls)?;
         let legs = recover_legs(&calls)?;
         let migrates = migrate_targets(&calls);
         let replacement = recover_replacement(&calls)?;
@@ -110,7 +110,7 @@ impl RegistryPackage {
             }
             return Ok(Some(Self::Bootstrap(BootstrapPackage::load(
                 ecosystem_toml,
-                &root,
+                root,
                 calls,
             )?)));
         }
@@ -126,17 +126,24 @@ impl RegistryPackage {
             }
             return Ok(Some(Self::Replacement(Box::new(ReplacementPackage::load(
                 ecosystem_toml,
-                &root,
+                root,
                 forward,
                 calls,
             )?))));
         }
         if legs.is_empty() {
+            // The summary marks a package whatever its calldata says: one whose bundle lost every
+            // kind's calls would otherwise replay as a plain bundle, its post-state unchecked.
+            anyhow::ensure!(
+                !has_registry_summary(root),
+                "{}",
+                neither_kind(ecosystem_toml)
+            );
             return Ok(None);
         }
         Ok(Some(Self::Upgrade(UpgradePackage::load(
             ecosystem_toml,
-            &root,
+            root,
             calls,
             legs,
         )?)))
@@ -637,6 +644,24 @@ fn read_toml(ecosystem_toml: &Path) -> anyhow::Result<toml::Value> {
     let raw = std::fs::read_to_string(ecosystem_toml)
         .with_context(|| format!("reading {}", ecosystem_toml.display()))?;
     toml::from_str(&raw).with_context(|| format!("parsing {} as TOML", ecosystem_toml.display()))
+}
+
+fn neither_kind(ecosystem_toml: &Path) -> String {
+    format!(
+        "{} is neither kind of package this tool reviews: its governance bundle calls no executor \
+         entrypoint (applyL1Upgrade, applyInfrastructureUpgrade, applyCTMUpgrade), no `migrate()` \
+         and no `forward` that replaces a transition, so this tool cannot say what it does",
+        ecosystem_toml.display()
+    )
+}
+
+/// Whether the TOML carries a registry prepare's summary, `[core.registry]` or a
+/// `[ctms.*.registry]`.
+pub(crate) fn has_registry_summary(root: &toml::Value) -> bool {
+    table(root, &["core", "registry"]).is_some()
+        || table(root, &["ctms"])
+            .and_then(toml::Value::as_table)
+            .is_some_and(|ctms| ctms.values().any(|ctm| ctm.get("registry").is_some()))
 }
 
 fn table<'a>(root: &'a toml::Value, path: &[&str]) -> Option<&'a toml::Value> {
@@ -1444,23 +1469,48 @@ mod tests {
     }
 
     /// The post-replay check asks whether a governance TOML is a registry package at all: one
-    /// that is none of the three kinds is `None` there (not refused), while a registry package
-    /// still loads — or is refused — exactly as `load` would.
+    /// with no registry summary that is none of the three kinds is `None` there (not refused),
+    /// while a registry package still loads — or is refused — exactly as `load` would, also once
+    /// its bundle has lost every kind's calls.
     #[test]
     fn only_a_bundle_of_none_of_the_kinds_is_not_a_registry_package() {
-        let load_if = |summary: &Summary, calls: &[GovernanceCall]| {
+        let load_toml = |toml: String| {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("ecosystem.toml");
-            std::fs::write(&path, summary.toml(calls)).unwrap();
+            std::fs::write(&path, toml).unwrap();
             RegistryPackage::load_if_registry(&path)
         };
-        let none = Summary::of(false, false, false);
-        assert!(load_if(&none, &[]).unwrap().is_none());
+        let load_if = |summary: &Summary, calls: &[GovernanceCall]| load_toml(summary.toml(calls));
+        let plain = |calls: &[GovernanceCall]| {
+            format!(
+                "[governance_calls]\ncalls = \"0x{}\"\n",
+                alloy::hex::encode(crate::common::governance_calls::encode_calls(calls))
+            )
+        };
+        assert!(load_toml(plain(&[])).unwrap().is_none());
         assert!(
-            load_if(&none, &[call(STRANGER, vec![0xde, 0xad, 0xbe, 0xef])])
+            load_toml(plain(&[call(STRANGER, vec![0xde, 0xad, 0xbe, 0xef])]))
                 .unwrap()
                 .is_none()
         );
+        // A core-only upgrade with its one leg dropped, and either summary alone, is a package
+        // whose bundle calls none of the kinds, not a plain bundle.
+        let refused = |loaded: anyhow::Result<Option<RegistryPackage>>| {
+            let err = loaded.expect_err("a package is no plain bundle");
+            assert!(
+                format!("{err:#}").contains("neither kind of package"),
+                "{err:#}"
+            );
+        };
+        refused(load_if(&Summary::of(true, false, false), &[]));
+        refused(load_toml(format!(
+            "[core.registry]\ncore_transition_addr = \"{CORE_TRANSITION}\"\n{}",
+            plain(&[])
+        )));
+        refused(load_toml(format!(
+            "[ctms.zksync_os.registry]\nctm_transition_addr = \"{TRANSITION}\"\n{}",
+            plain(&[])
+        )));
         assert!(matches!(
             load_if(
                 &Summary::all(),
