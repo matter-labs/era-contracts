@@ -10,7 +10,7 @@
 - `protocol-ops/src/commands/ecosystem/simulator.rs` — converts prepared governance TOMLs into transaction-simulator JSON.
 - `protocol-ops/src/commands/chain/` — per-chain commands (`chain init`, `chain upgrade`, `chain set-da-validator-pair`, …).
 - `protocol-ops/src/commands/dev/execute_safe.rs` — executes a Gnosis Safe Transaction Builder JSON bundle by signing each tx with a supplied private key and sending raw transactions to the given RPC URL.
-- `protocol-ops/src/common/forge/runner.rs` — `ForgeRunner`: owns the anvil fork lifecycle and records every broadcast tx into `runner.runs()` for per-sender Safe-bundle emission.
+- `protocol-ops/src/common/forge/runner.rs` — `ForgeRunner`: owns the anvil fork lifecycle (`on_existing_fork` runs on one its caller started instead) and records every broadcast tx into `runner.runs()` for per-sender Safe-bundle emission.
 - `protocol-ops/src/common/l1_contracts.rs` — auto-resolution helpers (CTM, governance, bytecodes supplier, validator timelock, etc.) — read live state directly from L1.
 - `protocol-ops/src/common/forge/scripts/mod.rs` — `ForgeScriptParams` invocation specs for each forge script the CLI invokes, and the `ScriptCall` table binding each typed call to its script.
 - `l1-contracts/deploy-scripts/AdminFunctions.s.sol` — Solidity helpers invoked by protocol-ops (e.g. `governanceExecuteCalls`, `ensureCtmsAndProxyAdminsOwnedByGovernance`). Auto-imported via the `IAdminFunctions` interface.
@@ -228,7 +228,7 @@ override falling back to the committed transition's pin). On chain, the bootstra
 
 protocol-ops is a Rust CLI that drives privileged ecosystem operations (upgrades, chain bring-up, validator changes, …) by:
 
-1. Spinning up a local **anvil fork** of L1 (the `ForgeRunner` owns this).
+1. Spinning up a local **anvil fork** of L1 (the `ForgeRunner` owns this; `ecosystem apply-upgrade-on-fork` runs on a fork its caller started).
 2. Running production forge-script commands against the fork, with permissioned senders **impersonated** via anvil auto-impersonation (`--sender --unlocked`).
 3. Recording every broadcast tx forge emits into `runner.runs()`, then splitting them by `from` into per-signer **Safe Transaction Builder JSON bundles** in the requested `--out` directory.
 4. Operators later execute those bundles through the real signer path (Safe UI / approved executor / owner flow) — that's where state actually changes outside the fork.

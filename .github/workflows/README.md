@@ -18,6 +18,7 @@ Nothing is compiled per run: the image is what gets released and tested.
    unless that run passed and its `Cargo.lock` pins its era-contracts crates at the commit. Before pushing, it checks the image's contract build against
    its `AllContractsHashes.json`, runs the generate, handoff and deploy commands through
    `protocol-ops.sh --tag` against the anvil-interop fixture (the previous release's chain states),
+   with the chain's bundles prepared on a fork before the deploy (`chain upgrade-bundles --ecosystem-bundle`),
    then the governance calls and a partner's chain commands (`set-upgrade-timestamp`,
    `add-validator`) with `docker run`, as the partner guide does (`yarn test:release-flow` in `l1-contracts/test/anvil-interop`).
    The run summary gives the digest.

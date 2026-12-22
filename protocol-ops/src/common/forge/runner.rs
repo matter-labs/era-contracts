@@ -44,7 +44,7 @@ pub struct ForgeRunner {
     /// Path to the `l1-contracts` foundry project root.
     pub foundry_scripts_path: PathBuf,
     /// Keeps the anvil instance alive while this runner exists.
-    _anvil: AnvilInstance,
+    _anvil: Option<AnvilInstance>,
     /// Optional per-run subdirectory for script IO: scopes `script-config/`,
     /// `script-out/` and `broadcast/` paths so concurrent runs against the
     /// same checkout don't collide. See [`SharedRunArgs::subdir`].
@@ -59,15 +59,26 @@ impl ForgeRunner {
     /// Always forks `shared.l1_rpc_url` with anvil and targets the fork for
     /// the Forge simulation step.
     pub fn new(shared: &SharedRunArgs) -> anyhow::Result<Self> {
-        let shell = Shell::new().context("failed to create shell")?;
-
         logger::warn(format!(
             "[SIMULATION] Forking {} via anvil (no on-chain changes)",
             shared.l1_rpc_url
         ));
         let anvil = anvil::start_anvil_fork(&shared.l1_rpc_url)?;
         let rpc_url = anvil.endpoint();
+        Self::for_fork(shared, rpc_url, Some(anvil))
+    }
 
+    /// Run scripts on an existing Anvil simulation fork that the caller keeps alive.
+    pub(crate) fn on_existing_fork(shared: &SharedRunArgs) -> anyhow::Result<Self> {
+        Self::for_fork(shared, shared.l1_rpc_url.clone(), None)
+    }
+
+    fn for_fork(
+        shared: &SharedRunArgs,
+        rpc_url: String,
+        anvil: Option<AnvilInstance>,
+    ) -> anyhow::Result<Self> {
+        let shell = Shell::new().context("failed to create shell")?;
         let foundry_scripts_path = paths::path_to_foundry_scripts();
 
         // Scripts write their outputs via `vm.writeToml`, which does not

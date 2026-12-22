@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::ecosystem::upgrade_full::UpgradeFull;
 use crate::commands::ecosystem::upgrade_inner::{CtmInputs, PrepareInputs, UpgradeInner};
 use crate::common::abi::AdminFunctionsAbi;
-use crate::common::env_config::EnvConfig;
+use crate::common::env_config::{EnvConfig, GovernanceKind};
 use crate::common::external_actions::{Accounted, DeclaredCalls, ExternalAction};
 use crate::common::forge::scripts::{
     ADMIN_FUNCTIONS_INVOCATION, CURRENT_CORE_UPGRADE_SCRIPT_PATH, CURRENT_CTM_UPGRADE_SCRIPT_PATH,
@@ -114,29 +114,11 @@ pub async fn run_upgrade_governance(mut args: UpgradeGovernanceArgs) -> anyhow::
     let bridgehub = args.topology.resolve()?;
     let mut runner = ForgeRunner::new(&args.shared)?;
 
-    // Pick the replay shape based on env config:
-    //   - legacy Governance: signer = Ownable owner EOA, helper =
-    //     `governanceExecuteCalls` (scheduleTransparent + execute path).
-    //   - PUH: signer = the handler itself (anvil impersonates), helper =
-    //     `governanceExecuteCallsDirect` (forwards each call).
     let governance_kind = env_cfg
         .as_ref()
         .map(|cfg| cfg.governance_kind())
         .unwrap_or_default();
-    let governance_addr =
-        crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub).await?;
-    let sender = match governance_kind {
-        crate::common::env_config::GovernanceKind::Legacy => {
-            runner.prepare_governance_owner(bridgehub).await?
-        }
-        crate::common::env_config::GovernanceKind::Puh => {
-            logger::info(format!(
-                "Governance kind = puh; impersonating handler {:#x} directly (fork-only path)",
-                governance_addr
-            ));
-            runner.prepare_sender(governance_addr).await?
-        }
-    };
+    let sender = governance_sender(&runner, bridgehub, governance_kind).await?;
 
     let toml_refs: Vec<&Path> = args.governance_toml.iter().map(|p| p.as_path()).collect();
 
@@ -170,6 +152,26 @@ pub async fn run_upgrade_governance(mut args: UpgradeGovernanceArgs) -> anyhow::
         logger::outro("Governance bundle replayed.");
     }
     Ok(())
+}
+
+/// Legacy Governance schedules and executes as its owner. A PUH fork forwards the calls
+/// directly as the handler.
+pub(super) async fn governance_sender(
+    runner: &ForgeRunner,
+    bridgehub: Address,
+    governance_kind: GovernanceKind,
+) -> anyhow::Result<Wallet> {
+    match governance_kind {
+        GovernanceKind::Legacy => runner.prepare_governance_owner(bridgehub).await,
+        GovernanceKind::Puh => {
+            let governance =
+                crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub).await?;
+            logger::info(format!(
+                "Governance kind = puh; impersonating handler {governance:#x} directly (fork-only path)"
+            ));
+            runner.prepare_sender(governance).await
+        }
+    }
 }
 
 // ── governance replay (used by `run_upgrade_governance`) ──────────────────
@@ -411,7 +413,7 @@ fn derive_executor_legs(
 /// any, are an invocation of their own right before it. A bootstrap bundle's last call is
 /// `RegistryBootstrapMigration.validateApplied()`, so an incomplete edge reverts the replay
 /// itself. Right after a registry package's bundle runs, the fork is also held against the whole
-/// state it must have left ([`expect_applied`]), so a bundle that executes without landing fails
+/// state it must have left ([`GovernanceReplay::expect_applied`]), so a bundle that executes without landing fails
 /// the command here.
 /// Returns the resolved governance contract address for diagnostics.
 pub async fn replay_governance_calls(
@@ -424,69 +426,110 @@ pub async fn replay_governance_calls(
     if governance_tomls.is_empty() {
         anyhow::bail!("at least one --governance-toml must be provided");
     }
+    // Every TOML is prepared before the first one runs, so a refused one leaves the fork untouched.
+    let plans = governance_tomls
+        .iter()
+        .map(|toml_path| {
+            let input = fs::read_to_string(toml_path)
+                .with_context(|| format!("reading {}", toml_path.display()))?;
+            let root = toml::from_str(&input)
+                .with_context(|| format!("parsing {}", toml_path.display()))?;
+            GovernanceReplay::prepare(toml_path, &root)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let mut governance_addr = Address::ZERO;
-    for toml_path in governance_tomls {
-        let context = || format!("governance bundle ({})", toml_path.display());
-        let executions = read_governance_executions(toml_path).with_context(context)?;
-        governance_addr =
-            crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub)
-                .await
-                .context("Failed to auto-resolve governance address from bridgehub")?;
-        logger::info(format!(
-            "Governance (auto-resolved): {:#x}",
-            governance_addr
-        ));
-        governance_execute(
-            runner,
-            sender,
-            governance_addr,
-            governance_kind,
-            "CTM-domain ProxyAdmin split",
-            toml_path,
-            &executions.split,
-        )
-        .with_context(context)?;
-        governance_execute(
-            runner,
-            sender,
-            governance_addr,
-            governance_kind,
-            "governance bundle",
-            toml_path,
-            &executions.bundle,
-        )
-        .with_context(context)?;
-        expect_applied(&runner.rpc_url, toml_path, governance_addr, bridgehub)
-            .await
-            .with_context(context)?;
+    for plan in plans {
+        governance_addr = plan
+            .execute(runner, sender, bridgehub, governance_kind)
+            .await?;
     }
     Ok(governance_addr)
 }
 
-/// When `governance_toml` is a registry package, holds the fork state after its bundle against
-/// everything the package must have left ([`applied::verify_applied`]), its core rows' slots
-/// discovered through `bridgehub`; any unmet expectation fails. A TOML that is not a registry
-/// package is left alone.
-async fn expect_applied(
-    rpc_url: &str,
-    governance_toml: &Path,
-    governance: Address,
-    bridgehub: Address,
-) -> anyhow::Result<()> {
-    let Some(package) = RegistryPackage::load_if_registry(governance_toml)? else {
-        logger::info(format!(
-            "{} is not a registry package: no post-state to check",
-            governance_toml.display()
-        ));
-        return Ok(());
-    };
-    logger::step("Checking the state the bundle left");
-    let provider = crate::common::ethereum::get_provider(rpc_url)?;
-    let mut result = VerificationResult::default();
-    applied::verify_applied(&provider, &package, governance, bridgehub, &mut result).await;
-    result
-        .ensure_success()
-        .context("the replayed bundle executed but did not leave the state its package describes")
+#[derive(Debug)]
+pub(super) struct GovernanceReplay {
+    toml_path: PathBuf,
+    executions: GovernanceExecutions,
+    package: Option<RegistryPackage>,
+}
+
+impl GovernanceReplay {
+    pub(super) fn prepare(toml_path: &Path, root: &toml::Value) -> anyhow::Result<Self> {
+        let context = || format!("governance bundle ({})", toml_path.display());
+        let executions = governance_executions_from(root).with_context(context)?;
+        let package =
+            RegistryPackage::from_toml_if_registry(toml_path, root).with_context(context)?;
+        Ok(Self {
+            toml_path: toml_path.to_path_buf(),
+            executions,
+            package,
+        })
+    }
+
+    pub(super) async fn execute(
+        self,
+        runner: &mut ForgeRunner,
+        sender: &Wallet,
+        bridgehub: Address,
+        governance_kind: GovernanceKind,
+    ) -> anyhow::Result<Address> {
+        let context = || format!("governance bundle ({})", self.toml_path.display());
+        let governance =
+            crate::common::l1_contracts::resolve_governance(&runner.rpc_url, bridgehub)
+                .await
+                .context("Failed to auto-resolve governance address from bridgehub")?;
+        logger::info(format!("Governance (auto-resolved): {governance:#x}"));
+        governance_execute(
+            runner,
+            sender,
+            governance,
+            governance_kind,
+            "CTM-domain ProxyAdmin split",
+            &self.toml_path,
+            &self.executions.split,
+        )
+        .with_context(context)?;
+        governance_execute(
+            runner,
+            sender,
+            governance,
+            governance_kind,
+            "governance bundle",
+            &self.toml_path,
+            &self.executions.bundle,
+        )
+        .with_context(context)?;
+        self.expect_applied(&runner.rpc_url, governance, bridgehub)
+            .await
+            .with_context(context)?;
+        Ok(governance)
+    }
+
+    /// When the TOML is a registry package, holds the fork state after its bundle against
+    /// everything the package must have left ([`applied::verify_applied`]), its core rows' slots
+    /// discovered through `bridgehub`; any unmet expectation fails. A TOML that is not a registry
+    /// package is left alone.
+    async fn expect_applied(
+        &self,
+        rpc_url: &str,
+        governance: Address,
+        bridgehub: Address,
+    ) -> anyhow::Result<()> {
+        let Some(package) = &self.package else {
+            logger::info(format!(
+                "{} is not a registry package: no post-state to check",
+                self.toml_path.display()
+            ));
+            return Ok(());
+        };
+        logger::step("Checking the state the bundle left");
+        let provider = crate::common::ethereum::get_provider(rpc_url)?;
+        let mut result = VerificationResult::default();
+        applied::verify_applied(&provider, package, governance, bridgehub, &mut result).await;
+        result.ensure_success().context(
+            "the replayed bundle executed but did not leave the state its package describes",
+        )
+    }
 }
 
 /// One governance TOML's executions, in the order governance runs them.
@@ -498,26 +541,21 @@ struct GovernanceExecutions {
     bundle: Vec<GovernanceCall>,
 }
 
-fn read_governance_executions(governance_toml: &Path) -> anyhow::Result<GovernanceExecutions> {
-    let toml_content = fs::read_to_string(governance_toml).with_context(|| {
-        format!(
-            "Failed to read governance TOML: {}",
-            governance_toml.display()
-        )
-    })?;
-    governance_executions(&toml_content)
-}
-
+#[cfg(test)]
 fn governance_executions(toml_content: &str) -> anyhow::Result<GovernanceExecutions> {
     let root: toml::Value =
         toml::from_str(toml_content).context("Failed to parse governance TOML")?;
+    governance_executions_from(&root)
+}
+
+fn governance_executions_from(root: &toml::Value) -> anyhow::Result<GovernanceExecutions> {
     let upgrade_output: EcosystemUpgradeOutput = root
         .clone()
         .try_into()
         .context("Failed to parse governance TOML")?;
     let bundle =
         decode_calls(&upgrade_output.governance_calls.calls).context("decode governance calls")?;
-    let split = ctm_proxy_admin_split_of(&root, &bundle)?;
+    let split = ctm_proxy_admin_split_of(root, &bundle)?;
     Ok(GovernanceExecutions { split, bundle })
 }
 
@@ -2229,10 +2267,59 @@ mod tests {
 
     /// After a replay, a governance TOML that is no registry package has no post-state to check
     /// and reads nothing; a registry package is held against the fork, so one whose state cannot
-    /// be read fails the command.
+    /// be read fails the command. The check reads the package `prepare` kept, and `prepare`
+    /// refuses a package whose bundle lost its executor leg rather than keep none. The release
+    /// flow covers `execute`'s call to it (a bundle that executes without its core leg is refused).
     #[tokio::test]
     async fn the_post_replay_check_holds_only_registry_packages() {
         const UNREACHABLE: &str = "http://127.0.0.1:1";
+        let plain = toml::from_str(&format!(
+            "[governance_calls]\ncalls = \"{}\"\n",
+            bundle_hex(&[call(0x51, &[0x04])])
+        ))
+        .unwrap();
+        GovernanceReplay::prepare(Path::new("plain.toml"), &plain)
+            .unwrap()
+            .expect_applied(UNREACHABLE, Address::ZERO, Address::ZERO)
+            .await
+            .expect("a TOML that is no registry package is not read back");
+
+        let doc = toml::Value::Table(
+            merge_prepare_outputs(
+                prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
+                Vec::new(),
+                &[],
+            )
+            .unwrap(),
+        );
+        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &doc)
+            .unwrap()
+            .expect_applied(UNREACHABLE, Address::ZERO, Address::ZERO)
+            .await
+            .expect_err("an unreadable post-state is not a landed one");
+        assert!(
+            format!("{err:#}").contains("did not leave the state its package describes"),
+            "{err:#}"
+        );
+
+        // The same package with its one executor leg dropped is no plain TOML: it is refused
+        // before anything replays.
+        let mut legless = doc;
+        legless["governance_calls"]["calls"] =
+            crate::common::governance_calls::empty_calls_hex().into();
+        let err = GovernanceReplay::prepare(Path::new("ecosystem.toml"), &legless)
+            .expect_err("a package that lost its leg is refused");
+        assert!(
+            format!("{err:#}").contains("neither kind of package"),
+            "{err:#}"
+        );
+    }
+
+    /// `upgrade-governance` prepares every TOML before the first one runs: a later one it refuses
+    /// stops the command before an earlier one touches the fork. The fork is unreachable, so
+    /// running the first TOML would fail on it instead.
+    #[tokio::test]
+    async fn a_refused_governance_toml_stops_the_replay_before_any_runs() {
         let dir = tempfile::tempdir().unwrap();
         let plain = dir.path().join("plain.toml");
         fs::write(
@@ -2243,23 +2330,36 @@ mod tests {
             ),
         )
         .unwrap();
-        expect_applied(UNREACHABLE, &plain, Address::ZERO, Address::ZERO)
-            .await
-            .expect("a TOML that is no registry package is not read back");
-
-        let doc = merge_prepare_outputs(
+        let mut doc = merge_prepare_outputs(
             prepare_output(core_body(Some(CORE_TRANSITION)), &[]),
             Vec::new(),
             &[],
         )
         .unwrap();
-        let package = dir.path().join("ecosystem.toml");
-        fs::write(&package, toml::to_string(&doc).unwrap()).unwrap();
-        let err = expect_applied(UNREACHABLE, &package, Address::ZERO, Address::ZERO)
-            .await
-            .expect_err("an unreadable post-state is not a landed one");
+        doc["governance_calls"]["calls"] =
+            crate::common::governance_calls::empty_calls_hex().into();
+        let legless = dir.path().join("ecosystem.toml");
+        fs::write(&legless, toml::to_string(&doc).unwrap()).unwrap();
+
+        let mut runner = ForgeRunner::on_existing_fork(&SharedRunArgs {
+            l1_rpc_url: "http://127.0.0.1:1".into(),
+            out: None,
+            subdir: None,
+            forge_args: Default::default(),
+        })
+        .unwrap();
+        let sender = Wallet::parse(None, Some(Address::repeat_byte(0x5e))).unwrap();
+        let err = replay_governance_calls(
+            &mut runner,
+            &sender,
+            Address::ZERO,
+            &[plain.as_path(), legless.as_path()],
+            GovernanceKind::Legacy,
+        )
+        .await
+        .expect_err("the legless package is refused");
         assert!(
-            format!("{err:#}").contains("did not leave the state its package describes"),
+            format!("{err:#}").contains("neither kind of package"),
             "{err:#}"
         );
     }

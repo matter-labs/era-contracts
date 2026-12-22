@@ -9,7 +9,9 @@ use clap::Subcommand;
 
 use crate::{
     commands::ecosystem::broadcast::UpgradeBroadcastArgs,
-    commands::ecosystem::bundle::{RehearseUpgradeArgs, ReplayBundleArgs, VerifyBundleArgs},
+    commands::ecosystem::bundle::{
+        ApplyUpgradeOnForkArgs, RehearseUpgradeArgs, ReplayBundleArgs, VerifyBundleArgs,
+    },
     commands::ecosystem::deployer_plan::CheckDeployerPlanArgs,
     commands::ecosystem::etherscan::{EtherscanCheckArgs, EtherscanVerifyArgs},
     commands::ecosystem::init::EcosystemInitArgs,
@@ -88,6 +90,10 @@ pub enum EcosystemCommands {
     /// the contract name and every source file, comments included. Read-only.
     #[command(name = "etherscan-check")]
     EtherscanCheck(EtherscanCheckArgs),
+    /// Run a prepared ecosystem upgrade on an anvil fork that is already running: every bundle
+    /// of its manifest under impersonation, then its governance executions. What
+    /// `chain upgrade-bundles --ecosystem-bundle` does on its own fork.
+    ApplyUpgradeOnFork(ApplyUpgradeOnForkArgs),
     /// Print a starter `--ctm-config` TOML by enumerating every CTM
     /// registered on the supplied bridgehub. Use this on stage / mainnet to
     /// discover the Atlas CTM address without having to look it up by hand.
@@ -123,6 +129,9 @@ pub async fn run(args: EcosystemCommands) -> anyhow::Result<()> {
         EcosystemCommands::CheckDeployerPlan(args) => deployer_plan::run(args).await,
         EcosystemCommands::EtherscanVerify(args) => etherscan::run_verify(args).await,
         EcosystemCommands::EtherscanCheck(args) => etherscan::run_check(args).await,
+        EcosystemCommands::ApplyUpgradeOnFork(args) => {
+            bundle::run_apply_upgrade_on_fork(args).await
+        }
         EcosystemCommands::ListCtms(args) => upgrade::run_list_ctms(args).await,
         EcosystemCommands::GovernanceTomlToSimulator(args) => simulator::run(args).await,
         EcosystemCommands::ChainUpgradeScenarios(args) => chain_upgrade_scenarios::run(args).await,
