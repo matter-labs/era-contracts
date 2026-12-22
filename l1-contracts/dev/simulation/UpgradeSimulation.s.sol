@@ -8,7 +8,7 @@ import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {ChainTypeManager} from "contracts/state-transition/ChainTypeManager.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
 import {AddressIntrospector} from "deploy-scripts/utils/AddressIntrospector.sol";
-import {ZkChainAddresses} from "deploy-scripts/utils/Types.sol";
+import {ZkChainAddresses} from "contracts/script-interfaces/Types.sol";
 import {UpgradeChainCall} from "deploy-scripts/utils/UpgradeChainCall.sol";
 import {ZKSYNC_OS_TEST_CREATE_CHAIN_ID} from "./Constants.sol";
 

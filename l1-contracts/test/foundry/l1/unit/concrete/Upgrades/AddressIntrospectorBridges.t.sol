@@ -6,7 +6,7 @@ import {Test} from "forge-std/Test.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 
 import {AddressIntrospector} from "deploy-scripts/utils/AddressIntrospector.sol";
-import {BridgesDeployedAddresses} from "deploy-scripts/utils/Types.sol";
+import {BridgesDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 import {Utils} from "deploy-scripts/utils/Utils.sol";
 
 import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";

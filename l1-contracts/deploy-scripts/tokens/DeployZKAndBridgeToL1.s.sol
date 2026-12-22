@@ -25,7 +25,7 @@ import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol"
 import {Utils} from "../utils/Utils.sol";
 import {MintFailed} from "../utils/ZkSyncScriptErrors.sol";
 import {AddressIntrospector} from "../utils/AddressIntrospector.sol";
-import {BridgesDeployedAddresses} from "../utils/Types.sol";
+import {BridgesDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 
 contract DeployZKScript is Script {

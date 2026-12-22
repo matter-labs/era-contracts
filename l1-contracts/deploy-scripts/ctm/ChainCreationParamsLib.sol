@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {stdJson} from "forge-std/StdJson.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {SemVer} from "contracts/common/libraries/SemVer.sol";
-import {ChainCreationParamsConfig} from "../utils/Types.sol";
+import {ChainCreationParamsConfig} from "contracts/script-interfaces/Types.sol";
 
 library ChainCreationParamsLib {
     using stdJson for string;

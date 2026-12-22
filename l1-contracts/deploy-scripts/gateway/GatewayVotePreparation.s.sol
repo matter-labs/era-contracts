@@ -19,7 +19,7 @@ import {ServerNotifier} from "contracts/governance/ServerNotifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {ChainTypeManager} from "contracts/state-transition/ChainTypeManager.sol";
 
-import {CTMDeployedAddresses, StateTransitionDeployedAddresses} from "../utils/Types.sol";
+import {CTMDeployedAddresses, StateTransitionDeployedAddresses} from "contracts/script-interfaces/Types.sol";
 import {AddressIntrospector} from "../utils/AddressIntrospector.sol";
 
 import {GatewayCTMDeployerHelper, DirectCreate2Calldata, DeployerCreate2Calldata} from "./GatewayCTMDeployerHelper.sol";

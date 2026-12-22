@@ -13,7 +13,7 @@ import {Script, console2 as console} from "forge-std/Script.sol";
 import {stdToml} from "forge-std/StdToml.sol";
 
 import {Utils} from "../../utils/Utils.sol";
-import {ChainCreationParamsConfig, ZkChainAddresses} from "../../utils/Types.sol";
+import {ChainCreationParamsConfig, ZkChainAddresses} from "contracts/script-interfaces/Types.sol";
 import {StateTransitionContracts} from "contracts/common/StateTransitionTypes.sol";
 
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
