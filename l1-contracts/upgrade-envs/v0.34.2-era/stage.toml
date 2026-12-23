@@ -1,0 +1,13 @@
+# v0.34.2 Era patch of stage's Era CTM: input for deploy-scripts/upgrade/v34-era/CTMUpgrade_v34_2Era.s.sol.
+# The CTM comes from permanent-values/stage.toml; the keys from configs/genesis/era/latest.json.
+testnet_verifier = true              # the v0.34.1 verifier's IS_TESTNET_VERIFIER()
+old_protocol_version = 146028888065  # v0.34.1
+new_protocol_version = 146028888066  # v0.34.2
+# Fresh 32 bytes; differs from every earlier salt.
+create2_factory_salt = "0x48ad8d501b43dab9b93f0d0189344adf00f71234d2afc5f2c9c81d54f390f6ef"
+chain_ids = [499]
+# The v0.34.1 verifier's BOOJUM_VERIFIER(): EraVerifierFflonk with the genesis FFLONK key, reused.
+boojum_verifier = "0xA5F85683a7B1c21a3fAa9658B28Ea90aa854239f"
+# The CTM's current creation params, from v0.34.0's committed output (v0.34.1 carried them forward); checked against
+# initialCutHash and initialForceDeploymentHash.
+chain_creation_params_toml = "/upgrade-envs/v0.34.0-era/output/stage/ecosystem.toml"

@@ -12,6 +12,7 @@ import {ChainTypeManagerBase} from "contracts/state-transition/ChainTypeManagerB
 import {EraMultiProofVerifier} from "contracts/state-transition/verifiers/EraMultiProofVerifier.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
 import {IZKChain} from "contracts/state-transition/chain-interfaces/IZKChain.sol";
+import {EraAirbenderV3Verifier} from "contracts/state-transition/verifiers/EraAirbenderV3Verifier.sol";
 
 /// @notice Integration checks for a CTM deployed with `airbender_verifier = true`.
 contract AirbenderDeploymentTest is L1ContractDeployer, ZKChainDeployer, TokenDeployer, L2TxMocker {
@@ -48,7 +49,26 @@ contract AirbenderDeploymentTest is L1ContractDeployer, ZKChainDeployer, TokenDe
 
         assertEq(info.stateTransition.verifiers.verifier, address(_verifier()), "chain verifier not resolved");
         assertEq(info.stateTransition.verifiers.verifierFflonk, address(_verifier().BOOJUM_VERIFIER()));
-        assertEq(info.stateTransition.verifiers.airbenderVerifierPlonk, address(_verifier().AIRBENDER_VERIFIER()));
+        assertEq(info.stateTransition.verifiers.airbenderVerifier, address(_verifier().AIRBENDER_VERIFIER()));
         assertEq(info.stateTransition.verifiers.verifierPlonk, address(0), "Era chains have no PLONK verifier");
+    }
+
+    /// The Airbender verifier is `EraAirbenderV3Verifier`, and the CTM output records it, its `GkrWhirVerifier` and the
+    /// setup data contract.
+    function test_ctmOutputRecordsTheAirbenderV3Contracts() public view {
+        EraAirbenderV3Verifier adapter = EraAirbenderV3Verifier(address(_verifier().AIRBENDER_VERIFIER()));
+        address gkrWhirVerifier = adapter.GKR_WHIR_VERIFIER();
+        assertTrue(gkrWhirVerifier.code.length > 0, "GkrWhirVerifier not deployed");
+        assertEq(_verifier().verificationKeyHash(2), adapter.verificationKeyHash());
+
+        string memory output = vm.readFile(string.concat(vm.projectRoot(), vm.envString("CTM_OUTPUT")));
+        string memory prefix = "$.deployed_addresses.state_transition.";
+        assertEq(vm.parseTomlAddress(output, string.concat(prefix, "airbender_verifier_addr")), address(adapter));
+        assertEq(vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_addr")), gkrWhirVerifier);
+        address setupData = vm.parseTomlAddress(output, string.concat(prefix, "gkr_whir_verifier_setup_data_addr"));
+        assertEq(
+            setupData.codehash,
+            vm.parseJsonBytes32(vm.readFile("contracts/vendor/airbender-v3/setup.json"), ".contract.runtime_hash")
+        );
     }
 }

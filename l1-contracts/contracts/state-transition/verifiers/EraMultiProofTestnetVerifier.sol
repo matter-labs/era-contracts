@@ -5,6 +5,7 @@ pragma solidity 0.8.28;
 import {EraMultiProofVerifier} from "./EraMultiProofVerifier.sol";
 import {IVerifier} from "../chain-interfaces/IVerifier.sol";
 import {IEraMultiProofVerifier} from "../chain-interfaces/IEraMultiProofVerifier.sol";
+import {IEraAirbenderV3Verifier} from "../chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {MAINNET_CHAIN_ID} from "../../common/Config.sol";
 
 /// @author Matter Labs
@@ -14,7 +15,7 @@ import {MAINNET_CHAIN_ID} from "../../common/Config.sol";
 contract EraMultiProofTestnetVerifier is EraMultiProofVerifier {
     constructor(
         IVerifier _boojumVerifier,
-        IVerifier _airbenderVerifier
+        IEraAirbenderV3Verifier _airbenderVerifier
     ) EraMultiProofVerifier(_boojumVerifier, _airbenderVerifier) {
         assert(block.chainid != MAINNET_CHAIN_ID);
     }

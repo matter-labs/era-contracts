@@ -10,6 +10,7 @@ import {FeeParams} from "contracts/state-transition/chain-deps/ZKChainStorage.so
 import {AdminFacet} from "contracts/state-transition/chain-deps/facets/Admin.sol";
 import {GettersFacet} from "contracts/state-transition/chain-deps/facets/Getters.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
+import {IEraAirbenderV3Verifier} from "contracts/state-transition/chain-interfaces/IEraAirbenderV3Verifier.sol";
 import {IChainTypeManager} from "contracts/state-transition/IChainTypeManager.sol";
 import {Diamond} from "contracts/state-transition/libraries/Diamond.sol";
 import {Utils} from "../Utils/Utils.sol";
@@ -65,7 +66,7 @@ contract UpgradeLogicTest is DiamondCutTest {
 
         // Mock CTM to return a verifier for protocol version 0
         address testnetVerifier = address(
-            new EraMultiProofTestnetVerifier(IVerifier(address(0)), IVerifier(address(0)))
+            new EraMultiProofTestnetVerifier(IVerifier(address(0)), IEraAirbenderV3Verifier(address(0)))
         );
         vm.mockCall(
             chainTypeManager,

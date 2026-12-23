@@ -22,6 +22,7 @@ use crate::{
     commands::ecosystem::verify_upgrade::VerifyUpgradeArgs,
 };
 
+pub mod airbender_v3;
 pub mod broadcast;
 pub mod bundle;
 pub mod forge_checks;
