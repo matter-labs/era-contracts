@@ -112,7 +112,7 @@ contract PriceChangeBoundTest is AdminTest {
         adminFacet.changeFeeParams(_feeParams(1));
     }
 
-    /// @notice Regression test for N-08 of the OpenZeppelin v36 audit: while the flat part makes up 95% of the price
+    /// @notice Regression test for N-04 of the OpenZeppelin v36 audit: while the flat part makes up 95% of the price
     /// at 1 gwei, a sevenfold multiplier raises that price by exactly 30%, but the price at a high L1 gas price
     /// almost sevenfold.
     function test_revertWhen_multiplierJumpsWhileFlatPriceDominates() public {
