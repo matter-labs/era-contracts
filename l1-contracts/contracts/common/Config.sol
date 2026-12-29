@@ -165,8 +165,10 @@ uint256 constant PRICE_UPDATE_INTERVAL = 1 days;
 /// @dev Max allowed price increase per update, as a ratio (e.g. 13/10 = 1.3x).
 uint256 constant MAX_PRICE_CHANGE_NUMERATOR = 13;
 uint256 constant MAX_PRICE_CHANGE_DENOMINATOR = 10;
-/// @dev Reference L1 gas price used for price-change bound calculations.
+/// @dev Reference L1 gas prices used for price-change bound calculations. At the low one the flat part of the L2 gas
+/// price dominates, at the high one the part that scales with the L1 gas price.
 uint256 constant PRICE_REFERENCE_L1_GAS = 1 gwei;
+uint256 constant PRICE_REFERENCE_HIGH_L1_GAS = 1000 gwei;
 
 /// @dev The intrinsic cost of the L1->L2 transaction in computational L2 gas for ZKsync OS.
 uint256 constant L1_TX_INTRINSIC_L2_GAS_ZKSYNC_OS = 21000;
