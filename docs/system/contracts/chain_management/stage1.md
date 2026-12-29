@@ -166,7 +166,7 @@ The chain admin can also still call `ChainRegistrationSender.deregisterInteropPa
 - Removing an interop peer. Once the removal is processed on L2, the chain rejects finality proofs of every flow that includes the peer, and refunds that prove the peer's participation missing ({docs/interop-gating.md#k1-stuck-flows}).
 - Filling the priority queue. The call queues one free service transaction per entry and accepts repeated entries, so the admin, who pays only the L1 gas, can put many transactions ahead of later user requests. They must be settled first, within the time the [exit window](#exit-window) leaves for processing.
 
-The calls the admin makes before Priority Mode is activated have the same effect.
+Rejecting the admin's calls while Priority Mode is active would not rule this out, because transactions queued before the activation are still processed.
 
 ## What to pay attention to as an auditor
 
