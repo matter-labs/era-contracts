@@ -15,6 +15,7 @@ import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol
 import {DummyChainTypeManagerForValidatorTimelock} from "contracts/dev-contracts/test/DummyChainTypeManagerForValidatorTimelock.sol";
 
 import {
+    AddressHasNoCode,
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NoPendingChainConfigUpdate,
@@ -403,6 +404,17 @@ contract ValidatorTimelockTest is Test {
 
         vm.prank(alice);
         vm.expectRevert(ZeroAddress.selector);
+        validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
+    }
+
+    /// @notice Regression test for N-08 of the OpenZeppelin v36 audit: a call to an address without code succeeds, so
+    /// the update would look applied while the chain keeps its configuration.
+    function test_RevertWhen_applyChainConfigUpdateServerNotifierHasNoCode() public {
+        address serverNotifier = makeAddr("serverNotifier without code");
+        _mockServerNotifier(serverNotifier);
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, serverNotifier));
         validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
     }
 
