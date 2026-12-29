@@ -326,7 +326,7 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.scheduleChainConfigUpdate(chainId, _list(_filteringChange(true)), block.timestamp + DELAY);
     }
 
-    /// @notice Regression test for L-02 of the OpenZeppelin v36 audit, through a scheduled update.
+    /// @notice Regression test for L-04 of the OpenZeppelin v36 audit, through a scheduled update.
     function test_RevertWhen_scheduleDisablingLargeContractsWithPriorityModeAllowed() public {
         vm.prank(getters.getAdmin());
         admin.setZKsyncOSLargeContractsEnabled(true);

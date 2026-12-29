@@ -132,7 +132,7 @@ contract LargeContractsTest is ChainConfigTest {
         _setLargeContracts(!_enabled);
     }
 
-    /// @notice Regression test for L-02 of the OpenZeppelin v36 audit: disabling would make a pending request that
+    /// @notice Regression test for L-04 of the OpenZeppelin v36 audit: disabling would make a pending request that
     /// deploys a large contract fail while still processing it.
     function test_largeContractsCannotBeDisabledAfterPriorityModeAllowed() public {
         _setLargeContracts(true);
