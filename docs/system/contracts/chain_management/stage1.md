@@ -152,7 +152,7 @@ One of the ways a malicious admin could prevent deposits is by setting an absurd
 
 The limit applies to the L2 gas price derived from the fee params and the base token multiplier, at two reference L1 gas prices: 1 gwei, where the flat `minimalL2GasPrice` dominates, and 1000 gwei, where the part that scales with the L1 gas price does. An update must respect it at both.
 
-- A multiplier update that respects the limit at 1000 gwei respects it at every lower L1 gas price too. So the multiplier itself can move by little more than 30% up, or 23% down, a day, even while the flat part makes up most of the price. A chain whose base token moves faster catches up over several days.
+- A multiplier update that respects the limit at 1000 gwei respects it at every lower L1 gas price too. So with the default fee params the multiplier itself can move by about 30% up, or 23% down, a day, even while the flat part makes up most of the price. A larger update reverts with `FeeParamsChangeTooLarge`, so a chain whose base token moves faster has to catch up in daily steps within the limit.
 - An update that changes several fee params at once can raise the price between the two references further, to less than twice the highest price the limit allows.
 
 The limit holds whatever the price is: a zero price is no exception. The highest allowed price is rounded down to a whole unit, so a price below 4 cannot be increased at all. A chain therefore sets the price it intends to charge before it allows Priority Mode.
