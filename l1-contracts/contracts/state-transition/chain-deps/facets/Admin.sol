@@ -13,7 +13,7 @@ import {
     MAX_PRICE_CHANGE_DENOMINATOR,
     MAX_PRICE_CHANGE_NUMERATOR,
     PRICE_REFERENCE_HIGH_L1_GAS,
-    PRICE_REFERENCE_L1_GAS,
+    PRICE_REFERENCE_LOW_L1_GAS,
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
@@ -310,7 +310,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         uint128 _newNominator,
         uint128 _newDenominator
     ) internal pure {
-        uint256[2] memory l1GasPrices = [PRICE_REFERENCE_L1_GAS, PRICE_REFERENCE_HIGH_L1_GAS];
+        uint256[2] memory l1GasPrices = [PRICE_REFERENCE_LOW_L1_GAS, PRICE_REFERENCE_HIGH_L1_GAS];
         for (uint256 i = 0; i < 2; ++i) {
             // An unset multiplier is left only on a chain that allowed Priority Mode before v36; it prices at 0 here.
             _checkPriceChange(

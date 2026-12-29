@@ -150,12 +150,13 @@ Firstly, it is important to clarify that in order to perform an L1->L2 one needs
 
 One of the ways a malicious admin could prevent deposits is by setting an absurdly high fee for each L1->L2 making it impossible for most users to leave the system. In order to prevent this, there is a speed limit on how fast the price can change (at most 30% in a day).
 
-The limit applies to the L2 gas price derived from the fee params and the base token multiplier, at two reference L1 gas prices: 1 gwei, where the flat `minimalL2GasPrice` dominates, and 1000 gwei, where the part that scales with the L1 gas price does. An update must respect it at both.
+The limit applies to the L2 gas price derived from the fee params and the base token multiplier, at two reference L1 gas prices: 0, where the price is just the flat `minimalL2GasPrice`, and 1000 gwei, where the part that scales with the L1 gas price dominates. An update must respect it at both.
 
 - A multiplier update that respects the limit at 1000 gwei respects it at every lower L1 gas price too. So with the default fee params the multiplier itself can move by about 30% up, or 23% down, a day, even while the flat part makes up most of the price. A larger update reverts with `FeeParamsChangeTooLarge`, so a chain whose base token moves faster has to catch up in daily steps within the limit.
-- An update that changes several fee params at once can raise the price between the two references further, to less than twice the highest price the limit allows.
+- `minimalL2GasPrice` can move by the same percentages a day, even while it is a small part of the price.
+- An update that raises `batchOverheadL1Gas` can raise the price between the two references further, to less than twice the highest price the limit allows.
 
-The limit holds whatever the price is: a zero price is no exception. The highest allowed price is rounded down to a whole unit, so a price below 4 cannot be increased at all. A chain therefore sets the price it intends to charge before it allows Priority Mode.
+The limit holds whatever the price is: a zero price is no exception. The highest allowed price is rounded down to a whole unit, so a price below 4 cannot be increased at all. The same goes for `minimalL2GasPrice` on its own: a chain that opts in with a zero value cannot raise it. A chain therefore sets the price it intends to charge, and a non-zero `minimalL2GasPrice`, before it allows Priority Mode.
 
 Note, that even after the priority mode is activated, the chain admin is the only entity that can continue updating the fees for priority transactions. It means that after the Stage 1 is activated, the fee can in theory become very small and uneconomical for a permissionless validator service to process the priority transactions. It is assumed that in case this event happens, the community will provide fees for their priority transactions in some way offchain or build batches themselves.
 
