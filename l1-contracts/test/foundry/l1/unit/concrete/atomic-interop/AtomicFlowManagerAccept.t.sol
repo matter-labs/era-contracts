@@ -24,7 +24,6 @@ import {
     ManagerCommittedLegDestinationChainMismatch,
     ManagerFlowDeadlinePassed,
     ManagerFlowPreimageVersionMismatch,
-    ManagerLegAlreadyRecorded,
     ManagerLegChainNotAllowed,
     ManagerLegDestinationChainIdsLengthMismatch,
     ManagerLegFromChainToItself,
@@ -347,19 +346,55 @@ contract AtomicFlowManagerAcceptTest is AtomicInteropProofBuilder {
         assertEq(uint256(manager.legState(flowId, leg)), uint256(LegState.Unset), "nothing recorded");
     }
 
-    function test_accept_RevertWhen_AlreadyAccepted() public {
+    /// @notice Regression test for L-01 of the OpenZeppelin v36 audit: anyone can accept a leg first, so accepting
+    /// it again succeeds without effect instead of reverting the transaction it is part of.
+    function test_accept_AlreadyAccepted_ChangesNothing() public {
+        bytes32 leg = keccak256("incoming leg");
+        AtomicFlowPreimage memory preimage = _singleLegPreimage(leg, CHAIN_A, block.chainid);
+        bytes32 flowId = AtomicFlowFixtures.flowId(preimage);
+        _acceptAsHandler(leg, preimage);
+        uint256 leavesAfterFirst = canonicalTree.leafCount();
+
+        vm.recordLogs();
+        _acceptAsHandler(leg, preimage);
+
+        assertEq(vm.getRecordedLogs().length, 0, "no event on the repeated acceptance");
+        assertEq(uint256(manager.legState(flowId, leg)), uint256(LegState.Accepted), "still accepted");
+        assertEq(canonicalTree.leafCount(), leavesAfterFirst, "no second participation value");
+    }
+
+    /// @notice The case the finding describes: a swap party accepts its incoming leg and sends its outgoing one in
+    /// one transaction, after a third party accepted the incoming leg.
+    function test_swap_AcceptedByThirdPartyFirst_AcceptThenSend_InsertsOneLeaf() public {
+        bytes32 outgoing = keccak256("swap outgoing");
+        bytes32 incoming = keccak256("swap incoming");
+        AtomicFlowPreimage memory preimage = _swapPreimage(outgoing, incoming, CHAIN_A);
+        bytes32 flowId = AtomicFlowFixtures.flowId(preimage);
+        uint256 leavesBefore = canonicalTree.leafCount();
+        _acceptAsHandler(incoming, preimage);
+
+        _acceptAsHandler(incoming, preimage);
+        _appendAsCenter(outgoing, CHAIN_A, preimage);
+
+        assertEq(uint256(manager.legState(flowId, incoming)), uint256(LegState.Accepted), "incoming leg accepted");
+        assertEq(uint256(manager.legState(flowId, outgoing)), uint256(LegState.Committed), "outgoing leg committed");
+        assertEq(canonicalTree.leafCount(), leavesBefore + 1, "one leaf for the chain");
+        assertEq(
+            canonicalTree.leafAt(leavesBefore).value,
+            AtomicFlowFixtures.participationValue(flowId, block.chainid),
+            "participation value in the IMT"
+        );
+    }
+
+    /// @notice A repeated acceptance still runs the checks of the first one.
+    function test_accept_AlreadyAccepted_RevertWhen_DeadlinePassed() public {
         bytes32 leg = keccak256("incoming leg");
         AtomicFlowPreimage memory preimage = _singleLegPreimage(leg, CHAIN_A, block.chainid);
         _acceptAsHandler(leg, preimage);
+        uint256 lateTimestamp = uint256(DEADLINE) + 1;
+        _importInteropRoot(SETTLEMENT_LAYER_CHAIN_ID, _freshSlBlock(), lateTimestamp, keccak256("late root"));
 
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                ManagerLegAlreadyRecorded.selector,
-                AtomicFlowFixtures.flowId(preimage),
-                leg,
-                LegState.Accepted
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(ManagerFlowDeadlinePassed.selector, DEADLINE, lateTimestamp));
         _acceptAsHandler(leg, preimage);
     }
 

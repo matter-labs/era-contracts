@@ -93,6 +93,10 @@ Two optional bundle attributes decide who can act on a leg after it is sent. Bot
   deadline, where `missingLegIndex` is the missing leg's position in `legBundleHashes`.
 - `claimRefund(flowId, bundle)`, once per leg.
 
+Anyone can take these steps before you, except for executing a leg that sets `executionAddress`. A contract that takes
+one and does something else in the same transaction should
+[read the leg's state first](../atomicity/flow.md#steps-anyone-can-take-first).
+
 Store the flow definition and each leg's bundle bytes when you send. All three calls need the flow
 definition, and `executeAtomicBundle` and `claimRefund` also need the bundle bytes.
 

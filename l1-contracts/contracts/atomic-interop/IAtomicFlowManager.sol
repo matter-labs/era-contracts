@@ -49,8 +49,8 @@ interface IAtomicFlowManager {
     /// @notice Records this chain's acceptance of an accepted flow's leg: recomputes `flowId`, verifies the
     /// bundle is a leg declared from the bundle's source to this chain and that every chain of the flow
     /// passes this chain's receive filter, then inserts this chain's participation value if this was its
-    /// last step. State `Unset -> Accepted`. Callable only by the {InteropHandler}. See
-    /// {docs/atomicity/acceptance.md}.
+    /// last step. State `Unset -> Accepted`; accepting an accepted leg again changes nothing. Callable only by
+    /// the {InteropHandler}. See {docs/atomicity/acceptance.md}.
     /// @param _bundleHash `keccak256(interopBundleBytes)` of the accepted leg.
     /// @param _sourceChainId The bundle's source chain.
     /// @param _lowNullifierIndex The low-nullifier slot for the participation value, if this call inserts it

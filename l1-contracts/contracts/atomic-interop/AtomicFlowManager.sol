@@ -154,6 +154,11 @@ contract AtomicFlowManager is IAtomicFlowManager {
             );
         }
 
+        // See {docs/atomicity/flow.md#steps-anyone-can-take-first}.
+        if (_state[flowId][_bundleHash] == LegState.Accepted) {
+            return;
+        }
+
         _setLegState(flowId, _bundleHash, LegState.Accepted);
         emit FlowAccepted(flowId, _bundleHash);
         _participateIfComplete(flowId, _flowPreimage, _lowNullifierIndex);
