@@ -203,6 +203,10 @@ uint256 constant PRIORITY_TX_MAX_GAS_LIMIT = 1 << 24;
 /// @dev The gas ceiling for genesis and protocol-upgrade transactions.
 uint256 constant UPGRADE_TX_MAX_GAS_LIMIT = 72_000_000;
 
+/// @dev The pubdata a protocol-upgrade transaction is validated for: a chain with a lower `priorityTxMaxPubdata`
+/// rejects upgrades that carry an L2 transaction.
+uint256 constant UPGRADE_TX_MAX_PUBDATA = UPGRADE_TX_MAX_GAS_LIMIT / REQUIRED_L2_GAS_PRICE_PER_PUBDATA;
+
 /// @dev the address used to identify eth as the base token for chains.
 address constant ETH_TOKEN_ADDRESS = address(1);
 

@@ -7,9 +7,18 @@ import {
     NotCompatibleWithPriorityMode,
     OnlyPriorityMode,
     PriorityOpsRequestTimestampMissing,
+    PubdataGreaterThanLimit,
     Unauthorized
 } from "contracts/common/L1ContractErrors.sol";
+import {
+    REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
+    UPGRADE_TX_MAX_GAS_LIMIT,
+    UPGRADE_TX_MAX_PUBDATA
+} from "contracts/common/Config.sol";
+import {L2CanonicalTransaction} from "contracts/common/Messaging.sol";
+import {FeeParams} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
 import {PriorityModeAlreadyAllowed} from "contracts/state-transition/L1StateTransitionErrors.sol";
+import {TransactionValidator} from "contracts/state-transition/libraries/TransactionValidator.sol";
 
 contract PriorityModeAdminTest is AdminTest {
     function setUp() public override {
@@ -17,6 +26,13 @@ contract PriorityModeAdminTest is AdminTest {
         // A registered chain has its base token multiplier set (`RegisterZKChain` sets it).
         utilsFacet.util_setBaseTokenGasPriceMultiplierNominator(1);
         utilsFacet.util_setBaseTokenGasPriceMultiplierDenominator(1);
+        _setPriorityTxMaxPubdata(UPGRADE_TX_MAX_PUBDATA);
+    }
+
+    function _setPriorityTxMaxPubdata(uint256 _priorityTxMaxPubdata) internal {
+        FeeParams memory feeParams = utilsFacet.util_getFeeParams();
+        feeParams.priorityTxMaxPubdata = uint32(_priorityTxMaxPubdata);
+        utilsFacet.util_setFeeParams(feeParams);
     }
 
     /// @dev Fakes a priority tx with a non-zero timestamp so permanentlyAllowPriorityMode can succeed.
@@ -58,6 +74,49 @@ contract PriorityModeAdminTest is AdminTest {
         adminFacet.permanentlyAllowPriorityMode();
 
         assertFalse(utilsFacet.util_getPriorityModeCanBeActivated());
+    }
+
+    /// @notice Regression test for L-02 of the OpenZeppelin v36 audit: after the opt-in `changeFeeParams` can't raise
+    /// `priorityTxMaxPubdata`, so a value that rejects upgrade transactions must be refused at the opt-in.
+    function testFuzz_revertWhen_permanentlyAllowPriorityMode_priorityTxMaxPubdataTooLow(
+        uint256 _priorityTxMaxPubdata
+    ) public {
+        _setPriorityTxMaxPubdata(bound(_priorityTxMaxPubdata, 0, UPGRADE_TX_MAX_PUBDATA - 1));
+        _fakePriorityTx();
+        address admin = utilsFacet.util_getAdmin();
+
+        vm.prank(admin);
+        vm.expectRevert(NotCompatibleWithPriorityMode.selector);
+        adminFacet.permanentlyAllowPriorityMode();
+
+        assertFalse(utilsFacet.util_getPriorityModeCanBeActivated());
+    }
+
+    /// @notice The lowest value the opt-in accepts is the lowest one an upgrade transaction passes with.
+    function test_permanentlyAllowPriorityMode_lowestPriorityTxMaxPubdataFitsUpgradeTx() public {
+        L2CanonicalTransaction memory upgradeTx;
+        upgradeTx.gasLimit = UPGRADE_TX_MAX_GAS_LIMIT;
+        upgradeTx.gasPerPubdataByteLimit = REQUIRED_L2_GAS_PRICE_PER_PUBDATA;
+        this.validateL1ToL2Transaction(upgradeTx, UPGRADE_TX_MAX_PUBDATA);
+        vm.expectRevert(
+            abi.encodeWithSelector(PubdataGreaterThanLimit.selector, UPGRADE_TX_MAX_PUBDATA - 1, UPGRADE_TX_MAX_PUBDATA)
+        );
+        this.validateL1ToL2Transaction(upgradeTx, UPGRADE_TX_MAX_PUBDATA - 1);
+
+        _fakePriorityTx();
+        address admin = utilsFacet.util_getAdmin();
+        vm.prank(admin);
+        adminFacet.permanentlyAllowPriorityMode();
+
+        assertTrue(utilsFacet.util_getPriorityModeCanBeActivated());
+    }
+
+    /// @dev External, so that `vm.expectRevert` applies to the library call.
+    function validateL1ToL2Transaction(
+        L2CanonicalTransaction memory _transaction,
+        uint256 _priorityTxMaxPubdata
+    ) external pure {
+        TransactionValidator.validateL1ToL2Transaction(_transaction, UPGRADE_TX_MAX_GAS_LIMIT, _priorityTxMaxPubdata);
     }
 
     /// @notice A multiplier with a zero nominator is set: the chain prices requests by `minimalL2GasPrice`.
