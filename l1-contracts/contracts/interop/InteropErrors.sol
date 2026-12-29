@@ -27,6 +27,8 @@ error DirectCallToL1NotSupported();
 error EmptyBundle();
 // 0xe845be4c
 error ExecutingNotAllowed(bytes32 bundleHash, bytes callerAddress, bytes executionAddress);
+// 0xb3d14fa8
+error ExecutionAddressUnreachable(bytes executionAddress);
 // 0x16b0fa00
 error FeeWithdrawalFailed();
 // 0x4afc3319
@@ -73,6 +75,8 @@ error ShadowAccountNotSupported();
 error SidesLengthNotOne();
 // 0x89fd2c76
 error UnauthorizedMessageSender(address expected, address actual);
+// 0x0dcdba1c
+error UnbundlerAddressUnreachable(bytes unbundlerAddress);
 // 0x0345c281
 error UnbundlingNotAllowed(bytes32 bundleHash, bytes callerAddress, bytes unbundlerAddress);
 // 0x801534e9
