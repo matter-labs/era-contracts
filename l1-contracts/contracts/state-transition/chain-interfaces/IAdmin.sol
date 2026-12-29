@@ -49,6 +49,8 @@ interface IAdmin is IZKChainBase, IChainUpgrader {
     /// @notice Enables or disables the larger ZKsync OS contract size limits.
     /// @dev Only the chain admin, or the ServerNotifier applying the update the admin scheduled; see
     /// {docs/chain-config.md#scheduled-configuration-updates}.
+    /// They cannot be disabled once Priority Mode is allowed, see
+    /// {docs/chain-config.md#large-contracts-and-priority-mode}.
     /// @param _enabled Whether to enable large contracts.
     function setZKsyncOSLargeContractsEnabled(bool _enabled) external;
 

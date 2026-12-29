@@ -6,7 +6,11 @@ import {Utils} from "../Utils/Utils.sol";
 import {IAdmin} from "contracts/state-transition/chain-interfaces/IAdmin.sol";
 import {IExecutor} from "contracts/state-transition/chain-interfaces/IExecutor.sol";
 import {IVerifier} from "contracts/state-transition/chain-interfaces/IVerifier.sol";
-import {Unauthorized, ZKsyncOSChainConfigUpdateWithUnverifiedBatches} from "contracts/common/L1ContractErrors.sol";
+import {
+    NotCompatibleWithPriorityMode,
+    Unauthorized,
+    ZKsyncOSChainConfigUpdateWithUnverifiedBatches
+} from "contracts/common/L1ContractErrors.sol";
 
 contract LargeContractsTest is ChainConfigTest {
     function test_largeContractsDisabledByDefault() public view {
@@ -126,6 +130,35 @@ contract LargeContractsTest is ChainConfigTest {
         assertEq(getters.getTotalBatchesCommitted(), 0);
         assertEq(getters.getTotalBatchesVerified(), 0);
         _setLargeContracts(!_enabled);
+    }
+
+    /// @notice Regression test for L-02 of the OpenZeppelin v36 audit: disabling would make a pending request that
+    /// deploys a large contract fail while still processing it.
+    function test_largeContractsCannotBeDisabledAfterPriorityModeAllowed() public {
+        _setLargeContracts(true);
+        _requestPriorityOp();
+        _allowPriorityMode();
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(NotCompatibleWithPriorityMode.selector);
+        admin.setZKsyncOSLargeContractsEnabled(false);
+
+        assertTrue(getters.isZKsyncOSLargeContractsEnabled());
+        assertFalse(utilsFacet.util_getPriorityModeActivated());
+        _setLargeContracts(true);
+    }
+
+    function test_largeContractsCanBeEnabledAfterPriorityModeAllowed() public {
+        _requestPriorityOp();
+        _allowPriorityMode();
+
+        _setLargeContracts(true);
+    }
+
+    function _allowPriorityMode() internal {
+        vm.prank(getters.getAdmin());
+        admin.permanentlyAllowPriorityMode();
+        assertTrue(utilsFacet.util_getPriorityModeCanBeActivated());
     }
 
     function _setLargeContracts(bool _enabled) internal {

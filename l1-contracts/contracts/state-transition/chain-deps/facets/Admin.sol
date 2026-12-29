@@ -193,6 +193,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
     function setZKsyncOSLargeContractsEnabled(
         bool _enabled
     ) external onlyAdminOrServerNotifier onlySettlementLayer notPriorityMode {
+        _validateZKsyncOSLargeContractsEnabled(_enabled);
         _enforceNoUnverifiedBatchesForChainConfigUpdate();
 
         bool oldEnabled = s.zksyncOSLargeContractsEnabled;
