@@ -301,6 +301,9 @@ otherwise.
    ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).
    The `chain upgrade` bundle sets its DA after the cut, so such a chain runs `chain set-da-validator-pair`
    first: `chain set-upgrade-timestamp` and `chain upgrade` refuse it until it has.
+   The cut doesn't check one more: a chain that allowed Priority Mode without setting its base token multiplier
+   must set it before the v35 -> v36 cut, while its priority queue is empty. After the cut only a zero price is
+   accepted ([opt-in criteria](./system/contracts/chain_management/stage1.md#criteria-to-activate-priority-mode)).
 2. `protocol_ops chain set-upgrade-timestamp --env <env> --chain-id <id> --upgrade-timestamp <ts>
 --l1-rpc-url <l1> --out <dir>` prepares the call to `ServerNotifier.setUpgradeTimestamp`, keyed on
    the chain's current version ([Upgrade scheduling](./upgrade-scheduling.md)); `1` means

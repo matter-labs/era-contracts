@@ -60,6 +60,10 @@ ever being set to a non-zero price: the limit treats an unset multiplier as a ze
 opt-in requires can be a free service transaction, which is not priced, so it does not show that the
 multiplier is set.
 
+Before v0.36.0, opt-in did not check the multiplier, and a chain without one could still set its first
+while its priority queue was empty. From v0.36.0 on it can't, so such a chain sets its multiplier
+[before it upgrades](../../../ecosystem-upgrade.md#6-per-chain).
+
 Opt-in also hands the chain's L1 → L2 transaction filterer to ZK Governance. It installs the Priority Mode
 filterer (none unless governance set one), and from then on the admin's `setTransactionFilterer` reverts.
 Governance sets the Priority Mode filterer with `ChainTypeManager.setPriorityModeTransactionFilterer`.
