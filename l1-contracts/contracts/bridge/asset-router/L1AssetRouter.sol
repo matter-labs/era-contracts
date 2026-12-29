@@ -22,7 +22,9 @@ import {ETH_TOKEN_ADDRESS, TWO_BRIDGES_MAGIC_VALUE} from "../../common/Config.so
 import {AssetHandlerNotAllowed, NativeTokenVaultAlreadySet} from "../L1BridgeContractErrors.sol";
 import {
     AddressAlreadySet,
+    AddressHasNoCode,
     AssetDeploymentTrackerNotSet,
+    BadTransferDataLength,
     NonEmptyMsgValue,
     Unauthorized,
     ZeroAddress
@@ -220,9 +222,11 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         whenNotPaused
         returns (L2TransactionRequestTwoBridgesInner memory request)
     {
-        bytes1 encodingVersion = _data[0];
+        bytes1 encodingVersion = DataEncoding.getEncodingVersion(_data);
         if (encodingVersion == SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION) {
             require(msg.value == 0 && _value == 0, NonEmptyMsgValue());
+            // The version byte and two words.
+            require(_data.length >= 65, BadTransferDataLength());
 
             (bytes32 _assetId, address _assetHandlerAddressOnCounterpart) = abi.decode(_data[1:], (bytes32, address));
             return
@@ -290,12 +294,9 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         ) {
             return;
         }
-        if (
-            !IChainRegistrationSender(BRIDGE_HUB.chainRegistrationSender()).isChainFeatureEnabled(
-                _chainId,
-                INTEROP_FEATURE
-            )
-        ) {
+        address chainRegistrationSender = BRIDGE_HUB.chainRegistrationSender();
+        require(chainRegistrationSender.code.length != 0, AddressHasNoCode(chainRegistrationSender));
+        if (!IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(_chainId, INTEROP_FEATURE)) {
             revert AssetHandlerNotAllowed(_chainId, _assetId, assetHandler);
         }
     }

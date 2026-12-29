@@ -15,6 +15,7 @@ import {ETH_TOKEN_ADDRESS} from "contracts/common/Config.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {TxStatus} from "contracts/common/Messaging.sol";
 import {AssetHandlerNotAllowed} from "contracts/bridge/L1BridgeContractErrors.sol";
+import {AddressHasNoCode} from "contracts/common/L1ContractErrors.sol";
 
 /// @dev Counts the calls the router routes to it. Stands in for the native token vault, the chain asset handler
 /// and a custom asset handler alike: these tests are about which handler the router lets through, not about
@@ -62,7 +63,7 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     address internal owner = makeAddr("owner");
     address internal bridgehub = makeAddr("bridgehub");
     address internal nullifier = makeAddr("nullifier");
-    address internal chainRegistrationSender = makeAddr("chainRegistrationSender");
+    address internal chainRegistrationSender;
     address internal depositor = makeAddr("depositor");
 
     bytes32 internal nativeTokenVaultAssetId;
@@ -78,6 +79,8 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
         );
         router = L1AssetRouter(address(proxy));
 
+        // The router requires code there; what it reads from it is mocked.
+        chainRegistrationSender = address(new RecordingAssetHandler());
         nativeTokenVault = new RecordingAssetHandler();
         chainAssetHandler = new RecordingAssetHandler();
         customHandler = new RecordingAssetHandler();
@@ -111,6 +114,17 @@ contract L1AssetRouterAssetHandlerRestrictionTest is Test {
     function test_customHandler_revertWhen_interopDisabled() public {
         for (uint256 i = 0; i < ENTRY_POINTS; ++i) {
             _expectNotAllowed(EntryPoint(i), CHAIN_ID, customAssetId, address(customHandler));
+        }
+        assertEq(customHandler.calls(), 0, "never reached");
+    }
+
+    function test_customHandler_revertWhen_chainRegistrationSenderHasNoCode() public {
+        address noCode = makeAddr("noCode");
+        vm.mockCall(bridgehub, abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()), abi.encode(noCode));
+
+        for (uint256 i = 0; i < ENTRY_POINTS; ++i) {
+            vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, noCode));
+            _call(EntryPoint(i), CHAIN_ID, customAssetId);
         }
         assertEq(customHandler.calls(), 0, "never reached");
     }

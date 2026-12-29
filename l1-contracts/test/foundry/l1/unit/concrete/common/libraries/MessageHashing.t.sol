@@ -9,7 +9,11 @@ import {
     L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR,
     L2_BOOTLOADER_ADDRESS
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {InvalidProofLengthForFinalNode} from "contracts/common/L1ContractErrors.sol";
+import {
+    InvalidProofLengthForFinalNode,
+    MerklePathEmpty,
+    MerkleProofTooShort
+} from "contracts/common/L1ContractErrors.sol";
 import {UnsupportedProofMetadataVersion} from "contracts/state-transition/L1StateTransitionErrors.sol";
 import {SUPPORTED_PROOF_METADATA_VERSION} from "contracts/common/Config.sol";
 
@@ -190,6 +194,47 @@ contract MessageHashingTest is Test {
 
         vm.expectRevert(InvalidProofLengthForFinalNode.selector);
         this.externalParseProofMetadata(proof);
+    }
+
+    function test_parseProofMetadata_revertsOnEmptyProof() public {
+        vm.expectRevert(MerklePathEmpty.selector);
+        this.externalParseProofMetadata(new bytes32[](0));
+    }
+
+    function test_parseProofMetadata_revertsOnFinalProofShorterThanDeclared() public {
+        bytes32[] memory proof = new bytes32[](16); // 1 metadata + 15 of the 16 declared siblings
+        proof[0] = bytes32(
+            abi.encodePacked(bytes1(uint8(SUPPORTED_PROOF_METADATA_VERSION)), bytes1(0x10), bytes1(0x00), bytes1(0x01))
+        );
+
+        vm.expectRevert(abi.encodeWithSelector(MerkleProofTooShort.selector, 17, 16));
+        this.externalParseProofMetadata(proof);
+    }
+
+    /// @notice A non-final proof needs its metadata word, both sibling paths and the four fixed words of the
+    /// aggregation hop: one word less reverts and the exact length parses.
+    function testFuzz_parseProofMetadata_nonFinalProofLength(uint8 _logLeafProofLen, uint8 _batchLeafProofLen) public {
+        bytes32 metadata = bytes32(
+            abi.encodePacked(
+                bytes1(uint8(SUPPORTED_PROOF_METADATA_VERSION)),
+                bytes1(_logLeafProofLen),
+                bytes1(_batchLeafProofLen),
+                bytes1(0x00)
+            )
+        );
+        uint256 expectedLength = 1 + uint256(_logLeafProofLen) + 4 + uint256(_batchLeafProofLen);
+
+        bytes32[] memory tooShort = new bytes32[](expectedLength - 1);
+        tooShort[0] = metadata;
+        vm.expectRevert(abi.encodeWithSelector(MerkleProofTooShort.selector, expectedLength, expectedLength - 1));
+        this.externalParseProofMetadata(tooShort);
+
+        bytes32[] memory exact = new bytes32[](expectedLength);
+        exact[0] = metadata;
+        MessageHashing.ProofMetadata memory result = this.externalParseProofMetadata(exact);
+        assertEq(result.logLeafProofLen, _logLeafProofLen);
+        assertEq(result.batchLeafProofLen, _batchLeafProofLen);
+        assertFalse(result.finalProofNode);
     }
 
     // External wrapper for calldata conversion

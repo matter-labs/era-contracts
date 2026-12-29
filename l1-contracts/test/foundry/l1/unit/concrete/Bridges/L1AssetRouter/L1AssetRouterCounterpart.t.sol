@@ -4,7 +4,8 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 
 import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
-import {AssetDeploymentTrackerNotSet} from "contracts/common/L1ContractErrors.sol";
+import {AssetDeploymentTrackerNotSet, BadTransferDataLength, EmptyData} from "contracts/common/L1ContractErrors.sol";
+import {SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {TWO_BRIDGES_MAGIC_VALUE} from "contracts/common/Config.sol";
 import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {L2TransactionRequestTwoBridgesInner} from "contracts/core/bridgehub/IBridgehubBase.sol";
@@ -61,6 +62,23 @@ contract L1AssetRouterCounterpartTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(AssetDeploymentTrackerNotSet.selector, assetId));
         router.exposedSetAssetHandlerAddressOnCounterpart(DEST_CHAIN_ID, caller, assetId, handlerOnCounterpart);
+    }
+
+    function test_bridgehubDeposit_revertWhen_emptyData() external {
+        vm.prank(address(router.BRIDGE_HUB()));
+        vm.expectRevert(EmptyData.selector);
+        router.bridgehubDeposit(DEST_CHAIN_ID, caller, 0, hex"");
+    }
+
+    function test_bridgehubDeposit_revertWhen_onlyCounterpartVersionByte() external {
+        vm.prank(address(router.BRIDGE_HUB()));
+        vm.expectRevert(BadTransferDataLength.selector);
+        router.bridgehubDeposit(
+            DEST_CHAIN_ID,
+            caller,
+            0,
+            abi.encodePacked(SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION)
+        );
     }
 
     function test_succeedsWhenAssetDeploymentTrackerRegistered() external {

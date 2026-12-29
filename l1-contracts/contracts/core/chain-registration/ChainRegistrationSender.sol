@@ -28,7 +28,13 @@ import {
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../common/Config.sol";
 
-import {NotMultiProofMode, Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
+import {DataEncoding} from "../../common/libraries/DataEncoding.sol";
+import {
+    BadTransferDataLength,
+    NotMultiProofMode,
+    Unauthorized,
+    UnsupportedEncodingVersion
+} from "../../common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
     DAValidatorPairNotAllowed,
@@ -199,10 +205,12 @@ contract ChainRegistrationSender is
         if (msg.value != 0) {
             revert NoEthAllowed();
         }
-        bytes1 encodingVersion = _data[0];
+        bytes1 encodingVersion = DataEncoding.getEncodingVersion(_data);
         if (encodingVersion != CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION) {
             revert UnsupportedEncodingVersion();
         }
+        // The version byte and one word.
+        require(_data.length >= 33, BadTransferDataLength());
 
         uint256 peerChainId = abi.decode(_data[1:], (uint256));
         require(

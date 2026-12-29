@@ -29,7 +29,12 @@ import {
     L2DACommitmentScheme,
     TWO_BRIDGES_MAGIC_VALUE
 } from "contracts/common/Config.sol";
-import {Unauthorized, UnsupportedEncodingVersion} from "contracts/common/L1ContractErrors.sol";
+import {
+    BadTransferDataLength,
+    EmptyData,
+    Unauthorized,
+    UnsupportedEncodingVersion
+} from "contracts/common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
     InteropNotEnabled,
@@ -391,6 +396,18 @@ contract ChainRegistrationSenderUnitTest is Test {
             0,
             bytes.concat(bytes1(0x01), abi.encode(PEER_CHAIN_ID))
         );
+    }
+
+    function test_bridgehubDeposit_revertWhen_emptyData() public {
+        vm.prank(bridgehub);
+        vm.expectRevert(EmptyData.selector);
+        sender.bridgehubDeposit(CHAIN_ID, makeAddr("resubmitter"), 0, hex"");
+    }
+
+    function test_bridgehubDeposit_revertWhen_onlyVersionByte() public {
+        vm.prank(bridgehub);
+        vm.expectRevert(BadTransferDataLength.selector);
+        sender.bridgehubDeposit(CHAIN_ID, makeAddr("resubmitter"), 0, hex"02");
     }
 
     function test_bridgehubDeposit_revertWhen_value() public {

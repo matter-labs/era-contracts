@@ -103,7 +103,7 @@ library InteroperableAddress {
             if (version != bytes2(0x0001)) return (false, 0x0000, _emptyBytesMemory(), _emptyBytesMemory());
             chainType = _readBytes2(self, 0x02);
 
-            uint8 chainReferenceLength = uint8(self[0x04]);
+            uint256 chainReferenceLength = uint8(self[0x04]);
             if (self.length < ERC7930_V1_MIN_LENGTH + chainReferenceLength)
                 return (false, 0x0000, _emptyBytesMemory(), _emptyBytesMemory());
             chainReference = self.slice(0x05, 0x05 + chainReferenceLength);
@@ -133,7 +133,7 @@ library InteroperableAddress {
             if (version != bytes2(0x0001)) return (false, 0x0000, Calldata.emptyBytes(), Calldata.emptyBytes());
             chainType = _readBytes2Calldata(self, 0x02);
 
-            uint8 chainReferenceLength = uint8(self[0x04]);
+            uint256 chainReferenceLength = uint8(self[0x04]);
             if (self.length < ERC7930_V1_MIN_LENGTH + chainReferenceLength)
                 return (false, 0x0000, Calldata.emptyBytes(), Calldata.emptyBytes());
             chainReference = self[0x05:0x05 + chainReferenceLength];

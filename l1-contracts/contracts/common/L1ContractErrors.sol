@@ -264,6 +264,8 @@ error MerklePathEmpty();
 error MerklePathLengthMismatch(uint256 pathLength, uint256 expectedLength);
 // 0x1c500385
 error MerklePathOutOfBounds();
+// 0xbe20d8a7
+error MerkleProofTooShort(uint256 expectedLength, uint256 actualLength);
 // 0x1b582fcf
 error MerkleWrongIndex(uint256 index, uint256 maxNodeNumber);
 // 0x485cfcaa

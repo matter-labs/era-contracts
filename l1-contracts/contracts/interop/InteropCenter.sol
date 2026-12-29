@@ -394,7 +394,7 @@ contract InteropCenter is
             _interoperableAddress.length >= ERC7930_V1_MIN_LENGTH,
             InteroperableAddress.InteroperableAddressParsingError(_interoperableAddress)
         );
-        uint8 chainReferenceLength = uint8(_interoperableAddress[0x04]);
+        uint256 chainReferenceLength = uint8(_interoperableAddress[0x04]);
         require(
             _interoperableAddress.length >= ERC7930_V1_MIN_LENGTH + chainReferenceLength,
             InteroperableAddress.InteroperableAddressParsingError(_interoperableAddress)
@@ -685,6 +685,9 @@ contract InteropCenter is
                     _callStarters[i].callAttributes.interopCallValue == 0,
                     IndirectCallCannotCarryValue(_callStarters[i].callAttributes.interopCallValue)
                 );
+                totalIndirectCallsValue += _callStarters[i].callAttributes.indirectCallMessageValue;
+                // Checked before the value is spent: this contract also holds the accumulated protocol fees.
+                require(msg.value >= totalIndirectCallsValue, MsgValueMismatch(totalIndirectCallsValue, msg.value));
             }
             // A call to the destination's interop handler (a rescue call) consumes no value, and the handler rejects
             // value, so such a call could never execute.
@@ -697,10 +700,6 @@ contract InteropCenter is
             InteropCall memory interopCall = _processCallStarter(_callStarters[i], _destinationChainId);
             bundle.calls[i] = interopCall;
             totalBurnedCallsValue += _callStarters[i].callAttributes.interopCallValue;
-            // For indirect calls, also account for the bridge message value that gets sent to the AssetRouter
-            if (_callStarters[i].callAttributes.indirectCall) {
-                totalIndirectCallsValue += _callStarters[i].callAttributes.indirectCallMessageValue;
-            }
         }
     }
 

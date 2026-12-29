@@ -66,6 +66,13 @@ library DataEncoding {
         return bytes.concat(NEW_ENCODING_VERSION, abi.encode(_assetId, _transferData));
     }
 
+    /// @notice Returns the encoding version of second-bridge data, which is its first byte.
+    /// @param _dataWithVersion The second-bridge data.
+    function getEncodingVersion(bytes calldata _dataWithVersion) internal pure returns (bytes1) {
+        require(_dataWithVersion.length != 0, EmptyData());
+        return _dataWithVersion[0];
+    }
+
     function decodeAssetRouterBridgehubDepositData(
         bytes calldata _dataWithVersion
     ) internal pure returns (bytes32 assetId, bytes memory transferData) {

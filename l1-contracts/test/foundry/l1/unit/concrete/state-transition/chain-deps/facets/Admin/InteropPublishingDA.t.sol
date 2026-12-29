@@ -15,8 +15,9 @@ import {L2DACommitmentScheme, PubdataContent} from "contracts/common/Config.sol"
 import {L2_BRIDGEHUB_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {INTEROP_FEATURE} from "contracts/core/chain-registration/ChainFeatures.sol";
 import {RollupDAManager} from "contracts/state-transition/data-availability/RollupDAManager.sol";
+import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {DummyBridgehub} from "contracts/dev-contracts/test/DummyBridgehub.sol";
-import {InvalidDAForPermanentRollup} from "contracts/common/L1ContractErrors.sol";
+import {AddressHasNoCode, InvalidDAForPermanentRollup} from "contracts/common/L1ContractErrors.sol";
 import {PublishingDANotAllowed} from "contracts/state-transition/L1StateTransitionErrors.sol";
 
 /// @notice A diamond-cut initializer that writes the DA validator pair without `setDAValidatorPair`'s check.
@@ -128,6 +129,22 @@ contract InteropPublishingDATest is AdminTest {
         (address validator, L2DACommitmentScheme scheme) = getters.getDAValidatorPair();
         assertEq(validator, validiumValidator);
         assertEq(uint8(scheme), uint8(L2DACommitmentScheme.EMPTY_NO_DA));
+    }
+
+    /// @dev The sender is unset only while the ecosystem is being set up, so its getter is mocked.
+    function test_setDAValidatorPair_revertWhen_chainRegistrationSenderUnset() public {
+        vm.mockCall(
+            address(dummyBridgehub),
+            abi.encodeCall(IBridgehubBase.chainRegistrationSender, ()),
+            abi.encode(address(0))
+        );
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(AddressHasNoCode.selector, address(0)));
+        adminFacet.setDAValidatorPair(validiumValidator, L2DACommitmentScheme.EMPTY_NO_DA);
+
+        (address validator, ) = getters.getDAValidatorPair();
+        assertEq(validator, blobsValidator, "pair unchanged");
     }
 
     function test_setDAValidatorPair_withInterop_revertWhen_validiumPair() public {

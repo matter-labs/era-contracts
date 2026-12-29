@@ -22,7 +22,7 @@ import {
     ProofNonInclusionFailed,
     ProofSettlementLayerMismatch
 } from "contracts/atomic-interop/AtomicInteropErrors.sol";
-import {IMTLeafValueMismatch, IMTLowLeafNextTooSmall} from "contracts/common/L1ContractErrors.sol";
+import {IMTLeafValueMismatch, IMTLowLeafNextTooSmall, MerklePathEmpty} from "contracts/common/L1ContractErrors.sol";
 
 /// @notice Covers the {AtomicInteropProof} library — cross-chain authentication and clock logic of the
 /// atomic finalize/timeout proofs. See {docs/atomicity/proofs.md}. Atomicity is deployed only on
@@ -123,6 +123,20 @@ contract AtomicInteropProofTest is AtomicInteropProofBuilder {
         vm.expectRevert(
             abi.encodeWithSelector(ProofImtRootInclusionFailed.selector, SOURCE_CHAIN_ID, BATCH_N, proof.chainImtRoot)
         );
+        proofLib.verifyInclusion(proof, committedValue, DEADLINE, SETTLEMENT_LAYER_CHAIN_ID);
+    }
+
+    function test_RevertWhen_inclusion_emptySettlementProof() public {
+        (ImtProof memory proof, ) = _inclusionProof({
+            _sourceChainId: SOURCE_CHAIN_ID,
+            _batchNumber: BATCH_N,
+            _leafIndex: committedIndex,
+            _slChainId: SETTLEMENT_LAYER_CHAIN_ID,
+            _slBlock: SL_BLOCK,
+            _l1Timestamp: DEADLINE - 1
+        });
+        proof.settlementProof = new bytes32[](0);
+        vm.expectRevert(MerklePathEmpty.selector);
         proofLib.verifyInclusion(proof, committedValue, DEADLINE, SETTLEMENT_LAYER_CHAIN_ID);
     }
 
