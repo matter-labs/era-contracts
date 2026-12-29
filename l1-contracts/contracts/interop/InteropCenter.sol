@@ -718,14 +718,13 @@ contract InteropCenter is
     ) internal view {
         bool isWithdrawal = _destinationChainId == L1_CHAIN_ID;
         if (_bundleAttributes.executionAddress.length != 0) {
-            // slither-disable-next-line unused-return
-            (uint256 executionChainId, ) = InteroperableAddress.parseEvmV1(_bundleAttributes.executionAddress);
-            require(
-                isWithdrawal
-                    ? (executionChainId == L1_CHAIN_ID || executionChainId == 0)
-                    : executionChainId != L1_CHAIN_ID,
-                ExecutionAddressUnreachable(_bundleAttributes.executionAddress)
+            (uint256 executionChainId, address executor) = InteroperableAddress.parseEvmV1(
+                _bundleAttributes.executionAddress
             );
+            bool canAct = isWithdrawal
+                ? (executionChainId == L1_CHAIN_ID || executionChainId == 0)
+                : executionChainId != L1_CHAIN_ID;
+            require(executor != address(0) && canAct, ExecutionAddressUnreachable(_bundleAttributes.executionAddress));
         }
         // A withdrawal's unbundler is not checked, because the default one is on this chain.
         if (!isWithdrawal) {

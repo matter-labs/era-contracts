@@ -352,4 +352,17 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
         attrs = new bytes[](1);
         attrs[0] = abi.encodeCall(IERC7786Attributes.useFixedFee, (false));
     }
+
+    /// @notice An executor without an address, which `formatEvmV1(chainId)` builds, could never act either.
+    function test_sendBundle_RevertWhen_ExecutorHasNoAddress() public {
+        uint256[2] memory destinations = [L1_CHAIN_ID, destinationChainId];
+        for (uint256 i = 0; i < destinations.length; ++i) {
+            bytes memory executor = InteroperableAddress.formatEvmV1(destinations[i]);
+            _expectSendAndPreviewRevert(
+                destinations[i],
+                _executorAttributes(executor),
+                abi.encodeWithSelector(ExecutionAddressUnreachable.selector, executor)
+            );
+        }
+    }
 }
