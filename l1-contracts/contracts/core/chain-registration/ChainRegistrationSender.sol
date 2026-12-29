@@ -57,6 +57,9 @@ import {INTEROP_FEATURE, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE} from "./Cha
 /// The retired version `0x01` registered any pair without consent.
 bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
 
+/// @dev The minimal length of that data: the version byte and one word.
+uint256 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_DATA_LENGTH = 33;
+
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @notice Registers chains on other chains' L2 Bridgehubs to enable interop between them, for the pairs
@@ -209,8 +212,7 @@ contract ChainRegistrationSender is
         if (encodingVersion != CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION) {
             revert UnsupportedEncodingVersion();
         }
-        // The version byte and one word.
-        require(_data.length >= 33, BadTransferDataLength());
+        require(_data.length >= CHAIN_REGISTRATION_SENDER_RESUBMISSION_DATA_LENGTH, BadTransferDataLength());
 
         uint256 peerChainId = abi.decode(_data[1:], (uint256));
         require(

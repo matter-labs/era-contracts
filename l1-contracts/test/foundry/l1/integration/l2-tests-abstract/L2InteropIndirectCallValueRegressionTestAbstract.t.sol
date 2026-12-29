@@ -6,7 +6,7 @@ import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropCallStarter} from "contracts/common/Messaging.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
-import {MsgValueMismatch, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
+import {EmptyData, MsgValueMismatch, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 import {
     InteroperableAddressChainReferenceNotEmpty,
     IndirectCallCannotCarryValue,
@@ -449,6 +449,16 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         _stubRouterStarter(indirectCallMessageValue, hex"");
         // With a different base token, msg.value covers only the indirect message value.
         _send(calls, indirectCallMessageValue);
+    }
+
+    /// @notice Empty data for the asset router reverts with a named error, not a panic.
+    function test_indirectCallWithEmptyDataReverts() public {
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = _indirectCall(0, 0, hex"");
+        bytes[] memory atomicAttributes = _withAtomicBundle(_bundleAttributes());
+
+        vm.expectRevert(EmptyData.selector);
+        L2_INTEROP_CENTER.sendBundle(InteroperableAddress.formatEvmV1(destinationChainId), calls, atomicAttributes);
     }
 
     /// @notice Indirect call starters are restricted to the L2 asset router

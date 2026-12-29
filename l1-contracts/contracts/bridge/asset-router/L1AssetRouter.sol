@@ -8,7 +8,11 @@ import {SafeERC20} from "@openzeppelin/contracts-v4/token/ERC20/utils/SafeERC20.
 
 import {IL1AssetRouter} from "./IL1AssetRouter.sol";
 import {IL2AssetRouter} from "./IL2AssetRouter.sol";
-import {NEW_ENCODING_VERSION, SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION} from "./IAssetRouterBase.sol";
+import {
+    NEW_ENCODING_VERSION,
+    SET_ASSET_HANDLER_COUNTERPART_DATA_LENGTH,
+    SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION
+} from "./IAssetRouterBase.sol";
 import {AssetRouterBase} from "./AssetRouterBase.sol";
 
 import {IL1AssetHandler} from "../interfaces/IL1AssetHandler.sol";
@@ -225,8 +229,7 @@ contract L1AssetRouter is AssetRouterBase, IL1AssetRouter, ReentrancyGuard {
         bytes1 encodingVersion = DataEncoding.getEncodingVersion(_data);
         if (encodingVersion == SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION) {
             require(msg.value == 0 && _value == 0, NonEmptyMsgValue());
-            // The version byte and two words.
-            require(_data.length >= 65, BadTransferDataLength());
+            require(_data.length >= SET_ASSET_HANDLER_COUNTERPART_DATA_LENGTH, BadTransferDataLength());
 
             (bytes32 _assetId, address _assetHandlerAddressOnCounterpart) = abi.decode(_data[1:], (bytes32, address));
             return
