@@ -220,6 +220,8 @@ withdrawn or claimed back while the chain stays disabled (see [Other limitations
   - It also removes allowed pairs, which can strand the pair's unfinalized flows ([K1](#k1-stuck-flows)). Whoever
     removes a pair is responsible for them: an admin removing its chain's pair, for its users. The admin can allow
     the pair again.
+  - It stays available to the admin in Priority Mode
+    ({docs/system/contracts/chain_management/stage1.md#known-issues}).
 - **`L2Bridgehub.registerChainForInterop`**, the target of the retired registration, is removed too. A legacy
   registration still in the priority queue when the chain's L2 is upgraded fails there and registers nothing.
   `L2Bridgehub.allowInteropPeer` requires a non-zero `baseTokenAssetId` (`EmptyAssetId`).
