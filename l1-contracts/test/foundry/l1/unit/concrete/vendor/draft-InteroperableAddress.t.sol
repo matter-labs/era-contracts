@@ -139,6 +139,42 @@ contract InteroperableAddressTest is Test {
         invalidInput.parseV1();
     }
 
+    /// @notice The offsets after a chain reference of 251 bytes or more exceed a byte. Such an address is a valid
+    /// ERC-7930 encoding, but not of an EVM chain.
+    function testFuzz_parse_longChainReference(uint8 _length) public view {
+        uint256 length = bound(_length, 251, 255);
+        bytes memory chainReference = new bytes(length);
+        chainReference[length - 1] = 0x01;
+        bytes memory self = abi.encodePacked(
+            bytes2(0x0001),
+            bytes2(0x0000),
+            uint8(length),
+            chainReference,
+            uint8(20),
+            address(0x1234)
+        );
+
+        (, bytes memory parsedReference, bytes memory parsedAddress) = self.parseV1();
+        assertEq(parsedReference, chainReference);
+        assertEq(parsedAddress, abi.encodePacked(address(0x1234)));
+        (, parsedReference, parsedAddress) = this.externalParseV1Calldata(self);
+        assertEq(parsedReference, chainReference);
+        assertEq(parsedAddress, abi.encodePacked(address(0x1234)));
+
+        (bool success, , ) = self.tryParseEvmV1();
+        assertFalse(success);
+        // Without an address, the wrapped offset pointed at a zero byte and the parser returned chain ID 0.
+        self = abi.encodePacked(bytes2(0x0001), bytes2(0x0000), uint8(length), chainReference, uint8(0));
+        (success, , ) = self.tryParseEvmV1();
+        assertFalse(success);
+    }
+
+    function externalParseV1Calldata(
+        bytes calldata _self
+    ) external pure returns (bytes2 chainType, bytes memory chainReference, bytes memory addr) {
+        return InteroperableAddress.parseV1Calldata(_self);
+    }
+
     function test_parseV1_revertsOnTooShort() public {
         bytes memory tooShort = hex"0001";
 

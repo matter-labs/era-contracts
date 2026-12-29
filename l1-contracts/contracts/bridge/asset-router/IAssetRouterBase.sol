@@ -8,6 +8,9 @@ bytes1 constant NEW_ENCODING_VERSION = 0x01;
 /// @dev The encoding version used for txs that set the asset handler on the counterpart contract.
 bytes1 constant SET_ASSET_HANDLER_COUNTERPART_ENCODING_VERSION = 0x02;
 
+/// @dev The minimal length of the data of such txs: the version byte and two words.
+uint256 constant SET_ASSET_HANDLER_COUNTERPART_DATA_LENGTH = 65;
+
 /// @title Asset router base interface
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev

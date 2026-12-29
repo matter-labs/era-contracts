@@ -18,6 +18,7 @@ import {
     ProofImtRootInclusionFailed
 } from "contracts/atomic-interop/AtomicInteropErrors.sol";
 import {IAtomicRecoverable} from "contracts/atomic-interop/IAtomicRecoverable.sol";
+import {EmptyBundle} from "contracts/interop/InteropErrors.sol";
 import {INTEROP_BUNDLE_VERSION, INTEROP_CALL_VERSION, InteropBundle, InteropCall} from "contracts/common/Messaging.sol";
 import {ChainBatchRootTree} from "contracts/common/libraries/ChainBatchRootTree.sol";
 import {InteropDataEncoding} from "contracts/interop/InteropDataEncoding.sol";
@@ -470,6 +471,11 @@ contract AtomicFlowManagerRefundTest is AtomicInteropProofBuilder {
             abi.encodeWithSelector(ManagerLegNotRevertable.selector, flowId, committedLeg, LegState.Committed)
         );
         manager.claimRefund(flowId, committedLegBundleBytes);
+    }
+
+    function test_RevertWhen_ClaimEmptyBundle() public {
+        vm.expectRevert(EmptyBundle.selector);
+        manager.claimRefund(flowId, hex"");
     }
 
     /// @notice A bundle with no committed state at all (`Unset`) cannot be claimed.

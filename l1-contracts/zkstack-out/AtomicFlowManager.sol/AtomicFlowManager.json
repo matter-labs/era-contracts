@@ -588,6 +588,11 @@
   },
   {
     "type": "error",
+    "name": "EmptyBundle",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "IMTLeafValueMismatch",
     "inputs": [
       {
@@ -1038,8 +1043,29 @@
   },
   {
     "type": "error",
+    "name": "MerklePathEmpty",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "MerklePathOutOfBounds",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "MerkleProofTooShort",
+    "inputs": [
+      {
+        "name": "expectedLength",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "actualLength",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",

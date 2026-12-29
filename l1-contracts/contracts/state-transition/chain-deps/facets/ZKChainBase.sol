@@ -43,7 +43,11 @@ import {
     ZKSYNC_OS_MAX_BLOCK_GAS_LIMIT,
     L2DACommitmentScheme
 } from "../../../common/Config.sol";
-import {CantRevertExecutedBatch, RevertedBatchNotAfterNewLastBatch} from "../../../common/L1ContractErrors.sol";
+import {
+    AddressHasNoCode,
+    CantRevertExecutedBatch,
+    RevertedBatchNotAfterNewLastBatch
+} from "../../../common/L1ContractErrors.sol";
 import {IAdmin} from "../../chain-interfaces/IAdmin.sol";
 import {IZKsyncOSVerifier} from "../../chain-interfaces/IZKsyncOSVerifier.sol";
 import {IExecutor} from "../../chain-interfaces/IExecutor.sol";
@@ -377,6 +381,9 @@ contract ZKChainBase is ReentrancyGuard {
             return false;
         }
         address chainRegistrationSender = IBridgehubBase(s.bridgehub).chainRegistrationSender();
+        if (chainRegistrationSender.code.length == 0) {
+            revert AddressHasNoCode(chainRegistrationSender);
+        }
         return IChainRegistrationSender(chainRegistrationSender).isChainFeatureEnabled(s.chainId, INTEROP_FEATURE);
     }
 

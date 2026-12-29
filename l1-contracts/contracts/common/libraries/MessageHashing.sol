@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 
 import {Merkle} from "./Merkle.sol";
 import {L2_L1_LOGS_TREE_DEFAULT_LEAF_HASH, SUPPORTED_PROOF_METADATA_VERSION} from "../Config.sol";
-import {MerklePathEmpty} from "../L1ContractErrors.sol";
+import {MerklePathEmpty, MerkleProofTooShort} from "../L1ContractErrors.sol";
 import {UncheckedMath} from "./UncheckedMath.sol";
 import {L2Log, L2Message, ProofData, TxStatus} from "../Messaging.sol";
 import {L2_BOOTLOADER_ADDRESS, L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR} from "../l2-helpers/L2ContractAddresses.sol";
@@ -14,6 +14,10 @@ import {HashedLogIsDefault, InvalidProofLengthForFinalNode} from "../../common/L
 
 bytes32 constant BATCH_LEAF_PADDING = keccak256("zkSync:BatchLeaf");
 bytes32 constant CHAIN_ID_LEAF_PADDING = keccak256("zkSync:ChainIdLeaf");
+
+/// @dev The words of a non-final proof after its log leaf proof, besides the batch leaf siblings: the L1 timestamp,
+/// the batch leaf proof mask, the settlement layer's packed batch info and its chain id.
+uint256 constant AGGREGATION_HOP_FIXED_WORDS = 4;
 
 library MessageHashing {
     using UncheckedMath for uint256;
@@ -95,10 +99,13 @@ library MessageHashing {
         bool finalProofNode;
     }
 
-    /// @notice Parses the proof metadata.
+    /// @notice Parses the proof metadata, reverting if the proof is shorter than the metadata declares.
     /// @param _proof The proof.
     /// @return result The proof metadata.
     function parseProofMetadata(bytes32[] calldata _proof) internal pure returns (ProofMetadata memory result) {
+        if (_proof.length == 0) {
+            revert MerklePathEmpty();
+        }
         bytes32 proofMetadata = _proof[0];
 
         // We support two formats of the proofs:
@@ -139,6 +146,14 @@ library MessageHashing {
         }
         if (result.finalProofNode && result.batchLeafProofLen != 0) {
             revert InvalidProofLengthForFinalNode();
+        }
+
+        uint256 expectedLength = result.proofStartIndex + result.logLeafProofLen;
+        if (!result.finalProofNode) {
+            expectedLength += AGGREGATION_HOP_FIXED_WORDS + result.batchLeafProofLen;
+        }
+        if (_proof.length < expectedLength) {
+            revert MerkleProofTooShort(expectedLength, _proof.length);
         }
     }
 

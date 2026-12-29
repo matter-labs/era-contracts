@@ -56,6 +56,7 @@ import {
     ManagerSettlementLayerNotL1,
     ProofSourceChainMismatch
 } from "./AtomicInteropErrors.sol";
+import {EmptyBundle} from "../interop/InteropErrors.sol";
 import {RecoverToL1NotSupported, Unauthorized} from "../common/L1ContractErrors.sol";
 
 /// @author Matter Labs
@@ -246,6 +247,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
 
     /// @inheritdoc IAtomicFlowManager
     function claimRefund(bytes32 _flowId, bytes calldata _bundle) external {
+        require(_bundle.length != 0, EmptyBundle());
         InteropBundle memory bundle = abi.decode(_bundle, (InteropBundle));
         bytes32 bundleHash = InteropDataEncoding.encodeInteropBundleHash(_bundle);
 

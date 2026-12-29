@@ -6,7 +6,7 @@ import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {InteropCallStarter} from "contracts/common/Messaging.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
 import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
-import {MsgValueMismatch, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
+import {EmptyData, MsgValueMismatch, ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 import {
     InteroperableAddressChainReferenceNotEmpty,
     IndirectCallCannotCarryValue,
@@ -151,8 +151,7 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         uint256 indirectCallMessageValue = 50;
         InteropCallStarter[] memory calls = new InteropCallStarter[](1);
         calls[0] = _indirectCall(0, indirectCallMessageValue, hex"");
-        // Stub without expectCall: both branches revert after the starter ran (bundle assembly precedes
-        // the explicit msg.value check).
+        // Stub without expectCall: too little value reverts before the starter runs, too much value after it.
         vm.mockCall(
             L2_ASSET_ROUTER_ADDR,
             indirectCallMessageValue,
@@ -160,11 +159,10 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
             abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex""))
         );
 
-        // Too little value. A mocked call still has to be affordable, so the center holds the shortfall:
-        // otherwise the starter call runs out of funds before the explicit check is reached.
+        // Too little value, with a center that could not cover the shortfall.
         uint256 tooLittle = indirectCallMessageValue - 10;
         vm.deal(address(this), tooLittle);
-        vm.deal(address(L2_INTEROP_CENTER), indirectCallMessageValue - tooLittle);
+        vm.deal(address(L2_INTEROP_CENTER), 0);
         vm.expectRevert(abi.encodeWithSelector(MsgValueMismatch.selector, indirectCallMessageValue, tooLittle));
         _send(calls, tooLittle);
 
@@ -173,6 +171,62 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         vm.deal(address(this), tooMuch);
         vm.expectRevert(abi.encodeWithSelector(MsgValueMismatch.selector, indirectCallMessageValue, tooMuch));
         _send(calls, tooMuch);
+    }
+
+    /// @notice The indirect calls of a bundle together cannot spend more than `msg.value`, whatever the center
+    /// holds (it accumulates the protocol fees). The preview reports the same error.
+    function test_indirectCallsBeyondMsgValueRevertBeforeSpending() public {
+        uint256 firstValue = 50;
+        uint256 secondValue = 30;
+        uint256 msgValue = firstValue + secondValue - 1;
+        InteropCallStarter[] memory calls = new InteropCallStarter[](2);
+        calls[0] = _indirectCall(0, firstValue, hex"01");
+        calls[1] = _indirectCall(0, secondValue, hex"02");
+        vm.mockCall(
+            L2_ASSET_ROUTER_ADDR,
+            firstValue,
+            _starterCalldata(hex"01"),
+            abi.encode(_returnedStarter(InteroperableAddress.formatEvmV1(finalRecipient), hex"01"))
+        );
+        vm.expectCall(L2_ASSET_ROUTER_ADDR, secondValue, _starterCalldata(hex"02"), 0);
+        vm.deal(address(L2_INTEROP_CENTER), 1 ether);
+        vm.deal(address(this), msgValue);
+        bytes memory expectedError = abi.encodeWithSelector(
+            MsgValueMismatch.selector,
+            firstValue + secondValue,
+            msgValue
+        );
+
+        vm.expectRevert(expectedError);
+        L2_INTEROP_CENTER.previewBundleHash{value: msgValue}(
+            InteroperableAddress.formatEvmV1(destinationChainId),
+            calls,
+            _bundleAttributes()
+        );
+
+        bytes[] memory atomicAttributes = _withAtomicBundle(_bundleAttributes());
+        vm.expectRevert(expectedError);
+        L2_INTEROP_CENTER.sendBundle{value: msgValue}(
+            InteroperableAddress.formatEvmV1(destinationChainId),
+            calls,
+            atomicAttributes
+        );
+        assertEq(address(L2_INTEROP_CENTER).balance, 1 ether, "the center's own balance is untouched");
+    }
+
+    /// @notice A chain reference can be up to 255 bytes long; one that is not an EVM chain ID fails to parse.
+    function test_destinationWithLongestChainReferenceReverts() public {
+        bytes memory destination = abi.encodePacked(
+            bytes2(0x0001),
+            bytes2(0x0000),
+            type(uint8).max,
+            new bytes(type(uint8).max),
+            uint8(0)
+        );
+        vm.expectRevert(
+            abi.encodeWithSelector(InteroperableAddress.InteroperableAddressParsingError.selector, destination)
+        );
+        L2_INTEROP_CENTER.sendBundle(destination, new InteropCallStarter[](0), new bytes[](0));
     }
 
     /// @notice Test indirect call with zero interopCallValue but non-zero indirectCallMessageValue
@@ -395,6 +449,16 @@ abstract contract L2InteropIndirectCallValueRegressionTestAbstract is L2InteropT
         _stubRouterStarter(indirectCallMessageValue, hex"");
         // With a different base token, msg.value covers only the indirect message value.
         _send(calls, indirectCallMessageValue);
+    }
+
+    /// @notice Empty data for the asset router reverts with a named error, not a panic.
+    function test_indirectCallWithEmptyDataReverts() public {
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = _indirectCall(0, 0, hex"");
+        bytes[] memory atomicAttributes = _withAtomicBundle(_bundleAttributes());
+
+        vm.expectRevert(EmptyData.selector);
+        L2_INTEROP_CENTER.sendBundle(InteroperableAddress.formatEvmV1(destinationChainId), calls, atomicAttributes);
     }
 
     /// @notice Indirect call starters are restricted to the L2 asset router

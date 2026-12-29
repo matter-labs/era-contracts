@@ -122,7 +122,7 @@ abstract contract AssetRouterBase is IAssetRouterBase, IERC7786Recipient, Ownabl
         bytes calldata _data,
         address _nativeTokenVault
     ) internal virtual whenNotPaused returns (L2TransactionRequestTwoBridgesInner memory request) {
-        bytes1 encodingVersion = _data[0];
+        bytes1 encodingVersion = DataEncoding.getEncodingVersion(_data);
         if (encodingVersion == NEW_ENCODING_VERSION) {
             return
                 _bridgehubDepositNonBaseTokenAsset({

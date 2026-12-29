@@ -28,7 +28,13 @@ import {
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../common/Config.sol";
 
-import {NotMultiProofMode, Unauthorized, UnsupportedEncodingVersion} from "../../common/L1ContractErrors.sol";
+import {DataEncoding} from "../../common/libraries/DataEncoding.sol";
+import {
+    BadTransferDataLength,
+    NotMultiProofMode,
+    Unauthorized,
+    UnsupportedEncodingVersion
+} from "../../common/L1ContractErrors.sol";
 import {
     ChainHasNoBatchesInMessageRoot,
     DAValidatorPairNotAllowed,
@@ -50,6 +56,9 @@ import {INTEROP_FEATURE, INTEROP_SECOND_PROOF_SYSTEM_WAIVER_FEATURE} from "./Cha
 /// @dev The encoding version of `bridgehubDeposit` data that re-sends the registration of an allowed pair.
 /// The retired version `0x01` registered any pair without consent.
 bytes1 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION = 0x02;
+
+/// @dev The minimal length of that data: the version byte and one word.
+uint256 constant CHAIN_REGISTRATION_SENDER_RESUBMISSION_DATA_LENGTH = 33;
 
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
@@ -199,10 +208,11 @@ contract ChainRegistrationSender is
         if (msg.value != 0) {
             revert NoEthAllowed();
         }
-        bytes1 encodingVersion = _data[0];
+        bytes1 encodingVersion = DataEncoding.getEncodingVersion(_data);
         if (encodingVersion != CHAIN_REGISTRATION_SENDER_RESUBMISSION_ENCODING_VERSION) {
             revert UnsupportedEncodingVersion();
         }
+        require(_data.length >= CHAIN_REGISTRATION_SENDER_RESUBMISSION_DATA_LENGTH, BadTransferDataLength());
 
         uint256 peerChainId = abi.decode(_data[1:], (uint256));
         require(
