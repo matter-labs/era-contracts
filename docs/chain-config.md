@@ -124,6 +124,15 @@ defines both sizes. See the runtime's
 for the unchanged gas pricing and resource budgets. Disabling the option restricts
 subsequent deployments; already deployed large contracts remain callable.
 
+### Large contracts and Priority Mode
+
+Once `permanentlyAllowPriorityMode` has been called, large contracts cannot be disabled
+(`NotCompatibleWithPriorityMode`), directly or through a scheduled update. Otherwise the
+admin could disable them while a priority request that deploys a large contract is pending:
+the deployment would fail, but the request would still be processed, so it could never lead
+to Priority Mode. A chain can enable them at any time outside active Priority Mode, and can
+allow Priority Mode with them disabled.
+
 ## Configuration updates
 
 The filtering, large-contracts, and maximum-transaction-gas setters require the

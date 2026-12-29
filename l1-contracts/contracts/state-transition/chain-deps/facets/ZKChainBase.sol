@@ -439,6 +439,15 @@ contract ZKChainBase is ReentrancyGuard {
         }
     }
 
+    /// @notice Reverts unless the large contracts option can be set to `_enabled`.
+    /// @param _enabled Whether large contracts are to be enabled.
+    function _validateZKsyncOSLargeContractsEnabled(bool _enabled) internal view {
+        // See {docs/chain-config.md#large-contracts-and-priority-mode}.
+        if (!_enabled && s.priorityModeInfo.canBeActivated) {
+            revert NotCompatibleWithPriorityMode();
+        }
+    }
+
     /// @notice Reverts unless the message sender is the chain admin or the ServerNotifier of the chain type manager.
     /// @dev A function rather than the modifier's body: the five setters that use it would not fit AdminFacet otherwise.
     function _onlyAdminOrServerNotifier() internal view {

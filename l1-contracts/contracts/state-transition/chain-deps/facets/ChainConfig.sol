@@ -58,7 +58,7 @@ contract ChainConfigFacet is ZKChainBase, IChainConfig, ISelfDescribingFacet {
                 _validateZKsyncOSL1TxFiltering(abi.decode(_arguments(change, 1), (bool)));
             } else if (selector == IAdmin.setZKsyncOSLargeContractsEnabled.selector) {
                 setterBit = 16;
-                abi.decode(_arguments(change, 1), (bool));
+                _validateZKsyncOSLargeContractsEnabled(abi.decode(_arguments(change, 1), (bool)));
             } else {
                 revert UnsupportedChainConfigChange(selector);
             }

@@ -326,6 +326,38 @@ contract ScheduledChainConfigUpdateTest is ChainConfigTest {
         serverNotifier.scheduleChainConfigUpdate(chainId, _list(_filteringChange(true)), block.timestamp + DELAY);
     }
 
+    /// @notice Regression test for L-04 of the OpenZeppelin v36 audit, through a scheduled update.
+    function test_RevertWhen_scheduleDisablingLargeContractsWithPriorityModeAllowed() public {
+        vm.prank(getters.getAdmin());
+        admin.setZKsyncOSLargeContractsEnabled(true);
+        _requestPriorityOp();
+        _allowPriorityMode();
+
+        vm.prank(getters.getAdmin());
+        vm.expectRevert(NotCompatibleWithPriorityMode.selector);
+        serverNotifier.scheduleChainConfigUpdate(chainId, _list(_largeContractsChange(false)), block.timestamp + DELAY);
+
+        _assertNoPending();
+    }
+
+    /// @notice An update scheduled before Priority Mode was allowed is checked again when it is applied.
+    function test_RevertWhen_applyDisablingLargeContractsAfterPriorityModeAllowed() public {
+        vm.prank(getters.getAdmin());
+        admin.setZKsyncOSLargeContractsEnabled(true);
+        _requestPriorityOp();
+        uint256 timestamp = block.timestamp + DELAY;
+        bytes[] memory update = _list(_largeContractsChange(false));
+        _schedule(update, timestamp);
+        _allowPriorityMode();
+
+        vm.warp(timestamp);
+        vm.expectRevert(NotCompatibleWithPriorityMode.selector);
+        _applyThroughTimelock(update);
+
+        assertTrue(getters.isZKsyncOSLargeContractsEnabled());
+        _assertPending(update, timestamp);
+    }
+
     /// @dev As with `setPubdataContent`, a permanent rollup cannot list its pubdata content, even unchanged.
     function test_RevertWhen_schedulePubdataContentForPermanentRollup() public {
         _makePermanentRollup();
