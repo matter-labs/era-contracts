@@ -407,7 +407,7 @@ contract ValidatorTimelockTest is Test {
         validator.applyChainConfigUpdate(zkSync, _chainConfigChangesHash());
     }
 
-    /// @notice Regression test for N-07 of the OpenZeppelin v36 audit: a call to an address without code succeeds, so
+    /// @notice Regression test for N-08 of the OpenZeppelin v36 audit: a call to an address without code succeeds, so
     /// the update would look applied while the chain keeps its configuration.
     function test_RevertWhen_applyChainConfigUpdateServerNotifierHasNoCode() public {
         address serverNotifier = makeAddr("serverNotifier without code");
