@@ -63,7 +63,8 @@ multiplier is set.
 `priorityTxMaxPubdata` in the fee params must also cover a protocol upgrade transaction at opt-in
 (`UPGRADE_TX_MAX_PUBDATA`), because `changeFeeParams` can't change it afterwards. User requests have a lower gas
 limit and would still pass with a smaller value, so the mistake would only show when the next upgrade that carries
-an L2 transaction reverts.
+an L2 transaction reverts. A chain that opted in with a smaller value before opt-in checked it is in that position:
+it can't raise the value, and such an upgrade reverts with `PubdataGreaterThanLimit`.
 
 Opt-in also hands the chain's L1 → L2 transaction filterer to ZK Governance. It installs the Priority Mode
 filterer (none unless governance set one), and from then on the admin's `setTransactionFilterer` reverts.
