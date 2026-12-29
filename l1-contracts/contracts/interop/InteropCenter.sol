@@ -708,7 +708,8 @@ contract InteropCenter is
         }
     }
 
-    /// @notice Reverts if the bundle names an executor or unbundler that can never act on the destination chain.
+    /// @notice Reverts if the bundle names an executor that can never act on the destination chain, or, for an L2
+    /// destination, an unbundler on L1.
     /// See {docs/interop.md#restrictions}.
     /// @param _destinationChainId Chain ID the bundle is sent to.
     /// @param _bundleAttributes Attributes of the bundle, with the unbundler defaulted.
