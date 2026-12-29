@@ -16,6 +16,7 @@ import {
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
+    UPGRADE_TX_MAX_PUBDATA,
     ZKSYNC_OS_MULTI_PROOF_VERIFICATION_TYPE
 } from "../../../common/Config.sol";
 import {FeeParams, PubdataPricingMode} from "../ZKChainStorage.sol";
@@ -465,15 +466,13 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         if (s.priorityModeInfo.canBeActivated) {
             revert PriorityModeAlreadyAllowed();
         }
-        if (s.zksyncOSL1TxFilteringEnabled) {
-            revert NotCompatibleWithPriorityMode();
-        }
-        // See {docs/system/contracts/chain_management/stage1.md}.
-        if (s.pausedDepositsTimestamp != 0) {
-            revert NotCompatibleWithPriorityMode();
-        }
-        // See {docs/system/contracts/chain_management/stage1.md}.
-        if (s.baseTokenGasPriceMultiplierDenominator == 0) {
+        // See {docs/system/contracts/chain_management/stage1.md#criteria-to-activate-priority-mode}.
+        if (
+            s.zksyncOSL1TxFilteringEnabled ||
+            s.pausedDepositsTimestamp != 0 ||
+            s.baseTokenGasPriceMultiplierDenominator == 0 ||
+            s.feeParams.priorityTxMaxPubdata < UPGRADE_TX_MAX_PUBDATA
+        ) {
             revert NotCompatibleWithPriorityMode();
         }
         // Ensure that there is at least one priority tx with a non-zero request timestamp.

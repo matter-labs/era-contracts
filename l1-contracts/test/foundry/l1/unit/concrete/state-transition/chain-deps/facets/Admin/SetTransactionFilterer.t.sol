@@ -3,7 +3,9 @@
 pragma solidity 0.8.28;
 
 import {AdminTest} from "./_Admin_Shared.t.sol";
+import {UPGRADE_TX_MAX_PUBDATA} from "contracts/common/Config.sol";
 import {NotCompatibleWithPriorityMode, Unauthorized} from "contracts/common/L1ContractErrors.sol";
+import {FeeParams} from "contracts/state-transition/chain-deps/ZKChainStorage.sol";
 
 contract SetTransactionFiltererTest is AdminTest {
     event NewTransactionFilterer(address oldTransactionFilterer, address newTransactionFilterer);
@@ -58,11 +60,15 @@ contract SetTransactionFiltererTest is AdminTest {
     function test_revertWhen_priorityModeAllowed() public {
         address admin = utilsFacet.util_getAdmin();
 
-        // Fake a priority tx and set the base token multiplier so permanentlyAllowPriorityMode can succeed
+        // Fake a priority tx and set the base token multiplier and the pubdata limit so permanentlyAllowPriorityMode
+        // can succeed
         utilsFacet.util_setPriorityTreeNextLeafIndex(1);
         utilsFacet.util_setPriorityOpsRequestTimestamp(0, block.timestamp);
         utilsFacet.util_setBaseTokenGasPriceMultiplierNominator(1);
         utilsFacet.util_setBaseTokenGasPriceMultiplierDenominator(1);
+        FeeParams memory feeParams = utilsFacet.util_getFeeParams();
+        feeParams.priorityTxMaxPubdata = uint32(UPGRADE_TX_MAX_PUBDATA);
+        utilsFacet.util_setFeeParams(feeParams);
 
         vm.prank(admin);
         adminFacet.permanentlyAllowPriorityMode();

@@ -60,6 +60,11 @@ ever being set to a non-zero price: the limit treats an unset multiplier as a ze
 opt-in requires can be a free service transaction, which is not priced, so it does not show that the
 multiplier is set.
 
+`priorityTxMaxPubdata` in the fee params must also cover a protocol upgrade transaction at opt-in
+(`UPGRADE_TX_MAX_PUBDATA`), because `changeFeeParams` can't change it afterwards. User requests have a lower gas
+limit and would still pass with a smaller value, so the mistake would only show when the next upgrade that carries
+an L2 transaction reverts.
+
 Opt-in also hands the chain's L1 → L2 transaction filterer to ZK Governance. It installs the Priority Mode
 filterer (none unless governance set one), and from then on the admin's `setTransactionFilterer` reverts.
 Governance sets the Priority Mode filterer with `ChainTypeManager.setPriorityModeTransactionFilterer`.
