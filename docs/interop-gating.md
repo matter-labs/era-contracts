@@ -163,8 +163,18 @@ The counters started at zero when v0.35.0 introduced the cap, while chains alrea
 chain registered by then uncapped, as pending its backfill, until the vault owner (governance) supplied its
 pre-upgrade balance as `chainBalanceBackfill[chainId][assetId]` and marked it backfilled. v0.36.0 drops the pending
 state and caps every chain, so governance finishes every v0.35.0 backfill before the v0.36.0 core upgrade, whose
-prepare refuses while the vault still marks any chain pending. An asset whose backfill was missed is then capped at
-what was deposited since v0.35.0: withdrawals of its older escrow revert with `ChainBalanceExceeded` until governance
+prepare refuses while the vault still marks any chain pending. The order for a chain registered before v0.35.0 is:
+
+1. the v0.35.0 core upgrade, which starts the counters;
+2. the chain's v0.35.0 upgrade, including its L2 part, after which the chain sends no more legs to legacy peers;
+3. governance sets the chain's backfill for every asset it holds, and marks the chain backfilled;
+4. the v0.36.0 core upgrade, once every chain is through step 3;
+5. the chain's v0.36.0 upgrade.
+
+An asset whose backfill was missed is then capped at what was deposited since v0.35.0. The cap counts every withdrawal
+of the asset, so withdrawals of the older escrow use it up, and then withdrawals of new deposits revert with
+`ChainBalanceExceeded` too. If the chain is enabled for interop before the backfill is set, its withdrawals draw on the
+[interop pool](#interop-pool) instead, and withdrawals from other enabled chains can revert. Both last until governance
 sets the backfill, and nothing is lost.
 
 `setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
@@ -261,17 +271,17 @@ only once every legacy pair involving it is cleared; this order is enforced offc
 
 For each chain D and each asset not native to D, the backfill is the sum of two parts:
 
-- **Pre-upgrade L1 flows:** deposits, minus finalized withdrawals, minus claimed failed deposits, up to the core
-  upgrade transaction.
+- **L1 flows before the cap:** deposits, minus finalized withdrawals, minus claimed failed deposits, up to the
+  v0.35.0 core upgrade transaction.
 - **D's net interop:**
   - subtract every leg D appended;
   - credit the legs to D whose flow is final;
   - credit a timed-out leg only if it is in D's subtracted set;
   - count only evidence from roots that governance trusts.
 
-D appends legs to legacy peers until its L2 upgrade, and to no one from then until it is enabled. So set D's
-backfill only after D's upgrade. Otherwise the legs appended in between are never subtracted, and D's cap becomes
-unbacked.
+D appends legs to legacy peers until its v0.35.0 L2 upgrade, and to no one from then until it is enabled. So set D's
+backfill only after that upgrade ([order](#backfill)). Otherwise the legs appended in between are never subtracted, and
+D's cap becomes unbacked.
 
 ### Before enabling
 
@@ -285,19 +295,22 @@ Before enabling interop for X:
 - check X's whole history:
   - the proof modes since the upgrade (no single-proven batches is recommended);
   - the interop X finalized or refunded while it was disabled;
+  - the DA validator pairs X used: the enabling check reads only the current one, and the commitment tree leaves of
+    batches settled on a validium pair aren't on L1 ([data availability](./atomicity/security.md#data-availability));
 - check that X's backfill is set for every asset X holds.
 
 ### Order per chain
 
+This order starts after the v0.36.0 core upgrade, so a chain registered before v0.35.0 already has its
+[backfill](#backfill). An asset that was missed is set before step 4.
+
 1. Chain upgrade.
 2. Governance deregisters the chain's legacy pairs.
-3. For a chain registered before v0.35.0, governance set its backfill before the v0.36.0 core upgrade; a missed asset
-   can still be set later ([backfill](#backfill)).
-4. If its DA validator pair isn't one the `RollupDAManager` allows, the admin sets one that is. The admin then turns
+3. If its DA validator pair isn't one the `RollupDAManager` allows, the admin sets one that is. The admin then turns
    ZiSK on and calls `permanentlyRequireSecondProofSystem`.
-5. Governance enables interop for the chain through `ChainRegistrationSender`.
-6. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
-7. The admin calls `allowInteropPeer` for each peer.
+4. Governance enables interop for the chain through `ChainRegistrationSender`.
+5. Anyone calls `moveChainBalanceToInteropPool` for each asset the chain holds.
+6. The admin calls `allowInteropPeer` for each peer.
 
 ## Known issues
 
