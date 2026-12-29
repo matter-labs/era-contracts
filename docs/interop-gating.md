@@ -175,7 +175,7 @@ An asset whose backfill was missed is then capped at what was deposited since v0
 of the asset, so withdrawals of the older escrow use it up, and then withdrawals of new deposits revert with
 `ChainBalanceExceeded` too. If the chain is enabled for interop before the backfill is set, its withdrawals draw on the
 [interop pool](#interop-pool) instead, and withdrawals from other enabled chains can revert. Both last until governance
-sets the backfill, and nothing is lost.
+sets the backfill and, on an enabled chain, the asset is moved with `moveChainBalanceToInteropPool`. Nothing is lost.
 
 `setChainBalanceBackfill(chainId, assetIds, amounts)` sets the amounts, once per chain and asset
 (`ChainBalanceBackfillAlreadySet`; a zero amount leaves the asset settable). A chain's assets may take several calls.
