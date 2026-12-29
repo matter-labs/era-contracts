@@ -141,7 +141,7 @@ contract InteroperableAddressTest is Test {
 
     /// @notice The offsets after a chain reference of 251 bytes or more exceed a byte. Such an address is a valid
     /// ERC-7930 encoding, but not of an EVM chain.
-    function testFuzz_parse_longChainReference(uint8 _length) public {
+    function testFuzz_parse_longChainReference(uint8 _length) public view {
         uint256 length = bound(_length, 251, 255);
         bytes memory chainReference = new bytes(length);
         chainReference[length - 1] = 0x01;
