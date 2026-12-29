@@ -8,7 +8,7 @@ import {L2InteropTestUtils} from "./L2InteropTestUtils.sol";
 import {InteropLibrary} from "deploy-scripts/InteropLibrary.sol";
 import {L2_INTEROP_CENTER_ADDR, L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {IInteropCenter} from "contracts/interop/IInteropCenter.sol";
-import {InteropCallStarter} from "contracts/common/Messaging.sol";
+import {InteropBundle, InteropCallStarter} from "contracts/common/Messaging.sol";
 import {IERC7786Attributes} from "contracts/interop/IERC7786Attributes.sol";
 import {AtomicFlowPreimage, ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED} from "contracts/atomic-interop/IAtomicInterop.sol";
 import {InteroperableAddress} from "contracts/vendor/draft-InteroperableAddress.sol";
@@ -16,10 +16,12 @@ import {
     AtomicBundleToL1NotSupported,
     CannotInitiateInteropOnL1,
     DirectCallToL1NotSupported,
+    ExecutionAddressUnreachable,
     InteropCallToL1NotToAssetRouter,
     InteropToSelfNotSupported,
     MultiCallToL1NotSupported,
-    NonZeroValueToL1NotSupported
+    NonZeroValueToL1NotSupported,
+    UnbundlerAddressUnreachable
 } from "contracts/interop/InteropErrors.sol";
 import {ZeroAddress} from "contracts/common/L1ContractErrors.sol";
 
@@ -135,6 +137,96 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
         l2InteropCenter.sendBundle(InteroperableAddress.formatEvmV1(L1_CHAIN_ID), calls, attrs);
     }
 
+    /// @notice A withdrawal's executor on an L2 chain could never act on L1, whichever L2 chain it is on.
+    function test_sendBundle_RevertWhen_WithdrawalExecutorOnL2() public {
+        uint256[2] memory executorChainIds = [block.chainid, destinationChainId];
+        for (uint256 i = 0; i < executorChainIds.length; ++i) {
+            bytes memory executor = InteroperableAddress.formatEvmV1(executorChainIds[i], EXECUTION_ADDRESS);
+            _expectSendAndPreviewRevert(
+                L1_CHAIN_ID,
+                _executorAttributes(executor),
+                abi.encodeWithSelector(ExecutionAddressUnreachable.selector, executor)
+            );
+        }
+    }
+
+    /// @notice A withdrawal's executor may be on L1 or carry no chain ID. An unbundler on an L2 chain, as the
+    /// default one is, does not block the withdrawal.
+    function test_sendBundle_ToL1_ReachableExecutorSucceeds() public {
+        address l2TokenAddress = initializeTokenByDeposit();
+        InteropCallStarter[] memory calls = _tokenCallStarter(l2TokenAddress, 100, address(this));
+        bytes[2] memory executors = [
+            InteroperableAddress.formatEvmV1(L1_CHAIN_ID, EXECUTION_ADDRESS),
+            InteroperableAddress.formatEvmV1(EXECUTION_ADDRESS)
+        ];
+        for (uint256 i = 0; i < executors.length; ++i) {
+            bytes[] memory attrs = new bytes[](3);
+            attrs[0] = abi.encodeCall(IERC7786Attributes.executionAddress, (executors[i]));
+            attrs[1] = abi.encodeCall(
+                IERC7786Attributes.unbundlerAddress,
+                (InteroperableAddress.formatEvmV1(destinationChainId, UNBUNDLER_ADDRESS))
+            );
+            attrs[2] = abi.encodeCall(IERC7786Attributes.interopBundleSalt, (bytes32(i)));
+
+            vm.recordLogs();
+            bytes32 bundleHash = l2InteropCenter.sendBundle(
+                InteroperableAddress.formatEvmV1(L1_CHAIN_ID),
+                calls,
+                attrs
+            );
+            (, bytes32 sentHash, InteropBundle memory bundle) = abi.decode(
+                extractFirstBundleFromLogs(vm.getRecordedLogs()),
+                (bytes32, bytes32, InteropBundle)
+            );
+            assertEq(sentHash, bundleHash, "sent bundle");
+            assertEq(bundle.destinationChainId, L1_CHAIN_ID, "sent to L1");
+            assertEq(bundle.bundleAttributes.executionAddress, executors[i], "executor kept");
+        }
+    }
+
+    /// @notice An L1 address can never execute a bundle on an L2 chain, because it can send no rescue message.
+    function test_sendBundle_RevertWhen_L2BundleExecutorOnL1() public {
+        bytes memory executor = InteroperableAddress.formatEvmV1(L1_CHAIN_ID, EXECUTION_ADDRESS);
+        _expectSendAndPreviewRevert(
+            destinationChainId,
+            _executorAttributes(executor),
+            abi.encodeWithSelector(ExecutionAddressUnreachable.selector, executor)
+        );
+    }
+
+    /// @notice Nor can an L1 address unbundle it.
+    function test_sendBundle_RevertWhen_L2BundleUnbundlerOnL1() public {
+        bytes memory unbundler = InteroperableAddress.formatEvmV1(L1_CHAIN_ID, UNBUNDLER_ADDRESS);
+        bytes[] memory attrs = new bytes[](1);
+        attrs[0] = abi.encodeCall(IERC7786Attributes.unbundlerAddress, (unbundler));
+        _expectSendAndPreviewRevert(
+            destinationChainId,
+            attrs,
+            abi.encodeWithSelector(UnbundlerAddressUnreachable.selector, unbundler)
+        );
+    }
+
+    /// @notice On an L2 destination every executor and unbundler that is not on L1 is accepted: the destination's
+    /// own, any other L2 chain's (through a rescue message) and the chain wildcard.
+    function testFuzz_previewBundleHash_L2BundleReachableAddresses(uint64 _chainId) public {
+        vm.assume(_chainId != L1_CHAIN_ID);
+        bytes memory executor = InteroperableAddress.formatEvmV1(_chainId, EXECUTION_ADDRESS);
+        bytes[] memory attrs = new bytes[](2);
+        attrs[0] = abi.encodeCall(IERC7786Attributes.executionAddress, (executor));
+        attrs[1] = abi.encodeCall(IERC7786Attributes.unbundlerAddress, (executor));
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = _l1CallStarter(interopTargetContract, false, 0);
+
+        bytes32 bundleHash = _decodePreviewHash(
+            address(this),
+            abi.encodeCall(
+                l2InteropCenter.previewBundleHash,
+                (InteroperableAddress.formatEvmV1(destinationChainId), calls, attrs)
+            )
+        );
+        assertTrue(bundleHash != bytes32(0));
+    }
+
     /// @notice `useFixedFee = true` is ignored for L1-destined bundles (they are free): no ZK-fee collection is
     /// even attempted — the sender holds no ZK tokens, so an attempted collection would revert the send.
     function test_sendToken_ToL1_WithFixedFee_SucceedsWithoutZKFee() public {
@@ -226,9 +318,51 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
         return InteropCallStarter({to: InteroperableAddress.formatEvmV1(_to), data: hex"", callAttributes: attrs});
     }
 
+    /// @dev Bundle attributes naming only an executor.
+    function _executorAttributes(bytes memory _executor) internal pure returns (bytes[] memory attrs) {
+        attrs = new bytes[](1);
+        attrs[0] = abi.encodeCall(IERC7786Attributes.executionAddress, (_executor));
+    }
+
+    /// @dev Requires sending a bundle with `_attrs` to revert with `_expectedError`, and so does previewing it.
+    /// Withdrawals have no preview.
+    function _expectSendAndPreviewRevert(
+        uint256 _destination,
+        bytes[] memory _attrs,
+        bytes memory _expectedError
+    ) internal {
+        bool toL1 = _destination == L1_CHAIN_ID;
+        InteropCallStarter[] memory calls = new InteropCallStarter[](1);
+        calls[0] = toL1
+            ? _l1CallStarter(L2_ASSET_ROUTER_ADDR, true, 0)
+            : _l1CallStarter(interopTargetContract, false, 0);
+        bytes memory destination = InteroperableAddress.formatEvmV1(_destination);
+        bytes[] memory sendAttrs = toL1 ? _attrs : _withAtomicBundle(_attrs);
+
+        vm.expectRevert(_expectedError);
+        l2InteropCenter.sendBundle(destination, calls, sendAttrs);
+        if (!toL1) {
+            vm.expectRevert(_expectedError);
+            l2InteropCenter.previewBundleHash(destination, calls, _attrs);
+        }
+    }
+
     /// @dev Minimal bundle attributes accepted by `sendBundle` (fee is waived for L1 destinations anyway).
     function _l1BundleAttributes() internal pure returns (bytes[] memory attrs) {
         attrs = new bytes[](1);
         attrs[0] = abi.encodeCall(IERC7786Attributes.useFixedFee, (false));
+    }
+
+    /// @notice An executor without an address, which `formatEvmV1(chainId)` builds, could never act either.
+    function test_sendBundle_RevertWhen_ExecutorHasNoAddress() public {
+        uint256[2] memory destinations = [L1_CHAIN_ID, destinationChainId];
+        for (uint256 i = 0; i < destinations.length; ++i) {
+            bytes memory executor = InteroperableAddress.formatEvmV1(destinations[i]);
+            _expectSendAndPreviewRevert(
+                destinations[i],
+                _executorAttributes(executor),
+                abi.encodeWithSelector(ExecutionAddressUnreachable.selector, executor)
+            );
+        }
     }
 }

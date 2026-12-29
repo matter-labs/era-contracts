@@ -935,6 +935,17 @@
   },
   {
     "type": "error",
+    "name": "ExecutionAddressUnreachable",
+    "inputs": [
+      {
+        "name": "executionAddress",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "FeeWithdrawalFailed",
     "inputs": []
   },
@@ -1150,6 +1161,17 @@
         "name": "caller",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnbundlerAddressUnreachable",
+    "inputs": [
+      {
+        "name": "unbundlerAddress",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ]
   },

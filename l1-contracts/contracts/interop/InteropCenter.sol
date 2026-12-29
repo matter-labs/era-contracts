@@ -51,6 +51,7 @@ import {
     DestinationChainNotAllowed,
     DestinationChainNotRegistered,
     DirectCallToL1NotSupported,
+    ExecutionAddressUnreachable,
     IndirectCallCannotCarryValue,
     IndirectCallOnlyToAssetRouter,
     IndirectCallValueMismatch,
@@ -64,6 +65,7 @@ import {
     MultiCallToL1NotSupported,
     NonZeroValueToL1NotSupported,
     PreviewHashFromIndirectCall,
+    UnbundlerAddressUnreachable,
     ZKTokenNotAvailable
 } from "./InteropErrors.sol";
 
@@ -633,6 +635,8 @@ contract InteropCenter is
         InteropCallStarterInternal[] memory _callStarters,
         BundleAttributes memory _bundleAttributes
     ) internal returns (InteropBundle memory bundle, uint256 totalBurnedCallsValue, uint256 totalIndirectCallsValue) {
+        _ensureExecutorAndUnbundlerReachable(_destinationChainId, _bundleAttributes);
+
         // For an L2->L1 bundle the L1 chain is not registered as an interop destination in the L2 Bridgehub,
         // so its base-token asset id is the L1-native ETH asset id (which is NOT necessarily this L2's base
         // token — they only coincide on ETH-based chains). Otherwise resolve it from the Bridgehub registry.
@@ -701,6 +705,33 @@ contract InteropCenter is
             if (_callStarters[i].callAttributes.indirectCall) {
                 totalIndirectCallsValue += _callStarters[i].callAttributes.indirectCallMessageValue;
             }
+        }
+    }
+
+    /// @notice Reverts if the bundle names an executor that can never act on the destination chain, or, for an L2
+    /// destination, an unbundler on L1.
+    /// See {docs/interop.md#restrictions}.
+    /// @param _destinationChainId Chain ID the bundle is sent to.
+    /// @param _bundleAttributes Attributes of the bundle, with the unbundler defaulted.
+    function _ensureExecutorAndUnbundlerReachable(
+        uint256 _destinationChainId,
+        BundleAttributes memory _bundleAttributes
+    ) internal view {
+        bool isWithdrawal = _destinationChainId == L1_CHAIN_ID;
+        if (_bundleAttributes.executionAddress.length != 0) {
+            (uint256 executionChainId, address executor) = InteroperableAddress.parseEvmV1(
+                _bundleAttributes.executionAddress
+            );
+            bool canAct = isWithdrawal
+                ? (executionChainId == L1_CHAIN_ID || executionChainId == 0)
+                : executionChainId != L1_CHAIN_ID;
+            require(executor != address(0) && canAct, ExecutionAddressUnreachable(_bundleAttributes.executionAddress));
+        }
+        // A withdrawal's unbundler is not checked, because the default one is on this chain.
+        if (!isWithdrawal) {
+            // slither-disable-next-line unused-return
+            (uint256 unbundlerChainId, ) = InteroperableAddress.parseEvmV1(_bundleAttributes.unbundlerAddress);
+            require(unbundlerChainId != L1_CHAIN_ID, UnbundlerAddressUnreachable(_bundleAttributes.unbundlerAddress));
         }
     }
 
