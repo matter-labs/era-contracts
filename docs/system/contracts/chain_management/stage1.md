@@ -160,10 +160,10 @@ Also, note that before the chain is allowed to become Stage 1, the chain admin h
 
 After the priority mode is activated, the chain admin still has control over fee management. Also, it still has control over upgradeability, so after the expected notice period it may decide to upgrade a chain using the undesired upgrade that the users wanted to escape from. I.e. the main scope of this approach is to ensure that the users have a short term way to escape from the chain (within the 7 day window), not a state within which the chain can run fully permissionlessly in the long term.
 
-The chain admin can also still call `ChainRegistrationSender.deregisterInteropPairs` in Priority Mode
-({docs/interop-gating.md#interop-peer-whitelist}). It can use it in two ways against users:
+The chain admin can also still call [`ChainRegistrationSender.deregisterInteropPairs`](../../../interop-gating.md#interop-peer-whitelist)
+in Priority Mode. It can use it in two ways against users:
 
-- Removing an interop peer. Once the removal is processed on L2, the chain rejects finality proofs of every flow that includes the peer, and refunds that prove the peer's participation missing ({docs/interop-gating.md#k1-stuck-flows}).
+- Removing an interop peer. Once the removal is processed on L2, the chain rejects finality proofs of every flow that includes the peer, and refunds that prove the peer's participation missing ([K1](../../../interop-gating.md#k1-stuck-flows)).
 - Filling the priority queue. The call queues one free service transaction per entry and accepts repeated entries, so the admin, who pays only the L1 gas, can put many transactions ahead of later user requests. They must be settled first, within the time the [exit window](#exit-window) leaves for processing.
 
 Rejecting the admin's calls while Priority Mode is active would not rule this out, because transactions queued before the activation are still processed.
