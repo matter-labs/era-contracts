@@ -76,7 +76,7 @@ contract PriorityModeAdminTest is AdminTest {
         assertFalse(utilsFacet.util_getPriorityModeCanBeActivated());
     }
 
-    /// @notice Regression test for L-04 of the OpenZeppelin v36 audit: after the opt-in `changeFeeParams` can't raise
+    /// @notice Regression test for L-02 of the OpenZeppelin v36 audit: after the opt-in `changeFeeParams` can't raise
     /// `priorityTxMaxPubdata`, so a value that rejects upgrade transactions must be refused at the opt-in.
     function testFuzz_revertWhen_permanentlyAllowPriorityMode_priorityTxMaxPubdataTooLow(
         uint256 _priorityTxMaxPubdata
