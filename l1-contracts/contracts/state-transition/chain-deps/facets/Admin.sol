@@ -12,7 +12,8 @@ import {
     PRIORITY_TX_MAX_GAS_LIMIT,
     MAX_PRICE_CHANGE_DENOMINATOR,
     MAX_PRICE_CHANGE_NUMERATOR,
-    PRICE_REFERENCE_L1_GAS,
+    PRICE_REFERENCE_HIGH_L1_GAS,
+    PRICE_REFERENCE_LOW_L1_GAS,
     PRICE_UPDATE_INTERVAL,
     PRIORITY_EXPIRATION,
     REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
@@ -299,6 +300,8 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         }
     }
 
+    /// @notice Enforces the price-change limit at both reference L1 gas prices.
+    /// @dev See {docs/system/contracts/chain_management/stage1.md#fee-accounting-and-base-token-moves-price-modifications}.
     function _enforcePriceChangeBound(
         FeeParams memory _oldFeeParams,
         FeeParams memory _newFeeParams,
@@ -307,29 +310,38 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
         uint128 _newNominator,
         uint128 _newDenominator
     ) internal pure {
-        // An unset multiplier is left only on a chain that allowed Priority Mode before v36; it prices at 0 here.
-        uint256 oldPrice = _safeDerivedL2GasPrice(_oldFeeParams, _oldNominator, _oldDenominator);
-        uint256 newPrice = _safeDerivedL2GasPrice(_newFeeParams, _newNominator, _newDenominator);
+        uint256[2] memory l1GasPrices = [PRICE_REFERENCE_LOW_L1_GAS, PRICE_REFERENCE_HIGH_L1_GAS];
+        for (uint256 i = 0; i < 2; ++i) {
+            // An unset multiplier is left only on a chain that allowed Priority Mode before v36; it prices at 0 here.
+            _checkPriceChange(
+                _safeDerivedL2GasPrice(_oldFeeParams, _oldNominator, _oldDenominator, l1GasPrices[i]),
+                _safeDerivedL2GasPrice(_newFeeParams, _newNominator, _newDenominator, l1GasPrices[i])
+            );
+        }
+    }
 
+    /// @notice Reverts unless one update may change the L2 gas price from `_oldPrice` to `_newPrice`.
+    function _checkPriceChange(uint256 _oldPrice, uint256 _newPrice) internal pure {
         // Note that the allowed range is intentionally computed with the configured ratio and its
         // reciprocal using integer arithmetic. This means the effective bounds are asymmetric:
         // with 13/10, increases are capped just below +30% due to rounding down, while decreases
         // are capped at approximately -23.08% (10/13), not -30%.
-        uint256 maxAllowedPrice = (oldPrice * MAX_PRICE_CHANGE_NUMERATOR) / MAX_PRICE_CHANGE_DENOMINATOR;
-        if (newPrice > maxAllowedPrice) {
-            revert FeeParamsChangeTooLarge(oldPrice, newPrice, maxAllowedPrice);
+        uint256 maxAllowedPrice = (_oldPrice * MAX_PRICE_CHANGE_NUMERATOR) / MAX_PRICE_CHANGE_DENOMINATOR;
+        if (_newPrice > maxAllowedPrice) {
+            revert FeeParamsChangeTooLarge(_oldPrice, _newPrice, maxAllowedPrice);
         }
 
-        uint256 minAllowedPrice = (oldPrice * MAX_PRICE_CHANGE_DENOMINATOR) / MAX_PRICE_CHANGE_NUMERATOR;
-        if (newPrice < minAllowedPrice) {
-            revert FeeParamsChangeTooLarge(oldPrice, newPrice, minAllowedPrice);
+        uint256 minAllowedPrice = (_oldPrice * MAX_PRICE_CHANGE_DENOMINATOR) / MAX_PRICE_CHANGE_NUMERATOR;
+        if (_newPrice < minAllowedPrice) {
+            revert FeeParamsChangeTooLarge(_oldPrice, _newPrice, minAllowedPrice);
         }
     }
 
     function _safeDerivedL2GasPrice(
         FeeParams memory _feeParams,
         uint128 _multiplierNominator,
-        uint128 _multiplierDenominator
+        uint128 _multiplierDenominator,
+        uint256 _l1GasPrice
     ) internal pure returns (uint256) {
         if (_multiplierDenominator == 0 || _feeParams.maxPubdataPerBatch == 0 || _feeParams.maxL2GasPerBatch == 0) {
             return 0;
@@ -340,7 +352,7 @@ contract AdminFacet is ZKChainBase, IAdmin, ISelfDescribingFacet {
                 _feeParams: _feeParams,
                 _multiplierNominator: _multiplierNominator,
                 _multiplierDenominator: _multiplierDenominator,
-                _l1GasPrice: PRICE_REFERENCE_L1_GAS,
+                _l1GasPrice: _l1GasPrice,
                 _gasPerPubdata: REQUIRED_L2_GAS_PRICE_PER_PUBDATA
             });
     }

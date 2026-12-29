@@ -169,9 +169,9 @@ can do to the ecosystem: other chains' escrow, the shared contracts, messages at
 Findings that only break Priority Mode's guarantees to the chain's own users (censorship resistance, liveness)
 are at most Medium. That includes the chain admin escaping the limits that opting in places on it
 (`NotCompatibleWithPriorityMode`), despite the High rating for escaping an enforced restriction. The fee speed
-limit (at most 30% a day) compares the old and new price at one reference L1 gas price,
-`PRICE_REFERENCE_L1_GAS` (1 gwei); a change that stays within it at 1 gwei but not at other L1 gas prices is
-known.
+limit (at most 30% a day) compares the old and new price at two reference L1 gas prices,
+`PRICE_REFERENCE_LOW_L1_GAS` (0) and `PRICE_REFERENCE_HIGH_L1_GAS` (1000 gwei); a `batchOverheadL1Gas` increase that
+raises the price between them further, to less than twice the highest price the limit allows, is known.
 
 ## Components that matter most / least
 
