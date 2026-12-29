@@ -687,6 +687,7 @@ contract InteropCenter is
                 );
                 totalIndirectCallsValue += _callStarters[i].callAttributes.indirectCallMessageValue;
                 // Checked before the value is spent: this contract also holds the accumulated protocol fees.
+                // slither-disable-next-line msg-value-loop
                 require(msg.value >= totalIndirectCallsValue, MsgValueMismatch(totalIndirectCallsValue, msg.value));
             }
             // A call to the destination's interop handler (a rescue call) consumes no value, and the handler rejects
