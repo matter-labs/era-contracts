@@ -7,6 +7,7 @@ import {LibMap} from "../libraries/LibMap.sol";
 import {IZKChain} from "../chain-interfaces/IZKChain.sol";
 import {IChainTypeManager} from "../IChainTypeManager.sol";
 import {
+    AddressHasNoCode,
     ExecutionDelayNotIncreased,
     ExecutionDelayTooLarge,
     NotAZKChain,
@@ -364,9 +365,12 @@ contract ValidatorTimelock is
     ) external onlyRole(_chainAddress, UPGRADER_ROLE) {
         address serverNotifier = IChainTypeManager(IZKChain(_chainAddress).getChainTypeManager())
             .serverNotifierAddress();
-        // A call to an address without code would succeed without applying anything.
         if (serverNotifier == address(0)) {
             revert ZeroAddress();
+        }
+        // A call to an address without code would succeed without applying anything.
+        if (serverNotifier.code.length == 0) {
+            revert AddressHasNoCode(serverNotifier);
         }
         _propagateToAddress(serverNotifier);
     }
