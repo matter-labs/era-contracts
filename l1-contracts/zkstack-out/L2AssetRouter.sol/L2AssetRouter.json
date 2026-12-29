@@ -713,6 +713,11 @@
   },
   {
     "type": "error",
+    "name": "EmptyData",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InteropSenderChainIdMismatch",
     "inputs": [
       {

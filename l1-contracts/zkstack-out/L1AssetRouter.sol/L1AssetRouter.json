@@ -769,6 +769,17 @@
   },
   {
     "type": "error",
+    "name": "AddressHasNoCode",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "AssetDeploymentTrackerNotSet",
     "inputs": [
       {
@@ -824,6 +835,11 @@
   {
     "type": "error",
     "name": "BadTransferDataLength",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "EmptyData",
     "inputs": []
   },
   {
