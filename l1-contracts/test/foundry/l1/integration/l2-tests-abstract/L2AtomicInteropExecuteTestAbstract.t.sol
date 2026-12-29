@@ -632,6 +632,34 @@ abstract contract L2AtomicInteropExecuteTestAbstract is L2InteropTestUtils, Atom
         L2InteropHandler(L2_INTEROP_HANDLER_ADDR).acceptAtomicBundle(ectxBundleBytes, ectxPreimage, 0);
     }
 
+    /// @notice Regression test for L-01 of the OpenZeppelin v36 audit, through the real entry point: a repeated
+    /// acceptance of an accepted, unexecuted leg succeeds, and the bundle still executes.
+    function test_acceptAtomicBundle_Repeated_ChangesNothing() public {
+        _setUpAtomicStack();
+        _sendAcceptedSingleLeg(keccak256("repeated acceptance salt"), bytes(""));
+        uint256 sourceChainId = block.chainid;
+        vm.chainId(destinationChainId);
+        L2InteropHandler handler = L2InteropHandler(L2_INTEROP_HANDLER_ADDR);
+        L2InteropCommitmentTree tree = L2InteropCommitmentTree(L2_INTEROP_COMMITMENT_TREE_ADDR);
+        vm.prank(makeAddr("third party"));
+        handler.acceptAtomicBundle(ectxBundleBytes, ectxPreimage, 0);
+        uint256 leavesAfterFirst = tree.leafCount();
+
+        handler.acceptAtomicBundle(ectxBundleBytes, ectxPreimage, 0);
+
+        assertEq(tree.leafCount(), leavesAfterFirst, "no second participation value");
+        assertEq(
+            uint256(IAtomicFlowManager(L2_ATOMIC_FLOW_MANAGER_ADDR).legState(ectx.flowId, ectx.bundleHash)),
+            uint256(LegState.Accepted),
+            "still accepted"
+        );
+        handler.executeAtomicBundle(
+            ectxBundleBytes,
+            _acceptedSingleLegFinality(sourceChainId, DESTINATION_PARTICIPATION_LEAF_INDEX)
+        );
+        assertEq(uint256(handler.bundleStatus(ectx.bundleHash)), uint256(BundleStatus.FullyExecuted), "executed");
+    }
+
     /// @notice An executed bundle cannot be accepted (again).
     function test_acceptAtomicBundle_RevertWhen_AlreadyExecuted() public {
         _setUpAtomicStack();

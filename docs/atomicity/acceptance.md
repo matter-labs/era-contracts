@@ -61,7 +61,11 @@ acceptance and inserts the chain's participation value if this was its last loca
   a bundle claiming this chain as its source must not be recorded as its own send);
 - every chain of the flow passes this chain's receive filter
   ([receive filter](../interop-gating.md#receive-filter));
-- the deadline has not verifiably passed, and the leg is not already recorded.
+- the deadline has not verifiably passed.
+
+Accepting an accepted leg again runs the same checks and then succeeds without effect: no event, no second
+participation value. A contract can therefore accept its incoming leg and send its outgoing one in one transaction,
+whoever accepted the leg first ([steps anyone can take first](./flow.md#steps-anyone-can-take-first)).
 
 On the source, `append` runs the same flow checks, receive filter included, and checks that the leg's declared
 source is this chain and its declared destination is the bundle's, so a wrong preimage fails at send instead of

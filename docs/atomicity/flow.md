@@ -148,15 +148,15 @@ no funds and no configuration beyond the L1 chain id recorded at `initL2`.
 
 ### Entry points
 
-| Function                                                              | Caller            | Effect                                                                                           |
-| --------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
-| `append(bundleHash, destinationChainId, lowNullifierIndex, preimage)` | `InteropCenter`   | Validate + commit a leg (step 1). `Unset -> Committed`.                                          |
-| `accept(bundleHash, sourceChainId, lowNullifierIndex, preimage)`      | `InteropHandler`  | Record this chain's acceptance of a leg. `Unset -> Accepted`. See acceptance.md.                 |
-| `requireFlowFinalized(bundleHash, finality)`                          | `InteropHandler`  | `view`. Prove every commitment in time (step 3). No state change.                                |
-| `authorizeRefund(flow, missingLegIndex, absence)`                     | anyone            | Prove a commitment absent past the deadline; flip this chain's `Committed` legs `-> Revertable`. |
-| `claimRefund(flowId, bundle)`                                         | anyone            | Reverse a `Revertable` leg's burn; `-> Reverted`. See recovery.md.                               |
-| `legState(flowId, bundleHash)`                                        | anyone            | `view` accessor.                                                                                 |
-| `initL2(l1ChainId)`                                                   | `ComplexUpgrader` | One-time genesis wiring: records `L1_CHAIN_ID`. Rejects a zero id and a second call.             |
+| Function                                                              | Caller            | Effect                                                                                                |
+| --------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `append(bundleHash, destinationChainId, lowNullifierIndex, preimage)` | `InteropCenter`   | Validate + commit a leg (step 1). `Unset -> Committed`.                                               |
+| `accept(bundleHash, sourceChainId, lowNullifierIndex, preimage)`      | `InteropHandler`  | Record this chain's acceptance of a leg. `Unset -> Accepted`; no-op if `Accepted`. See acceptance.md. |
+| `requireFlowFinalized(bundleHash, finality)`                          | `InteropHandler`  | `view`. Prove every commitment in time (step 3). No state change.                                     |
+| `authorizeRefund(flow, missingLegIndex, absence)`                     | anyone            | Prove a commitment absent past the deadline; flip this chain's `Committed` legs `-> Revertable`.      |
+| `claimRefund(flowId, bundle)`                                         | anyone            | Reverse a `Revertable` leg's burn; `-> Reverted`. See recovery.md.                                    |
+| `legState(flowId, bundleHash)`                                        | anyone            | `view` accessor.                                                                                      |
+| `initL2(l1ChainId)`                                                   | `ComplexUpgrader` | One-time genesis wiring: records `L1_CHAIN_ID`. Rejects a zero id and a second call.                  |
 
 `append` is gated to the canonical `InteropCenter`, `accept` and `requireFlowFinalized` to the `InteropHandler`
 addresses (`onlyInteropCenter` / `onlyInteropHandler`, reverting `ManagerNotInteropCenter` /
@@ -165,13 +165,34 @@ getters, so there is nothing to configure. `initL2` is `onlyUpgrader`. `authoriz
 `claimRefund` are permissionless — they are pure proof-and-effect functions; anyone may push a timed-out
 flow forward, and neither can do anything a proof does not authorize.
 
+### Steps anyone can take first
+
+`acceptAtomicBundle`, `verifyAtomicBundle`, `authorizeRefund`, `claimRefund` and, for a bundle without an
+`executionAddress`, `executeAtomicBundle` are permissionless. Any of them may already have been taken when a
+transaction that includes it runs, by a relayer that helps or by someone who wants that transaction to fail. The
+bundle and the preimage in the send transaction are enough to accept a leg.
+
+| Step already taken    | Taking it again                                                             | Read first                                       |
+| --------------------- | --------------------------------------------------------------------------- | ------------------------------------------------ |
+| `acceptAtomicBundle`  | no effect; `BundleAlreadyProcessed` once the bundle is verified or executed | `AtomicFlowManager.legState(flowId, bundleHash)` |
+| `verifyAtomicBundle`  | reverts with `BundleAlreadyProcessed`                                       | `L2InteropHandler.bundleStatus(bundleHash)`      |
+| `executeAtomicBundle` | reverts with `BundleAlreadyProcessed`                                       | `L2InteropHandler.bundleStatus(bundleHash)`      |
+| `authorizeRefund`     | no effect on the legs already handled                                       | `AtomicFlowManager.legState(flowId, bundleHash)` |
+| `claimRefund`         | reverts with `ManagerLegNotRevertable`                                      | `AtomicFlowManager.legState(flowId, bundleHash)` |
+
+A contract that combines one of these steps with another action should read the state first and skip a step that is
+done. Otherwise the other action reverts with it on every later attempt, for example forwarding the funds of a refund
+in the call that claims it. A [rescue bundle](../interop.md#receivemessage-rescue-path) can't read the state, so it
+should carry only the unbundling: anyone can verify the bundle on the destination beforehand.
+
 ### `LegState` machine
 
 `Unset -> Committed` at send on the source, `Unset -> Accepted` at acceptance on the destination; each chain
-records one step per leg (`ManagerLegAlreadyRecorded`). On the happy path both are terminal in the manager —
-destination execution is tracked by the `InteropHandler`'s own `bundleStatus`, exactly as for a normal interop
-bundle, not here. On timeout, `Committed -> Revertable` (`authorizeRefund`) `-> Reverted` (`claimRefund`);
-`Accepted` legs are not touched, as the refund belongs to the source.
+records one step per leg (`ManagerLegAlreadyRecorded`, except that a repeated acceptance is a no-op). On the happy
+path both are terminal in the manager — destination execution is tracked by the `InteropHandler`'s own
+`bundleStatus`, exactly as for a normal interop bundle, not here. On timeout, `Committed -> Revertable`
+(`authorizeRefund`) `-> Reverted` (`claimRefund`); `Accepted` legs are not touched, as the refund belongs to the
+source.
 `claimRefund` requires `Revertable` and flips to `Reverted` **before** any external call (CEI), so a
 reentrant claim hits the state check and cannot double-refund; the manager needs no reentrancy guard
 because it never holds funds.
