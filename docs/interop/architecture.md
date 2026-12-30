@@ -166,7 +166,8 @@ paymaster arrangements are application-level concerns outside the bundle protoco
 The handler validates permission and status, marks the bundle/calls before external interaction, and
 then invokes recipients. Full-bundle execution is atomic at the destination transaction level: an
 out-of-gas condition or recipient revert rolls the transaction, including the status changes, back.
-Another submitter may retry with sufficient gas while the bundle remains executable.
+Another submitter may retry with sufficient gas while the bundle remains executable. A recipient that catches the
+failure of its own inner call is [the exception](../atomic-interop/03-reference.md#gas-for-receivers).
 
 ### Verification, unbundling, and cancellation
 
