@@ -301,10 +301,20 @@ otherwise.
    ([publishing DA requirement](./interop-gating.md#publishing-da-requirement)).
    The `chain upgrade` bundle sets its DA after the cut, so such a chain runs `chain set-da-validator-pair`
    first: `chain set-upgrade-timestamp` and `chain upgrade` refuse it until it has.
-   The cut doesn't check one more. Before v36, a chain could allow Priority Mode without a base token multiplier.
-   Such a chain must set its multiplier before the v35 -> v36 cut, while its priority queue is empty: after the
-   cut it can only set a zero price
-   ([price-change limit](./system/contracts/chain_management/stage1.md#fee-accounting-and-base-token-moves-price-modifications)).
+
+   The cut also reverts, with `PubdataGreaterThanLimit`, if `priorityTxMaxPubdata` in the chain's fee params is
+   below 90,000, the pubdata its L2 upgrade transaction is validated for. The default is 99,000. A chain with a
+   lower value raises it with `changeFeeParams` first. A chain that allowed Priority Mode can't change it any more.
+
+   The cut doesn't check two more, for chains that allowed Priority Mode before v36. v36 tightens the
+   [price-change limit](./system/contracts/chain_management/stage1.md#fee-accounting-and-base-token-moves-price-modifications),
+   so such a chain does both before the v35 -> v36 cut, at least a day apart:
+   - Set the base token multiplier if it is unset, while the priority queue is empty. After the cut the chain can
+     only set a zero price.
+   - Raise `minimalL2GasPrice` to the value it intends to charge. After the cut a value below 4 can't be raised at
+     all, and a higher one by at most 30% a day. Before the cut, v35's limit applies: it covers only the total price
+     at an L1 gas price of 1 gwei.
+
 2. `protocol_ops chain set-upgrade-timestamp --env <env> --chain-id <id> --upgrade-timestamp <ts>
 --l1-rpc-url <l1> --out <dir>` prepares the call to `ServerNotifier.setUpgradeTimestamp`, keyed on
    the chain's current version ([Upgrade scheduling](./upgrade-scheduling.md)); `1` means
