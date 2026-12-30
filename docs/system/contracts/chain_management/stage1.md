@@ -32,6 +32,7 @@ Under normal operation, user may send signed transactions to operator RPC or req
   - Account-abstraction wallet actions that cannot be represented as L1 → L2 transactions
   - Deployment transactions from EOA
   - Keyless transactions
+- A chain in Priority Mode imports no interop roots, because ZKsync OS counts a root import as an L2 transaction. This holds up the chain's atomic flows ([known issue](../../../atomicity/security.md#known-issues-and-accepted-limitations)).
 
 ## Normal operation
 
