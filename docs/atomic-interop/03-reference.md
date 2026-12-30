@@ -76,18 +76,25 @@ assets, neither party can check the other's leg first.
 
 Two optional bundle attributes decide who can act on a leg after it is sent. Both are ERC-7930 addresses.
 
-| Setting            | If unset                        | Recommended                                                                                                                                                                                                              |
-| ------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `executionAddress` | Any account can execute the leg | Leave it unset, unless the receiver [catches failures](#gas-for-receivers). An executor can only deliver the leg as its sender built it, once the proofs check out, so anyone, including a relayer, can finish the flow. |
-| `unbundlerAddress` | The sender, on the source chain | In a swap, the leg's receiver, on the destination chain. See [Safety](#safety).                                                                                                                                          |
+| Setting            | If unset                        | Recommended                                                                                                                                                                                                                                     |
+| ------------------ | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `executionAddress` | Any account can execute the leg | Leave it unset. An executor can only deliver the leg as its sender built it, once the proofs check out, so anyone, including a relayer, can finish the flow. Setting it doesn't protect a receiver that [catches failures](#gas-for-receivers). |
+| `unbundlerAddress` | The sender, on the source chain | In a swap, the leg's receiver, on the destination chain. See [Safety](#safety).                                                                                                                                                                 |
 
 ### Gas for receivers
 
 Whoever executes a leg or claims its refund also chooses the gas the receiver gets. If a call inside the receiver
 runs out of gas and the receiver lets that failure through, the whole delivery reverts and can be retried. If the
 receiver catches the failure instead, the delivery succeeds without that call and can't be repeated. Such a receiver
-needs a minimum-gas check before the call, or an `executionAddress` on the leg. A refund has no `executionAddress`:
-any account can claim it, so a contract that acts on receiving its refund needs the check.
+needs a minimum-gas check before the call; nothing else protects it fully. In particular, an `executionAddress` on the
+leg doesn't:
+
+- Anyone can verify the leg, and its unbundler can then run the calls with the gas it chooses.
+- An executor on another chain acts through a [rescue bundle](../interop.md#receivemessage-rescue-path), and whoever
+  executes that bundle chooses the gas.
+
+A refund has no `executionAddress` at all: any account can claim it, so a contract that acts on receiving its refund
+needs the same check.
 
 ## Executing and refunding
 
