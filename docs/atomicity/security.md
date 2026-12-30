@@ -152,10 +152,12 @@ The timeout proof relies on three preconditions, each enforced on chain:
 5. **Priority Mode holds up a chain's flows.** A chain in
    [Priority Mode](../system/contracts/chain_management/stage1.md#only-l1--l2-transactions-can-be-executed-in-priority-mode)
    can't import interop roots. A refund needs a root from after the flow's deadline, and an incoming leg that isn't
-   verified yet needs a proof against an imported root for every chain of the flow. A leg whose proof needs a root
-   that wasn't imported before Priority Mode was activated can be neither refunded nor executed until ZK Governance deactivates
-   Priority Mode and the operator imports the root. The other legs of a finalized flow can still execute on their
-   own chains in the meantime. Waiting expires neither proof: finality and refund proofs have no upper time bound.
+   verified yet needs a proof against an imported root for every chain of the flow. Activation also reverts
+   every batch that isn't executed yet, with the roots those batches imported. A leg whose proof needs a root that
+   wasn't imported in a batch executed before the activation can be neither refunded nor executed until ZK Governance
+   deactivates Priority Mode and the operator imports the root. The other legs of a finalized flow can still execute
+   on their own chains in the meantime. Waiting expires neither proof: finality and refund proofs have no upper time
+   bound.
 
 ## Trust assumptions
 
